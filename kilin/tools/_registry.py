@@ -103,7 +103,7 @@ from kilin.plugins._discovery import (
     ToolPluginInfo, _check_defaults, _check_package, _discard_user_package,
     _load_user_package, _package_digest,
 )
-from kilin.plugins._paths import _runtime_directory
+from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.tools._defaults import load_tool_defaults, require_section
 from kilin.tools._contract import (
     PLUGIN_API_VERSION,
@@ -466,7 +466,7 @@ def _discover_user_tools(
 
     rejected = []
     try:
-        if directory.is_symlink():
+        if directory.is_symlink() or directory.is_junction():
             raise ValueError("Linked tools directory.")
         candidates = sorted(directory.iterdir())
     except FileNotFoundError:
@@ -545,6 +545,7 @@ def _build_tool_registry() -> dict[ToolName, Tool]:
     """
 
     global _rejected_tools
+    root = _ensure_runtime()
     entries = {}
     for directory in sorted(Path(__file__).parent.iterdir()):
         name = directory.name
@@ -557,7 +558,7 @@ def _build_tool_registry() -> dict[ToolName, Tool]:
     order = (*_BUILTIN_REGISTRY_ORDER, *entries)
     entries = {name: entries[name] for name in order if name in entries}
     _rejected_tools = _discover_user_tools(
-        entries, _runtime_directory() / "tools",
+        entries, root / "tools",
     )
     return entries
 

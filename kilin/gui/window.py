@@ -60,6 +60,7 @@ import sys
 from PySide6.QtCore import (
     QObject,
     QProcess,
+    QProcessEnvironment,
     QRectF,
     Qt,
     QTimer,
@@ -85,6 +86,7 @@ from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QWidget
 
 from kilin._project_creation import cleanup_stopped_creation
 from kilin.conversation_format import conversation_state
+from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.gui._paths import (
     available_legacy_workspace_directory,
     default_workspace_directory,
@@ -1877,7 +1879,13 @@ class ChatWindow(QMainWindow):
         self._update_icon()
 
         # Model work belongs in a child process so Stop can interrupt it.
+        # Keep the application, not just its replaceable engine, in the
+        # runtime cohort. Engine recovery must never activate pending code.
+        plugin_root = _ensure_runtime()
         self.process = QProcess(self)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("KILIN_PLUGINS_DIR", str(plugin_root))
+        self.process.setProcessEnvironment(environment)
         self.process.setWorkingDirectory(str(ROOT))
         self.process.started.connect(self._send_pending)
         self.process.started.connect(self._process_started)

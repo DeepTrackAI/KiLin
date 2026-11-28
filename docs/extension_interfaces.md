@@ -10,7 +10,9 @@ explains the implemented extension points and where modification is needed;
 distribution and trusted user tool packages are discovered automatically
 through their descriptors, and project types through JSON definitions.
 See the [plugin API](PLUGIN_API.md#user-storage-discovery-and-validation)
-for storage, trust, and validation. Managed installation is not yet supported.
+for storage, trust, and validation. The headless
+[management API](PLUGIN_API.md#managed-installation-and-deferred-activation)
+stages installation, updates and removal until the next eligible runtime.
 
 | Extension | Registration / owner | Main invariant |
 | --- | --- | --- |

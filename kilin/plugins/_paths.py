@@ -9,7 +9,7 @@ Key Features
 Module Structure
 ----------------
 - ``plugin_directory`` resolves the configured location.
-- ``_runtime_directory`` captures it on first catalog access.
+- ``_runtime_directory`` captures it on first use by either API.
 
 Examples
 --------
@@ -64,7 +64,7 @@ def _resolve_directory() -> Path:
 
 @lru_cache(maxsize=1)
 def _runtime_directory() -> Path:
-    """Capture the directory for the lifetime of the runtime catalogs."""
+    """Capture the directory for the lifetime of this process."""
 
     return _resolve_directory()
 
@@ -79,8 +79,8 @@ def plugin_directory() -> Path:
 
     Notes
     -----
-    Set the override before first use of this function or either catalog.
-    Changing the environment afterwards requires a process restart.
+    Set the override before first use of this function, the catalogs or
+    the management API. Changing it afterwards requires a restart.
 
     """
 

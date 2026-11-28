@@ -207,7 +207,7 @@ from kilin.defaults import (
     require_default_int,
     require_default_nonnegative_int,
 )
-from kilin.plugins._paths import _runtime_directory
+from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.retrievals.evidence_budget import (
     COVERAGE_MODES, EvidenceLimits,
 )
@@ -1711,13 +1711,13 @@ def _runtime_catalog() -> dict[str, _ProjectTypeRecord]:
             _catalog_initializing = True
             try:
                 records = _build_project_type_catalog(PROJECT_TYPES_DIR)
-                user_dir = _runtime_directory() / "project_types"
+                user_dir = _ensure_runtime() / "project_types"
                 rejected = []
                 try:
-                    if user_dir.is_symlink():
+                    if user_dir.is_symlink() or user_dir.is_junction():
                         raise ValueError("Linked project types directory.")
-                    # No directory is created by discovery. Access failures
-                    # remain inspectable rather than hiding other types.
+                    # Access failures remain inspectable rather than
+                    # hiding other types.
                     if user_dir.exists():
                         if not user_dir.is_dir():
                             raise ValueError("Expected a directory.")
