@@ -3,13 +3,14 @@
 The runtime catalogs initialize lazily and use one user storage directory.
 Placing Python code in its tools folder is an explicit trust decision.
 Candidate validation never imports replacement code in the active runtime.
-Installation, updating and removal are not managed by this module yet.
+Managed changes are staged and activated before the next runtime cohort.
 
 Key Features
 ------------
 - Distribution and user-level discovery, with independent diagnostics.
 - Structural checks without executing candidate code.
 - Optional runtime validation in a fresh interpreter, not a sandbox.
+- Recoverable, deferred installation, updating and removal.
 
 Module Structure
 ----------------
@@ -17,6 +18,11 @@ Module Structure
 - ``list_tools`` and ``list_project_types`` inspect the runtime catalogs.
 - ``validate_tool`` and ``validate_project_type`` check candidates.
 - ``ToolPluginInfo`` describes an individual tool candidate.
+- ``install_tool`` and ``install_project_type`` stage new plugins.
+- ``update_tool``, ``update_project_type`` and the uninstall operations
+  stage replacements or removals.
+- ``list_installed_plugins``, ``pending_changes`` and
+  ``cancel_pending_change`` inspect and manage queued changes.
 
 Examples
 --------
@@ -34,6 +40,20 @@ from typing import TYPE_CHECKING
 
 from kilin.plugins._discovery import ToolPluginInfo
 from kilin.plugins._paths import plugin_directory
+from kilin.plugins._management import (
+    InstalledPlugin,
+    PendingPluginChange,
+    PluginManagementError,
+    cancel_pending_change,
+    install_project_type,
+    install_tool,
+    list_installed_plugins,
+    pending_changes,
+    uninstall_project_type,
+    uninstall_tool,
+    update_project_type,
+    update_tool,
+)
 
 if TYPE_CHECKING:
     from kilin.project_type import ProjectTypeInfo
@@ -41,6 +61,10 @@ if TYPE_CHECKING:
 __all__ = [
     "ToolPluginInfo", "plugin_directory", "list_tools",
     "list_project_types", "validate_tool", "validate_project_type",
+    "InstalledPlugin", "PendingPluginChange", "PluginManagementError",
+    "install_tool", "update_tool", "uninstall_tool", "install_project_type",
+    "update_project_type", "uninstall_project_type", "list_installed_plugins",
+    "pending_changes", "cancel_pending_change",
 ]
 
 

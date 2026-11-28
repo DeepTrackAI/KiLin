@@ -5602,6 +5602,17 @@ def main() -> None:
             protocol_output.write(json.dumps(data, default=str) + "\n")
             protocol_output.flush()
 
+    from kilin.plugins._lifecycle import _ensure_runtime
+
+    # A standalone protocol process is also a runtime, even before its
+    # first command. A desktop parent already holds its own independent
+    # lease so replacing this child cannot change the active installation.
+    try:
+        _ensure_runtime()
+    except (OSError, RuntimeError, ValueError) as error:
+        emit({"event": "error", "message": str(error)})
+        return
+
     sandbox = default_workspace_directory()
     # A reader thread passes stdin lines on through this queue (None ends
     # input), so Stop reaches a busy answer at once. One iterator over the

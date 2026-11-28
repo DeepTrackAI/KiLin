@@ -252,11 +252,13 @@ those exports or private modules when implementing independent plugins.
 | Windows | `%LOCALAPPDATA%/kilin/plugins`, or `~/AppData/Local/kilin/plugins` |
 
 An absolute `KILIN_PLUGINS_DIR` overrides this location. Set it before the
-first catalog query or `plugin_directory()` call. No directories are created
-by discovery. There is no workspace-level plugin store, registry database,
-package installer or dependency installer. A missing directory is normal.
-Create the following layout manually while all KíLín processes and notebook
-kernels using the directory are closed:
+first catalog query or `plugin_directory()` call. Resolving the location or
+importing the API does not create files. Starting a runtime creates its
+private coordination files. Management may also create user storage folders.
+There is no workspace-level plugin store, registry database or dependency
+installer. A missing directory is normal. Managed installation (described
+below) creates the following active layout; it may also be created manually
+while all KíLín processes and notebook kernels using the directory are closed:
 
 ```text
 plugins/
@@ -309,8 +311,8 @@ next runtime will import it with the user's permissions. Review generated
 code, particularly file access, network operations and dependencies, before
 copying or enabling trusted validation. Do not change the directory contents
 while a runtime is active: a plugin may read resources or import modules
-lazily. Restart after manual changes; managed staging and activation are
-not implemented yet. Bundled IDs take precedence over user IDs; conflicts
+lazily. Use the managed operations below rather than editing installed files.
+Bundled IDs take precedence over user IDs; conflicts
 are visible as rejected candidates. An unavailable tool makes only types
 that require it unavailable. A missing optional help file is harmless;
 invalid user help is reported as a warning and omitted from settings help.
@@ -355,6 +357,84 @@ plugins. Validation is not installation and never activates the candidate.
 The host validates settings dataclasses and JSON-compatible result data at
 configuration and execution boundaries, but cannot prove semantic accuracy
 or resource use in advance. Use deterministic unit tests for those behaviors.
+
+## Managed installation and deferred activation
+
+The headless management API accepts ordinary Python package folders and JSON
+files. It copies candidates, rather than installing Python distributions or
+linking to a developer's draft. Existing user installations require an
+explicit update; bundled entries cannot be modified by this API. Validate
+Python only after reviewing and trusting its code. Installation and updates
+of tools require `trusted=True` and execute the staged copy in the existing
+validation worker. This worker is not a security sandbox. Its plugin store
+is disposable, so catalog queries by the candidate cannot activate pending
+changes in the real store. Third-party dependencies must already be present.
+
+```python
+from pathlib import Path
+from kilin import plugins
+
+# These queue changes; they do not hot-reload the runtime.
+plugins.install_project_type(Path("drafts/repetition.json"))
+plugins.install_tool(Path("drafts/repeat_question"), trusted=True)
+
+for entry in plugins.list_installed_plugins():
+    print(entry.kind, entry.name, entry.path)
+for change in plugins.pending_changes():
+    print(change.kind, change.name, change.action, change.error)
+
+# Later, after the initial installation has activated:
+# plugins.update_tool(Path("drafts/repeat_question"), trusted=True)
+# plugins.update_project_type(Path("drafts/repetition.json"))
+# plugins.uninstall_tool("repeat_question")
+# plugins.uninstall_project_type("repetition")
+# plugins.cancel_pending_change("tool", "repeat_question")
+```
+
+The `InstalledPlugin` and `PendingPluginChange` records are immutable.
+`list_installed_plugins()` enumerates user entries without importing them,
+including broken packages and user entries conflicting with bundled IDs.
+`pending_changes()` lists complete queued operations, including activation
+errors. These queries do not initialize the active catalog or acquire a
+runtime lease. By contrast, `list_tools()` and `list_project_types()` inspect
+the active catalogs and may start a runtime. Management raises a validation
+or filesystem error on an unsuccessful copy or candidate check; it does not
+publish an incomplete operation. A project-type JSON may be installed before
+its required tools; structural validation does not execute Python or bind
+tool settings, and discovery reports it as unavailable until those tools
+can be resolved.
+
+A runtime holds a lease on the captured plugin directory until process exit.
+All cooperating KíLín runtimes using that directory, including notebook
+kernels and the desktop parent and engine, must close before a pending change
+can activate. The first subsequent runtime applies the queue before discovering
+plugins. Other runtimes starting while a lease exists continue to use the old
+installation. An engine restart while the desktop window is open therefore
+cannot activate replacements. A process using only management APIs does not
+hold a runtime lease; its first catalog access may activate the queue if no
+other runtime remains. Closing a workspace does not release its process lease.
+
+The private `.management/` directory contains the coordination lock, OS-locked
+runtime leases, staged copies and a pending-operation journal. It is not a
+second plugin registry or workspace manifest. An exclusive gate serializes
+short state transitions, and one live staging reservation per ID prevents
+concurrent updates of that entry. Trusted validation runs outside the gate.
+Pending operations activate deterministically (tools, then project types,
+sorted by ID), with one recoverable transaction per entry, not an all-or-none
+transaction across the entire queue. An update first moves the old entry to
+its private backup, then publishes the checked replacement by rename. If a
+process is interrupted, the next eligible startup recovers the operation
+before discovering packages. Recoverable errors preserve the old entry and
+retain a diagnostic in the queue; cancel the operation or repair the cause
+and restart. Canceling a pending change never undoes a published installation.
+A corrupt or ambiguous private journal fails closed rather than overwriting
+an unknown entry. Do not edit the journal manually. The mechanism protects
+against cooperating-process interruption, not sudden storage loss, malicious
+plugins, or manual edits to an active or pending installation. Use a local
+filesystem supporting the operating system's file locks and atomic renames.
+Older KíLín versions without lifecycle coordination must also be closed
+before managed changes. Workspaces and copied workspace assets are not
+modified by installation, updates or removal.
 
 ## Execution identity
 
@@ -423,6 +503,9 @@ failed and recursive initialization, identifier validation, and descriptor
 execution using the public interface. The
 [registration tests](../tests/kilin/tools/test__registration.py) additionally
 check bundled descriptors, optional resources, discovery and relocation.
+The [management tests](../tests/kilin/test__plugin_management.py) exercise
+trusted staging, pending operations, multiple processes, lazy resources,
+crash recovery and declarative type installation.
 
 For a stacked feature branch, run both complete repository test runners
 (`python -m pytest` and `python -m tests`) against the exact head. Run the

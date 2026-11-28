@@ -25,6 +25,7 @@ True
 
 from dataclasses import asdict, replace
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -133,10 +134,16 @@ def _validate_tool(path: Path, *, trusted: bool) -> ToolPluginInfo:
     try:
         with TemporaryDirectory(prefix="kilin-plugin-check-") as temp:
             output = Path(temp).resolve() / "result.json"
+            # A candidate may accidentally query a runtime catalog during
+            # import. Never let the disposable worker activate or reserve
+            # the real user's pending installation.
+            env = dict(os.environ, KILIN_PLUGINS_DIR=str(
+                output.parent / "plugins"
+            ))
             process = subprocess.run(
                 [sys.executable, "-B", "-c", script, str(host),
                  str(info.path), str(output)],
-                cwd=temp, stdout=subprocess.DEVNULL,
+                cwd=temp, env=env, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=_TIMEOUT, check=False,
             )
             if process.returncode != 0 or not output.is_file():
