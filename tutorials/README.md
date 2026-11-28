@@ -54,6 +54,8 @@ resuming a project preserves its existing setting.
 - [170 · Conversation memory](./170_conversation_memory.ipynb): Explore project-local indexing, Save/Like/Dislike, exclusion, branch origins, and verified historical recall using a model-free example.
 - [180 · Custom tools](./180_create_custom_tool.ipynb): Explore a paper-summary tool and test a user tool package with the public plugin API.
 - [190 · Research-assistant capstone](./190_end_to_end_research_assistant.ipynb): Create a literature project from bundled example notes, evaluate offline retrieval and citations, and optionally run a complete RAG session.
+- [200 · Develop project types with an LLM](./200_develop_project_types_with_llm.ipynb): Specify, generate, review, validate, and evaluate a JSON project type using a reproducible reference draft.
+- [210 · Develop tools with an LLM](./210_develop_tools_with_llm.ipynb): Generate and test a bounded CSV statistics tool and bind it to a project type using only the public plugin API.
 
 ## Choose a learning path
 
@@ -69,6 +71,7 @@ resuming a project preserves its existing setting.
 | Configure project behavior and conversation memory | [160](./160_project_types.ipynb), [170](./170_conversation_memory.ipynb) | No for the memory exercise (deterministic stand-in vectors) |
 | Design tools for research workflows | [180](./180_create_custom_tool.ipynb) | No for the main example; real-model section optional |
 | Apply and verify the complete research workflow | [190](./190_end_to_end_research_assistant.ipynb) | No for the core checks; chat and embedding models optional |
+| Develop plugins with an LLM | [200](./200_develop_project_types_with_llm.ipynb), [210](./210_develop_tools_with_llm.ipynb) | No for reference checks; external LLM optional |
 
 If you only want an introduction to KíLín as an end user, start with 10,
 20, and 140, then try the integrated example in 190. The intermediate
@@ -99,6 +102,12 @@ from `tutorials/data/190_research_pilot/`. Its deterministic steps work
 without a language model; the full RAG run is explicitly opt-in. The
 fictional measurements must not be cited as research findings.
 
+Tutorials 200 and 210 use reference JSON, a bounded Python CSV tool, and
+fictional input in `tutorials/data/200_210_llm_plugins/`. They are
+self-contained; using an external LLM is optional. Structural checks use
+a temporary plugin store, and lifecycle and trusted execution checks are
+explicitly opt-in.
+
 For a real project, replace the example source directory with your own
 existing code or literature folder. The original source files are input;
 KíLín's managed state is written to a separate project workspace.
@@ -114,7 +123,10 @@ to avoid processing the entire corpus in one model call.
 Example workspaces and indexes are created below `sandbox/`, not in the
 original source directory. Tutorials 150, 170, 180, and 190 automatically
 choose a new numbered workspace if an earlier run exists; they do not
-recursively delete an earlier one. The other tutorials may write to documented paths below `sandbox/`; inspect these paths before changing them. Do not add
+recursively delete an earlier one. Tutorials 200 and 210 create a fresh
+draft folder under `sandbox/` and run their optional acceptance tests in a
+disposable store. Other tutorials may write to documented paths below
+`sandbox/`; inspect these paths before changing them. Do not add
 `sandbox/`, Hugging Face model caches, or source PDFs to version control.
 
 Traces may contain prompts, retrieved passages, model output, paths, and
@@ -135,5 +147,6 @@ The [developer documentation](../docs/README.md) explains the core
 architecture, configuration precedence, project data ownership, retrieval,
 and extension interfaces in greater detail. The [plugin authoring guide](../docs/PLUGIN_AUTHORING.md)
 and [copyable examples](../examples/plugins/README.md) cover managed installation
-and testing without modifying the host package. Tutorials do not install user
-plugins automatically.
+and testing without modifying the host package. Tutorials do not automatically
+install plugins in the regular user store; optional disposable-store tests
+stage reviewed examples.
