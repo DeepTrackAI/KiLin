@@ -5,11 +5,11 @@
 KíLín is a local-first question-answering application and extensible Python
 framework for working with user-supplied code and literature. Project types
 are provided through validated JSON definitions. It provides a core API,
-retrieval, locally executed model sessions, structured conversations, a set
-of **registered built-in tools**, and an optional desktop interface. These
-are implemented capabilities. Arbitrary plugin discovery, autonomous
-multi-agent operation, secure code execution and distributed inference are
-**not** established capabilities of this snapshot.
+retrieval, locally executed model sessions, structured conversations,
+registered distribution and trusted user tools, and an optional desktop
+interface. Both extension categories support user-level installation and
+restart-based activation. Autonomous multi-agent operation, sandboxed code
+execution and distributed inference are not established capabilities.
 
 A major design invariant is that importing `kilin` does not construct a
 model or start Qt. Project creation, source ownership, indexing, retrieval,
@@ -123,10 +123,12 @@ See [Conversation ownership](conversation_ownership.md) and
 ## Dependency and extension rules
 
 - The core must be useful without importing Qt, WebEngine or a GUI module.
-- Project types are declarative packaged JSON with validated intents; they
-  do **not** load arbitrary Python modules.
-- Built-in tools register through the existing registry and use `ToolContext`;
-  tool packages own their defaults, documentation and optional resources.
+- Project types are declarative JSON with validated intents; they select
+  registered tool IDs, not arbitrary Python modules.
+- Distribution and user tools expose versioned `PLUGIN` descriptors and use
+  `ToolContext`. Packages own their defaults, documentation and optional
+  resources. User Python code is trusted, not sandboxed. See the
+  [authoring guide](PLUGIN_AUTHORING.md) and [schema](PROJECT_TYPE_SCHEMA.md).
 - Source extraction is delegated by suffix, retaining source references;
   adding a format does not mean its contents are automatically safe or
   indexable.

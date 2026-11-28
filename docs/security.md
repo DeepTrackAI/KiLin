@@ -144,9 +144,15 @@ code. Numeric citation checking establishes only that cited indices exist,
 not that the answer is supported or correct. Human review is still required
 for scientific conclusions, software changes and high-impact decisions.
 
-Tools are explicitly registered, and `ToolContext` limits how models
-interact with KíLín operations. This is good architectural containment but
-not a comprehensive prompt-injection mitigation or command-execution sandbox.
+Tools expose explicit descriptors, and `ToolContext` defines the supplied
+host services. This is architectural containment, not a comprehensive
+prompt-injection mitigation or command-execution sandbox. User Python
+plugins execute with the user's permissions. Structural checks do not
+execute candidate code; trusted validation imports it in a subprocess,
+which is not a security sandbox. Review all source and dependencies before
+trusted validation or installation. Managed activation coordinates cooperating
+runtimes; it does not contain malicious code. See [plugin authoring](PLUGIN_AUTHORING.md)
+for safe draft testing and confidentiality when using a frontier LLM.
 There is no general agentic OS-shell execution boundary documented as
 implemented in this repository snapshot.
 

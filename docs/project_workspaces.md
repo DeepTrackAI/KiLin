@@ -314,9 +314,12 @@ paths, and destinations inside source, index, log, or output areas are
 rejected. The destination and its parents may not be symbolic links.
 Existing files are preserved even during explicit resource restoration.
 
-Every registered tool currently has its own validated `defaults.json`
-and README. The `generate_paper_summary` package also owns its shipped
-Markdown templates; other tools declare no workspace files at present.
+Bundled tools own their validated defaults and README. User tools may omit
+optional metadata and declare their own workspace resources. The actual
+registered package owns the resource source. Updating or removing a plugin
+does not overwrite existing workspace files. Unavailable types retain
+saved workspaces but prevent execution until their requirements are restored.
+See [plugin authoring](PLUGIN_AUTHORING.md).
 
 ## Explicit imports and source selection
 

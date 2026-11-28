@@ -634,3 +634,16 @@ the notebook stages. `mistune` 3 is optional for formatted Markdown answers;
 without it, answer text remains escaped. Normal system-testing imports do
 not load Jupyter, a model backend or Qt. Generating and replaying actual
 experiments still requires the configured KíLín backend and models.
+
+## Plugin provenance and availability
+
+Configuration snapshots record the project-type and configured tool
+identities; tool spans record the selected implementation. The environment
+receipt records the required plugin identities at fresh replay preflight.
+Known changes in version, API/schema or content digest are environment
+differences, not answer-quality assessments. Older absent identities remain
+unknown. Historical validation, retained replay inspection and comparison do
+not require importing the original plugins. Fresh replay resolves the current
+compatible requirements before creating a destination, loading models or
+archiving a previous managed replay. It does not reconstruct historical code.
+See [the plugin API provenance contract](PLUGIN_API.md#system-testing-provenance-and-replay).

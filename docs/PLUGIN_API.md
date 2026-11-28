@@ -2,6 +2,12 @@
 
 ## Scope and compatibility
 
+For a complete development and testing workflow, including authoring with a
+frontier LLM, see the [plugin authoring guide](PLUGIN_AUTHORING.md). The
+[project-type JSON schema](PROJECT_TYPE_SCHEMA.md) specifies the separate
+declarative extension contract. The [example pack](../examples/plugins/README.md)
+contains copyable packages, matching definitions and offline smoke checks.
+
 The public authoring interface is `kilin.tools`. `PLUGIN_API_VERSION` is an
 integer generation of that interface, independent of KíLín's release version.
 Version 1 defines the descriptor and execution contract below. The registry
@@ -14,7 +20,7 @@ The runtime discovers distribution and user-level tool packages. Each
 bundled descriptor declares its individual version and API explicitly.
 New descriptors should do the same. Project types have a separate JSON
 `schema_version` and a runtime catalog retaining missing-tool diagnostics;
-see [Creating a project type](extension_interfaces.md#creating-a-project-type).
+see [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md).
 
 Tool Python code is trusted, in-process code. An API check establishes
 compatibility, not safety. The supplied services and filesystem helpers
@@ -28,6 +34,13 @@ models or Qt. See the [tool contracts](../kilin/tools/_contract.py) for exact
 signatures and attribute documentation.
 
 ```python
+"""A minimal deterministic tool using only the public authoring API.
+
+The settings control how many times the original question is repeated.
+There are no model calls, filesystem operations, or required assets.
+
+"""
+
 from dataclasses import dataclass
 
 from kilin.tools import (
@@ -42,10 +55,35 @@ from kilin.tools import (
 
 @dataclass(frozen=True)
 class Settings:
+    """Validated repetition settings.
+
+    Attributes
+    ----------
+    count: int
+        Number of repetitions, from one to ten.
+
+    """
+
     count: int
 
 
 def parse_settings(data: dict, where: str) -> Settings:
+    """Validate settings from the project type or workspace.
+
+    Parameters
+    ----------
+    data: dict
+        Raw settings, without the tool name.
+    where: str
+        Diagnostic location of the configuration.
+
+    Returns
+    -------
+    Settings
+        Validated repetition settings.
+
+    """
+
     reject_unknown(where, data, ("count",))
     return Settings(check_int(where, data, "count", 1, 1, 10))
 
@@ -53,6 +91,24 @@ def parse_settings(data: dict, where: str) -> Settings:
 def run(
     settings: Settings, request: ToolRequest, context: ToolContext,
 ) -> ToolResult:
+    """Return the question repeated without invoking host services.
+
+    Parameters
+    ----------
+    settings: Settings
+        Validated repetition count.
+    request: ToolRequest
+        Original user question.
+    context: ToolContext
+        Host services, not needed by this deterministic operation.
+
+    Returns
+    -------
+    ToolResult
+        Repeated question and count, with no claimed source evidence.
+
+    """
+
     return ToolResult(
         answer="\n".join([request.question] * settings.count),
         evidence=(),
@@ -70,8 +126,10 @@ PLUGIN = Tool(
 )
 ```
 
-Save this example as `tools/repeat_question/__init__.py` under the user
-plugin directory described below. Discovery requires no central registry
+The complete example is also available as a
+[copyable source package](../examples/plugins/tools/repeat_question/). Keep
+it in a draft folder until you have reviewed it, then use the management
+operations described below. Discovery requires no central registry
 edit, build metadata, package installer or Python distribution.
 The descriptor name must match the package directory and match
 `[a-z][a-z0-9_]*`. Declare the API generation the code implements as a literal
@@ -278,7 +336,8 @@ symlinks, except ignored cache files). Dependencies must already be
 available in KíLín's Python environment. Do not import other plugins.
 
 Project types refer to tool IDs, not Python module paths. For example,
-`repetition.json` can use the minimal tool above:
+[`repetition.json`](../examples/plugins/project_types/repetition.json) uses
+the minimal tool above:
 
 ```json
 {

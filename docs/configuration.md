@@ -11,7 +11,7 @@ rewrite an existing project's configuration.
 | Layer | Source | Scope and owner | Mutability |
 | --- | --- | --- | --- |
 | Core packaged defaults | `kilin/kilin_defaults.json` | Initial models, project profile, chunking, retrieval, routing, scanner heuristics | Read-only packaged resource; loaded/validated by core |
-| Project types | `kilin/project_types/<type_id>.json` | Eligible sources, intents, prompts, retrieval and memory policies, optional new-project generation defaults | Packaged declarations; not editable user profiles |
+| Project types | `kilin/project_types/<type_id>.json` or user `plugins/project_types/<type_id>.json` | Eligible sources, intents, prompts, retrieval and memory policies, optional new-project generation defaults | Distribution or user declarations; not workspace profiles |
 | Tool defaults | `kilin/tools/<tool>/defaults.json` | Parameter defaults owned by each built-in tool | Packaged and validated by that tool |
 | GUI packaged defaults | `kilin/gui/defaults.json` | Appearance and initial GUI model/search preferences | Read-only application resource |
 | User GUI preferences | Per-user `preferences.json` | Sparse overrides of GUI defaults, e.g. appearance | Atomic user-owned write |
@@ -318,9 +318,11 @@ changes.
 
 ## Project type JSON and intent precedence
 
-The type loader reads `project_types/*.json` in filename order, uses each
-filename stem as its type ID and caches validated records. An invalid
-project type is an error, not silently skipped. The top-level object defines
+The runtime catalog captures distribution and user JSON definitions, using
+each filename stem as its type ID. Unavailable entries retain diagnostics;
+the strict explicit-folder loader still raises on invalid definitions.
+Distribution IDs take precedence over user conflicts. See the complete
+[project-type JSON schema](PROJECT_TYPE_SCHEMA.md). The top-level object defines
 its display metadata, extensions, size limit, base prompts,
 retrieval instruction, capabilities, history defaults, optional
 generation defaults, default intent, intents, welcome prompts and suggestions.
@@ -499,12 +501,13 @@ and [Trace recording](trace_recording.md).
 
 `ProjectTypeId` is an open string alias, not a closed enum. A validated
 `ProjectType` has an `id`; an individual `ProjectProfile` has a `type_id`.
-`kilin.PROJECT_TYPE_IDS` contains all packaged IDs in filename order.
-The JSON filename stem is the type ID: applications use the IDs returned
-by the registry, rather than one Python constant per packaged type. Any
-nonempty collection of valid packaged definitions is supported. An unknown
-ID or an empty or invalid registry is an error. Definitions are cached:
-restart after edits. Callers of the removed `PROJECT_TYPE_ID_CODE` and
+`kilin.project_type_ids()` returns available distribution and user IDs;
+`kilin.project_type_catalog()` retains unavailable definitions and reasons.
+The JSON filename stem is the type ID. The catalog can be empty, but an
+unavailable type cannot be opened or used to create a project. Saved
+workspaces remain intact. Catalogs are captured for the process; use the
+[managed plugin workflow](PLUGIN_AUTHORING.md) rather than editing active
+files. Callers of the removed `PROJECT_TYPE_ID_CODE` and
 `PROJECT_TYPE_ID_LITERATURE` constants should use the corresponding `"code"`
 and `"literature"` identifiers, or query the registry for generic selection.
 

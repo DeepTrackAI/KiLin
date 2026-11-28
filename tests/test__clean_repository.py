@@ -112,6 +112,7 @@ class TestCleanRepository(unittest.TestCase):
     def test_default_selection_uses_si_article(self) -> None:
         choices = self.helpers["ZIP_TOP_LEVEL_SELECTION"]
         self.assertTrue(choices["_si_article_/"])
+        self.assertIs(choices["examples/"], True)
         self.assertIs(choices["LICENSE"], True)
         self.assertIs(choices["README.pypi.md"], True)
         self.assertIs(choices["MANIFEST.in"], True)

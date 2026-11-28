@@ -393,13 +393,10 @@ class ChatEngine:
     preview_reference(turn_index, citation)
         Show nearby source lines for one saved answer citation.
 
-    **Plugin management.**
+    **Application plugins and project tools.**
 
     plugin_management(request)
-        Handle application-wide plugin requests independently of projects.
-
-    **Tools.**
-
+        Handle a correlated application-level plugin management request.
     tool_settings()
         Send the tools the open project can use, with their settings.
     save_tool_settings(name, settings)

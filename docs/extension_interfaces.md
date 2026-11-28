@@ -35,7 +35,10 @@ optional empty-chat prompts. The loader derives the type ID from the
 filename and rejects duplicate JSON keys. `schema_version` is independent of
 both the Python plugin API and the KíLín release: the supported version is
 integer `1`, also assumed when the field is omitted. New definitions should
-declare it explicitly.
+declare it explicitly. Required history and conversation-memory fields,
+all accepted intent fields, and a complete example are listed in the
+[project-type JSON schema](PROJECT_TYPE_SCHEMA.md). For installing a user
+type without editing KíLín itself, see [plugin authoring](PLUGIN_AUTHORING.md).
 
 `capabilities` accepts `code_graph` (`true`, `false` or `"auto"`) and
 `document_headers` (`true` or `false`, default `false`). With
@@ -134,7 +137,7 @@ this field omitted or null, because their model calls are tool-owned.
 The parser rejects explicit overrides on tools. See the complete
 [thinking policy and precedence](configuration.md#per-intent-thinking-policy).
 
-The packaged project type is an inheritance baseline. Each project's
+The captured distribution or user project type is an inheritance baseline. Each project's
 optional `project_behavior.json` can override shared prompts, router
 settings, history, retrieval and existing intent behavior without changing
 intent IDs or tool bindings. It also stores the optional `code_graph` and
@@ -262,7 +265,7 @@ card representation, indexing and persistence. See
 
 ## Implementing a built-in tool
 
-![Validated project intents resolve registered built-in tools, which consume ToolRequest and ToolContext and return ToolResult for checkpointing.](figures/tool-contract.svg)
+![Validated project intents resolve registered distribution and user tools, which consume ToolRequest and ToolContext and return ToolResult for checkpointing.](figures/tool-contract.svg)
 
 *Figure: The tool registry, request/context contract, optional confirmation callbacks and answer persistence are explicitly owned interfaces.*
 
@@ -279,7 +282,10 @@ each question is routed (`generate_paper_summary` describes the project's
 report templates this way). Project-type JSON can select an existing entry,
 not load another implementation by string.
 
-Implement an extension in this order:
+For a user plugin, follow the [authoring guide](PLUGIN_AUTHORING.md) and
+[public API](PLUGIN_API.md), rather than changing the distribution package.
+
+Implement a distribution extension in this order:
 
 1. Create the package, validated settings/parser and `run()` implementation.
    Document every owned default and supported request in its README.
