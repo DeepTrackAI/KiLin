@@ -2548,6 +2548,7 @@ function openModels() {
   }
   byId("models-panel").classList.remove("hidden");
   byId("close-models").focus();
+  globalThis.kilinPluginPanel?.opened();
 }
 
 /**
@@ -4466,6 +4467,7 @@ function setBusy(value, message = "") {
   }
   if (!byId("models-panel").classList.contains("hidden")) renderModelsPanel();
   if (!value) focusComposer();
+  globalThis.kilinPluginPanel?.refreshIfOpen();
 }
 
 /**
@@ -7244,6 +7246,14 @@ function appendAnswerText(text) {
  */
 function onEvent(raw) {
   const data = JSON.parse(raw);
+  if (data.event === "plugins") {
+    globalThis.kilinPluginPanel?.handleEvent(data);
+    return;
+  }
+  if (["stopped", "backend_failed", "backend_restarted"].includes(data.event)
+      || (data.event === "projects_folder" && switchingProjectsFolder)) {
+    globalThis.kilinPluginPanel?.interrupted();
+  }
   if (data.event === "trace_ready") {
     activeTracePath = data.trace_path || "";
     markActiveConversationFile();
@@ -7943,6 +7953,9 @@ function onEvent(raw) {
       }
     });
   } else if (data.event === "error") {
+    // A transport failure may not have a correlated plugin reply. Do not
+    // retry a mutation; allow an explicit inventory refresh instead.
+    if (globalThis.kilinPluginPanel?.request) globalThis.kilinPluginPanel.interrupted(false);
     // A failed switch may already have released the previous session.
     // Do not show its stale conversation or claim it is still active.
     if (data.resume_released) returnToLaunch();
@@ -8078,6 +8091,10 @@ dropZone.addEventListener("drop", (event) => {
 });
 byId("stop").addEventListener("click", () => {
   if (!busy || !bridge) return;
+  if (globalThis.kilinPluginPanel?.blocking() && ready && activeConversationId) {
+    // Preserve the open conversation if a plugin validation is interrupted.
+    resumeAfterStop = true;
+  }
   byId("stop").disabled = true;
   byId("activity-text").textContent = "Stopping…";
   bridge.stopOperation();
@@ -8721,6 +8738,11 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
   bridge = channel.objects.kilin;
   bridge.setAppearance(document.documentElement.dataset.appearance || "system");
   bridge.event.connect(onEvent);
+  if (globalThis.PluginPanel) {
+    globalThis.kilinPluginPanel = new globalThis.PluginPanel(
+      bridge, () => busy, setBusy, askKilin,
+    );
+  }
   bridge.pathsSelected.connect(addSources);
   bridge.folderFilesSelected.connect(folderFilesChosen);
   bridge.sourceDragChanged.connect(showNativeSourceDrag);

@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="styles.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="katex/katex.min.js" defer></script>
+    <script src="plugin_panel.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -202,6 +203,31 @@
                 <p id="copyright" class="hint"></p>
               </div>
             </div>
+          </details>
+        </section>
+        <section id="settings-plugins" class="settings-section">
+          <details id="plugin-panel" class="readiness-card">
+            <summary class="readiness-heading"><h3>Plugins</h3><span id="plugin-summary" class="readiness-status"></span></summary>
+            <p class="hint">Application-wide tools and project types, independent of the current project.</p>
+            <p id="plugin-directory" class="hint plugin-path"></p>
+            <div class="plugin-actions">
+              <button id="plugin-refresh" type="button" class="secondary" data-plugin-action>Refresh</button>
+              <button id="plugin-choose-tool" type="button" class="secondary" data-plugin-action>Choose tool folder…</button>
+              <button id="plugin-choose-type" type="button" class="secondary" data-plugin-action>Choose project type JSON…</button>
+            </div>
+            <div id="plugin-candidate" class="plugin-candidate hidden">
+              <strong id="plugin-candidate-title"></strong>
+              <p id="plugin-candidate-path" class="plugin-path"></p>
+              <div class="plugin-actions">
+                <button id="plugin-structure" type="button" class="secondary" data-plugin-action>Check structure</button>
+                <button id="plugin-validate" type="button" class="secondary" data-plugin-action>Validate</button>
+                <button id="plugin-stage" type="button" class="primary" data-plugin-action>Install</button>
+                <button id="plugin-clear" type="button" class="secondary" data-plugin-action>Clear</button>
+              </div>
+              <p id="plugin-validation" class="hint" aria-live="polite"></p>
+            </div>
+            <p id="plugin-status" class="hint" role="status" aria-live="polite"></p>
+            <div id="plugin-inventory"></div>
           </details>
         </section>
         <!-- The open project's settings, or the next new project's. -->

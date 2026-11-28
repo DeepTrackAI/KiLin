@@ -436,6 +436,43 @@ Older KíLín versions without lifecycle coordination must also be closed
 before managed changes. Workspaces and copied workspace assets are not
 modified by installation, updates or removal.
 
+## Desktop plugin management
+
+Open **Settings > Plugins**, above the project-specific settings tabs. This
+application-level section is available before creating a workspace or loading
+models. The existing project Tools tab continues to edit the settings of tools
+used by that project, not the installed plugins. The Plugins section displays
+bundled and user entries separately, including unavailable definitions, API or
+schema versions, captured digests, required tools and diagnostics. Bundled
+entries are read-only; a conflicting user copy is shown separately and can be
+removed. Refresh reads the current catalog and durable operation queue, not a
+hot-reloaded catalog.
+
+Choose a tool package folder or project-type JSON file. Selection alone does
+not import the candidate or change installed files. **Check structure** checks
+layout, syntax or JSON without executing candidate Python; **Validate** checks
+the actual descriptor or resolves the required tools, without installing.
+Each trusted Python validation, installation or update requires a separate
+confirmation describing its source path and execution permissions. A successful
+validation is not a security audit. An installation validates a new staged
+copy, even if the original candidate was already validated.
+
+**Install** queues a new entry. **Update** on an existing user entry chooses a
+replacement with the same ID. **Remove** queues removal, including for broken
+entries; neither operation modifies workspaces. Structurally valid project
+types may be queued even when the current runtime lacks required tools. Pending
+changes and recovery errors are displayed separately from the active inventory;
+Cancel pending change discards an uncommitted operation. The core retains final
+authority over paths, conflicts, validation and activation. No changes are
+silently applied on closing Settings, closing a project or restarting the
+engine. Quit all KíLín applications and Python/notebook runtimes using this
+plugin directory, then launch again. If a validation or mutation is interrupted,
+refresh the actual queue before retrying; the interface never automatically
+repeats a potentially committed mutation.
+
+See the [desktop plugin protocol](extension_interfaces.md#desktop-plugin-management-protocol)
+and the [frontend regression tests](../tests/kilin/gui/test__plugins_frontend.py).
+
 ## Execution identity
 
 The immutable discovery records retain an origin, version (tool version and

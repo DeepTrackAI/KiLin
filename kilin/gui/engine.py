@@ -3127,6 +3127,20 @@ class ChatEngine:
                 request_id=request_id,
             )
 
+    def plugin_management(self, request: object) -> None:
+        """Handle application-level plugin requests without a project.
+
+        Parameters
+        ----------
+        request: object
+            Correlated plugin management request from the local interface.
+
+        """
+
+        from kilin.gui._plugin_management import plugin_command
+
+        self._send("plugins", **plugin_command(request))
+
     def tool_settings(self) -> None:
         """Send the tools the open project can use, with their settings.
 
@@ -5843,6 +5857,8 @@ def main() -> None:
                         engine.memory_status(command.get("project"))
                     elif action == "sync_memory_index":
                         engine.sync_memory_index(command.get("project"))
+                    elif action == "plugin_management":
+                        engine.plugin_management(command.get("request"))
                     elif action == "tool_settings":
                         engine.tool_settings()
                     elif action == "save_tool_settings":
