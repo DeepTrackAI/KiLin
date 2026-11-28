@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import kilin
 from kilin.gui.engine import ChatEngine
@@ -46,6 +46,7 @@ class TestProjectTypeCatalog(unittest.TestCase):
         self.addCleanup(_types.load_project_types.cache_clear)
         for name, value in (
             ("PROJECT_TYPES_DIR", self.types), ("_catalog", None),
+            ("_rejected_types", ()),
         ):
             patcher = patch.object(_types, name, value)
             patcher.start()
@@ -148,17 +149,34 @@ class TestProjectTypeCatalog(unittest.TestCase):
         self.assertEqual(kilin.project_type_ids(), ("alpha",))
 
     def test_single_catalog_initialization_across_threads(self):
+        """Initialize both discovery scopes once across concurrent calls."""
+
         self._write("alpha", _type_data())
-        with patch.object(
-            _types, "_build_project_type_catalog",
-            wraps=_types._build_project_type_catalog,
-        ) as builder:
+        plugin_root = self.root / "plugins"
+        user_types = plugin_root / "project_types"
+        user_types.mkdir(parents=True)
+        (user_types / "beta.json").write_text(
+            json.dumps(_type_data()), encoding="utf-8",
+        )
+        with (
+            patch.object(_types, "_ensure_runtime", return_value=plugin_root),
+            patch.object(
+                _types, "_build_project_type_catalog",
+                wraps=_types._build_project_type_catalog,
+            ) as builder,
+        ):
             with ThreadPoolExecutor(max_workers=8) as pool:
                 results = list(pool.map(
                     lambda _: kilin.project_type_ids(), range(16),
                 ))
-        self.assertEqual(results, [("alpha",)] * 16)
-        builder.assert_called_once()
+            self.assertEqual(results, [("alpha", "beta")] * 16)
+            catalog = kilin.project_type_catalog()
+            self.assertEqual(catalog["alpha"].origin, "distribution")
+            self.assertEqual(catalog["beta"].origin, "user")
+            self.assertEqual(builder.call_args_list, [
+                call(self.types),
+                call(user_types, "user", reserved=frozenset({"alpha"})),
+            ])
 
     def test_custom_source_overrides_survive_definition_file_removal(self):
         raw = _type_data()
