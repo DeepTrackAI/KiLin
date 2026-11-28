@@ -1245,6 +1245,49 @@ class ChatBridge(QObject):
             "request_id": request_id,
         })
 
+    @Slot(str, result=str)
+    def choosePluginPath(self, kind: str) -> str:
+        """Select a candidate without importing or installing its code.
+
+        Parameters
+        ----------
+        kind: str
+            Tool package folder or project_type JSON file.
+
+        Returns
+        -------
+        str
+            Selected source path, or an empty string on cancellation.
+
+        """
+
+        if kind == "tool":
+            return QFileDialog.getExistingDirectory(
+                None, "Choose a tool package folder"
+            )
+        if kind == "project_type":
+            path, _ = QFileDialog.getOpenFileName(
+                None, "Choose a project type", "", "JSON files (*.json)"
+            )
+            return path
+        return ""
+
+    @Slot(str)
+    def managePlugins(self, request_json: str) -> None:
+        """Forward one plugin management request to the engine.
+
+        Parameters
+        ----------
+        request_json: str
+            JSON request envelope with its operation and explicit trust.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "plugin_management",
+            "request": json.loads(request_json),
+        })
+
     @Slot()
     def requestToolSettings(self) -> None:
         """Ask for the open project's tools and their settings."""

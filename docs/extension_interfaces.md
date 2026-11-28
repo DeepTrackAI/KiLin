@@ -426,6 +426,55 @@ checks, as described in [Source pipeline](source_pipeline.md#change-impact-and-v
 For optional GUI adapters, run supported-host Qt smoke tests separately.
 See [Development](development.md) for full verification.
 
+## Desktop plugin management protocol
+
+The application-level Plugins panel uses the same local QWebChannel and
+JSON-line engine transport as the [GUI protocol](gui_protocol.md). The
+`ChatBridge.choosePluginPath(kind)` slot returns a native folder (`tool`) or
+JSON (`project_type`) selection, or an empty string on cancellation. It does
+not validate or execute code. `ChatBridge.managePlugins(request_json)`
+forwards a JSON object in the engine command
+`{"action": "plugin_management", "request": {...}}`.
+
+Each request contains a nonempty string `request_id` and `operation`. The
+engine emits a `plugins` event with the same `request_id` and `operation`,
+plus operation-specific fields below. The adapter does not require an open
+project or load models, and errors do not close an active session.
+
+| Operation | Additional request fields | Successful reply |
+| --- | --- | --- |
+| `list` | None | `inventory` |
+| `structure` | `kind`, absolute `path` | `validation` (structural only) |
+| `validate` | `kind`, absolute `path`, `trusted: true` for Python | `validation` (runtime or bound) |
+| `install` | `kind`, absolute `path`, `trusted: true` for Python | `change`, `inventory` |
+| `update` | `kind`, `name`, absolute `path`, `trusted: true` for Python | `change`, `inventory` |
+| `remove` | `kind`, `name` | `change`, `inventory` |
+| `cancel` | `kind`, `name` | `canceled: true`, `inventory` |
+
+`kind` is `tool` or `project_type`. The update candidate's basename/stem must
+match the selected ID. `trusted` must be the exact Boolean true for a Python
+runtime check, installation or update; structure checks never execute the
+candidate. The page asks for trust on each such operation and never reuses a
+previous confirmation. JSON project types do not execute candidate Python.
+
+`inventory` contains `directory`, `tools`, `project_types`, `installed`,
+`pending`, and `errors`. The arrays serialize the public core records with
+string paths and explicit `available` for runtime records. `errors` maps each
+unreadable inventory category to its diagnostic; independent categories remain
+visible. A `validation` record includes the original diagnostic, warnings,
+identity fields and either `runtime_checked` or `bound`. Structural success
+is distinct from runtime availability. A `change` serializes the pending
+operation, not an active installation. Operation failures include `error`;
+mutations still return the actual inventory when possible. The page matches
+responses to the outstanding request and never retries interrupted mutations
+automatically. Pending changes require all runtimes using the directory to
+close before the next eligible startup; no workspace manifest is introduced.
+
+The adapter lives in `kilin/gui/_plugin_management.py`; the isolated browser
+controller in `kilin/gui/web/plugin_panel.js` renders all paths and diagnostics
+as text. All installation and activation policy stays in `kilin.plugins`.
+See [Plugin API](PLUGIN_API.md#desktop-plugin-management).
+
 ## Related
 
 [Tool packages](tool_packages.md),
