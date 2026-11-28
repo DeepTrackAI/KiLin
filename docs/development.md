@@ -38,12 +38,13 @@ _si_article_/          # Paper work, benchmarks and source corpora
 sandbox/               # Local development workspaces; export empty
 ```
 
-The repository includes 19 numbered tutorial notebooks. They introduce
+The repository includes 21 numbered tutorial notebooks. They introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
-trace logging, project types, custom tools, and an end-to-end research
-assistant capstone. Notebook examples are not a
-substitute for production API tests and must not rely on changes to hidden
+trace logging, project types, conversation memory, custom tools, an
+end-to-end research assistant capstone, and LLM-assisted plugin development.
+Notebook examples are not a substitute for production API tests and must
+not rely on changes to hidden
 per-user files. `assets/clean_repository.ipynb` supports a controlled clean
 source export. Within `_si_article_/`, benchmark sources are included but
 benchmark run workspaces and both code/literature corpus directories are

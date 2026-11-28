@@ -46,7 +46,7 @@ class TestTutorials(unittest.TestCase):
         items = notebooks()
         self.assertEqual(
             [int(item.name.split("_", 1)[0]) for item in items],
-            list(range(10, 200, 10)),
+            list(range(10, 220, 10)),
         )
         self.assertTrue((TUTORIALS / "README.md").is_file())
         for file in items:
@@ -149,7 +149,7 @@ class TestTutorials(unittest.TestCase):
         self.assertNotIn("download_model(", code)
 
     def test_capstone_bundled_corpus_and_model_gate(self) -> None:
-        """Keep the final tutorial offline-first and its data complete."""
+        """Keep the capstone offline-first and its data complete."""
 
         path = TUTORIALS / "190_end_to_end_research_assistant.ipynb"
         notebook = json.loads(path.read_text(encoding="utf-8"))
