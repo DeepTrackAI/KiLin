@@ -43,6 +43,8 @@ responsibility, not authority over the source implementation.
 | [Configuration](configuration.md) | Setting ownership, precedence, canonical identifiers and project overrides. |
 | [Packaged defaults](package_defaults.md) | Validated core JSON keys, values, bounds and effects; not per-tool defaults. |
 | [Plugin API](PLUGIN_API.md) | Versioned tool-authoring contract, supported imports, and registry initialization. |
+| [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md) | Required and optional fields, versioning, intent and tool binding, validation. |
+| [Plugin authoring](PLUGIN_AUTHORING.md) | User extension workflow, LLM-assisted development, tested examples and lifecycle management. |
 | [Tool packages](tool_packages.md) | Package boundaries, safe generated outputs and internal/final model-call policy. |
 | [Extension interfaces](extension_interfaces.md) | Steps and interface obligations for adding types, readers, tools and other components. |
 | [GUI architecture](gui_architecture.md) | Desktop process/lifecycle integration and presentation ownership. |

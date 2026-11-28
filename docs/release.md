@@ -219,6 +219,21 @@ tagged source and artwork rights before upload. Follow the
 [release checklist](development.md#public-prerelease-sequence).
 
 
+## Plugin acceptance before release
+
+Run both complete repository test runners and the distribution workflow at
+the exact release head. The distribution check verifies the source authoring
+pack and executes it through the isolated installed wheel. The native smoke
+workflows exercise platform lifecycle behavior; the Windows installer also
+checks that user plugin files survive reinstall and uninstall. The macOS
+launcher upgrade regression checks user plugin preservation separately from
+runtime installation. On each supported native platform, additionally open
+Settings > Plugins, validate and install a trusted example, close all runtimes,
+restart, verify availability, then update and remove it. Verify saved
+workspaces and user plugins survive application upgrades/removal. See
+[plugin authoring](PLUGIN_AUTHORING.md). Native dialog and real-model checks
+are not established by the model-free checker alone.
+
 ## Related
 
 [Development](development.md), [README publication](readme_publication.md),

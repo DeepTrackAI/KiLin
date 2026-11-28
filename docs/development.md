@@ -17,10 +17,11 @@ matrix, how to inspect changes, and what maintainers should verify.
 
 ```text
 kilin/                # Python core and optional gui/ package
-    project_types/     # Validated packaged project type definitions
+    project_types/     # Validated distribution project type definitions
     sources/           # Format-specific text readers/extractors
     retrievals/        # Search, graph, index persistence
-    tools/             # Registered built-in tools and their defaults
+    tools/             # Distribution tool descriptors and resources
+    plugins/           # User discovery, validation and managed activation
     gui/               # Optional engine, Qt bridge and web UI
 
 tests/kilin/          # Mirrored core + gui/ + tool tests
@@ -567,6 +568,16 @@ question set, warm/cold session distinction, diagnostic tracing enabled or
 disabled, and any embedding-vector opt-in. There is no selectable trace mode.
 Do not use arbitrary CI wall-clock thresholds as correctness tests. Further
 trace/retrieval optimization requires measurements and invariance checks.
+
+## Plugin authoring acceptance
+
+The [authoring guide](PLUGIN_AUTHORING.md) and [example pack](../examples/plugins/README.md)
+are the supported starting point for external plugins. Keep examples out of
+runtime package discovery. Run `python examples/plugins/check_examples.py`
+with the checkout installed and repeat with a freshly installed wheel.
+The checker uses temporary stores, deterministic services and independent
+processes. Run the full repository test suites and distribution/native CI
+at the exact feature head; stacked branches may require manual dispatch.
 
 ## Related
 

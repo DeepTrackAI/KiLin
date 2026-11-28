@@ -1,0 +1,217 @@
+# Project-type JSON schema (version 1)
+
+## Identity and compatibility
+
+A project type is a single UTF-8 JSON object, not executable Python. It
+selects source defaults, shared instructions, routing, retrieval, history,
+conversation memory and optionally registered tools. Distribution definitions
+live under `kilin/project_types/`; user definitions live under
+`plugins/project_types/` in the user-level plugin directory returned by
+`kilin.plugins.plugin_directory()`. Neither belongs to a workspace.
+
+Name the file `<type-id>.json`. Its stem is the stable type identifier saved
+in `profile.ini`. Type and intent IDs match `[a-z][a-z0-9_-]{0,31}`. Tool IDs
+instead match `[a-z][a-z0-9_]*` and must match a Python package directory and
+its `PLUGIN.name`. Distribution IDs take precedence over user conflicts.
+Use `schema_version: 1` in every new definition; omitted means legacy schema
+1. Unsupported versions, unknown fields and duplicate JSON object keys are
+errors. Booleans are not accepted as integers. Field names are case-sensitive.
+The runtime parser, not a second schema implementation, is authoritative:
+see [project_type.py](../kilin/project_type.py). Schema generation is
+independent of the Python tool API and the application version.
+
+## Required project-wide fields
+
+| Field | Accepted value |
+| --- | --- |
+| `display_name` | Nonblank text shown in the selector. |
+| `description` | Nonblank text about the project, shown to the router. |
+| `extensions` | Nonempty list of literal file suffixes starting with `.`; normalized to lowercase. A suffix does not implement a new source reader. |
+| `max_file_bytes` | Positive integer size limit per source file. |
+| `retrieval_instruction` | Nonblank task description for embedding queries. |
+| `system_prompt` | Nonblank shared answer instructions. |
+| `history.exclude_disliked_answers` | Required boolean, excludes disliked answers from context without deleting history. |
+| `conversation_memory` | Object with all five fields below, even when disabled. |
+| `intents` | Nonempty object mapping intent IDs to their definitions, in routing order. |
+
+`history.recent_turns` is optional (integer 0–100; defaults to
+`PROJECT_TYPES.DEFAULT_RECENT_TURNS` in `kilin_defaults.json`, currently 2).
+Conversation memory is distinct from recent or related turns and source
+retrieval. The memory object accepts exactly:
+
+| Field | Accepted values |
+| --- | --- |
+| `enabled` | Boolean. |
+| `questions` | `all` or `none`. |
+| `answers` | `none`, `selected`, or `all`. |
+| `max_hits` | Integer 1–20. |
+| `max_tokens` | Integer 128–20000. |
+
+## Optional project-wide fields
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `schema_version` | Integer 1 (legacy omission also means 1). |
+| `default_intent` | One of the defined intent IDs; defaults to the first intent. |
+| `answer_guidance` | Text; empty by default. |
+| `generation` | `thinking` (boolean) and/or `temperature` (finite nonnegative number). Omitted fields inherit packaged profile defaults. Applies to new projects only. |
+| `capabilities.code_graph` | `true`, `false`, or `"auto"` (default). |
+| `capabilities.document_headers` | Boolean; default false. |
+| `capabilities.source_cards` | Optional object with `enabled` (boolean, false), `kind` (snake-case identifier or null), `automatic` (boolean, defaults to enabled). |
+| `welcome_prompts`, `suggestions` | Lists of nonblank strings, default empty. |
+| `welcome_templates` | List of nonblank fill-in headings, default empty. |
+| `suggestion_templates` | Object mapping known intent IDs to one nonblank template or a nonempty list of templates. |
+
+Template placeholders are `{file}`, `{file2}`, `{topic}`, `{term}`, and
+`{theme}`. Other placeholders or unmatched braces fail validation. Source-card
+kinds must correspond to the available card-generation behavior when used;
+this JSON field does not register a new card generator. The parser accepts
+an identifier structurally, rather than importing a generator by name.
+
+## Intent objects
+
+Every intent requires a nonblank `description` for the router. An ordinary
+(non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
+own answer, so that prompt may be omitted for tool-backed intents.
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `description` | Required nonblank text describing when to select this intent. |
+| `system_prompt` | Instruction added to shared prompt; required for ordinary intents, optional text for a tool. |
+| `answer_guidance` | Text or null, defaults to null (inherit). |
+| `history.policy` | `none`, `recent`, or `relevant` (default). |
+| `shortcuts` | List of regular expressions matching entire questions; skips model routing. |
+| `cues` | List of patterns searched in a question after history routing. |
+| `requires` | List of patterns, at least one of which a question must match for this route to stand. |
+| `thinking` | Boolean or null (default null, inherit); tools require null or omission. |
+| `memory.indexing` | `automatic` (default), `explicit`, or `never`. |
+| `memory.read` | Boolean, defaults to true. |
+| `retrieval` | Object described below. |
+| `tool` | Object described below; omit for ordinary answering. |
+
+Patterns are compiled case-insensitively. Missing pattern lists are empty.
+Write distinguishing descriptions and narrowly scoped patterns; do not make
+all intents match the same broad question.
+
+### Retrieval object
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `mode` | `search` (default without tool), `document`, `reuse`, or `none` (required/default with tool). |
+| `strategy` | `hybrid` (default) or `source_first`. |
+| `include_related_evidence` | Boolean, false by default. |
+| `prefer_source_code` | Boolean, false by default. |
+| `max_tokens` | Integer 1000–200000; document-reading budget defaults to packaged `PROJECT_TYPES.DOCUMENT_MAX_TOKENS` (currently 30000). |
+| `max_sources` | Integer 1–50; omitted defaults to 3 in source-first search. |
+| `passages_per_source` | Integer 1–10; omitted defaults to 1. |
+| `max_passages` | Integer 1–200; defaults to 8. |
+| `evidence_tokens` | Integer 1000–200000; defaults to 5000. |
+| `coverage` | `bounded` (default) or `exhaustive`. |
+
+The five source-first fields (`max_sources` through `coverage`) may be
+specified only for non-tool intents with mode `search` and strategy
+`source_first`. Coverage describes the retrieval objective, not proof that
+all sources were read; budgets still apply. The mode `document` reads one
+selected file/function subject to the budget, `reuse` uses related earlier
+evidence, and `none` requests no ordinary evidence. See the
+[retrieval pipeline](retrieval_pipeline.md) for precise behavior.
+
+### Tool object
+
+`tool` must be a JSON object with `name` (the registered ID) and optional
+settings fields defined by that tool's `parse_settings`. The tool replaces
+ordinary retrieval and answering; set `retrieval.mode` to `none` or omit it.
+Do not set a per-intent `thinking` override; tool-owned `MODEL_CALLS` and
+session generation policy govern calls. Unknown tool-specific fields fail
+when the tool parser runs. A name is never a Python module path. The Python
+package must be compatible and registered; a JSON definition alone cannot
+install it.
+
+## Complete example and validation
+
+This standalone project type uses the bundled inventory tool, so no additional
+Python package is required. The source selection and retrieval instructions
+are still necessary project-wide fields even for a deterministic tool.
+
+```json
+{
+  "schema_version": 1,
+  "display_name": "Text inventory",
+  "description": "Inventory a collection of plain text notes.",
+  "extensions": [".txt", ".md"],
+  "max_file_bytes": 2000000,
+  "retrieval_instruction": "Find relevant notes.",
+  "system_prompt": "Describe the selected project files.",
+  "capabilities": {"code_graph": false},
+  "history": {"exclude_disliked_answers": true},
+  "conversation_memory": {
+    "enabled": false,
+    "questions": "all",
+    "answers": "selected",
+    "max_hits": 4,
+    "max_tokens": 2000
+  },
+  "default_intent": "inventory",
+  "intents": {
+    "inventory": {
+      "description": "List selected files.",
+      "history": {"policy": "none"},
+      "retrieval": {"mode": "none"},
+      "tool": {"name": "project_inventory", "max_listed": 20}
+    }
+  },
+  "suggestions": ["List my project files."]
+}
+```
+
+Save as `text-inventory.json` outside the active plugin store. Validate it
+without activating any candidate code:
+
+```python
+from pathlib import Path
+from kilin import plugins
+
+path = Path("text-inventory.json")
+structural = plugins.validate_project_type(path, bind_tools=False)
+assert structural.error is None, structural.error
+print(structural.required_tools, structural.bound)
+# Resolve references to already installed, trusted tools.
+bound = plugins.validate_project_type(path)
+assert bound.available, bound.error
+```
+
+Structural validation checks the JSON, field values and tool-reference shape
+but not availability or tool-specific settings. Full validation resolves
+registered tools and runs their settings parsers, and can initialize the
+runtime catalog. `kilin.project_type.load_project_types(directory)` is the
+strict explicit-folder loader, not a registration or installation API.
+Use `plugins.install_project_type(path)` or **Settings > Plugins** to queue
+a new definition. The next eligible process startup publishes pending changes
+before discovery. An unresolved but structurally valid installed type is
+listed as unavailable, with the reason; it does not hide unrelated projects.
+
+The runtime catalog captures the raw definition and parsed configuration;
+`kilin.project_type_catalog()` retains diagnostics, `kilin.project_type_ids()`
+returns usable IDs, and `kilin.project_type_raw(type_id)` returns a defensive
+copy of an available definition. `plugins.list_project_types()` also reports
+conflicting candidates. See the [tool API](PLUGIN_API.md) for trust, storage,
+validation, lifecycle and trace identity.
+
+## Settings precedence and updates
+
+A new workspace inherits the selected type's source and generation defaults,
+then explicit creation settings. Saved profiles take precedence on reopen.
+Workspace behavior overrides are checked against the captured installed type;
+they do not rename intents or change their tool bindings. Tool defaults are
+owned by the tool parser, its intent's `tool` fields override them, and saved
+workspace tool settings override the intent. Internal tool-owned model policy
+is separate. See [configuration](configuration.md) for the full settings
+precedence. Updating a definition does not rewrite profiles, source files,
+workspace templates or historic trace identities. Changing IDs or required
+settings can make existing workspaces unavailable; keep stable IDs and test
+updates on disposable workspaces before staging them.
+
+## Related
+
+[Plugin authoring](PLUGIN_AUTHORING.md), [Python tool API](PLUGIN_API.md),
+[Configuration](configuration.md), [Extension interfaces](extension_interfaces.md).

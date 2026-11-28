@@ -50,9 +50,9 @@ resuming a project preserves its existing setting.
 - [130 · Source cards](./130_source_cards.ipynb): Inspect scientific-paper cards, provenance, independent persistence, and four-channel source-first retrieval without loading a model.
 - [140 · Project chat](./140_project_chat.ipynb): Prepare or resume a project and ask questions with citations and saved history.
 - [150 · Execution traces](./150_logging_trace.ipynb): Inspect the recorded inputs, outputs, retrieval steps, and timings of a session.
-- [160 · Project types](./160_project_types.ipynb): Customize project types, instructions, and intents using JSON configuration.
+- [160 · Project types](./160_project_types.ipynb): Author and validate a JSON user project type, and inspect intent routing.
 - [170 · Conversation memory](./170_conversation_memory.ipynb): Explore project-local indexing, Save/Like/Dislike, exclusion, branch origins, and verified historical recall using a model-free example.
-- [180 · Custom tools](./180_create_custom_tool.ipynb): Explore a paper-summary tool and build a custom tool.
+- [180 · Custom tools](./180_create_custom_tool.ipynb): Explore a paper-summary tool and test a user tool package with the public plugin API.
 - [190 · Research-assistant capstone](./190_end_to_end_research_assistant.ipynb): Create a literature project from bundled example notes, evaluate offline retrieval and citations, and optionally run a complete RAG session.
 
 ## Choose a learning path
@@ -133,4 +133,7 @@ saved outputs and any conversation history in it; do so only intentionally.
 
 The [developer documentation](../docs/README.md) explains the core
 architecture, configuration precedence, project data ownership, retrieval,
-and extension interfaces in greater detail.
+and extension interfaces in greater detail. The [plugin authoring guide](../docs/PLUGIN_AUTHORING.md)
+and [copyable examples](../examples/plugins/README.md) cover managed installation
+and testing without modifying the host package. Tutorials do not install user
+plugins automatically.
