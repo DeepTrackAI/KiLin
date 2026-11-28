@@ -393,6 +393,11 @@ class ChatEngine:
     preview_reference(turn_index, citation)
         Show nearby source lines for one saved answer citation.
 
+    **Plugin management.**
+
+    plugin_management(request)
+        Handle application-wide plugin requests independently of projects.
+
     **Tools.**
 
     tool_settings()

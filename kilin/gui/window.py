@@ -303,6 +303,13 @@ class ChatBridge(QObject):
     saveProjectBehavior(project, scope, intent_id, ...)
         Submit one revision-checked project behavior editor.
 
+    **Plugin management.**
+
+    choosePluginPath(kind)
+        Select a candidate without importing or installing its code.
+    managePlugins(request_json)
+        Forward a correlated plugin management request to the engine.
+
     **Tool settings.**
 
     requestToolSettings()

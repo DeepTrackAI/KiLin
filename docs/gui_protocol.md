@@ -150,10 +150,42 @@ paths and source paths remain subject to downstream core validation.
 | `set_memory_exclusion` | `request` | Exclude/restore one persisted message with project, turn, role, feedback revision and request ID checks |
 | `memory_status` | `project` | Read current project policy and last saved derived memory-index counts without a model call |
 | `sync_memory_index` | `project` | Synchronize independent conversation memory and emit progress/result; do not rebuild primary-source indexes |
+| `plugin_management` | `request` | Inspect, validate or stage changes to application-wide plugins; emits a correlated `plugins` event |
 | `tool_settings` | None | List the open project's tools and their settings |
 | `save_tool_settings` | `tool` | `settings` (object of the tool's changeable settings) saved for the open project |
 | `reset` | None | Start a new conversation; do not erase the previous trace |
 | `plan_choice` | None in the outer dispatcher | **Special:** consumed while awaiting a tool plan/option; otherwise ignored |
+
+### Plugin management
+
+The Plugins panel is application-wide, independent of the selected project.
+`ChatBridge.choosePluginPath(kind)` selects a tool folder or project-type
+JSON file without importing or installing it; cancellation returns an
+empty string. `ChatBridge.managePlugins(request_json)` decodes the JSON
+request and forwards it under the `request` key of `plugin_management`.
+The engine does not open a project or load models for this command.
+
+The request must contain nonempty string `request_id` and `operation`.
+Supported operations are `list`, `structure`, `validate`, `install`,
+`update`, `remove` and `cancel`. Except for `list`, `kind` must be `tool`
+or `project_type`. Candidate operations (`structure`, `validate`, `install`,
+`update`) require an absolute `path`; updates also require the installed
+`name` to match the candidate ID. `remove` and `cancel` require `name`.
+Tool validation that executes Python, installation and updates require
+`trusted: true`; structural checks do not execute candidate code. For a
+project type, structural validation does not bind tools; full validation
+checks the tool references. Install, update and removal stage changes for
+activation on restart, subject to the runtime lease; cancel discards a
+pending change. None of these operations hot-loads a plugin.
+
+The `plugins` response echoes `request_id` and `operation` (empty strings
+if those fields were not accepted). It may contain `error`, `validation`,
+`change` or `canceled: true`. Listing and mutation requests also return
+`inventory`, including `directory`, `installed`, `pending`, runtime
+`tools` and `project_types`, and per-inventory `errors`. Mutation requests
+refresh that inventory even on failure. Candidate validation returns only
+its diagnostic record and does not stage changes. The page correlates
+responses by request ID and delegates rendering to `plugin_panel.js`.
 
 ### Setting descriptions
 
@@ -449,6 +481,7 @@ can accompany an event.
 | Installation | `installation_started` (`total`, `backend`, `models`: the missing models in download order); `installation_progress` (`index`, `total`, `model_id`, progress details); `installation_model_complete` (`model_id`, elapsed times); `installation_complete` (`elapsed_seconds`) |
 | Projects folder (Qt) | `projects_folder` (`folder`: effective folder, `standard`: default without a saved choice, `saved`: saved choice or empty string, `missing`: whether a saved folder is unavailable, `legacy`: previous installed-app root with candidate profiles, or empty); `projects_folder_cancelled` (native Browse dialog dismissed); `projects_folder_failed` (`message`: unable to save or old folder no longer exists) |
 | Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `indexing_applied` (`profile` after the index was rebuilt); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `thinking`, `max_new_tokens`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (validated project editor, defaults, revision, and correlated saved or error status); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
+| Plugins | `plugins` (`request_id`, `operation`, optional `error`, `validation`, `change`, `canceled`, `inventory` with installed, runtime and pending records) |
 | Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (request-correlated trace text or error); `memory_exclusion` (correlated exclusion update or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
 | Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `reset` (`archived`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
