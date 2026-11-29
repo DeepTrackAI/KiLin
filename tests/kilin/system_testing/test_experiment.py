@@ -351,6 +351,23 @@ class TestExperiment(unittest.TestCase):
         report = self.assertInvalid("source.content")
         self.assertIn("source.unrecorded", {i.code for i in report.issues})
 
+    def test_unrecorded_hidden_files_other_than_finder_metadata(self):
+        self.engine.close()
+        (self.root / "sources/.DS_Store").write_bytes(b"Finder")
+        self.assertValid()
+        (self.root / "sources/.hidden").write_bytes(b"Unexpected")
+        self.assertInvalid("source.unrecorded")
+
+    def test_linked_finder_metadata_is_rejected(self):
+        self.engine.close()
+        try:
+            (self.root / "sources/.DS_Store").symlink_to(
+                self.root / "sources/source.txt"
+            )
+        except OSError:
+            self.skipTest("Symbolic links are unavailable.")
+        self.assertInvalid("source.link")
+
     def test_manifest_corruption_does_not_borrow_future_files(self):
         self.engine.close()
         path = self.root / "logs/traces/project.json"

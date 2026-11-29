@@ -21,6 +21,7 @@ from kilin.answering import RouteDecision
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.project_type import RETRIEVAL_MODE_NONE
 from kilin.system_testing import Experiment, InvalidRecordingError, ReplayError
+from kilin.system_testing._replay_sources import SourceReplay
 from kilin.tools import ToolResult, ToolUse
 from kilin.tools._shared.planning import (
     CONFIRMATION_ALWAYS, ToolPlan, ask_choice, confirm_plan,
@@ -201,6 +202,36 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(before, experiment_tests._snapshot(
             self.experiment.workspace
         ))
+
+    def test_incidental_metadata_does_not_block_replay(self):
+        self.fixture._ask("First")
+        self.engine.close()
+        original = self.experiment.workspace
+        metadata = original / "sources" / ".DS_Store"
+        metadata.write_bytes(b"Finder")
+        before = experiment_tests._snapshot(original)
+        self.assertTrue(self.experiment.validate().valid)
+        verify = SourceReplay.verify
+
+        def verify_with_metadata(source_replay, destination, op):
+            if (destination / "sources").is_dir():
+                nested = destination / "sources" / "metadata"
+                nested.mkdir(exist_ok=True)
+                (nested / ".DS_Store").write_bytes(b"Finder")
+            return verify(source_replay, destination, op)
+
+        with self._model(), patch.object(
+            SourceReplay, "verify", verify_with_metadata
+        ):
+            result = self.experiment.replay(self.target)
+        self.assertTrue(result.validation.valid, result.validation.issues)
+        self.assertEqual(before, experiment_tests._snapshot(original))
+        comparison = self.experiment.compare(self.target)
+        self.assertTrue(comparison.complete)
+        changes = comparison.data["files"]["sources"]["changes"]
+        self.assertIsNotNone(changes)
+        for key in ("added", "removed", "changed"):
+            self.assertEqual(changes[key], [])
 
     def test_extra_interaction_stops_and_retains_partial_workspace(self):
         self.fixture._ask("First")

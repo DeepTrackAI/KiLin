@@ -42,6 +42,7 @@ from kilin.project import _read_project
 from kilin.repository import _manifest_files
 from kilin.workspace import _read_records
 
+from ._filesystem import is_incidental_metadata
 from ._plugin_provenance import plugin_observations
 from .timeline import TimelineOperation, build_timeline, one
 from .traces import (
@@ -72,6 +73,8 @@ class ValidationReport:
     operations: tuple[TimelineOperation, ...]
         Candidate command intervals, including unsuccessful commands. These
         are for inspection only when validation fails.
+    source_paths: tuple of str
+        Workspace-relative paths owned by recorded source imports.
 
     """
 
@@ -81,6 +84,7 @@ class ValidationReport:
     event_count: int
     events: tuple[TraceEvent, ...]
     operations: tuple[TimelineOperation, ...]
+    source_paths: tuple[str, ...] = ()
 
     @property
     def valid(self) -> bool:
@@ -491,10 +495,14 @@ class _SourceHistory:
                         if name in dirs:
                             dirs.remove(name)
                     elif name in files:
-                        found.add(relative)
                         if not path.is_file():
                             recording.issue("source.invalid", "Nonregular "
                                             "source file.", relative)
+                            found.add(relative)
+                        elif not is_incidental_metadata(
+                            path, relative, self.files
+                        ):
+                            found.add(relative)
             for path in sorted(found - self.files.keys()):
                 recording.issue("source.unrecorded", "Unrecorded source.",
                                 path)
@@ -1555,4 +1563,5 @@ def validate_recording(recording: Recording) -> ValidationReport:
     warnings.extend(_environment_warnings(recording))
     return ValidationReport(recording.root, tuple(recording.issues),
                             tuple(warnings), len(recording.events),
-                            tuple(recording.events), operations)
+                            tuple(recording.events), operations,
+                            tuple(sorted(sources.files)))

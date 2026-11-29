@@ -103,7 +103,13 @@ manifests. The final managed source inventory and content hashes must agree
 with the additive history. Original external paths are provenance, not
 locations to reopen. Recorded folder selections and collision-adjusted
 managed paths remain available in the timeline. The original source tree
-need not be accessible on the inspection machine.
+need not be accessible on the inspection machine. Incidental regular
+`.DS_Store` files not present in the recorded source inventory are ignored
+by validation and replay verification. Links, nonregular entries, missing
+recorded files and all other unexpected files remain subject to the existing
+checks. No metadata files are removed from the workspace. Final file
+comparisons use the same policy; version-1 publication receipts retain their
+existing `.DS_Store` exclusion.
 
 Conversation identities, branch prefixes, saved question/checkpoint
 identities and final saved content hashes are checked against the operation

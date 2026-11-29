@@ -846,9 +846,13 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
         "summary": _aggregate(rows), "operations": rows,
         "final_state": _state_pairs(left, right, conversations, turns),
         "embedding_evaluation": evaluator.provenance,
-        "files": {directory: file_changes(inventory(root, directory),
-                                          inventory(target, directory))
-                  for directory in ("sources", "templates", "outputs")},
+        "files": {
+            directory: file_changes(
+                inventory(root, directory, recorded=before.source_paths),
+                inventory(target, directory, recorded=after.source_paths),
+            )
+            for directory in ("sources", "templates", "outputs")
+        },
     }
     data["performance"] = {
         side: performance_summary(report.events) if report.valid else None
