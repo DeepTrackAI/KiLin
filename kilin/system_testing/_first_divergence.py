@@ -1,11 +1,13 @@
 """Locate the first observed difference in an aligned system-test replay.
 
-The diagnostic reuses the recorded comparison observations. It neither
-infers causality nor treats unavailable observations as equal.
+The diagnostic reuses the recorded comparison observations, including
+plugin provenance. It neither infers causality nor treats unavailable
+observations as equal.
 
 Key Features
 ------------
 - Locate observed differences in the original recording's sequence order.
+- Identify changed recorded plugin identities at their observed boundaries.
 - Keep unavailable observations and unlocalized differences explicit.
 - Identify later changed questions without asserting causal relationships.
 
@@ -59,7 +61,8 @@ def operation_divergence(row, original, replayed):
     Parameters
     ----------
     row : dict
-        Existing operation comparison, including model calls and context.
+        Existing operation comparison, including plugin identities, model calls
+        and context.
     original: TimelineOperation
         Aligned operation from the original recording.
     replayed: TimelineOperation
@@ -136,6 +139,22 @@ def operation_divergence(row, original, replayed):
             if field == prefix or field.startswith(prefix + "."):
                 event(False, "effective_settings", stage, detail=field)
                 break
+
+    # Plugin observations are paired by scope, kind and name, not merely
+    # by the ordinal of their event type. Use their captured sequences.
+    # A missing or invalid identity cannot establish an implementation
+    # change; a one-sided observation may instead reflect changed routing.
+    plugin_stages = {
+        "open": "gui.project.configuration.effective",
+        "turn": "turn.settings.snapshot",
+        "execution": "tool.run.started",
+    }
+    for item in row.get("plugin_provenance", []):
+        equal = {"equal": True, "changed": False}.get(item["status"])
+        observe(equal, "plugin_identity", plugin_stages[item["scope"]],
+                (item["original"] or {}).get("sequence"),
+                (item["replayed"] or {}).get("sequence"),
+                f"{item['kind']}: {item['name']}")
 
     for item in row.get("context", []):
         stage = item["event_type"]
