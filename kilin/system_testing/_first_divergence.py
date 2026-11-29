@@ -3,13 +3,50 @@
 The diagnostic reuses the recorded comparison observations. It neither
 infers causality nor treats unavailable observations as equal.
 
+Key Features
+------------
+- Locate observed differences in the original recording's sequence order.
+- Keep unavailable observations and unlocalized differences explicit.
+- Identify later changed questions without asserting causal relationships.
+
+Module Structure
+----------------
+- ``_sequence`` locates one event occurrence in a recorded operation.
+- ``operation_divergence`` compares observations within aligned operations.
+- ``first_divergence`` summarizes the earliest located difference and
+  subsequent changed questions across the comparison.
+
+Examples
+--------
+>>> from kilin.system_testing._first_divergence import first_divergence
+>>> first_divergence([], "partial")["status"]
+'unavailable'
+>>> first_divergence([], "complete")["first"] is None
+True
+
 """
 
 __all__ = []
 
 
 def _sequence(operation, event_type, occurrence=1):
-    """Return the sequence of a recorded event occurrence, if available."""
+    """Return the sequence of a recorded event occurrence, if available.
+
+    Parameters
+    ----------
+    operation: TimelineOperation
+        Recorded operation containing the candidate events.
+    event_type: str
+        Type of event to locate.
+    occurrence: int, optional
+        One-based occurrence among matching events. Defaults to one.
+
+    Returns
+    -------
+    int or None
+        Recorded event sequence, or None when the occurrence is absent.
+
+    """
     events = operation.matching(event_type)
     if 0 < occurrence <= len(events):
         return events[occurrence - 1].sequence
@@ -23,8 +60,10 @@ def operation_divergence(row, original, replayed):
     ----------
     row : dict
         Existing operation comparison, including model calls and context.
-    original, replayed : TimelineOperation
-        Aligned recorded operations used to locate event occurrences.
+    original: TimelineOperation
+        Aligned operation from the original recording.
+    replayed: TimelineOperation
+        Corresponding replayed operation, in its own sequence namespace.
 
     Returns
     -------
@@ -38,7 +77,24 @@ def operation_divergence(row, original, replayed):
     unavailable = 0
 
     def observe(equal, category, stage, a, b, detail=None):
-        """Retain explicit differences and count unavailable observations."""
+        """Retain differences and count unavailable observations.
+
+        Parameters
+        ----------
+        equal: bool or None
+            Comparison result; None indicates an unavailable observation.
+        category: str
+            Diagnostic classification of an observed difference.
+        stage: str
+            Recorded event or model-call stage associated with the result.
+        a: int or None
+            Sequence in the original recording, if known.
+        b: int or None
+            Corresponding sequence in the replayed recording, if known.
+        detail: str or int or None, optional
+            Comparison field, occurrence number, or explanatory detail.
+
+        """
         nonlocal unavailable
         if equal is None:
             unavailable += 1
@@ -50,7 +106,22 @@ def operation_divergence(row, original, replayed):
             })
 
     def event(equal, category, stage, occurrence=1, detail=None):
-        """Locate a difference at its recorded event occurrence."""
+        """Locate a difference at its recorded event occurrence.
+
+        Parameters
+        ----------
+        equal: bool or None
+            Comparison result; None indicates an unavailable observation.
+        category: str
+            Diagnostic classification of an observed difference.
+        stage: str
+            Event type used to locate the observation in both recordings.
+        occurrence: int, optional
+            One-based occurrence among matching events. Defaults to one.
+        detail: str or int or None, optional
+            Comparison field, occurrence number, or explanatory detail.
+
+        """
         observe(equal, category, stage,
                 _sequence(original, stage, occurrence),
                 _sequence(replayed, stage, occurrence), detail)
