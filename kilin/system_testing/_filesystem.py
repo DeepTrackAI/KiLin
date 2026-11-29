@@ -9,6 +9,20 @@ Module Structure
 ----------------
 - ``is_incidental_metadata`` implements the shared inventory policy.
 
+Examples
+--------
+>>> from pathlib import Path
+>>> from tempfile import TemporaryDirectory
+>>> from kilin.system_testing._filesystem import is_incidental_metadata
+>>> with TemporaryDirectory() as directory:
+...     relative = ".DS_Store"
+...     path = Path(directory) / relative
+...     path.touch()
+...     print(is_incidental_metadata(path, relative))
+...     print(is_incidental_metadata(path, relative, {relative}))
+True
+False
+
 """
 
 from collections.abc import Collection
