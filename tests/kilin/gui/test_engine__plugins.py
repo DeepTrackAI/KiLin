@@ -144,7 +144,7 @@ class TestPluginProtocol(unittest.TestCase):
             load.assert_not_called()
 
     def test_real_engine_protocol_without_models_and_restart(self):
-        """Queue, activate, remove and recover through fresh interpreters."""
+        """Activate, execute, update and remove through fresh interpreters."""
 
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -161,7 +161,7 @@ class TestPluginProtocol(unittest.TestCase):
                 '@dataclass(frozen=True)\n'
                 'class Settings:\n    pass\n'
                 'def parse_settings(raw, where):\n    return Settings()\n'
-                'def run(request, context):\n'
+                'def run(settings, request, context):\n'
                 '    return ToolResult("example", (), {})\n'
                 'PLUGIN = Tool(name="example", summary="Example",\n'
                 '    parse_settings=parse_settings, run=run,\n'
@@ -196,6 +196,24 @@ class TestPluginProtocol(unittest.TestCase):
                     self.assertNotIn("error", event, event)
                 return events
 
+            def execute_tool(expected):
+                # The engine must have activated this cohort before the
+                # independent core dispatch verifies the installed callback.
+                script = (
+                    "from kilin.tools import ToolRequest, parse_tool, "
+                    "run_tool\n"
+                    "use = parse_tool('test', {'name': 'example'})\n"
+                    "result = run_tool(use, ToolRequest('q', 'q'), None)\n"
+                    "assert result.answer == " + repr(expected) + "\n"
+                    "assert result.evidence == () and result.summary == {}\n"
+                )
+                process = subprocess.run(
+                    [sys.executable, "-c", script], cwd=_ROOT, env=env,
+                    capture_output=True, encoding="utf-8", timeout=60,
+                )
+                self.assertEqual(process.returncode, 0,
+                                 process.stderr + process.stdout)
+
             def tool_info(event):
                 return next(row for row in event["inventory"]["tools"]
                             if row["name"] == "example")
@@ -225,36 +243,39 @@ class TestPluginProtocol(unittest.TestCase):
             ), encoding="utf-8")
             raw["display_name"] = "Updated example type"
             definition.write_text(json.dumps(raw), encoding="utf-8")
-            active, updated_tool, updated_type = protocol({
-                "operation": "list",
-            }, {
-                "operation": "update", "kind": "tool", "name": "example",
-                "trusted": True, "path": str(source),
-            }, {
-                "operation": "update", "kind": "project_type",
-                "name": "example-type", "path": str(definition),
-            })
+            active, = protocol({"operation": "list"})
             info = tool_info(active)
             self.assertTrue(info["available"])
             self.assertEqual(info["origin"], "user")
             self.assertEqual(info["version"], "1.0.0")
             self.assertTrue(type_info(active)["available"])
             self.assertEqual(type_info(active)["schema_version"], 1)
+            execute_tool("example")
+
+            updated_tool, updated_type = protocol({
+                "operation": "update", "kind": "tool", "name": "example",
+                "trusted": True, "path": str(source),
+            }, {
+                "operation": "update", "kind": "project_type",
+                "name": "example-type", "path": str(definition),
+            })
             self.assertEqual(updated_tool["change"]["action"], "update")
             self.assertEqual(updated_type["change"]["action"], "update")
             self.assertEqual(tool_info(updated_tool), info)
             self.assertEqual(type_info(updated_type), type_info(active))
 
-            changed, removal, type_removal = protocol({
-                "operation": "list",
-            }, {"operation": "remove", "kind": "tool", "name": "example"},
-               {"operation": "remove", "kind": "project_type",
-                "name": "example-type"})
+            changed, = protocol({"operation": "list"})
             self.assertTrue(tool_info(changed)["available"])
             self.assertTrue(type_info(changed)["available"])
             self.assertNotEqual(tool_info(changed)["sha256"], info["sha256"])
             self.assertNotEqual(type_info(changed)["sha256"],
                                 type_info(active)["sha256"])
+            execute_tool("replacement")
+
+            removal, type_removal = protocol({
+                "operation": "remove", "kind": "tool", "name": "example",
+            }, {"operation": "remove", "kind": "project_type",
+                "name": "example-type"})
             self.assertEqual(removal["change"]["action"], "remove")
             self.assertEqual(type_removal["change"]["action"], "remove")
             finished, = protocol({"operation": "list"})
