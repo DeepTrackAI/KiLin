@@ -335,6 +335,20 @@ zero. Malformed optional diagnostic numbers are reported as unavailable.
 No composite quality score, pass threshold, LLM judge, or correctness verdict
 is computed.
 
+### First observed divergence
+
+The comparison reports the earliest observed difference among aligned model
+calls, effective settings, context, retrieval rankings, saved evidence and
+answers. The diagnostic uses the original recording's sequence order, with
+the corresponding replay sequence where available. Equal normalized prompts
+are not equal exact model inputs. Output changes with identical zero- or
+nonzero-temperature inputs are distinguished from output changes with
+unverified or changed inputs. Unlocalized changes and unavailable metrics
+remain explicit. Later changed question numbers are possible downstream
+observations, not evidence of causality. Unmatched operations, timing and
+final file inventories are covered by the existing independent diagnostics.
+Older reports remain readable without this optional field.
+
 ### Context, tool coverage and independent inspection
 
 Each side's independent event inventory and saved-question observations are

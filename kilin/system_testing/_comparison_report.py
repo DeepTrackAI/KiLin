@@ -116,6 +116,11 @@ def markdown_report(data: dict) -> str:
         for warning in workspace["validation_warnings"]:
             lines.append(f"- Warning: {_cell(warning['message'])}")
         lines.append("")
+    if "first_divergence" in data:
+        lines.extend(("## First observed divergence", "",
+                      "Ordered by original trace sequence; not a causal "
+                      "diagnosis. Later changes may be downstream.", "",
+                      _cell(data["first_divergence"]), ""))
     for key, label in (("reference_publication", "Reference publication"),
                        ("replay_execution", "Replay execution provenance")):
         if key in data:

@@ -43,6 +43,7 @@ from ._comparison_metrics import (
     performance_summary, ranking_metrics, stage_metrics, text_metrics, usage,
 )
 from ._comparison_report import markdown_report, save_reports
+from ._first_divergence import first_divergence, operation_divergence
 from ._inspection import note_inspection, relocation_event_differences
 from ._plugin_provenance import compare_plugins, plugin_observations
 from .replay import _configuration_differences
@@ -627,6 +628,7 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
                         for side, op in (("original", original),
                                          ("replayed", replayed))},
             finish_reasons=question["finish_reason"])
+    row["divergence"] = operation_divergence(row, original, replayed)
     return row
 
 
@@ -844,6 +846,7 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
                       "replayed_unmatched": right["operations"][len(rows):],
                       "conversation_ids": conversations, "turn_uuids": turns},
         "summary": _aggregate(rows), "operations": rows,
+        "first_divergence": first_divergence(rows, status),
         "final_state": _state_pairs(left, right, conversations, turns),
         "embedding_evaluation": evaluator.provenance,
         "files": {
