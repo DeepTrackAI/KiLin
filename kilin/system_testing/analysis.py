@@ -827,6 +827,9 @@ def overview(data: dict) -> str:
          len(_list(data[side].get("operations")))) for side in SIDES])
     body += _section("Validation and alignment diagnostics", _diagnostics(
         data), expanded=a.get("status") != "complete")
+    if "first_divergence" in data:
+        body += _section("First observed divergence (not causal)",
+                         _raw(data["first_divergence"]), expanded=True)
     body += "<h3>Question agreement</h3>"
     if not questions:
         body += "<p>No aligned committed question pairs.</p>"
