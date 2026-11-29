@@ -212,8 +212,10 @@ The answering prompt uses **independent memory and source sections**:
 - **Project source evidence:** Numbered source-file excerpts, unchanged
   citation identifiers and evidence-token budget.
 - **Conversation memory:** Earlier quoted messages labeled `Memory M1`, etc.,
-  with conversation/turn identity, role and UTC timestamp. These are
-  navigational references, **not source citations**.
+  with their role and prompt-local turn label (`Turn T1`, etc.). Messages
+  from the same saved turn share a turn label. Durable UUIDs, conversation
+  IDs, timestamps and origins stay in KíLín metadata, not the model prompt.
+  Memory labels are navigational references, **not source citations**.
 - **Current chat history:** Recent/relevant saved turns, filtered according
   to the project's disliked-answer context policy.
 
@@ -233,7 +235,10 @@ with no lexical overlap are suppressed unless their semantic score clearly
 exceeds the anchor's. These fixed thresholds are deterministic heuristics,
 not a calibrated probability of relevance; they need validation with the
 researcher's local embedding model and representative conversations. They do
-not modify primary-source ranking or citations.
+not modify primary-source ranking or citations. Relevance ties use saved
+branch-local turn positions and eligible content/priority rather than raw
+UUIDs or execution timestamps. Truly indistinguishable occurrences may
+resolve to different navigational origins, without changing model context.
 
 An explicit historical request such as *"Did we discuss optical tweezers?"*
 uses a separate conservative path. ``recall_topic()`` recognizes narrowly

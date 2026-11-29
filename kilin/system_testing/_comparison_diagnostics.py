@@ -41,6 +41,9 @@ _HEADER = re.compile(
     r"Memory (M[1-9]\d*) \| (user|assistant) \| UUID (\S+) \| "
     r"([^\n|]+) \| (.+)"
 )
+_LOCAL_HEADER = re.compile(
+    r"Memory (M[1-9]\d*) \| (user|assistant) \| Turn (T[1-9]\d*)"
+)
 _MEMORY_HEADING = (
     "CONVERSATION MEMORY (previous discussion, NOT source evidence):"
 )
@@ -225,7 +228,7 @@ def context_comparison(original: TimelineOperation,
 
 
 def _header(record: dict, line: str, turns: dict[str, str],
-            conversations: dict[str, str]) -> str:
+            conversations: dict[str, str], local_turn: str) -> str:
     """Normalize a memory header only if its recorded identity agrees.
 
     Parameters
@@ -238,22 +241,35 @@ def _header(record: dict, line: str, turns: dict[str, str],
         Turn map into the reference namespace.
     conversations: dict[str, str]
         Conversation map into the reference namespace.
+    local_turn: str
+        Expected prompt-local label for the selected turn UUID.
 
     """
-    match = _HEADER.fullmatch(line)
-    if not match:
-        raise ValueError("Memory header does not match its recorded format.")
-    label, role, uid, stamp, origins = match.groups()
-    # Parse rather than masking arbitrary text in the timestamp position.
-    if datetime.fromisoformat(stamp).utcoffset() is None:
-        raise ValueError("Memory timestamp has no timezone.")
-    expected = ", ".join(f"{o['conversation_id']} turn {o['turn_number']}"
-                         for o in record["origins"])
-    if (label, role, uid, origins) != (
-            record["label"], record["role"], record["turn_uuid"], expected):
-        raise ValueError("Memory header does not match selected memory.")
+    match = _LOCAL_HEADER.fullmatch(line)
+    if match:
+        label, role, turn = match.groups()
+        if (label, role, turn) != (
+            record["label"], record["role"], local_turn
+        ):
+            raise ValueError("Memory header does not match selected memory.")
+    else:
+        match = _HEADER.fullmatch(line)
+        if not match:
+            raise ValueError("Memory header does not match recorded format.")
+        label, role, uid, stamp, origins = match.groups()
+        # Corroborate legacy metadata before normalizing it.
+        if datetime.fromisoformat(stamp).utcoffset() is None:
+            raise ValueError("Memory timestamp has no timezone.")
+        expected = ", ".join(
+            f"{o['conversation_id']} turn {o['turn_number']}"
+            for o in record["origins"]
+        )
+        if (label, role, uid, origins) != (
+            record["label"], record["role"], record["turn_uuid"], expected
+        ):
+            raise ValueError("Memory header does not match selected memory.")
     identity = _memory_record(record, turns, conversations)
-    return f"Memory {label} | {_key(identity)} | <recorded timestamp>"
+    return f"Memory {label} | {_key(identity)}"
 
 
 def structured_prompt(event: TraceEvent | None, op: TimelineOperation,
@@ -310,8 +326,14 @@ def structured_prompt(event: TraceEvent | None, op: TimelineOperation,
                    if line.startswith("Memory M")]
         if not hits or len(indices) != len(hits):
             raise ValueError("Memory header coverage differs from selection.")
+        local_turns: dict[str, str] = {}
         for i, record in zip(indices, hits, strict=True):
-            lines[i] = _header(record, lines[i], turns, conversations)
+            local_turn = local_turns.setdefault(
+                record["turn_uuid"], f"T{len(local_turns) + 1}"
+            )
+            lines[i] = _header(
+                record, lines[i], turns, conversations, local_turn
+            )
         normalized = deepcopy(messages)
         normalized[-1]["content"] = (prefix + _MEMORY_HEADING +
                                       "\n".join(lines))
