@@ -82,6 +82,11 @@ class TestRAGHistoricalRecall(unittest.TestCase):
         self.assertEqual(turn.parameters["retrieval_mode"], "none")
         self.assertEqual(turn.parameters["memory_references"][0]["role"],
                          "user")
+        self.assertIn("Memory M1 | user | Turn T1", prompt)
+        self.assertNotIn(self.turn.conversation_turn_uuid, prompt)
+        self.assertNotIn(self.previous.conversation_id, prompt)
+        self.assertEqual(turn.parameters["memory_references"][0]["turn_uuid"],
+                         self.turn.conversation_turn_uuid)
 
     def test_disliked_answer_does_not_create_false_conclusion(self):
         FeedbackStore(self.root).update(

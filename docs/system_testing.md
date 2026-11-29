@@ -348,11 +348,13 @@ separate. Missing observations and unknown identities are unavailable, not
 empty selections.
 
 In addition to raw rendered prompts, structured-input comparisons normalize
-only corroborated memory headers in the final user message. Their recorded
-labels, roles, UUIDs and origins must agree with the preceding selected-memory
-record. The diagnostic maps these identities and masks the timestamp, not
-ordinary question text or memory content. Ambiguous headers are unavailable.
-Neither model input nor trace data are changed.
+only corroborated memory headers in the final user message. Legacy headers
+must agree with the selected-memory record's label, role, UUID and origins;
+current headers must agree with its label, role and deterministic turn label.
+Both formats are mapped to the same recorded identity for diagnostics.
+Ordinary question text and memory content remain unchanged. Ambiguous or
+uncorroborated headers are unavailable. Neither model input nor trace data
+are changed; raw rendered-prompt comparison still uses the actual input.
 
 Functional tool-summary comparisons separate known elapsed-time and plan-time
 fields. Explicit incomplete or invalid outcomes remain visible even when

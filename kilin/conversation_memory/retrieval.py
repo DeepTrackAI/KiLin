@@ -14,7 +14,7 @@ Key Features
 
 - **Distinct provenance**
 
-    Provide conversation, turn UUID, role, time, and source-free memory labels.
+    Keep durable identities in records and use local labels in the prompt.
 
 - **Bounded context**
 
@@ -173,20 +173,59 @@ def render_memory_hits(hits: tuple[MemoryHit, ...]) -> str:
     parts = [
         "CONVERSATION MEMORY (previous discussion, NOT source evidence):"
     ]
+    turns: dict[str, int] = {}
     for number, hit in enumerate(hits, 1):
         record = hit.record
-        origins = ", ".join(
-            f"{origin.conversation_id} turn {origin.turn_number}"
-            for origin in record.origins
-        )
+        # The UUID establishes pairing only; its value never enters the
+        # model context. Labels depend on the selected message order.
+        turn = turns.setdefault(record.turn_uuid, len(turns) + 1)
         parts.append(
-            f"Memory M{number} | {record.role} | "
-            f"UUID {record.turn_uuid} | {record.timestamp} | {origins}\n"
+            f"Memory M{number} | {record.role} | Turn T{turn}\n"
             + "\n".join(
                 "    " + line for line in hit.text.splitlines()
             )
         )
     return "\n\n".join(parts)
+
+
+def _turn_order(records: list[MemoryRecord]) -> dict[str, tuple]:
+    """Resolve relevance ties without sorting on UUIDs or wall-clock time.
+
+    Parameters
+    ----------
+    records: list of MemoryRecord
+        Eligible occurrences after exclusions.
+
+    Returns
+    -------
+    dict
+        Per-turn ordering keys derived from branch-local positions and
+        eligible message content/priority. Identical semantic turns share
+        a key prefix; a group ordinal keeps their two roles together.
+
+    Notes
+    -----
+    A UUID is only a dictionary key for grouping a question and its reply.
+    Completely indistinguishable turns may differ in navigational origin,
+    but choosing either leaves the model-facing text and pairing unchanged.
+
+    """
+    groups: dict[str, list[MemoryRecord]] = {}
+    for record in records:
+        groups.setdefault(record.turn_uuid, []).append(record)
+    result = {}
+    for ordinal, (uid, group) in enumerate(groups.items()):
+        positions = tuple(sorted({
+            origin.turn_number
+            for record in group for origin in record.origins
+        }))
+        signature = tuple(sorted(
+            (record.role, record.fingerprint, record.text, record.priority,
+             tuple(sorted(origin.turn_number for origin in record.origins)))
+            for record in group
+        ))
+        result[uid] = (positions, signature, ordinal)
+    return result
 
 
 def _historical_groups(
@@ -224,7 +263,9 @@ def _historical_groups(
             relevance = overlap / len(topic_terms)
             matches.append((relevance, relevance, record))
 
-    def key(item: _RankedRecord) -> tuple[float, str, str, str]:
+    order = _turn_order(records)
+
+    def key(item: _RankedRecord) -> tuple[float, tuple, str]:
         """Make relevance ties stable across index reconstruction.
 
         Parameters
@@ -234,13 +275,13 @@ def _historical_groups(
 
         Returns
         -------
-        tuple[float, str, str, str]
+        tuple
             Stable sort key preferring high relevance.
 
         """
 
         score, _, record = item
-        return (-score, record.timestamp, record.turn_uuid, record.role)
+        return (-score, order[record.turn_uuid], record.role)
 
     pairs: list[tuple[_RankedRecord, ...]] = []
     singles: list[_RankedRecord] = []
@@ -434,7 +475,7 @@ def search_memory(
         document_terms = [_terms(item.text) for item in candidates]
         term_frequency = {
             term: sum(term in words for words in document_terms)
-            for term in terms
+            for term in sorted(terms)
         }
         weights = {
             term: log1p((len(candidates) + 1) / (count + 1))
@@ -450,7 +491,7 @@ def search_memory(
                 continue
             semantic = max(0.0, _similarity(query_vector, vector))
             lexical = (
-                sum(weights[term] for term in terms & record_terms)
+                sum(weights[term] for term in sorted(terms & record_terms))
                 / denominator if denominator else 0.0
             )
             if semantic < _MIN_SEMANTIC and lexical < _MIN_LEXICAL:
@@ -475,9 +516,9 @@ def search_memory(
             if (anchor_semantic is None or lexical >= 0.05
                 or semantic > anchor_semantic + 0.10)
         ]
+        order = _turn_order(candidates)
         ranked.sort(key=lambda item: (
-            -item[0], -item[1], item[2].timestamp,
-            item[2].turn_uuid, item[2].role,
+            -item[0], -item[1], order[item[2].turn_uuid], item[2].role,
         ))
     result: list[MemoryHit] = []
     displayed_fingerprints: set[str] = set()
@@ -489,7 +530,7 @@ def search_memory(
         if (recall_topic is None
                 and record.fingerprint in displayed_fingerprints):
             continue
-        # Account for the rendered header and origin metadata, not only text.
+        # Account for prompt-local labels as well as message text.
         hit = MemoryHit(record, record.text, relevance, score)
         if estimate_tokens(render_memory_hits((*result, hit))) > max_tokens:
             # Allow a shorter last message, but never an orphaned header.
