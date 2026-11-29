@@ -26,6 +26,7 @@ from pathlib import Path
 from kilin.repository import _manifest_files
 from kilin.workspace import _hash_file
 
+from ._filesystem import is_incidental_metadata
 from .timeline import TimelineOperation, one
 from .traces import safe_path
 
@@ -251,7 +252,9 @@ class SourceReplay:
                 if name in files:
                     if not path.is_file():
                         raise ValueError(f"Nonregular replay source: {path}")
-                    found.add(path.relative_to(root).as_posix())
+                    relative = path.relative_to(root).as_posix()
+                    if not is_incidental_metadata(path, relative, expected):
+                        found.add(relative)
         if found != set(expected):
             raise ValueError("Replay source inventory differs from history: "
                              f"missing={sorted(set(expected) - found)}, "

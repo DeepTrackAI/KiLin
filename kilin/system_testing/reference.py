@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from ._filesystem import is_incidental_metadata
 from ._inspection import inspection_suffix
 from .traces import TraceEvent, read_json
 from .validation import ValidationReport
@@ -96,8 +97,10 @@ def _artifacts(original: Path) -> dict[str, str]:
                 continue
             if not path.is_file():
                 raise ValueError(f"Nonregular artifact: {path}")
-            # Finder and similar desktop metadata are not experiment data.
-            if path.name == ".DS_Store":
+            # Preserve the format-1 receipt's existing metadata exclusion.
+            if is_incidental_metadata(
+                path, path.relative_to(original).as_posix()
+            ):
                 continue
             digest = sha256()
             with path.open("rb") as stream:

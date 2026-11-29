@@ -22,6 +22,7 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Collection
 from datetime import datetime
 from hashlib import sha256
 import math
@@ -33,6 +34,7 @@ import unicodedata
 
 from kilin._model_completion import strip_thinking
 
+from ._filesystem import is_incidental_metadata
 from .timeline import TimelineOperation
 from .traces import TraceEvent, safe_path
 
@@ -1014,7 +1016,8 @@ class EmbeddingEvaluator:
                 self.session = None
 
 
-def inventory(root: Path, directory: str) -> dict:
+def inventory(root: Path, directory: str, *,
+              recorded: Collection[str] = ()) -> dict:
     """Hash retained regular files without opening linked or external paths.
 
     Parameters
@@ -1023,6 +1026,8 @@ def inventory(root: Path, directory: str) -> dict:
         Resolved stable workspace root.
     directory: str
         Workspace-relative inventory folder.
+    recorded: collection of str, optional
+        Expected workspace-relative source paths, if available.
 
     Returns
     -------
@@ -1066,6 +1071,8 @@ def inventory(root: Path, directory: str) -> dict:
                         safe_path(root, relative)
                         if not child.is_file():
                             raise ValueError(f"Nonregular file: {relative}")
+                        if is_incidental_metadata(child, relative, recorded):
+                            continue
                         with child.open("rb") as stream:
                             before = os.fstat(stream.fileno())
                             digest = sha256()
