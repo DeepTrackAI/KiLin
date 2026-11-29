@@ -338,9 +338,13 @@ is computed.
 ### First observed divergence
 
 The comparison reports the earliest observed difference among aligned model
-calls, effective settings, context, retrieval rankings, saved evidence and
-answers. The diagnostic uses the original recording's sequence order, with
-the corresponding replay sequence where available. Equal normalized prompts
+calls, effective settings, plugin identities, context, retrieval rankings,
+saved evidence and answers. The diagnostic uses the original recording's
+sequence order, with the corresponding replay sequence where available.
+Plugin identity changes are located at their recorded project-opening,
+turn-settings or tool-execution boundary. Unknown, invalid and one-sided
+plugin observations are unavailable identity comparisons, not evidence of
+changed implementation. Equal normalized prompts
 are not equal exact model inputs. Output changes with identical zero- or
 nonzero-temperature inputs are distinguished from output changes with
 unverified or changed inputs. Unlocalized changes and unavailable metrics
