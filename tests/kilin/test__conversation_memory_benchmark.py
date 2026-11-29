@@ -18,8 +18,9 @@ import unittest
 from kilin.conversation_memory.index import (
     MemoryIndex, MemoryOrigin, MemoryRecord, memory_fingerprint,
 )
-from kilin.conversation_memory.retrieval import search_memory
-from kilin.conversation_memory.retrieval import render_memory_hits
+from kilin.conversation_memory.retrieval import (
+    MemoryHit, render_memory_hits, search_memory,
+)
 from kilin.retrievals.document_reading import estimate_tokens
 
 
@@ -218,25 +219,59 @@ class TestConversationMemoryBenchmark(unittest.TestCase):
         self.assertEqual([hit.record for hit in hits], [question])
 
     def test_tight_token_budget_still_verifies_matching_question(self):
-        """A pair too large for metadata budget must not mean no match."""
+        """A pair too large for the prompt budget must not mean no match."""
 
         question = self._record(1, "Optical tweezers test proposal")
         answer = self._record(
             1, "We suggested a controlled calibration.", role="assistant"
         )
-        long_origin = MemoryOrigin("conversation_" + "a" * 120, 1)
-        question = replace(question, origins=(long_origin,))
-        answer = replace(answer, origins=(long_origin,))
         index = MemoryIndex("synthetic", (question, answer), {})
+        # Budget for one complete question, independent of stored metadata.
+        question_hit = MemoryHit(question, question.text, 1.0, 1.0)
+        budget = estimate_tokens(render_memory_hits((question_hit,)))
         hits = search_memory(
             "Did we discuss optical tweezers?", index, self.embedding,
-            max_hits=2, max_tokens=128,
+            max_hits=2, max_tokens=budget,
             recall_topic="optical tweezers",
         )
         self.assertEqual([hit.record for hit in hits], [question])
+        self.assertEqual(hits[0].text, question.text)
         self.assertLessEqual(
-            estimate_tokens(render_memory_hits(hits)), 128,
+            estimate_tokens(render_memory_hits(hits)), budget,
         )
+        self.assertEqual(self.embedding.calls, 0)
+
+    def test_origin_length_does_not_consume_memory_budget(self):
+        """Keep provenance without spending model-context tokens on it."""
+
+        question = self._record(1, "Optical tweezers test proposal")
+        answer = self._record(
+            1, "We suggested a controlled calibration.", role="assistant"
+        )
+        records = (question, answer)
+        long_origin = MemoryOrigin("conversation_" + "a" * 120, 1)
+        long_records = tuple(
+            replace(record, origins=(long_origin,)) for record in records
+        )
+        prompts = []
+        for entries in (records, long_records):
+            with self.subTest(origins=entries[0].origins):
+                index = MemoryIndex("synthetic", entries, {})
+                hits = search_memory(
+                    "Did we discuss optical tweezers?", index,
+                    self.embedding, max_hits=2, max_tokens=128,
+                    recall_topic="optical tweezers",
+                )
+                self.assertEqual(tuple(hit.record for hit in hits), entries)
+                self.assertEqual(tuple(hit.text for hit in hits),
+                                 (question.text, answer.text))
+                prompt = render_memory_hits(hits)
+                self.assertLessEqual(estimate_tokens(prompt), 128)
+                self.assertNotIn(entries[0].origins[0].conversation_id,
+                                 prompt)
+                prompts.append(prompt)
+        self.assertEqual(prompts[0], prompts[1])
+        self.assertEqual(self.embedding.calls, 0)
 
     def test_relevant_answer_without_matching_question_is_standalone(self):
         """Do not attach a reply to a different turn's question."""
