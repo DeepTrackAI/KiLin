@@ -1,5 +1,8 @@
 # Diagnostic trace recording
 
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
 KíLín uses **one diagnostic tracing behavior**. Enabled traces record all
 available structured diagnostic events, including complete prompts, model
 responses, retrieved content and token IDs. There is no standard/forensic

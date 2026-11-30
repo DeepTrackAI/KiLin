@@ -1,5 +1,8 @@
 # Building and validating KíLín for macOS and Windows
 
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
 ## Scope and limitations
 
 The macOS application is an Apple Silicon launcher containing `uv`, a

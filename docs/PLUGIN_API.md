@@ -1,5 +1,8 @@
 # Python tool plugin API
 
+The authoritative [versioning policy](versioning.md) governs release numbers,
+compatibility generations, and changelog maintenance.
+
 ## Scope and compatibility
 
 For a complete development and testing workflow, including authoring with a

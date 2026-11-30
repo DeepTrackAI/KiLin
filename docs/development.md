@@ -1,5 +1,8 @@
 # Development, tests, packaging and repository maintenance
 
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
 ## Scope and supported environment
 
 This guide applies to developers working with the current KíLín codebase,
