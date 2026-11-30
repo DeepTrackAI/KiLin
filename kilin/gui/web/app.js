@@ -2549,6 +2549,7 @@ function openModels() {
   byId("models-panel").classList.remove("hidden");
   byId("close-models").focus();
   globalThis.kilinPluginPanel?.opened();
+  globalThis.kilinVersionPanel?.opened();
 }
 
 /**
@@ -4468,6 +4469,7 @@ function setBusy(value, message = "") {
   if (!byId("models-panel").classList.contains("hidden")) renderModelsPanel();
   if (!value) focusComposer();
   globalThis.kilinPluginPanel?.refreshIfOpen();
+  globalThis.kilinVersionPanel?.refreshIfOpen();
 }
 
 /**
@@ -7248,11 +7250,18 @@ function onEvent(raw) {
   const data = JSON.parse(raw);
   if (data.event === "plugins") {
     globalThis.kilinPluginPanel?.handleEvent(data);
+    if (data.inventory) globalThis.kilinVersionPanel?.invalidate();
+    return;
+  }
+  if (data.event === "versions") {
+    globalThis.kilinVersionPanel?.handleEvent(data);
     return;
   }
   if (["stopped", "backend_failed", "backend_restarted"].includes(data.event)
       || (data.event === "projects_folder" && switchingProjectsFolder)) {
     globalThis.kilinPluginPanel?.interrupted();
+    globalThis.kilinVersionPanel?.interrupted();
+    if (data.event === "backend_restarted") globalThis.kilinVersionPanel?.invalidate();
   }
   if (data.event === "trace_ready") {
     activeTracePath = data.trace_path || "";
@@ -7956,6 +7965,7 @@ function onEvent(raw) {
     // A transport failure may not have a correlated plugin reply. Do not
     // retry a mutation; allow an explicit inventory refresh instead.
     if (globalThis.kilinPluginPanel?.request) globalThis.kilinPluginPanel.interrupted(false);
+    if (globalThis.kilinVersionPanel?.request) globalThis.kilinVersionPanel.interrupted();
     // A failed switch may already have released the previous session.
     // Do not show its stale conversation or claim it is still active.
     if (data.resume_released) returnToLaunch();
@@ -8742,6 +8752,14 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
     globalThis.kilinPluginPanel = new globalThis.PluginPanel(
       bridge, () => busy, setBusy, askKilin,
     );
+  }
+  if (globalThis.VersionPanel) {
+    globalThis.kilinVersionPanel = new globalThis.VersionPanel(
+      bridge, () => busy, () => openProjectPath,
+    );
+    bridge.applicationVersion?.((version) => {
+      globalThis.kilinVersionPanel.applicationVersion(version);
+    });
   }
   bridge.pathsSelected.connect(addSources);
   bridge.folderFilesSelected.connect(folderFilesChosen);

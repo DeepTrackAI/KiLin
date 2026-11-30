@@ -309,6 +309,10 @@ class ChatBridge(QObject):
         Select a tool package folder or project-type JSON file.
     managePlugins(request_json)
         Forward a correlated application-level plugin management request.
+    applicationVersion()
+        Return the executing application version.
+    requestVersions(request_id)
+        Request the complete version inventory and active project origin.
     requestToolSettings()
         Ask for the open project's tools and their settings.
     saveToolSettings(name, settings_json)
@@ -1290,6 +1294,36 @@ class ChatBridge(QObject):
         self.commandRequested.emit({
             "action": "plugin_management",
             "request": json.loads(request_json),
+        })
+
+    @Slot(result=str)
+    def applicationVersion(self) -> str:
+        """Return the application version without initializing catalogs.
+
+        Returns
+        -------
+        str
+            Authoritative version of the executing KíLín application.
+
+        """
+
+        import kilin
+
+        return kilin.__version__
+
+    @Slot(str)
+    def requestVersions(self, request_id: str) -> None:
+        """Forward a read-only version report request to the engine.
+
+        Parameters
+        ----------
+        request_id: str
+            Frontend correlation identifier.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "versions", "request_id": request_id,
         })
 
     @Slot()

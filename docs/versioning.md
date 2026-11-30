@@ -340,6 +340,13 @@ plugin diagnostics, so inspect them before sharing outside the local system.
 The GUI uses the same runtime data for the application banner,
 plugin panel, and project creation provenance. It does not maintain version
 strings independently in frontend assets.
+The desktop Versions section is application-wide and available before a
+project is opened. It presents the core inventory in collapsible groups and
+can copy the complete snapshot as JSON, including separate active-project
+creation provenance (None if absent). The bridge obtains the banner value
+from `kilin.__version__`; report requests are correlated by request ID and
+project, and stale replies are discarded. The Plugins panel consumes the
+same plugin-record inventory rather than a separately collected catalog.
 
 ## Release checklist
 

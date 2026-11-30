@@ -397,6 +397,8 @@ class ChatEngine:
 
     plugin_management(request)
         Handle a correlated application-level plugin management request.
+    versions(request_id)
+        Report the application inventory and active project origin.
     tool_settings()
         Send the tools the open project can use, with their settings.
     save_tool_settings(name, settings)
@@ -3143,6 +3145,42 @@ class ChatEngine:
 
         self._send("plugins", **plugin_command(request))
 
+    def versions(self, request_id: object) -> None:
+        """Send a correlated version report without opening a workspace.
+
+        Parameters
+        ----------
+        request_id: object
+            Nonempty string identifying the frontend request.
+
+        Notes
+        -----
+        Read the active project's captured creation provenance separately
+        from the application inventory. No model or tool is run.
+
+        """
+
+        import kilin
+
+        reply: dict[str, object] = {
+            "request_id": request_id if isinstance(request_id, str) else "",
+            "project": "", "creation_provenance": None,
+        }
+        try:
+            if not isinstance(request_id, str) or not request_id:
+                raise ValueError("Invalid version report request ID.")
+            if self.session is not None:
+                project = self.session.project
+                reply["project"] = str(project.root)
+                if project.creation_provenance is not None:
+                    reply["creation_provenance"] = asdict(
+                        project.creation_provenance
+                    )
+            reply["inventory"] = kilin.version_info()
+        except Exception as error:
+            reply["error"] = str(error)
+        self._send("versions", **reply)
+
     def tool_settings(self) -> None:
         """Send the tools the open project can use, with their settings.
 
@@ -5861,6 +5899,8 @@ def main() -> None:
                         engine.sync_memory_index(command.get("project"))
                     elif action == "plugin_management":
                         engine.plugin_management(command.get("request"))
+                    elif action == "versions":
+                        engine.versions(command.get("request_id"))
                     elif action == "tool_settings":
                         engine.tool_settings()
                     elif action == "save_tool_settings":
