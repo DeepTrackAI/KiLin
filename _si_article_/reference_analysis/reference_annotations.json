@@ -18,7 +18,64 @@
   "suggest_question": "Suggest a reference for: \"{sentence}\"",
   "references": {},
   "citations": [],
-  "planted": [],
+  "planted": [
+    {
+      "text": "Many free and open-source software platforms",
+      "original": 15,
+      "planted": 25,
+      "kind": "clear",
+      "before": "[14], GAT"
+    },
+    {
+      "text": "Many free and open-source software platforms",
+      "original": 17,
+      "planted": 20,
+      "kind": "clear",
+      "before": "BrainNet Viewer"
+    },
+    {
+      "text": "recursive feature elimination pipeline for deep learning",
+      "original": 22,
+      "planted": 3,
+      "kind": "clear",
+      "before": "elimination pipeline for deep learning"
+    },
+    {
+      "text": "dendritic spine loss in postmortem brain tissue",
+      "original": 25,
+      "planted": 18,
+      "kind": "clear",
+      "before": "loss in postmortem brain tissue"
+    },
+    {
+      "text": "reservoir computing approaches for evaluating cognitive",
+      "original": 23,
+      "planted": 15,
+      "kind": "clear",
+      "before": "approaches for evaluating cognitive decline"
+    },
+    {
+      "text": "Its flexibility is illustrated through three case studies",
+      "original": 22,
+      "planted": 17,
+      "kind": "clear",
+      "before": "pipeline for recursive feature elimination"
+    },
+    {
+      "text": "Many free and open-source software platforms",
+      "original": 18,
+      "planted": 15,
+      "kind": "near",
+      "before": "Viewer [17], GRETNA"
+    },
+    {
+      "text": "standalone distribution for reservoir computing to study",
+      "original": 23,
+      "planted": 22,
+      "kind": "near",
+      "before": "study brain network memory capacity"
+    }
+  ],
   "suggestions": [],
   "_examples": {
     "references": {
