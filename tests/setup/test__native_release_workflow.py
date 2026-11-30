@@ -106,6 +106,8 @@ class TestNativeReleaseWorkflow(unittest.TestCase):
             output = root / "outputs.txt"
             for version, tag, expected in (
                 ("0.1.0b1", "v0.1.0b1", "true"),
+                ("0.1.0b2", "v0.1.0b2", "true"),
+                ("0.1.0rc1", "v0.1.0rc1", "true"),
                 ("0.1.0rc2", "v0.1.0rc2", "true"),
                 ("0.1.0", "v0.1.0", "false"),
             ):

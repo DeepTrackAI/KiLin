@@ -10,9 +10,9 @@
 <p align="center"><strong>Your AI. Your Knowledge. Your Control.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b1">
-    <img src="https://img.shields.io/badge/release-0.1.0b1%20beta-orange"
-         alt="0.1.0b1 beta release"></a>
+  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b2">
+    <img src="https://img.shields.io/badge/release-0.1.0b2%20beta-orange"
+         alt="0.1.0b2 beta release"></a>
   <img src="https://img.shields.io/badge/Python-3.12-blue"
        alt="Python 3.12">
   <a href="LICENSE">
@@ -42,13 +42,13 @@ grounded brainstorming, creative brainstorming, and researcher-directed
 reviewing. Source-grounded responses reference project files for independent
 inspection.
 
-**Version `0.1.0b1` (beta):** This is the first public prerelease.
+**Version `0.1.0b2` (beta):** This is the second public beta.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
 ## Installation
 
-**KíLín `0.1.0b1` requires Python 3.12.** Supported platforms are
+**KíLín `0.1.0b2` requires Python 3.12.** Supported platforms are
 Apple Silicon macOS and Linux; Windows support is experimental. Language
 model inference runs locally. Package and model downloads require network
 access unless previously cached.
@@ -58,22 +58,22 @@ access unless previously cached.
 In a Python 3.12 environment, install the GUI and its model backend:
 
 ```sh
-python -m pip install "kilin[app]==0.1.0b1"
+python -m pip install "kilin[app]==0.1.0b2"
 kilin-gui
 ```
 
 The `app` extra installs the graphical interface and the computation backend
 appropriate to the platform (MLX on supported Apple Silicon Macs, PyTorch
-elsewhere). For the core without the GUI, use `kilin==0.1.0b1`; to select a
+elsewhere). For the core without the GUI, use `kilin==0.1.0b2`; to select a
 backend explicitly, see the
 [model-management guide](docs/model_management.md).
 
 ### Experimental desktop installers
 
-The [v0.1.0b1 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b1)
+The [v0.1.0b2 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b2)
 includes two experimental desktop installers built from that version's
-source: `KiLin-0.1.0b1-macos-arm64.dmg` for Apple Silicon Macs (macOS 14+)
-and `KiLin-Setup-0.1.0b1.exe` for 64-bit Windows 10 or 11.
+source: `KiLin-0.1.0b2-macos-arm64.dmg` for Apple Silicon Macs (macOS 14+)
+and `KiLin-Setup-0.1.0b2.exe` for 64-bit Windows 10 or 11.
 
 The macOS launcher downloads Python 3.12 and dependencies on first launch;
 the Windows installer downloads them during setup. Model weights are
@@ -108,6 +108,12 @@ user account. Contact the project maintainers to obtain one. This is a
 local client-side check, not a security boundary; the open-source
 Python API does not require a passkey. See the
 [GUI guide](kilin/gui/README.md) for details.
+
+Check the application version with `kilin --version` or inspect the full
+component inventory with `kilin --versions` (`--versions --json` for
+structured output). In the desktop app, open **Settings → Versions**.
+The report may contain local paths and plugin diagnostics. Review it
+before sharing. See the [versioning policy](docs/versioning.md).
 
 To run KíLín from a source checkout, on macOS or Linux:
 
