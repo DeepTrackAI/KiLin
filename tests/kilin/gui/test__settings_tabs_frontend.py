@@ -38,7 +38,7 @@ class TestSettingsTabsFrontend(unittest.TestCase):
     """Show Settings one category at a time."""
 
     def test_every_section_belongs_to_one_tab(self):
-        """Two app-wide sections and one section for each project tab."""
+        """Three app-wide sections and one section for each project tab."""
 
         page = (_WEB / "index.html").read_text(encoding="utf-8")
         start = page.index('id="models-panel"')
@@ -49,11 +49,12 @@ class TestSettingsTabsFrontend(unittest.TestCase):
             r'<(?:section|details)[^>]*class="settings-section[^"]*"[^>]*>',
             panel,
         )
-        # Two application-wide sections, then one section per project tab.
-        self.assertEqual(len(sections), 2 + len(_TABS))
+        # Three application-wide sections, then one per project tab.
+        self.assertEqual(len(sections), 3 + len(_TABS))
         self.assertIn('id="settings-app"', sections[0])
         self.assertIn('id="settings-plugins"', sections[1])
-        for section in sections[:2]:
+        self.assertIn('id="settings-versions"', sections[2])
+        for section in sections[:3]:
             self.assertNotIn("data-settings-tab", section)
         # Setup covers the whole app, above the project tabs.
         tabs_at = panel.index('class="settings-tabs"')
@@ -76,7 +77,7 @@ class TestSettingsTabsFrontend(unittest.TestCase):
         self.assertIn(".settings-tab { position: relative; flex: 1 1 0;",
                       styles)
         section_tabs = []
-        for section in sections[2:]:
+        for section in sections[3:]:
             tab = re.search(r'data-settings-tab="(\w+)"', section)
             self.assertIsNotNone(tab, section)
             section_tabs.append(tab.group(1))
@@ -84,10 +85,11 @@ class TestSettingsTabsFrontend(unittest.TestCase):
         # Messages from Close sit below the tabs, visible on every tab.
         status = panel.index('id="model-download-status"')
         self.assertGreater(status, panel.index('id="settings-indexing"'))
-        # Both app-wide sections precede the project settings region.
+        # All three app-wide sections precede the project settings region.
         region = panel.index('id="settings-project-region"')
         self.assertLess(panel.index("</details>"), region)
         self.assertLess(plugins_at, region)
+        self.assertLess(panel.index('id="settings-versions"'), region)
         self.assertLess(region, tabs_at)
 
     def test_memory_settings_have_their_own_tab(self):

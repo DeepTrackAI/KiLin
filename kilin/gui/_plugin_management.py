@@ -26,42 +26,15 @@ Examples
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from pathlib import Path
 
 from kilin import plugins
+from kilin.versioning import _plugin_inventory, _plugin_record as _record
 
 __all__ = []
 
 _KINDS = ("tool", "project_type")
 _PATH_OPERATIONS = ("structure", "validate", "install", "update")
-
-
-def _record(info: object) -> dict:
-    """Convert a core record into JSON-compatible protocol fields.
-
-    Parameters
-    ----------
-    info: object
-        Public plugin information, installation or pending-change dataclass.
-
-    Returns
-    -------
-    dict
-        Record including computed availability when present. Paths are
-        converted explicitly, rather than relying on protocol fallbacks.
-
-    """
-
-    data = asdict(info)
-    if "path" in data:
-        data["path"] = str(data["path"])
-    if hasattr(info, "available"):
-        data["available"] = info.available
-    for name in ("warnings", "required_tools"):
-        if name in data:
-            data[name] = list(data[name])
-    return data
 
 
 def plugin_inventory() -> dict:
@@ -75,23 +48,7 @@ def plugin_inventory() -> dict:
 
     """
 
-    data = {"directory": "", "errors": {}}
-    try:
-        data["directory"] = str(plugins.plugin_directory())
-    except Exception as error:
-        data["errors"]["directory"] = str(error)
-    for key, reader in (
-        ("installed", plugins.list_installed_plugins),
-        ("pending", plugins.pending_changes),
-        ("tools", plugins.list_tools),
-        ("project_types", plugins.list_project_types),
-    ):
-        try:
-            data[key] = [_record(info) for info in reader()]
-        except Exception as error:
-            data[key] = []
-            data["errors"][key] = str(error)
-    return data
+    return _plugin_inventory()
 
 
 def _candidate(request: dict, kind: str, operation: str) -> Path:
