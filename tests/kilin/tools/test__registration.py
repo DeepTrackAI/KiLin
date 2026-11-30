@@ -83,7 +83,7 @@ class TestToolRegistration(unittest.TestCase):
                     self.assertEqual(getattr(tool, item.name),
                                      getattr(descriptor, item.name))
                 self.assertEqual(tool.api_version, 1)
-                self.assertEqual(tool.version, "1.0.0")
+                self.assertEqual(tool.version, "0.1.0")
                 self.assertEqual(tool.resource_root,
                                  Path(module.__file__).resolve().parent)
                 self.assertIs(tool.parse_settings, module.parse_settings)
