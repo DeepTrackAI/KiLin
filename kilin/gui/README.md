@@ -129,7 +129,7 @@ reject drops. A confirmation explains the copy and index update before any
 import command is sent. Direct empty and oversized files are left out,
 missing or linked source paths are rejected, and same-name imports show
 their distinct destination names. Confirmed imports use saved filters,
-update the source manifest and indexes, and restore the active conversation.
+update the managed import inventory and indexes, and restore the active conversation.
 On resume, the GUI checks imported originals for changes and asks which
 files to update, preserve as versions, keep, or remove. A kept copy whose
 original has disappeared remains detached; restoring the original offers
@@ -289,7 +289,7 @@ is loaded, and unknown settings are rejected. The tools are:
 
 - `project_inventory` (intent `project_inventory`): exact counts and lists
   of the project's files by type and folder, and which have no searchable
-  text, from the source manifest and index.
+  text, from the index source state and retrieval index.
 - `scan_and_list` (intent `mention_listing`): every exact mention of the
   question's terms, counted and listed with clickable lines, across all
   files or the one file the question names or describes.

@@ -42,6 +42,14 @@ folders and the project-owned metadata files `profile.ini`, `sources.json`,
 and `source_snapshot.json`; ordinary external source directories and files
 with these names are not globally excluded.
 
+The derived `indexes/index_source_state.json` records the physical source
+inventory used for index reuse; it is distinct from `sources.json` (managed
+imports and retained versions) and `source_snapshot.json` (single-source
+mirror bookkeeping). The project-root `source_manifest.json` is reserved
+for source organization and is not created or consumed by this implementation.
+See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)
+for cache reuse and rebuild behavior.
+
 ### Source-directory convention
 
 Every new project keeps its sources in `sources/`, whatever its project type
@@ -66,7 +74,7 @@ A project tool's source-data access is limited to files **selected into the
 workspace**, not arbitrary files visible on the host filesystem. Imports
 from external folders are explicit user operations; a name or relative
 path written inside an imported document never authorizes another import.
-The current source manifest records selected relative paths. The
+The current index source state records selected relative paths. The
 project's configured source root determines where those names resolve,
 while a shared tool-side check rejects paths outside the workspace and
 symlinks. A selected file missing from its managed location is reported

@@ -274,6 +274,65 @@ class TestRAGIndexProvenance(unittest.TestCase):
         self.assertFalse(changes["configuration_changed"])
         self.assertEqual(loaded, original)
 
+    def test_obsolete_index_source_manifest_is_ignored(self) -> None:
+        """Rebuild if only the obsolete index-state filename is present.
+
+        """
+
+        first = self._embedding()
+        _, _, status, _ = self._prepare(self._coordinator(), first)
+        self.assertEqual(status, "rebuilt")
+        state_path = self.index_directory / "index_source_state.json"
+        old_path = self.index_directory / "source_manifest.json"
+        self.assertFalse(old_path.exists())
+        previous = state_path.read_bytes()
+        state_path.rename(old_path)
+
+        second = self._embedding()
+        _, _, status, _ = self._prepare(self._coordinator(), second)
+        self.assertEqual(status, "rebuilt")
+        self.assertEqual(second.calls, [[_CODE_TEXT]])
+        self.assertEqual(old_path.read_bytes(), previous)
+        self.assertEqual(
+            json.loads(state_path.read_text(encoding="utf-8")), self.manifest
+        )
+
+        third = self._embedding()
+        _, _, status, _ = self._prepare(self._coordinator(), third)
+        self.assertEqual(status, "reused")
+        self.assertEqual(third.calls, [])
+
+    def test_index_trace_retains_repository_manifest_fields(self) -> None:
+        """Keep the index trace contract independent of the cache filename.
+
+        """
+
+        coordinator = self._coordinator()
+        diagnostics = Mock(wraps=coordinator.trace)
+        coordinator.project_trace = diagnostics
+        self._prepare(coordinator, self._embedding())
+
+        checked = next(
+            call.kwargs["data"] for call in diagnostics.emit.call_args_list
+            if call.args == ("index.check.completed",)
+        )
+        self.assertEqual(checked["source_manifest"], self.manifest)
+        self.assertEqual(
+            checked["manifest_path"],
+            str(self.index_directory / "index_source_state.json"),
+        )
+
+        self.selected = []
+        self.manifest = {"selected_files": []}
+        coordinator = self._coordinator([])
+        coordinator.project_trace = diagnostics
+        self._prepare(coordinator, self._embedding())
+        empty = next(
+            call.kwargs["data"] for call in diagnostics.emit.call_args_list
+            if call.args == ("index.empty",)
+        )
+        self.assertEqual(empty["source_manifest"], self.manifest)
+
     def test_legacy_graph_format_forces_reindex(self) -> None:
         """A graph format change rejects otherwise reusable saved data."""
 

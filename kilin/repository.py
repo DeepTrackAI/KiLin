@@ -916,7 +916,7 @@ def detect_repository_changes(
     --------
     >>> import kilin
     >>> changes = kilin.detect_repository_changes(
-    ...     "/path/to/repository", "/path/to/source_manifest.json",
+    ...     "/path/to/repository", "/path/to/repository_manifest.json",
     ... )
 
     """

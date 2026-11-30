@@ -591,6 +591,15 @@ snapshot alone does not guarantee semantic compatibility after changing
 models or indexing parameters. Older index formats without recorded model
 snapshot identity can require a full rebuild.
 
+The RAG coordinator stores the selected physical-file repository manifest
+in `indexes/index_source_state.json`. It contains the same hash and size
+records as before; its name distinguishes derived index state from managed
+imports (`sources.json`) and the reserved project-root semantic manifest.
+The obsolete `indexes/source_manifest.json` is neither read nor written.
+If only the old cache exists, the next nonempty index preparation rebuilds
+through the normal missing-metadata path. User sources and artifacts, as
+well as the obsolete cache file itself, are left untouched.
+
 ### Incremental updates
 
 `RAGSession` can reuse cached embeddings for unchanged chunks when a saved

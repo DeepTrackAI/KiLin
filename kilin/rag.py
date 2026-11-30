@@ -4116,7 +4116,7 @@ class RAGSession:
 
         Notes
         -----
-        A selected-source manifest and stored configuration metadata control
+        The index source state and stored configuration metadata control
         reuse. Existing vectors are loaded only if the stored bundle is
         accepted. Source completeness is not checked here; index and metadata
         files are written separately rather than as one transaction.
@@ -4163,13 +4163,13 @@ class RAGSession:
         current_manifest = build_repository_manifest(report)
         index_path = self.project.indexes / "retrieval.json"
         metadata_path = self.project.indexes / "settings.json"
-        manifest_path = self.project.indexes / "source_manifest.json"
+        state_path = self.project.indexes / "index_source_state.json"
         expected_metadata = self._index_metadata()
         saved_manifest: dict[str, object] | None = None
         saved_metadata: dict[str, object] | None = None
-        if manifest_path.is_file():
+        if state_path.is_file():
             try:
-                value = json.loads(manifest_path.read_text(encoding="utf-8"))
+                value = json.loads(state_path.read_text(encoding="utf-8"))
                 if isinstance(value, dict):
                     saved_manifest = value
             except (OSError, json.JSONDecodeError):
@@ -4224,7 +4224,7 @@ class RAGSession:
             data={
                 "index_path": str(index_path),
                 "metadata_path": str(metadata_path),
-                "manifest_path": str(manifest_path),
+                "manifest_path": str(state_path),
                 "source_manifest": current_manifest,
                 "expected_metadata": expected_metadata,
                 "saved_metadata": saved_metadata,
@@ -4241,7 +4241,7 @@ class RAGSession:
         self._emit_progress(
             "validating_index",
             28.0,
-            "Validating saved index metadata and source manifest...",
+            "Validating saved index metadata and index source state...",
         )
 
         if (
@@ -4281,7 +4281,7 @@ class RAGSession:
                     85.0,
                     "Saved retrieval index loaded.",
                 )
-                self._current_source_manifest = current_manifest
+                self._current_index_source_state = current_manifest
                 return (
                     list(indexes.semantic.chunks),
                     indexes,
@@ -4470,7 +4470,7 @@ class RAGSession:
         self._emit_progress(
             "saving_index",
             82.0,
-            "Saving retrieval index and manifests...",
+            "Saving retrieval index and source state...",
         )
         with self._project_diagnostics().span(
             "index.save",
@@ -4478,19 +4478,19 @@ class RAGSession:
             data={
                 "index_path": str(index_path),
                 "metadata_path": str(metadata_path),
-                "manifest_path": str(manifest_path),
+                "manifest_path": str(state_path),
             },
         ):
             save_indexes(indexes, index_path)
             _write_json(metadata_path, expected_metadata)
-            _write_json(manifest_path, current_manifest)
+            _write_json(state_path, current_manifest)
         self._project_diagnostics().emit(
             "index.rebuilt",
             component="rag",
             data={
                 "index_path": str(index_path),
                 "metadata_path": str(metadata_path),
-                "manifest_path": str(manifest_path),
+                "manifest_path": str(state_path),
                 "fingerprint": indexes.fingerprint,
                 "chunk_count": len(chunks),
                 "changes": changes,
@@ -4501,7 +4501,7 @@ class RAGSession:
             85.0,
             "Retrieval index saved.",
         )
-        self._current_source_manifest = current_manifest
+        self._current_index_source_state = current_manifest
         return chunks, indexes, "rebuilt", changes
 
     def _empty_retrieval(
@@ -4532,7 +4532,7 @@ class RAGSession:
 
         """
 
-        self._current_source_manifest = manifest
+        self._current_index_source_state = manifest
         indexes = PersistentIndexes(
             fingerprint="",
             semantic=SemanticIndex((), ()),
@@ -5692,7 +5692,7 @@ class RAGSession:
         return tuple(earlier)
 
     def _source_files(self: RAGSession) -> dict[Path, int]:
-        """Return selected source files and sizes from the source manifest.
+        """Return selected files and sizes from the index source state.
 
         Prefer the current in-memory scan, including an empty collection,
         over an older saved manifest. A missing or unreadable manifest gives
@@ -5706,11 +5706,11 @@ class RAGSession:
 
         """
 
-        manifest = self.project.indexes / "source_manifest.json"
+        state_path = self.project.indexes / "index_source_state.json"
         try:
-            current = getattr(self, "_current_source_manifest", None)
+            current = getattr(self, "_current_index_source_state", None)
             if current is None:
-                current = json.loads(manifest.read_text(encoding="utf-8"))
+                current = json.loads(state_path.read_text(encoding="utf-8"))
             files = current["files"]
             return {
                 Path(name): int(entry.get("size_bytes", 0))
@@ -6806,7 +6806,7 @@ class RAGSession:
 
         """
 
-        manifest = getattr(self, "_current_source_manifest", None) or {}
+        manifest = getattr(self, "_current_index_source_state", None) or {}
         started = perf_counter()
 
         def report(current: int, total: int) -> None:
