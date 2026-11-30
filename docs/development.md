@@ -528,6 +528,9 @@ Clean source ZIP exports must also include the tracked root files
 PyPI distribution description. Keep their top-level selection enabled in
 `assets/clean_repository.ipynb`; see the
 [README publication contract](readme_publication.md).
+The default selection also includes the Git-tracked root `CHANGELOG.md`,
+which repository versioning checks expect to be present. When selected,
+export rejects a missing or untracked changelog rather than omitting it.
 
 The root `LICENSE` holds the Apache License 2.0 text declared by
 `pyproject.toml`. It must be committed to Git and present in source ZIPs,
