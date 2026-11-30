@@ -125,6 +125,12 @@ from .answering import (
     MACHINE_STATE_CHOICES,
     MachineState,
 )
+from .source_organization import (
+    DiscoveryRule,
+    RelationType,
+    SourceOrganization,
+    parse_source_organization,
+)
 from .project_type import (
     MEMORY_ANSWER_CHOICES,
     MEMORY_INDEXING_CHOICES,
@@ -497,6 +503,10 @@ __all__ = [
     "MemoryQuestionPolicy",
     "ProjectType",
     "ProjectTypeInfo",
+    "DiscoveryRule",
+    "RelationType",
+    "SourceOrganization",
+    "parse_source_organization",
     "PROJECT_TYPE_SCHEMA_VERSION",
     "RetrievalMode",
     "RetrievalStrategy",

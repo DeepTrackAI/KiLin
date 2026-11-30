@@ -18,6 +18,14 @@ are the authoring contracts. The [example pack](../examples/plugins/README.md)
 contains complete source packages and matching JSON. It is included in the
 source distribution, not installed as executable tools in the wheel.
 
+When defining source organization, use the declared vocabulary and closed
+set of detector names from the
+[project-type schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
+Do not name a Python function as a discovery detector. Keep ordinary-intent
+relation policies separate from tool-owned settings; the current declaration
+layer validates these settings without executing discovery or changing
+retrieval.
+
 ## A repeatable development loop
 
 1. Specify the task, accepted inputs, expected answer/evidence and output

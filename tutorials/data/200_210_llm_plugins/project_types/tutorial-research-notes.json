@@ -1,6 +1,23 @@
 {
   "version": "0.1.0",
   "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "notes",
+      "data",
+      "supporting"
+    ],
+    "default_role": "notes",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
   "display_name": "Tutorial Research Notes",
   "description": "Review experimental notes and propose clearly labeled hypotheses.",
   "extensions": [".md", ".txt"],

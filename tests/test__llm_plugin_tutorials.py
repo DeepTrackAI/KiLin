@@ -44,6 +44,16 @@ class TestLLMPluginTutorials(unittest.TestCase):
         self.assertEqual(base["schema_version"], 1)
         self.assertEqual(extended["schema_version"], 1)
         self.assertEqual(base["default_intent"], "evidence")
+        organization = base["source_organization"]
+        self.assertEqual(extended["source_organization"], organization)
+        self.assertEqual(organization["roles"],
+                         ["notes", "data", "supporting"])
+        self.assertEqual(organization["default_role"], "notes")
+        self.assertEqual(organization["relation_types"], {
+            "attached_to": {"behavior": "dependency"},
+            "related_to": {"behavior": "association"},
+        })
+        self.assertEqual(organization["automatic_rules"], [])
         self.assertFalse(base["conversation_memory"]["enabled"])
         self.assertEqual(set(base["intents"]), {"evidence", "hypotheses"})
         self.assertEqual(set(extended["intents"]),
@@ -149,6 +159,15 @@ class TestLLMPluginTutorials(unittest.TestCase):
             result = self._check(invalid)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Project-type structure:", result.stderr)
+            raw["schema_version"] = 1
+            raw["source_organization"]["automatic_rules"] = [{
+                "id": "unknown", "detector": "custom.detector",
+                "relation": "attached_to", "mode": "apply",
+            }]
+            invalid.write_text(json.dumps(raw), encoding="utf-8")
+            result = self._check(invalid)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("detector", result.stderr)
             incomplete = root / TOOL.name
             incomplete.mkdir()
             result = self._check(CSV_TYPE, "--tool", incomplete)

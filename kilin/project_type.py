@@ -50,6 +50,13 @@ Key Features
     An omitted or null setting inherits the configured chat setting.
     Tools own their model calls and cannot declare a thinking override.
 
+- **Source organization declarations**
+
+    A type may declare roles, relationship behaviors and deterministic
+    discovery defaults. Ordinary intents may declare separate linked
+    evidence and lookup policies. These immutable records are validated
+    before tool binding and do not yet drive workspace or retrieval IO.
+
 - **Validated on load**
 
     Structural validation is independent of tool availability. The
@@ -143,6 +150,10 @@ Module Structure
 
     One validated project type.
 
+- ``SourceOrganization``
+
+    Validated immutable source-organization defaults of the type.
+
 - ``RetrievalMode``
 
     Type alias for ``"search"``, ``"document"``, ``"reuse"``, or
@@ -213,6 +224,10 @@ from kilin.retrievals.evidence_budget import (
     COVERAGE_MODES, EvidenceLimits,
 )
 from kilin.repository import normalize_extensions
+from kilin.source_organization import (
+    DEFAULT_SOURCE_ORGANIZATION, SourceOrganization,
+    parse_source_organization,
+)
 from kilin.tools._contract import ToolUse, reject_unknown
 from kilin.tools._registry import parse_tool, registered_tools
 
@@ -248,6 +263,7 @@ __all__ = [
     "ProjectType",
     "ProjectTypeId",
     "ProjectTypeInfo",
+    "SourceOrganization",
     "RetrievalMode",
     "RetrievalStrategy",
     "load_project_types",
@@ -455,6 +471,12 @@ class Intent:
     coverage: "bounded" | "exhaustive"
         Whether ordinary questions require all indexed sources. Explicit
         questions asking about all sources always request exhaustive mode.
+    related_evidence: tuple[str, ...]
+        Declared relation types for including linked original evidence.
+        Defaults to empty; distinct from related conversation evidence.
+    related_lookup: tuple[str, ...]
+        Declared relation types for linked lookup material. Defaults to
+        empty. Neither relation policy is applied until source views exist.
     memory_indexing: "automatic" | "explicit" | "never"
         Whether this intent can enter long-term memory automatically, only
         when selected, or never. Applies independently to questions/answers.
@@ -485,6 +507,8 @@ class Intent:
     coverage: str = "bounded"
     memory_indexing: MemoryIndexingPolicy = "automatic"
     memory_read: bool = True
+    related_evidence: tuple[str, ...] = ()
+    related_lookup: tuple[str, ...] = ()
 
     def source_limits(self) -> EvidenceLimits:
         """Resolve the validated source-first limits for this intent.
@@ -582,6 +606,9 @@ class ProjectType:
         New-project thinking default, or None to use the packaged setting.
     generation_temperature: float | None
         New-project sampling temperature, or None to use the packaged value.
+    source_organization: SourceOrganization
+        Immutable role, relationship and discovery defaults, not assignments
+        to individual files.
 
     """
 
@@ -611,6 +638,7 @@ class ProjectType:
     source_cards_automatic: bool = False
     generation_thinking: bool | None = None
     generation_temperature: float | None = None
+    source_organization: SourceOrganization = DEFAULT_SOURCE_ORGANIZATION
 
     @property
     def label(self) -> str:
@@ -931,8 +959,39 @@ def _schema_version(data: dict) -> int:
     return version
 
 
+def _relation_policy(
+    where: str, value: object, organization: SourceOrganization,
+) -> tuple[str, ...]:
+    """Validate an ordinary intent's declared relation selection.
+
+    Parameters
+    ----------
+    where: str
+        Intent and policy field for diagnostics.
+    value: object
+        JSON list of relation IDs.
+    organization: SourceOrganization
+        Vocabulary of the enclosing project-type definition.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Unique declared relation IDs in their supplied order.
+
+    """
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item in organization.relation_ids
+        for item in value
+    ):
+        raise ValueError(f"{where} must list declared relation IDs.")
+    if len(set(value)) != len(value):
+        raise ValueError(f"{where} contains duplicate relation IDs.")
+    return tuple(value)
+
+
 def _parse_intent(
     type_id: str, intent_id: object, data: object, *,
+    organization: SourceOrganization,
     bind_tools: bool = True,
 ) -> Intent:
     """Validate one intent of a project type.
@@ -950,6 +1009,8 @@ def _parse_intent(
         Key of the intent in the type's ``intents`` object.
     data: object
         Parsed JSON value of the intent.
+    organization: SourceOrganization
+        Enclosing type's declared relation vocabulary.
     bind_tools: bool, optional
         Validate settings against installed tools. False validates only
         the reference shape; the result must not be used for execution.
@@ -1015,6 +1076,8 @@ def _parse_intent(
             "mode",
             "strategy",
             "include_related_evidence",
+            "related_evidence",
+            "related_lookup",
             "prefer_source_code",
             "max_tokens",
             "max_sources",
@@ -1039,6 +1102,17 @@ def _parse_intent(
             parse_tool(where, data["tool"]) if bind_tools
             else _tool_reference(where, data["tool"])
         )
+    relation_fields = ("related_evidence", "related_lookup")
+    if tool is not None and any(key in retrieval for key in relation_fields):
+        raise ValueError(
+            f"Intent {where!r} relation policies belong to ordinary "
+            "intents; tool-backed intents use tool-owned policies."
+        )
+    related_evidence, related_lookup = (
+        _relation_policy(f"{where}.retrieval.{key}", retrieval.get(key, []),
+                         organization)
+        for key in relation_fields
+    )
     thinking = data.get("thinking")
     if thinking is not None and type(thinking) is not bool:
         raise ValueError(
@@ -1162,6 +1236,8 @@ def _parse_intent(
         coverage=coverage,
         memory_indexing=memory_indexing,
         memory_read=memory_read,
+        related_evidence=related_evidence,
+        related_lookup=related_lookup,
     )
 
 
@@ -1229,6 +1305,7 @@ def _parse_project_type(
             "welcome_templates",
             "suggestions",
             "suggestion_templates",
+            "source_organization",
         ),
     )
     extensions = _texts(type_id, data, "extensions")
@@ -1400,6 +1477,12 @@ def _parse_project_type(
                 "be a finite nonnegative number."
             )
 
+    organization = (
+        parse_source_organization(
+            data["source_organization"],
+            where=f"{type_id}.source_organization",
+        ) if "source_organization" in data else DEFAULT_SOURCE_ORGANIZATION
+    )
     raw_intents = _object(type_id, data, "intents")
     if not raw_intents:
         raise ValueError(
@@ -1407,7 +1490,8 @@ def _parse_project_type(
         )
     intents = {
         intent_id: _parse_intent(
-            type_id, intent_id, value, bind_tools=bind_tools
+            type_id, intent_id, value, organization=organization,
+            bind_tools=bind_tools,
         )
         for intent_id, value in raw_intents.items()
     }
@@ -1449,6 +1533,7 @@ def _parse_project_type(
         source_cards_automatic=source_cards_automatic,
         generation_thinking=thinking,
         generation_temperature=temperature,
+        source_organization=organization,
     )
 
 

@@ -303,6 +303,14 @@ def _exercise(root: Path, candidate: Path, tool: Path | None) -> None:
     assert info.available and info.bound, info
     assert info.required_tools == ((TOOL_ID,) if tool else ()), info
     config = kilin.project_type(candidate.stem)
+    organization = config.source_organization
+    assert set(organization.roles) == {"notes", "data", "supporting"}
+    assert organization.default_role == "notes"
+    assert organization.relation_ids == ("attached_to", "related_to")
+    assert not organization.automatic_rules
+    for intent in config.intents.values():
+        assert not intent.related_evidence and not intent.related_lookup
+    print("Source organization:", organization.default_role)
     _check_routes(config, with_tool=tool is not None)
     workspace = root / "workspace"
     kilin.initialize_project(workspace, candidate.stem)

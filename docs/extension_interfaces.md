@@ -48,6 +48,16 @@ policy controls whether eligible scientific papers receive card
 summaries and stored vectors; it is not implied by `document_headers`.
 See [Retrieval pipeline](retrieval_pipeline.md).
 
+Optional `source_organization` declares a type's source roles, default role,
+relationship behaviors, and closed-registry deterministic discovery rules.
+It is parsed into immutable records before tool binding. Both generic
+`attached_to` and `related_to` are always present. Ordinary intents can
+separately declare `retrieval.related_evidence` and `retrieval.related_lookup`;
+these are not conversation evidence or tool settings. See the
+[source-organization schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations)
+for defaults and validation. The declaration layer does not yet implement
+file assignments, discovery, relationship expansion or workspace writes.
+
 The runtime catalog captures the raw JSON and validated definition once per
 process, in filename order. Structural validation precedes resolution of
 required tools and validation of their settings. A malformed definition or
