@@ -103,6 +103,7 @@ from kilin.plugins._discovery import (
     ToolPluginInfo, _check_defaults, _check_package, _discard_user_package,
     _load_user_package, _package_digest,
 )
+from kilin.plugins._versioning import _require_semver
 from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.tools._defaults import load_tool_defaults, require_section
 from kilin.tools._contract import (
@@ -268,13 +269,12 @@ def _validate_descriptor(name: str, tool: object) -> None:
             f"{tool.api_version!r}; supported version is "
             f"{PLUGIN_API_VERSION}."
         )
-    for key in ("summary", "version"):
-        value = getattr(tool, key)
-        if (
-            not isinstance(value, str) or not value.strip()
-            or value != value.strip()
-        ):
-            raise ValueError(f"Tool {name!r} has invalid {key}.")
+    if (
+        not isinstance(tool.summary, str) or not tool.summary.strip()
+        or tool.summary != tool.summary.strip()
+    ):
+        raise ValueError(f"Tool {name!r} has invalid summary.")
+    _require_semver(tool.version, f"Tool {name!r} version")
     if type(tool.follows_up) is not bool:
         raise ValueError(f"Tool {name!r} has invalid follows_up.")
     for key in ("parse_settings", "run"):

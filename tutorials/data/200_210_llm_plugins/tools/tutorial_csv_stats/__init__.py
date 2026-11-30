@@ -175,7 +175,7 @@ def run(
 PLUGIN = Tool(
     name="tutorial_csv_stats",
     summary="Compute descriptive statistics of a numerical CSV output.",
-    version="1.0.0",
+    version="0.1.0",
     api_version=1,
     parse_settings=parse_settings,
     run=run,
