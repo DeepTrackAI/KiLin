@@ -1,4 +1,6 @@
 {
+  "version": "0.1.0",
+  "schema_version": 1,
   "display_name": "Brainstorming (Creative)",
   "description": "A creativity-first scientific brainstorming workspace for bold hypotheses, unexpected connections, radical thought experiments, and optional evidence-grounded exploration.",
   "extensions": [

@@ -1,4 +1,6 @@
 {
+  "version": "0.1.0",
+  "schema_version": 1,
   "display_name": "Reviewing Assistant",
   "description": "Evidence-only assistance for examining manuscripts, grant proposals, and supporting materials. Does not evaluate submissions or write reviews.",
   "extensions": [

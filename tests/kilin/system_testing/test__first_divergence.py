@@ -48,7 +48,8 @@ def _plugin_event(scope, sequence, digest, name="example"):
         "api_version": 1, "sha256": digest,
     }
     project_type = {
-        "type_id": "example-type", "origin": "user", "schema_version": 1,
+        "type_id": "example-type", "origin": "user",
+        "version": "0.1.0", "schema_version": 1,
         "sha256": "a" * 64,
     }
     if scope == "open":

@@ -32,10 +32,10 @@ Packaged JSON files serve as examples. A new type is a
 optional `answer_guidance`, `capabilities`, history settings, optional
 `generation` defaults, a valid `default_intent`, an `intents` object and
 optional empty-chat prompts. The loader derives the type ID from the
-filename and rejects duplicate JSON keys. `schema_version` is independent of
-both the Python plugin API and the KíLín release: the supported version is
-integer `1`, also assumed when the field is omitted. New definitions should
-declare it explicitly. Required history and conversation-memory fields,
+filename and rejects duplicate JSON keys. Every definition must declare an
+independent SemVer `version` and integer `schema_version` (currently `1`).
+Neither is inferred from the KíLín release or tool API. Missing declarations
+are errors. Required history and conversation-memory fields,
 all accepted intent fields, and a complete example are listed in the
 [project-type JSON schema](PROJECT_TYPE_SCHEMA.md). For installing a user
 type without editing KíLín itself, see [plugin authoring](PLUGIN_AUTHORING.md).
@@ -63,14 +63,16 @@ Use the core API to inspect the catalog:
 import kilin
 
 for type_id, info in kilin.project_type_catalog().items():
-    print(type_id, info.origin, info.schema_version, info.available)
+    print(type_id, info.origin, info.version, info.schema_version,
+          info.available)
     if not info.available:
         print(info.error)
 ```
 
 Each immutable information record includes its source path, origin,
-required tool IDs (after successful structural validation), schema version
-and diagnostic. `kilin.project_type_ids()` and `load_project_types()` list
+required tool IDs (after successful structural validation), implementation
+version, schema generation and diagnostic. `kilin.project_type_ids()` and
+`load_project_types()` list
 only available types. `kilin.project_type(type_id)` and
 `kilin.project_type_raw(type_id)` return defensive copies; neither editing
 those copies nor changing the original files affects the runtime snapshot.

@@ -43,7 +43,9 @@ source distribution, not installed as executable tools in the wheel.
    synthetic inputs. Exercise invalid settings and missing sources/services,
    multiple selections, cancellation, repeat runs, and safe output naming.
    Validation alone does not run the tool or demonstrate its correctness.
-6. Validate the matching JSON structurally, install or update both artifacts
+6. Declare the project type's independent SemVer `version` and integer
+   `schema_version` explicitly, then validate the matching JSON structurally.
+   Install or update both artifacts
    with the core API or the desktop Plugins panel, then close every process
    using that store. Restart and check catalog diagnostics and tool binding.
    Use a disposable workspace before testing on valuable data.
@@ -79,8 +81,9 @@ Bounds: [maximum work, input size, token or output limits].
 Failure and cancellation behavior: [what must be preserved, what to report].
 
 Use a JSON-compatible settings dataclass and explicit validators. Declare
-api_version=1 and version="0.1.0" (strict SemVer). No network access, package
-installation, subprocesses or filesystem writes at import time. Do not
+api_version=1 and version="0.1.0" (strict SemVer). The project-type JSON
+must also declare version="0.1.0" and schema_version=1. No network access,
+package installation, subprocesses or filesystem writes at import time. Do not
 introduce private host imports or dependencies on other plugins. Use safe
 workspace resource and output helpers. Do not invent evidence.
 

@@ -1,4 +1,6 @@
 {
+  "version": "0.1.0",
+  "schema_version": 1,
   "display_name": "Code Repository",
   "description": "A software repository with source code and documentation.",
   "extensions": [

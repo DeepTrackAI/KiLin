@@ -226,7 +226,7 @@ class PluginPanel {
     entry.append(header);
     const details = kind === "tool"
       ? [`Version ${row.version ?? "unknown"}`, `API ${row.api_version ?? "unknown"}`]
-      : [`Schema ${row.schema_version ?? "unknown"}`];
+      : [`Version ${row.version ?? "unknown"}`, `Schema ${row.schema_version ?? "unknown"}`];
     if (row.sha256) details.push(`SHA-256 ${row.sha256.slice(0, 12)}…`);
     const identity = this.note(details.join(" · "));
     if (row.sha256) identity.title = row.sha256;
@@ -332,7 +332,7 @@ class PluginPanel {
       const structural = result.runtime_checked === false || result.bound === false;
       const identity = result.name !== undefined
         ? [result.name, `Version ${result.version ?? "unknown"}`, `API ${result.api_version ?? "unknown"}`]
-        : [result.type_id, `Schema ${result.schema_version ?? "unknown"}`];
+        : [result.type_id, `Version ${result.version ?? "unknown"}`, `Schema ${result.schema_version ?? "unknown"}`];
       if (result.sha256) identity.push(`SHA-256 ${result.sha256}`);
       const description = result.error || (structural
         ? (result.runtime_checked === false ? "Structure valid. Candidate Python was not executed." : "Structure valid. Required tools were not checked.")
