@@ -208,6 +208,13 @@ and conversation history. No independently incremented project-instance
 version or last-opened application version is required. Execution provenance
 records the actual identities used at each execution independently of origin.
 
+Python exposes the saved record as `QAProject.creation_provenance`, a frozen
+`kilin.ProjectCreationProvenance` object separate from `ProjectProfile`.
+For a workspace without the metadata section, this property is `None`.
+Present but incomplete or malformed metadata is reported as an invalid
+profile without rewriting it. Historical, well-formed versions are read
+without checking them against the current catalog or supported generations.
+
 ## Content fingerprints and execution provenance
 
 A version declares the intended implementation release; a SHA-256 digest
