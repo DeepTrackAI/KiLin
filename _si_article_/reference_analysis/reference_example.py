@@ -1,16 +1,23 @@
 """Run the paper's reference example: checking and suggesting references.
 
-The script builds three literature projects from a committed revision of
-the article corpus and asks KíLín, through the ordinary answering pipeline
-(router, tool, saved conversation and trace), to:
+The script builds two literature projects from a committed revision of
+the article corpus, as a user would in the desktop app, and asks KíLín,
+through the ordinary answering pipeline (router, tool, saved conversation
+and trace):
 
-1. check the references of the original article (project ``check``: the
-   article and the works it cites);
-2. check the references of a copy of the article with planted
-   miscitations (project ``planted``: the copy and the same cited works);
-3. suggest a reference for each test sentence (project ``suggest``: the
-   cited works only, so the article, which contains every test sentence
-   word for word, cannot be suggested).
+- project ``reference_papers``: the article, the copy of the article with
+  planted miscitations, and the works the article cites. Two requests:
+  check the references of the article (run ``check``), and of the copy
+  (run ``planted``). A check reads only the named paper and the files its
+  references match, so the other copy does not take part.
+- project ``reference_suggest``: the cited works only. One request per
+  test sentence for a reference to cite (run ``suggest``). The article and
+  its copy contain every test sentence word for word, and
+  ``suggest_reference`` cannot be told to leave a file out, so they are not
+  in this project.
+
+Each request is asked in a new conversation; the same requests typed in
+the app on the same folders give the same answers.
 
 Every project generates at temperature 0, so a rerun gives the same
 answers. Confirmation prompts are answered "continue": every claim is
@@ -289,6 +296,7 @@ def stage_sources(
     corpus: Path,
     article: str,
     planted: Path | None,
+    planted_name: str,
     staging: Path,
 ) -> dict[str, Path]:
     """Prepare the source folder of each project.
@@ -301,41 +309,40 @@ def stage_sources(
         File name of the article within the corpus.
     planted: pathlib.Path | None
         The copy of the article with planted miscitations, or None.
+    planted_name: str
+        File name of the copy in the project.
     staging: pathlib.Path
-        Empty directory for the three source folders.
+        Empty directory for the two source folders.
 
     Returns
     -------
     dict[str, pathlib.Path]
-        Source folder of each run that can be prepared. The folder names
-        fix the workspace names (``project_reference_<run>``).
+        ``papers``: the whole corpus and the copy; ``suggest``: the corpus
+        without the article. The folder names fix the workspace names
+        (``project_reference_papers`` and ``project_reference_suggest``).
 
     """
 
-    cited = [
-        path for path in sorted(corpus.rglob("*"))
-        if path.is_file() and path.name != article
-    ]
-    sources: dict[str, Path] = {}
+    files = [path for path in sorted(corpus.rglob("*")) if path.is_file()]
 
-    def fill(run: str, extra: Path | None, name: str | None) -> None:
-        folder = staging / f"reference_{run}"
+    def fill(name: str, keep: list[Path]) -> Path:
+        folder = staging / f"reference_{name}"
         folder.mkdir(parents=True)
-        for path in cited:
+        for path in keep:
             target = folder / path.relative_to(corpus)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-        if extra is not None and name is not None:
-            shutil.copy2(extra, folder / name)
-        sources[run] = folder
+        return folder
 
-    fill("check", corpus / article, article)
+    papers = fill("papers", files)
     if planted is not None:
-        # Same file name as the original, so the questions are the same and
-        # a reader of the answer cannot tell the copies apart.
-        fill("planted", planted, article)
-    fill("suggest", None, None)
-    return sources
+        shutil.copy2(planted, papers / planted_name)
+    suggest = fill(
+        "suggest",
+        [path for path in files if path.relative_to(corpus).as_posix()
+         != article],
+    )
+    return {"papers": papers, "suggest": suggest}
 
 
 def open_project(source: Path, allow_download: bool) -> object:
@@ -900,6 +907,7 @@ def run_suggest(
             record = ask(session, template.format(sentence=item["text"]))
         finally:
             session.close()
+        record["workspace"] = str(project.root)
         record.update(item)
         record.update(suggestion_rank(
             REPOSITORY_ROOT / record["trace_file"], item["original"]
@@ -1076,8 +1084,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         (args.annotations.parent / annotations["planted_file"]).resolve()
         if annotations.get("planted_file") else None
     )
-    if "planted" in runs and (planted_file is None
-                              or not Path(planted_file).is_file()):
+    if planted_file is not None and not Path(planted_file).is_file():
+        print(f"No planted copy at {planted_file}.")
+        planted_file = None
+    if "planted" in runs and planted_file is None:
         print("No planted copy found; skipping the planted run.")
         runs = [run for run in runs if run != "planted"]
 
@@ -1108,24 +1118,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         path.relative_to(corpus).as_posix(): sha256(path)
         for path in sorted(corpus.rglob("*")) if path.is_file()
     }
-    if planted_file is not None and "planted" in runs:
+    if planted_file is not None:
+        # The copy is part of the papers project whenever it exists, so the
+        # project holds the same files whichever runs are selected.
         results["planted_file"] = {
             "path": str(planted_file), "sha256": sha256(Path(planted_file))
         }
+    planted_name = Path(planted_file).name if planted_file else ""
+    if planted_name == article:
+        raise SystemExit(
+            "The planted copy needs a file name different from the "
+            f"article's ({article})."
+        )
     sources = stage_sources(
         corpus, article,
-        Path(planted_file) if "planted" in runs else None,
-        staging / "sources",
+        Path(planted_file) if planted_file is not None else None,
+        planted_name, staging / "sources",
     )
-    projects = {
-        run: open_project(sources[run], args.allow_download)
-        for run in runs
-    }
+    projects = {}
+    if "check" in runs or "planted" in runs:
+        projects["papers"] = open_project(
+            sources["papers"], args.allow_download
+        )
+    if "suggest" in runs:
+        projects["suggest"] = open_project(
+            sources["suggest"], args.allow_download
+        )
 
-    question = annotations["check_question"].format(article=article)
+    question = annotations["check_question"]
     if "check" in runs:
         record, report = run_check(
-            "check", projects["check"], question, article
+            "check", projects["papers"], question.format(article=article),
+            article,
         )
         record["scores"] = score_check(
             report, record["tool_summary"], annotations
@@ -1134,16 +1158,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not record["scores"]["agrees_with_tool"]:
             print("WARNING: recomputed counts differ from the tool's: "
                   f"{record['scores']['agreement']}")
-        record["workspace"] = str(projects["check"].root)
+        record["workspace"] = str(projects["papers"].root)
         results["check"] = record
     if "planted" in runs:
         record, _ = run_check(
-            "planted", projects["planted"], question, article
+            "planted", projects["papers"],
+            question.format(article=planted_name), planted_name,
         )
         record["planted_scores"] = score_planted(
             record["claims"], annotations.get("planted", [])
         )
-        record["workspace"] = str(projects["planted"].root)
+        record["workspace"] = str(projects["papers"].root)
         results["planted"] = record
     if "suggest" in runs:
         results["suggest"] = run_suggest(

@@ -3,7 +3,8 @@
     "Hand annotations for reference_example.py. Keys starting with '_' are ignored.",
     "article: file name of the citing article inside corpus_folder.",
     "corpus_folder: folder of the corpus, relative to the repository root; the script exports it with git archive, so commit it first.",
-    "planted_file: copy of the article with planted miscitations, relative to this file (it may stay outside git); it is indexed under the article's file name.",
+    "planted_file: copy of the article with planted miscitations, relative to this file (it may stay outside git). It is added to the papers project under its own file name, which must differ from the article's.",
+    "Projects (as in the app): sandbox/reference_example/project_reference_papers holds the article, the planted copy and the cited works; project_reference_suggest holds the cited works only.",
     "check_question and suggest_question: the requests, as a user would type them.",
     "references: for each reference number, the expected project file (file name), or null when the cited work is not in the project. Leave it empty to report the counts only.",
     "citations: every in-text citation identified by hand in the original article, before looking at the tool's output. text = a few distinctive words of the citing sentence, copied from the PDF; references = all numbers the marker cites (expand ranges: [1-4] gives 1, 2, 3, 4).",
@@ -20,15 +21,33 @@
   "planted": [],
   "suggestions": [],
   "_examples": {
-    "references": {"19": "mijalkov17braph.pdf", "13": null},
+    "references": {
+      "19": "mijalkov17braph.pdf",
+      "13": null
+    },
     "citations": [
-      {"text": "linking multiple brain regions, clinical scores, and biomarkers", "references": [1, 2, 3, 4]}
+      {
+        "text": "linking multiple brain regions, clinical scores, and biomarkers",
+        "references": [
+          1,
+          2,
+          3,
+          4
+        ]
+      }
     ],
     "planted": [
-      {"text": "and BRAPH 1", "original": 19, "planted": 22}
+      {
+        "text": "and BRAPH 1",
+        "original": 19,
+        "planted": 22
+      }
     ],
     "suggestions": [
-      {"text": "BRAPH 1 is a free and open-source software platform for brain connectivity analysis.", "original": "mijalkov17braph.pdf"}
+      {
+        "text": "BRAPH 1 is a free and open-source software platform for brain connectivity analysis.",
+        "original": "mijalkov17braph.pdf"
+      }
     ]
   }
 }
