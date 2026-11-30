@@ -234,8 +234,11 @@ Python exposes the saved record as `QAProject.creation_provenance`, a frozen
 `kilin.ProjectCreationProvenance` object separate from `ProjectProfile`.
 For a workspace without the metadata section, this property is `None`.
 Present but incomplete or malformed metadata is reported as an invalid
-profile without rewriting it. Historical, well-formed versions are read
-without checking them against the current catalog or supported generations.
+profile without rewriting it. The application version is validated against
+the canonical stable, beta, and release-candidate syntax during both creation
+and reopening. Historical, well-formed versions are read without checking
+them against the current runtime, catalog, or supported generations. Native
+build limits are not imposed on historical provenance.
 
 ## Content fingerprints and execution provenance
 
@@ -328,9 +331,11 @@ Descriptive format identifiers remain strings, including unnumbered markers.
 
 Use `kilin --version` for the application alone, `kilin --versions` for a
 human-readable report, or `kilin --versions --json` for the complete structured
-inventory. JSON output is intended for automation; trusted plugin discovery
-messages printed through Python's standard output are redirected to standard
-error by the CLI. In Python, `kilin.version_info()` returns an independent
+inventory. JSON output is intended for automation. Non-ASCII characters are
+escaped in the JSON text so restrictive output encodings do not lose data;
+JSON decoding restores the original values. Trusted plugin discovery messages
+printed through Python's standard output are redirected to standard error by
+the CLI. In Python, `kilin.version_info()` returns an independent
 snapshot suitable for JSON serialization. Reports can contain local paths and
 plugin diagnostics, so inspect them before sharing outside the local system.
 
