@@ -293,8 +293,10 @@ card is never direct evidence for an answer.
 
 The kind covers research articles, preprints, reviews, conference papers,
 methods papers and scientific-software papers. File extensions alone do not
-establish eligibility. A deterministic precheck rejects sources with no
-extracted chunks or usable text. For the remaining candidates, **one**
+establish eligibility. A deterministic precheck rejects bibliography
+containers (`.bib` and `.bbl`) and sources with no extracted chunks or usable
+text. Bibliography containers are excluded before card-generation planning;
+previously cached paper cards for them are not reused or ranked. For the remaining candidates, **one**
 dedicated-model call jointly decides applicability and produces the card.
 An explicit non-paper verdict yields `not_applicable`; malformed, ambiguous,
 truncated or unsupported responses yield `failed`, not a speculative card.
@@ -420,6 +422,14 @@ source; repeated chunks or card kinds do not inflate a source's rank.
 A card-ranked source need not have any globally top-ranked passage to
 be selected. All answer evidence still comes from the original chunks,
 not from generated card statements.
+
+Independent source discovery excludes `.bib` and `.bbl` before assigning
+channel positions or selecting source and passage quotas. Source-first
+lookup can include their original indexed passages when the question or
+explicit scope identifies a bibliography. Their scientific-paper cards
+remain ineligible. Paper-oriented coverage counts eligible document
+candidates, not all selected physical files. This distinction does not
+certify that every remaining PDF or other file is a paper.
 
 Fusion gives every source a position in every channel, so in a small
 project every source is ranked, however unrelated, and a position says
@@ -689,6 +699,11 @@ validated tool settings. The hard limits cover selected original passages,
 source headers and estimated evidence tokens, not model output, full chat
 history, or the complete source contents. Unknown card kinds are rejected,
 and card-kind filtering applies only to source-first discovery.
+`RetrievalRequest.include_bibliographies` is optional and valid only for
+source-first retrieval: `None` recognizes explicit bibliography lookup
+from the query or scope, `False` requires independent document candidates,
+and `True` permits bibliography text. No value admits bibliography paper
+cards. Reference suggestions explicitly use `False`.
 
 See [Tool retrieval and settings](tool_packages.md#tool-retrieval-and-settings)
 and [suggest_reference](../kilin/tools/suggest_reference/README.md) for the

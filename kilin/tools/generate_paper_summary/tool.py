@@ -161,6 +161,7 @@ from kilin.tools._shared.model_results import (
 )
 from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.source_eligibility import document_candidate
 from kilin.retrievals.document_reading import (
     estimate_tokens,
     named_paths,
@@ -642,7 +643,10 @@ def choose_paper(
     if len(bare) == 1:
         return from_outputs(bare[0], "named in the question")
 
-    sources = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    sources = list(dict.fromkeys(
+        chunk.path for chunk in context.chunks
+        if document_candidate(chunk.path)
+    ))
     has_file_name = bool(_FILE_REFERENCE.search(text))
     if (
         not has_file_name
@@ -665,6 +669,7 @@ def choose_paper(
         question=f"Which paper should I turn into a {what}?",
         example=f"turn smith2020.pdf into a {what}",
         prefer=(".pdf",),
+        paper_only=True,
     )
     if isinstance(chosen, str):
         return chosen

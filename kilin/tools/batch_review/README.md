@@ -2,6 +2,9 @@
 
 This package owns the `batch_review` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Independent document discovery excludes bibliography containers. Explicit
+lookup of a named bibliography remains possible as a physical-file operation.
+
 ## Defaults
 
 ### `SETTINGS`

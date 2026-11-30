@@ -57,6 +57,7 @@ Examples
 from __future__ import annotations
 
 from kilin.tools import partial_result
+from kilin.source_eligibility import bibliography_lookup, document_candidate
 from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.document_notes import (
     NOTHING,
@@ -267,10 +268,13 @@ def run(
 
     trace = context.trace
     context.progress("Finding the document to read")
-    ranked = context.rank(request.text)
+    chunks = context.chunks
+    if not bibliography_lookup(request.question):
+        chunks = [chunk for chunk in chunks if document_candidate(chunk.path)]
+    ranked = context.rank(request.text) if chunks else []
     selection = read_document(
         request.text,
-        context.chunks,
+        chunks,
         context.graph,
         ranked,
         max_tokens=10**9,

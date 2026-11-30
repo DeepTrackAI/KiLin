@@ -67,6 +67,7 @@ from numbers import Real
 from pathlib import Path
 from typing import TypeAlias
 
+from kilin.source_eligibility import document_candidate
 from kilin.chunking import Chunk
 from kilin.retrievals.source_cards.models import (
     CARD_STATUS_FAILED,
@@ -469,6 +470,8 @@ def plan_source_card_updates(
         _check_descriptor(source)
         _check_hash(source_hashes.get(path), "Source SHA-256")
         kind = registry.get(kind_id)
+        if kind_id == "scientific_paper" and not document_candidate(path):
+            continue
         record = existing.get((path, kind_id))
         key = (path, kind_id)
         if record is None or (
@@ -714,6 +717,9 @@ def search_source_cards(
         raise ValueError("Query and card vector dimensions do not match.")
     results = []
     for record in vectors.records:
+        if (record.kind == "scientific_paper"
+                and not document_candidate(record.path)):
+            continue
         score = max(
             _cosine(query_vector, norm, vector)
             for vector in record.embeddings

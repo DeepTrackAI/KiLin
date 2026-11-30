@@ -112,6 +112,7 @@ from typing import Final
 
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
+from kilin.source_eligibility import document_candidate, paper_request
 from kilin.retrievals.document_reading import estimate_tokens, named_paths
 from kilin.tools._shared.choose_document import document_scope
 from . import _configuration as _config
@@ -382,6 +383,15 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "find_passages"}
+    indexed = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    if paper_request(request.question):
+        indexed = [path for path in indexed if document_candidate(path)]
+        if not indexed:
+            context.done("No eligible documents", evidence_count=0)
+            return ToolResult(
+                "The project has no eligible indexed documents to search.",
+                (), summary,
+            )
     context.progress("Finding the topic")
     topic, document, by_file = _topic(request.question, context)
     summary.update({"topic": topic, "document": document})
@@ -396,16 +406,12 @@ def run(
 
     # The router's document phrase is a fallback for a document that
     # ``document_scope`` does not find in the question itself.
-    indexed = list(dict.fromkeys(chunk.path for chunk in context.chunks))
     scope, _ = document_scope(request, context.ask_router, indexed)
     if not scope and document:
         scope = named_paths(document, indexed, authors=True)
+    eligible = set(scope or indexed)
     chunks = sorted(
-        (
-            chunk
-            for chunk in context.chunks
-            if not scope or chunk.path in scope
-        ),
+        (chunk for chunk in context.chunks if chunk.path in eligible),
         key=lambda chunk: (str(chunk.path), chunk.start_line),
     )
     sentences = split_sentences(chunks, min_words=_config.MIN_WORDS)
@@ -416,7 +422,10 @@ def run(
     # one, found by Python without the model; otherwise the sentences of
     # the best-ranked passages, judged by the model.
     terms, hits = term_hits(request.question, context, chunks)
-    ranked = context.rank(topic) if context.chunks else []
+    ranked = [
+        result for result in context.rank(topic)
+        if result.chunk.path in eligible
+    ] if eligible else []
     if terms:
         quick_chunks = [chunks[index] for index in hits]
     else:

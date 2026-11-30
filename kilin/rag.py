@@ -294,6 +294,9 @@ from kilin.retrievals.source_cards import (
 )
 from kilin.retrievals.source_cards.indexing import reconcile_source_cards
 from kilin.source_card_policy import read_source_card_policy
+from kilin.source_eligibility import (
+    bibliography_lookup, document_candidate, paper_request,
+)
 from kilin.retrievals.document_headers import (
     DOCUMENT_HEADER_FORMAT,
     DOCUMENT_KINDS,
@@ -2330,6 +2333,9 @@ class RAGSession:
                         {
                             "source_limits": source_limits,
                             "source_report": source_report,
+                            "include_bibliographies": bibliography_lookup(
+                                question, scope
+                            ),
                         }
                         if source_limits is not None
                         else {}
@@ -2408,6 +2414,11 @@ class RAGSession:
                     )
                     effective["related_evidence_count"] = len(evidence) - found
                     effective["evidence_from_turns"] = related_turns
+                if (source_limits is not None or paper_request(question)) and (
+                    not bibliography_lookup(question, scope)
+                ):
+                    evidence = tuple(item for item in evidence
+                                     if document_candidate(item.path))
                 if source_limits is not None:
                     # This *final* limit includes context expansion and
                     # related turns; neither can bypass the hard budget.
@@ -2443,6 +2454,9 @@ class RAGSession:
                             )
                     else:
                         requested = chosen_sources or tuple(scope)
+                    if not bibliography_lookup(question, scope):
+                        requested = tuple(path for path in requested
+                                          if document_candidate(path))
                     unreadable = tuple(
                         path for path in requested if path not in set(indexed)
                     )
@@ -4567,6 +4581,7 @@ class RAGSession:
         source_limits: EvidenceLimits | None = None,
         source_report: dict[str, object] | None = None,
         card_kinds: tuple[str, ...] = (),
+        include_bibliographies: bool | None = None,
         _query_vectors: dict[str, list[float]] | None = None,
     ) -> tuple[Evidence, ...]:
         """Run hybrid retrieval and deterministic context expansion.
@@ -4613,6 +4628,10 @@ class RAGSession:
         card_kinds: tuple[str, ...], optional
             Only these card kinds participate in source-first discovery.
             Empty permits every kind. Defaults to ``()``.
+        include_bibliographies: bool | None, optional
+            Source-first bibliography lookup policy. None recognizes an
+            explicit bibliography query or scope; False excludes containers
+            from independent-document discovery. Defaults to None.
         _query_vectors: dict[str, list[float]] | None, optional
             Request-local cache of embeddings for repeated retrieval of
             the exact same formatted question. Never persisted or reused
@@ -4668,6 +4687,20 @@ class RAGSession:
             raise ValueError("Card filters require source_first retrieval.")
         if not self.chunks:
             report("No indexed source passages; skipping retrieval")
+            return ()
+        # Keep bibliography lookup distinct from independent discovery.
+        # Filter complete rankings before their channel positions or limits.
+        if include_bibliographies is None:
+            include_bibliographies = bibliography_lookup(question, scope)
+        exclude_bibliographies = (
+            not include_bibliographies
+            and (source_first is not None or paper_request(question))
+        )
+        if exclude_bibliographies and (
+            (scope and not any(document_candidate(path) for path in scope))
+            or not any(document_candidate(chunk.path) for chunk in self.chunks)
+        ):
+            report("No eligible independent documents; skipping retrieval")
             return ()
         count = retrieval_count or self.project.profile.retrieval_count
         if source_limits is not None:
@@ -4730,7 +4763,8 @@ class RAGSession:
             has_source_cards = isinstance(
                 vector_index, SourceCardVectorIndex
             ) and any(
-                not card_kinds or entry.kind in card_kinds
+                document_candidate(entry.path)
+                and (not card_kinds or entry.kind in card_kinds)
                 for entry in vector_index.records
             )
             if query_vector is None and (
@@ -4760,6 +4794,11 @@ class RAGSession:
                     else {}
                 ),
             )
+            if exclude_bibliographies:
+                semantic_results = [
+                    item for item in semantic_results
+                    if document_candidate(item.chunk.path)
+                ]
             semantic = keep(semantic_results[:depth])
         trace.emit(
             "retrieval.semantic.ranked",
@@ -4782,10 +4821,15 @@ class RAGSession:
                 question,
                 count=(
                     max(depth, len(self.chunks))
-                    if source_first is not None
+                    if source_first is not None or exclude_bibliographies
                     else depth
                 ),
             )
+            if exclude_bibliographies:
+                lexical_results = [
+                    item for item in lexical_results
+                    if document_candidate(item.chunk.path)
+                ]
             lexical = keep(lexical_results[:depth])
         trace.emit(
             "retrieval.lexical.ranked",
@@ -4821,10 +4865,15 @@ class RAGSession:
                     question,
                     count=(
                         max(depth, len(self.chunks))
-                        if source_first is not None
+                        if source_first is not None or exclude_bibliographies
                         else depth
                     ),
                 )
+                if exclude_bibliographies:
+                    code_results = [
+                        item for item in code_results
+                        if document_candidate(item.chunk.path)
+                    ]
                 code = keep(code_results[:depth])
                 report("Relationship search ranked " f"{len(code)} results")
         trace.emit(
@@ -4878,10 +4927,11 @@ class RAGSession:
                 if query_vector is not None and has_source_cards
                 else ()
             )
-            if card_kinds:
-                card_matches = tuple(
-                    match for match in card_matches if match.kind in card_kinds
-                )
+            card_matches = tuple(
+                match for match in card_matches
+                if document_candidate(match.path)
+                and (not card_kinds or match.kind in card_kinds)
+            )
             chosen = self._source_passages(
                 semantic_results,
                 lexical_results,
@@ -4907,6 +4957,7 @@ class RAGSession:
                     and source_limits.coverage == COVERAGE_EXHAUSTIVE
                 ),
                 requested=requested_source_count(question),
+                include_bibliographies=include_bibliographies,
             )
             chosen_source_paths = tuple(
                 source_metadata.get("selected_sources", ())
@@ -5015,6 +5066,9 @@ class RAGSession:
             # Retain explicit scopes for direct calls without evidence limits.
             allowed = set(named)
             expanded = [chunk for chunk in expanded if chunk.path in allowed]
+        if exclude_bibliographies:
+            expanded = [chunk for chunk in expanded
+                        if document_candidate(chunk.path)]
         direct_paths = set(plan.paths) | set(scope)
         direct_ids = {
             chunk.identifier
@@ -5190,6 +5244,7 @@ class RAGSession:
             source_limits=(limits if source_first is not None else None),
             source_report=details,
             card_kinds=request.card_kinds,
+            include_bibliographies=request.include_bibliographies,
         )
         if request.scope and (len(request.scope) > 1 or not request.compare):
             allowed = set(request.scope)
@@ -5242,6 +5297,15 @@ class RAGSession:
             )
         else:
             requested = sources or request.scope
+        if (
+            request.strategy == "source_first" or paper_request(request.query)
+        ) and not (
+            request.include_bibliographies is True
+            or (request.include_bibliographies is None
+                and bibliography_lookup(request.query, request.scope))
+        ):
+            requested = tuple(path for path in requested
+                              if document_candidate(path))
         indexed = {item.path for item in self.chunks}
         candidates = details.get("candidate_sources", ())
         hits = set(final.limits_hit)
@@ -5756,7 +5820,7 @@ class RAGSession:
         merged: dict[Path, dict[str, str]] = {}
         for record in records or ():
             card = getattr(record.result, "card", None)
-            if card is None:
+            if card is None or not document_candidate(card.path):
                 continue
             fields = merged.setdefault(card.path, {})
             for key, value in card.metadata:
@@ -5781,6 +5845,8 @@ class RAGSession:
 
         """
 
+        if not document_candidate(path):
+            return None
         records = getattr(getattr(self, "source_cards", None), "records", ())
         fields: dict[str, str] = {}
         found = False
@@ -5816,6 +5882,7 @@ class RAGSession:
         metadata: dict[str, object] | None = None,
         exhaustive: bool = False,
         requested: int = 0,
+        include_bibliographies: bool = False,
     ) -> list[HybridResult]:
         """Select sources by four-channel RRF, then original passages.
 
@@ -5850,6 +5917,8 @@ class RAGSession:
         requested: int, optional
             How many sources the question asks about ("the five
             articles"); at least that many are kept. Defaults to ``0``.
+        include_bibliographies: bool, optional
+            Allow bibliography text in explicit lookup. Defaults to False.
 
         Returns
         -------
@@ -5868,12 +5937,20 @@ class RAGSession:
 
         """
 
+        if not include_bibliographies:
+            semantic = [item for item in semantic
+                        if document_candidate(item.chunk.path)]
+            lexical = [item for item in lexical
+                       if document_candidate(item.chunk.path)]
+            code = [item for item in code
+                    if document_candidate(item.chunk.path)]
         ranked_sources = source_first_search(
             semantic=semantic,
             lexical=lexical,
             code=code,
             cards=cards,
             count=max(len(self.chunks), len(cards), 1),
+            include_bibliographies=include_bibliographies,
         )
         indexed_paths = {chunk.path for chunk in self.chunks}
         available = [
@@ -6045,8 +6122,11 @@ class RAGSession:
         """
 
         trace = getattr(self, "trace", NullTraceLogger())
-        everything = len(self.chunks)
-        if not everything:
+        if not self.chunks or (
+            not bibliography_lookup(question) and not any(
+                document_candidate(chunk.path) for chunk in self.chunks
+            )
+        ):
             return None
         with trace.span(
             "retrieval.document",

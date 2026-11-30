@@ -80,6 +80,7 @@ from kilin.retrievals.source_cards.models import (
     _check_path,
     validate_source_card,
 )
+from kilin.source_eligibility import document_candidate
 from kilin.retrievals.strategies.retrieval_lexical import (
     build_lexical_index,
     lexical_search,
@@ -161,7 +162,7 @@ class ScientificPaperKind:
     validation_version: Final[int] = 1
 
     def precheck(self, source: SourceDescriptor) -> bool:
-        """Admit sources with extracted chunks, regardless of file format.
+        """Admit extracted text except intrinsic bibliography containers.
 
         Parameters
         ----------
@@ -175,7 +176,7 @@ class ScientificPaperKind:
 
         """
 
-        return bool(source.chunk_ids)
+        return bool(source.chunk_ids) and document_candidate(source.path)
 
     def validate(self, card: SourceCard) -> None:
         """Check scientific-paper fields after generic provenance checks.
@@ -550,7 +551,8 @@ def generate_card(
     if not ScientificPaperKind().precheck(source):
         return SourceCardResult(
             source.path, "scientific_paper", CARD_STATUS_NOT_APPLICABLE,
-            reason="No extracted text chunks.",
+            reason=("No extracted text chunks." if not source.chunk_ids
+                    else "Bibliography container, not a scientific paper."),
         )
     permitted = set(source.chunk_ids)
     if any(

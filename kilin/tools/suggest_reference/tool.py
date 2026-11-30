@@ -108,6 +108,7 @@ import re
 from typing import Final
 
 from kilin.tools import partial_result
+from kilin.source_eligibility import document_candidate
 from kilin.chunking import Chunk
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest
@@ -581,7 +582,8 @@ def candidate_files(
     picked: list[Path] = []
     for result in rank(statement):
         path = result.chunk.path
-        if path in by_file and path not in holding and path not in picked:
+        if (document_candidate(path) and path in by_file
+                and path not in holding and path not in picked):
             picked.append(path)
             if len(picked) == count:
                 break
@@ -738,6 +740,16 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "suggest_reference"}
+    by_file: dict[Path, list[Chunk]] = defaultdict(list)
+    for chunk in context.chunks:
+        if document_candidate(chunk.path):
+            by_file[chunk.path].append(chunk)
+    if not by_file:
+        context.done("No paper to check", evidence_count=0)
+        return ToolResult(
+            "The project has no eligible indexed paper to check.",
+            (), summary,
+        )
     # "Which paper should I cite for BRAPH2?" asks for the paper that
     # introduces BRAPH2, judged as a statement that it does.
     statement, name = request_of(
@@ -755,9 +767,6 @@ def run(
             (), summary,
         )
 
-    by_file: dict[Path, list[Chunk]] = defaultdict(list)
-    for chunk in context.chunks:
-        by_file[chunk.path].append(chunk)
     # The statement is ranked once, for the papers and for each paper's
     # passages.
     rank = cache(context.rank)
@@ -779,6 +788,7 @@ def run(
                 max_tokens=settings.discovery_tokens,
             ),
             card_kinds=("scientific_paper",),
+            include_bibliographies=False,
         ))
         files = [
             path for path in discovery.sources if path in by_file

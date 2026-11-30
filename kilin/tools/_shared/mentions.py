@@ -35,6 +35,7 @@ import re
 from typing import Protocol
 
 from kilin.chunking import Chunk
+from kilin.source_eligibility import document_candidate, paper_request
 from kilin.retrievals.document_reading import dominant_path
 from kilin.tools._contract import ToolContext, ToolRequest, ToolResult
 from kilin.tools._shared.choose_document import document_scope
@@ -338,7 +339,13 @@ def collect_mentions(
             summary,
         )
 
-    indexed = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    physical = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    paper_scope = paper_request(request.question)
+    indexed = (
+        [path for path in physical if document_candidate(path)]
+        if paper_scope else physical
+    )
+    eligible = set(indexed)
     named, scoped_by = document_scope(request, context.ask_router, indexed)
     file_terms = [
         term
@@ -369,7 +376,8 @@ def collect_mentions(
         # A described document ("the Smith paper") is the file that
         # dominates a search for the description.
         path = dominant_path(
-            context.rank(document)[: context.retrieval_count]
+            [result for result in context.rank(document)
+             if result.chunk.path in eligible][: context.retrieval_count]
         )
         if path is not None:
             scope = [path]
@@ -391,7 +399,7 @@ def collect_mentions(
         turn_id=context.trace_turn_id,
     ):
         scan = scan_mentions(
-            context.chunks,
+            [chunk for chunk in context.chunks if chunk.path in eligible],
             terms,
             case_sensitive=settings.case_sensitive,
             whole_words=settings.whole_words,
@@ -399,7 +407,10 @@ def collect_mentions(
             paths=scope or None,
         )
 
-    unsearchable = () if scope else tuple(context.unsearchable(indexed))
+    unsearchable = () if scope else tuple(
+        path for path in context.unsearchable(physical)
+        if not paper_scope or document_candidate(path)
+    )
     summary.update(
         {
             "total_mentions": len(scan.mentions),

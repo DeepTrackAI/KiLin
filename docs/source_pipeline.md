@@ -197,6 +197,17 @@ resolved by `reference_check` only against files explicitly included
 in the workspace source inventory. See the
 [workspace source-access policy](security.md#workspace-source-access-policy).
 
+The intrinsic eligibility rules in `source_eligibility.py` distinguish
+bibliography containers (`.bib` and `.bbl`, case-insensitively) from
+independent document candidates. Both formats remain indexed physical files:
+file inventories, literal scans and explicit bibliography lookup retain their
+original paths and coordinates. Paper-oriented discovery, scientific-paper
+cards, reference suggestions, and project reports exclude these containers
+before applying selection limits. Eligibility of another suffix does not
+establish that its contents are a publication. These deterministic rules do
+not authorize additional reads or infer semantic relationships. Regression
+coverage is in [bibliography eligibility tests](../tests/kilin/test__bibliography_eligibility.py).
+
 The implementation uses the actual suffix-to-reader dispatch in
 `sources/sources.py` and its `extensions/` directory. An unsupported suffix
 may be decoded as text, but it is not thereby semantically parsed. PDF image

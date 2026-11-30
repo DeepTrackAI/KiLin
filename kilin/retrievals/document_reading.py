@@ -91,6 +91,7 @@ from pathlib import Path
 import re
 from typing import Final, Literal, TypeAlias
 
+from kilin.source_eligibility import bibliography_lookup, document_candidate
 from kilin.chunking import Chunk
 from kilin.defaults import load_defaults_section, require_default_int
 from kilin.retrievals.code_graph import CodeGraph
@@ -250,6 +251,10 @@ def read_document(
 
     """
 
+    if not bibliography_lookup(question, (path,) if path else ()):
+        chunks = [item for item in chunks if document_candidate(item.path)]
+        ranked = [item for item in ranked
+                  if document_candidate(item.chunk.path)]
     if not chunks:
         return None
 

@@ -6,6 +6,9 @@ sections, checks their structure and length, and saves the report to the
 project's `outputs/` directory. The model can still make factual errors:
 validation checks structure, not scientific correctness.
 
+Bibliography containers (`.bib` and `.bbl`) are excluded from paper
+selection. Explicit saved-output operands retain their existing behavior.
+
 ## Selecting the source paper or a saved output
 
 An explicitly named file in `outputs/` can be used as input to a new report.

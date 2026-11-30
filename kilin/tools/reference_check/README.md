@@ -217,6 +217,10 @@ project-specific settings can override the project type. See
 order. Other sections are internal thresholds. All values are read and
 validated on import.
 
+The citing document and publication candidates exclude bibliography containers.
+Selected `.bib` and `.bbl` companions remain available to the existing LaTeX
+reference-resolution pipeline, without changing its lookup precedence.
+
 ## Defaults
 
 ### `SETTINGS`

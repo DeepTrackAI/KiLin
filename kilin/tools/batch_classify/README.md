@@ -2,6 +2,10 @@
 
 This package owns the `batch_classify` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Occurrence classification retains bibliography matches for literal physical
+file scans; paper-oriented requests exclude bibliography containers unless
+lookup is explicit.
+
 ## Defaults
 
 ### `SETTINGS`

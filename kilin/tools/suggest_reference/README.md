@@ -91,6 +91,11 @@ Its `defaults.json` is independent of `kilin_defaults.json`.
 Project-type tool settings override the keys in `SETTINGS`. Other sections
 are internal thresholds. All values are read and validated on import.
 
+Bibliography containers (`.bib` and `.bbl`) cannot occupy a publication
+candidate slot in either discovery strategy. They remain available for
+explicit bibliography lookup, but an entry is not evidence from the cited
+publication itself.
+
 ## Defaults
 
 ### `SETTINGS`
