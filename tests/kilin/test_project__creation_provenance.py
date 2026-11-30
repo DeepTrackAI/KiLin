@@ -122,6 +122,30 @@ class TestProjectCreationProvenance(unittest.TestCase):
                              "a" * 64,
                          ))
 
+    def test_historical_application_release_forms_are_preserved(self):
+        project = kilin.initialize_project(self.destination, "code")
+        parser = self._parser(project)
+        path = project.root / "profile.ini"
+        for version in ("0.0.1", "0.0.1b1", "9.9.9rc2"):
+            with self.subTest(version=version):
+                parser.set("metadata", "created_with_kilin", version)
+                self._save(project, parser)
+                before = path.read_bytes()
+                reopened = kilin.open_project(project.root)
+                self.assertEqual(
+                    reopened.creation_provenance.created_with_kilin,
+                    version,
+                )
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_invalid_runtime_version_does_not_publish_project(self):
+        with patch.object(kilin, "__version__", "not-a-version"):
+            with self.assertRaisesRegex(ValueError, "created_with_kilin"):
+                kilin.initialize_project(self.destination, "code")
+        self.assertFalse(self.destination.exists())
+        created = kilin.initialize_project(self.destination, "code")
+        self.assertIsNotNone(created.creation_provenance)
+
     def test_new_runtime_uses_updated_type_but_retains_previous_origin(self):
         plugins = self.root / "plugins"
         directory = plugins / "project_types"
@@ -180,12 +204,26 @@ else:
         path = project.root / "profile.ini"
         for name, value in (
             ("created_with_kilin", None),
+            ("created_with_kilin", ""),
+            ("created_with_kilin", "not-a-version"),
+            ("created_with_kilin", "0.1"),
+            ("created_with_kilin", "v0.1.0"),
+            ("created_with_kilin", "0.01.0"),
+            ("created_with_kilin", "0.1.0-beta.2"),
+            ("created_with_kilin", "0.1.0b0"),
+            ("created_with_kilin", "0.1.0rc01"),
+            ("created_with_kilin", "0.1.0a1"),
+            ("created_with_kilin", "0.1.0.dev1"),
+            ("created_with_kilin", "0.1.0.post1"),
+            ("created_with_kilin", "0.1.0+local"),
+            ("created_with_kilin", "1!0.1.0"),
+            ("created_with_kilin", "0.1.\u0661"),
             ("created_with_project_type", "Invalid Name"),
             ("created_with_project_type_version", "1.0"),
             ("created_with_project_type_schema_version", "1.0"),
             ("created_with_project_type_sha256", "unknown"),
         ):
-            with self.subTest(field=name):
+            with self.subTest(field=name, value=value):
                 parser = ConfigParser()
                 parser.read_dict(original)
                 if value is None:
@@ -194,6 +232,9 @@ else:
                     parser.set("metadata", name, value)
                 self._save(project, parser)
                 before = path.read_bytes()
+                with self.assertRaisesRegex(ValueError, name):
+                    kilin.open_project(project.root)
+                self.assertEqual(path.read_bytes(), before)
                 with self.assertRaisesRegex(ValueError, name):
                     configure_project(project.root, {"temperature": 0.4})
                 self.assertEqual(path.read_bytes(), before)

@@ -266,7 +266,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         with redirect_stdout(sys.stderr):
             info = kilin.version_info()
         if options.json:
-            print(json.dumps(info, ensure_ascii=False, indent=2))
+            # Escape paths and diagnostics for restrictive stream encodings.
+            print(json.dumps(info, ensure_ascii=True, indent=2))
         else:
             _print_versions(info)
         return 0

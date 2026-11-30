@@ -5,7 +5,7 @@
 # pylint: disable=C0103:invalid-name
 
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 import json
 import os
 from pathlib import Path
@@ -170,6 +170,24 @@ class TestVersionCommands(unittest.TestCase):
                                     "Project types", "Persistent formats",
                                     "Pending plugin changes"):
                         self.assertIn(heading, output.getvalue())
+
+    def test_json_preserves_unicode_on_ascii_output(self):
+        info = {
+            "directory": "plugins-\u00e9-\u7814",
+            "errors": {"tools": "Unavailable: \u00e9 \u7814"},
+        }
+        output = BytesIO()
+        with (
+            TextIOWrapper(output, encoding="ascii", errors="strict")
+            as stream,
+            patch.object(kilin, "version_info", return_value=info),
+            redirect_stdout(stream),
+        ):
+            self.assertEqual(main(["--versions", "--json"]), 0)
+            stream.flush()
+            self.assertEqual(
+                json.loads(output.getvalue().decode("ascii")), info,
+            )
 
     def test_invalid_combinations_fail_before_discovery(self):
         for args in (["--json"], ["--gui", "--versions"],

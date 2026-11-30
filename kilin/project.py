@@ -915,7 +915,8 @@ def _creation_provenance(
     Raises
     ------
     ValueError
-        If the catalog does not provide a complete available identity.
+        If the application version is malformed or the catalog does not
+        provide a complete available identity.
 
     """
 
@@ -925,9 +926,9 @@ def _creation_provenance(
     if (info is None or not info.available or info.version is None
             or info.schema_version is None or info.sha256 is None):
         raise ValueError(f"Missing creation identity for {type_id!r}.")
+    app = _require_creation_application_version(kilin.__version__)
     return ProjectCreationProvenance(
-        kilin.__version__, type_id, info.version, info.schema_version,
-        info.sha256,
+        app, type_id, info.version, info.schema_version, info.sha256,
     )
 
 
@@ -1715,6 +1716,42 @@ def _read_profile(
     )
 
 
+def _require_creation_application_version(value: object) -> str:
+    """Validate the application release recorded in project provenance.
+
+    Parameters
+    ----------
+    value: object
+        Application version to capture or read from saved metadata.
+
+    Returns
+    -------
+    str
+        Original canonical release string, without normalization.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a supported canonical release spelling.
+
+    Notes
+    -----
+    Historical versions are not compared with the current runtime or the
+    native build limits. Only the canonical stable, beta and RC syntax
+    defined in the versioning policy is required.
+
+    """
+
+    number = r"(?:0|[1-9][0-9]*)"
+    pattern = rf"{number}\.{number}\.{number}(?:(?:b|rc)[1-9][0-9]*)?"
+    if not isinstance(value, str) or re.fullmatch(pattern, value) is None:
+        raise ValueError(
+            "Invalid metadata.created_with_kilin: "
+            f"{value!r} is not a canonical KíLín release version."
+        )
+    return value
+
+
 def _read_creation_provenance(
     parser: ConfigParser,
 ) -> ProjectCreationProvenance | None:
@@ -1746,7 +1783,9 @@ def _read_creation_provenance(
     section = "metadata"
     if not parser.has_section(section):
         return None
-    app = _required(parser, section, "created_with_kilin")
+    app = _require_creation_application_version(
+        _required(parser, section, "created_with_kilin"),
+    )
     type_id = _required(parser, section, "created_with_project_type")
     if _ID_PATTERN.fullmatch(type_id) is None:
         raise ValueError("Invalid metadata.created_with_project_type.")
