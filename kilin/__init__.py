@@ -257,6 +257,7 @@ from .sources import (
     read_repository_files,
 )
 from .trace_logging import (
+    TRACE_FORMAT_VERSION,
     FAILURE_POLICY_CHOICES,
     FAILURE_POLICY_RAISE,
     FAILURE_POLICY_WARN,
@@ -366,6 +367,7 @@ __all__ = [
     "SemanticResult",
     "SourceFile",
     "SourceUnit",
+    "TRACE_FORMAT_VERSION",
     "TRACE_EVENT_ANSWER_ACTIVITY",
     "TRACE_EVENT_EMBEDDING_TOKENS_PREPARED",
     "TRACE_EVENT_LLM_CALL_INPUT",

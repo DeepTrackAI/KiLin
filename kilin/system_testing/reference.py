@@ -25,13 +25,19 @@ import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Final
 
 from ._filesystem import is_incidental_metadata
 from ._inspection import inspection_suffix
 from .traces import TraceEvent, read_json
 from .validation import ValidationReport
 
-__all__ = ["receipt_path", "publish_receipt", "inspect_receipt"]
+__all__ = [
+    "receipt_path", "publish_receipt", "inspect_receipt",
+    "REFERENCE_RECEIPT_FORMAT_VERSION",
+]
+
+REFERENCE_RECEIPT_FORMAT_VERSION: Final[int] = 1
 
 
 def receipt_path(original: Path) -> Path:
@@ -143,7 +149,8 @@ def publish_receipt(original: Path, report: ValidationReport,
     target = receipt_path(original)
     if target.exists() or target.is_symlink():
         raise FileExistsError(target)
-    data = {"format_version": 1, "reference": original.name,
+    data = {"format_version": REFERENCE_RECEIPT_FORMAT_VERSION,
+            "reference": original.name,
             "event_count": report.event_count,
             "operation_count": len(report.operations),
             "prefix_sha256": _prefix_digest(report.events,
@@ -192,7 +199,7 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
             raise ValueError(f"Nonregular receipt: {path}")
         data = read_json(path.parent, path.name)
         if (type(data["format_version"]) is not int or
-                data["format_version"] != 1 or
+                data["format_version"] != REFERENCE_RECEIPT_FORMAT_VERSION or
                 data["reference"] != original.name):
             raise ValueError("Receipt does not identify this reference.")
         count, operations = data["event_count"], data["operation_count"]

@@ -31,7 +31,7 @@ from pathlib import Path
 import platform
 import subprocess
 from tempfile import NamedTemporaryFile, mkdtemp
-from typing import TYPE_CHECKING
+from typing import Final, TYPE_CHECKING
 
 import kilin
 
@@ -44,7 +44,12 @@ from .validation import ValidationReport
 if TYPE_CHECKING:
     from .experiment import Experiment
 
-__all__ = ["ManagedReplay", "run_replay", "execution_provenance"]
+__all__ = [
+    "ManagedReplay", "run_replay", "execution_provenance",
+    "REPLAY_RECEIPT_FORMAT_VERSION",
+]
+
+REPLAY_RECEIPT_FORMAT_VERSION: Final[int] = 1
 
 _RECEIPT = "logs/system_testing_execution.json"
 
@@ -217,7 +222,7 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
             return {"status": "unavailable"}
         data = read_json(workspace, _RECEIPT)
         if (type(data["format_version"]) is not int or
-                data["format_version"] != 1 or
+                data["format_version"] != REPLAY_RECEIPT_FORMAT_VERSION or
                 data["status"] != "completed"):
             raise ValueError("Invalid execution receipt format.")
         if report.workspace != workspace.resolve():
@@ -344,7 +349,8 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
             plugins = preflight_plugins(report.operations)
         except Exception as error:
             raise ReplayError(target, None, 0, str(error)) from error
-        provenance = {"format_version": 1, "status": "running",
+        provenance = {"format_version": REPLAY_RECEIPT_FORMAT_VERSION,
+                      "status": "running",
                       "reference": _fingerprint(report),
                       "environment": {**_environment(), "plugins": plugins},
                       "started_at_utc": datetime.now(timezone.utc).isoformat()}

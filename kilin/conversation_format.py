@@ -56,6 +56,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from kilin._trace_project import TRACE_FORMAT_VERSION
+
 __all__ = [
     "CONVERSATION_SESSION_KEY",
     "CONVERSATION_SESSION_TITLE",
@@ -119,9 +121,10 @@ def conversation_state(
     Raises
     ------
     ValueError
-        If the payload is malformed, contains obsolete conversation fields,
-        reserves the session key for another purpose, or has an ambiguous
-        conversation category. Reading never modifies the supplied payload.
+        If the payload is malformed, declares an unsupported trace version,
+        contains obsolete conversation fields, reserves the session key for
+        another purpose, or has an ambiguous conversation category. Reading
+        never modifies the supplied payload.
 
     Notes
     -----
@@ -134,6 +137,14 @@ def conversation_state(
     invalid = "The saved conversation is invalid."
     if not isinstance(payload, dict) or "conversation" in payload:
         raise ValueError(invalid)
+    # State-only conversation files may not yet have a trace header. A
+    # declared trace version must be understood before any reader or writer
+    # interprets the stored sessions.
+    if "trace_format_version" in payload and (
+        type(payload["trace_format_version"]) is not int
+        or payload["trace_format_version"] != TRACE_FORMAT_VERSION
+    ):
+        raise ValueError(f"{invalid} Unsupported trace format version.")
     trace = payload.get("trace")
     if isinstance(trace, dict) and "sessions" in trace:
         raise ValueError(invalid)

@@ -172,7 +172,10 @@ __all__ = [
     "SourceVersion",
     "list_source_versions",
     "include_explicit_imports",
+    "SOURCE_MANIFEST_VERSION",
 ]
+
+SOURCE_MANIFEST_VERSION: Final[int] = 1
 
 # Workspace folders whose files may be copied into the sources: what KíLín
 # wrote (kilin.tools._shared.outputs) and the report templates.
@@ -1285,8 +1288,10 @@ def _read_records(path: Path) -> list[_SourceRecord]:
     if not path.is_file():
         return []
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict) or payload.get("version") != 1:
-        raise ValueError("Invalid workspace source list.")
+    if (not isinstance(payload, dict)
+            or type(payload.get("version")) is not int
+            or payload["version"] != SOURCE_MANIFEST_VERSION):
+        raise ValueError("Invalid workspace source list format version.")
     records = payload.get("sources")
     if not isinstance(records, list):
         raise ValueError("Invalid workspace source list.")
@@ -1408,7 +1413,8 @@ def _write_records(path: Path, records: list[_SourceRecord]) -> None:
     try:
         with stream:
             stream.write(
-                json.dumps({"version": 1, "sources": records}, indent=2)
+                json.dumps({"version": SOURCE_MANIFEST_VERSION,
+                            "sources": records}, indent=2)
                 + "\n"
             )
         temporary.replace(path)
