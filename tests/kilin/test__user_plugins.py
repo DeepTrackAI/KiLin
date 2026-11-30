@@ -25,7 +25,7 @@ from tests.kilin._project_type_support import _type_data
 _ROOT = Path(__file__).resolve().parents[2]
 _SOURCE = '''from dataclasses import dataclass
 from pathlib import Path
-from kilin.tools import Tool, ToolResult, WorkspaceResource, check_int
+from kilin.tools import Tool, ToolResult, template_resource, check_int
 from .helper import word
 
 @dataclass(frozen=True)
@@ -40,8 +40,8 @@ def run(settings, request, context):
     return ToolResult(word * settings.count + suffix, (), {})
 
 def resources(settings):
-    return (WorkspaceResource(Path(__file__).parent / "template.md",
-                              "templates/example.md"),)
+    return (template_resource(Path(__file__).parent / "template.md",
+                              "NAME"),)
 
 PLUGIN = Tool(name="NAME", summary="Example user tool.", version="1.2.3",
               api_version=1, parse_settings=parse_settings, run=run,
@@ -146,7 +146,7 @@ assert kind.available and kind.required_tools == ("user_repeat",)
 assert kind.origin == "user" and len(kind.sha256) == 64
 root = Path("workspace").resolve()
 kilin.initialize_project(root, "user-repeat")
-assert (root / "templates/example.md").read_text() == "# User\\n"
+assert (root / "templates/user_repeat/example.md").read_text() == "# User\\n"
 assert project_tool_settings(root)[0]["settings"]["count"] == 3
 save_tool_settings(root, "user_repeat", {"count": 4})
 use = kilin.project_type("user-repeat").intents["explain"].tool

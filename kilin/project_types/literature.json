@@ -267,7 +267,7 @@
       }
     },
     "templated_report": {
-      "description": "Write a report on one document with one of the project's report templates (Markdown files in templates/), named by its title or file name, and save it to outputs/; also list the project's templates or check one. Examples: \"write a journal club summary of smith20\", \"fill the lab notes template for patil25\", \"which templates do I have?\", \"check my journal_club template\". When no template is named, the user chooses one. Not for a short informal summary (paper_overview).",
+      "description": "Write a report on one document with one of the project's report templates (Markdown files in templates/generate_paper_summary/), named by its title or file name, and save it to outputs/; also list the project's templates or check one. Examples: \"write a journal club summary of smith20\", \"fill the lab notes template for patil25\", \"which templates do I have?\", \"check my journal_club template\". When no template is named, the user chooses one. Not for a short informal summary (paper_overview).",
       "history": {
         "policy": "none"
       },
@@ -294,7 +294,7 @@
       ]
     },
     "templated_project_report": {
-      "description": "Write one report on all the documents of the project with a project report template (scope: project, in templates/), reading every document, and save it to outputs/: a project overview, a literature table, or a template of the user's. Examples: \"write a project overview\", \"summarize the whole project\", \"make a literature table of all the papers\", \"wrap up everything in the collection\". When no template is named, the user chooses one. Not for an overview of one topic across the papers (report_generation), nor for one document (paper reports).",
+      "description": "Write one report on all the documents of the project with a project report template (scope: project, in templates/project_summary/), reading every document, and save it to outputs/: a project overview, a literature table, or a template of the user's. Examples: \"write a project overview\", \"summarize the whole project\", \"make a literature table of all the papers\", \"wrap up everything in the collection\". When no template is named, the user chooses one. Not for an overview of one topic across the papers (report_generation), nor for one document (paper reports).",
       "cues": [
         "\\b(?:summar\\w*|overview|report|tables?|wrap\\s*up|synthes\\w*|review)\\b[^\\n]{0,60}?\\b(?:whole|entire|all)\\s+(?:of\\s+)?(?:the\\s+|this\\s+|my\\s+|our\\s+)?(?:project|collection|papers|documents|articles|sources)\\b",
         "\\b(?:whole|entire)\\s+(?:project|collection)\\b[^\\n]{0,40}?\\b(?:summar\\w*|overview|report)\\b",

@@ -457,7 +457,8 @@ class ToolRouting:
     """Routing a tool adds to its intent for one project.
 
     A tool whose use depends on the project's own files (the report
-    templates in ``templates/``) describes them for routing, so a new file
+    templates under ``templates/<tool_name>/``) describes them for routing,
+    so a new file
     is routed to without editing the project type.
 
     Attributes

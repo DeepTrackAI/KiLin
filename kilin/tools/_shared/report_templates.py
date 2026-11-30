@@ -11,8 +11,8 @@ Shared by the tools that write reports from templates
 (``generate_paper_summary`` for one document, ``project_summary`` for a
 whole project). Each tool ships its own templates in its package and
 passes its own limits as ``TemplateRules``. Each project has its own
-``templates/`` folder, next to ``sources/`` and ``outputs/`` and never
-indexed; adding a ``.md`` file there adds a format, deleting it removes the
+``templates/<tool_name>/`` directory for each report tool, never indexed;
+adding a ``.md`` file there adds a format, and deleting it removes that
 format only from that project.
 
 Templates are read fresh on every load, so edits apply at once. A template

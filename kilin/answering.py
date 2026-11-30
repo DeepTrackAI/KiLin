@@ -182,6 +182,10 @@ from kilin.project_type import (
     ProjectType,
 )
 from kilin.tools._registry import registered_tools
+from kilin.tools._shared.report_selection import (
+    qualified_references,
+    report_intent_override,
+)
 
 __all__ = [
     "HISTORY_CITATION_MARKER",
@@ -1045,8 +1049,12 @@ def route_question(
             chat, system, prompt, max_new_tokens=_ROUTER_MAX_TOKENS
         )
     except Exception as error:  # A routing failure must not stop answers.
+        explicit = (
+            report_intent_override(project, question, ())
+            if qualified_references(question) else None
+        )
         return RouteDecision(
-            intent=project.default_intent,
+            intent=explicit or project.default_intent,
             standalone=not any(
                 not item["skip"] for item in representations
             ),
@@ -1379,7 +1387,7 @@ def another_way_guidance(number: int) -> str:
 
 
 def _cued_intent(project: ProjectType, question: str) -> str | None:
-    """Return the first intent whose cue the question matches, if any.
+    """Prefer explicit report references, otherwise the first matching cue.
 
     Parameters
     ----------
@@ -1395,14 +1403,12 @@ def _cued_intent(project: ProjectType, question: str) -> str | None:
 
     """
 
-    return next(
-        (
-            intent_id
-            for intent_id, intent in project.intents.items()
-            if any(pattern.search(question) for pattern in intent.cues)
-        ),
-        None,
+    matched = tuple(
+        intent_id for intent_id, intent in project.intents.items()
+        if any(pattern.search(question) for pattern in intent.cues)
     )
+    explicit = report_intent_override(project, question, matched)
+    return explicit or (matched[0] if matched else None)
 
 
 def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
