@@ -445,9 +445,11 @@ mirroring API with different semantics.
 The following GUI-independent core functions manage user-owned files:
 
 - `kilin.add_project_files(project, folder, paths, replace=False)` copies
-  selected local files or directories into `outputs/` or `templates/`.
-  Naming collisions are given numerical suffixes unless replacement is
-  explicitly requested.
+  selected local files or directories into `outputs/`, `templates/`, or an
+  existing subdirectory within either. Naming collisions use numeric suffixes
+  unless replacement is explicitly requested.
+- `kilin.create_project_folder(project, folder, name)` creates one new
+  subdirectory under an existing editable directory, without overwriting.
 - `kilin.replace_project_file(project, path, source)` replaces an existing
   regular file in one of those folders.
 - `kilin.remove_project_files(project, paths)` removes files or directories
@@ -458,7 +460,10 @@ The following GUI-independent core functions manage user-owned files:
 
 All paths are checked for containment and symlink traversal. These
 operations do not require a model or reindexing, and the GUI only delegates
-the file operations and reports their results.
+the file operations and reports their results. The workspace tree's context
+menu adds files to the selected directory (or the selected file's parent)
+and creates subdirectories. Native file drops target the deepest visible
+editable directory at the drop position.
 
 ## Failure behavior and limitations
 

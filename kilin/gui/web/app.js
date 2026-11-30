@@ -763,19 +763,22 @@ function showFolderCount(folder) {
  * @param selectable True gives each row a checkbox (the source preview).
  *   False gives plain rows (the workspace tree), so clicking a file's
  *   name does not also click its delete button.
+ * @param workspacePath Explicit workspace path, including empty folders.
  * @returns New details element containing the branch.
  */
-function branch(name, children, paths, selection, depth = 0, enabled = null, reasons = {}, selectable = true) {
+function branch(name, children, paths, selection, depth = 0, enabled = null, reasons = {}, selectable = true, workspacePath = null) {
   const details = document.createElement("details");
   details.className = "tree-folder";
-  const key = `${name}|${paths[0] || ""}`;
+  const ownPath = workspacePath ?? (selectable ? null : name);
+  const key = `${name}|${paths[0] || ownPath || ""}`;
   if (depth < 1 || expandedFolders.has(key)) details.open = true;
   details.addEventListener("toggle", () => {
     if (!details.isConnected) return;
     details.open ? expandedFolders.add(key) : expandedFolders.delete(key);
   });
   // Root-relative trees (the workspace) can recover the folder's own path.
-  if (paths[0]) details.dataset.path = paths[0].split("/").slice(0, depth + 1).join("/");
+  if (ownPath !== null) details.dataset.path = ownPath;
+  else if (paths[0]) details.dataset.path = paths[0].split("/").slice(0, depth + 1).join("/");
   // Direct contents only (not nested levels), shown by the workspace tree.
   details.dataset.folders = String(children.directories.size);
   details.dataset.files = String(children.files.length);
@@ -799,7 +802,8 @@ function branch(name, children, paths, selection, depth = 0, enabled = null, rea
   const content = document.createElement("div");
   content.className = "tree-children";
   for (const [folder, node] of [...children.directories].sort()) {
-    content.append(branch(folder, node, allFiles(node), selection, depth + 1, enabled, reasons, selectable));
+    const childPath = ownPath === null ? null : `${ownPath}/${folder}`;
+    content.append(branch(folder, node, allFiles(node), selection, depth + 1, enabled, reasons, selectable, childPath));
   }
   for (const file of children.files.sort()) {
     // A label forwards clicks to its first control, so plain rows are divs.
@@ -3573,7 +3577,7 @@ function renderWorkspace(paths) {
     // control, or clicking a file's name would also ask to delete it.
     const item = branch(name, node, files, new Set(), 0, null, {}, false);
     // Sources and outputs start open; the other folders stay folded.
-    const key = `${name}|${files[0] || ""}`;
+    const key = `${name}|${files[0] || name}`;
     const startsOpen = name === "sources" || name === "outputs";
     item.open = startsOpen ? !collapsedWorkspaceFolders.has(key) : expandedFolders.has(key);
     item.addEventListener("toggle", () => {
@@ -3650,7 +3654,7 @@ function renderWorkspace(paths) {
       });
       const hint = document.createElement("p");
       hint.className = "source-drop-hint";
-      hint.textContent = "Right-click to add, replace, or delete; never indexed";
+      hint.textContent = "Right-click to add files, create folders, replace, or delete; never indexed";
       item.querySelector("summary").append(hint);
       item.addEventListener("contextmenu", (event) => {
         const row = event.target.closest(".tree-file, .tree-folder > summary");
@@ -3729,9 +3733,11 @@ function visibleRect(target) {
 function syncSourceDropTarget() {
   if (!bridge?.setSourceDropTarget) return;
   const sources = visibleRect(ready ? byId("workspace-source-drop") : byId("drop-zone"));
-  const folders = ready ? EDITABLE_FOLDERS.flatMap((name) => {
-    const rect = visibleRect(document.querySelector(`#workspace-tree details[data-path="${name}"]`));
-    return rect ? [{ name, ...rect }] : [];
+  const folders = ready ? [...document.querySelectorAll("#workspace-tree details[data-path]")].flatMap((folder) => {
+    const name = folder.dataset.path;
+    if (!EDITABLE_FOLDERS.some((root) => name === root || name.startsWith(`${root}/`))) return [];
+    const rect = visibleRect(folder);
+    return rect?.width && rect?.height ? [{ name, ...rect }] : [];
   }) : [];
   sendSourceDropBounds(JSON.stringify({ ...(sources || {}), folders }));
 }
@@ -3847,7 +3853,11 @@ function showWorkspaceMenu(x, y, items) {
  * @param isFile Whether the path is a file rather than a folder.
  */
 function showFolderMenu(x, y, folder, path, isFile) {
-  const items = [[`Add files to ${folder}…`, () => bridge.chooseFolderFiles(folder, "add")]];
+  const destination = isFile ? path.slice(0, path.lastIndexOf("/")) : path;
+  const items = [
+    [`Add files to ${destination}…`, () => bridge.chooseFolderFiles(destination, "add")],
+    ["Create folder…", () => createWorkspaceFolder(destination)],
+  ];
   if (isFile) {
     items.push(["Replace with another file…", () => bridge.chooseFolderFiles(folder, path)]);
     items.push(["Copy to sources (and index it)…", () => copyToSources(path)]);
@@ -3857,6 +3867,29 @@ function showFolderMenu(x, y, folder, path, isFile) {
       () => deleteFromFolder(folder, path, isFile)]);
   }
   showWorkspaceMenu(x, y, items);
+}
+
+/**
+ * Ask for a new directory name without leaving the workspace.
+ * @param folder Existing workspace-relative editable directory.
+ */
+async function createWorkspaceFolder(folder) {
+  if (busy || !bridge) return;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.placeholder = "Folder name";
+  input.setAttribute("aria-label", "Folder name");
+  byId("kilin-ask-message").after(input);
+  try {
+    const choice = askKilin(`Create folder in ${folder}?`, "Enter a name for the new folder.", "Create");
+    input.focus();
+    if (!await choice || busy) return;
+    const name = input.value.trim();
+    if (!name) return;
+    editFolder({ folder, operation: "mkdir", name }, `Creating folder in ${folder}…`);
+  } finally {
+    input.remove();
+  }
 }
 
 /**
@@ -3911,7 +3944,8 @@ async function folderFilesChosen(folder, purpose, paths) {
     return;
   }
   const names = paths.map((path) => String(path).split(/[\\/]/).pop());
-  const taken = names.filter((name) => workspacePaths.has(`${folder}/${name}`));
+  const taken = names.filter((name) => workspacePaths.has(`${folder}/${name}`)
+    || workspacePaths.has(`${folder}/${name}/`));
   let replace = false;
   if (taken.length) {
     const what = taken.length === 1 ? `“${taken[0]}” is` : `${taken.map((name) => `“${name}”`).join(", ")} are`;
