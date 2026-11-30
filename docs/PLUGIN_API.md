@@ -21,8 +21,9 @@ existing documented behavior within a generation.
 
 The runtime discovers distribution and user-level tool packages. Each
 bundled descriptor declares its individual version and API explicitly.
-Both declarations are required; missing fields are errors. Project types have a separate JSON
-`schema_version` and a runtime catalog retaining missing-tool diagnostics;
+Both declarations are required; missing fields are errors. Project types
+declare their own implementation `version` and separate JSON
+`schema_version`. Their runtime catalog retains missing-tool diagnostics;
 see [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md).
 
 Tool Python code is trusted, in-process code. An API check establishes
@@ -344,6 +345,7 @@ the minimal tool above:
 
 ```json
 {
+  "version": "0.1.0",
   "schema_version": 1,
   "display_name": "Repetition",
   "description": "Repeat a question using a deterministic tool.",
@@ -504,8 +506,9 @@ Open **Settings > Plugins**, above the project-specific settings tabs. This
 application-level section is available before creating a workspace or loading
 models. The existing project Tools tab continues to edit the settings of tools
 used by that project, not the installed plugins. The Plugins section displays
-bundled and user entries separately, including unavailable definitions, API or
-schema versions, captured digests, required tools and diagnostics. Bundled
+bundled and user entries separately, including unavailable definitions,
+implementation versions, API or schema generations, captured digests,
+required tools and diagnostics. Bundled
 entries are read-only; a conflicting user copy is shown separately and can be
 removed. Refresh reads the current catalog and durable operation queue, not a
 hot-reloaded catalog.
@@ -537,8 +540,8 @@ and the [frontend regression tests](../tests/kilin/gui/test__plugins_frontend.py
 
 ## Execution identity
 
-The immutable discovery records retain an origin, version (tool version and
-API generation, or project-type schema version), and SHA-256 digest. Tool
+The immutable discovery records retain an origin, implementation version,
+API or schema generation, and SHA-256 digest. Tool
 identity hashes sorted relative file names and contents, excluding bytecode
 and `__pycache__`; JSON identity hashes the captured definition bytes.
 These portable identities do not include absolute user paths. The trace's

@@ -96,7 +96,8 @@ const inventory = {
           {name: "broken", origin: "user", available: false,
            error: "<script>unsafe diagnostic</script>"}],
   project_types: [{type_id: "missing", origin: "user", available: false,
-                   schema_version: 1, required_tools: ["not_installed"],
+                   version: "0.1.0", schema_version: 1,
+                   required_tools: ["not_installed"],
                    error: "Missing tool"}],
   installed: [{kind: "tool", name: "bundled", path: "/plugins/bundled"},
               {kind: "tool", name: "broken", path: "/plugins/broken"},
@@ -150,6 +151,7 @@ assert.match(allText(group("tool:user")), /<script>unsafe diagnostic/);
 assert.equal(buttons(group("tool:distribution")).length, 0);
 assert.equal(buttons(group("tool:user")).length, 4);
 assert.match(allText(group("project_type:user")), /not_installed/);
+assert.match(allText(group("project_type:user")), /Version 0\.1\.0/);
 assert.equal(busy, false);
 busy = true;
 panel.refreshIfOpen();

@@ -30,6 +30,8 @@ from collections import defaultdict
 from copy import deepcopy
 import re
 
+from kilin.plugins._versioning import _is_semver
+
 from .timeline import TimelineOperation
 from .traces import TraceEvent
 
@@ -67,18 +69,14 @@ def _observation(
         return result
     key = "type_id" if kind == "project_type" else "name"
     version = "schema_version" if kind == "project_type" else "api_version"
-    required = {key, "origin", version, "sha256"}
-    if kind == "tool":
-        required.add("version")
+    required = {key, "origin", version, "sha256", "version"}
     if (not isinstance(identity, dict) or set(identity) != required
             or identity[key] != name
             or identity["origin"] not in ("distribution", "user")
             or type(identity[version]) is not int or identity[version] < 1
             or not isinstance(identity["sha256"], str)
             or re.fullmatch(r"[0-9a-f]{64}", identity["sha256"]) is None
-            or (kind == "tool" and (
-                not isinstance(identity["version"], str)
-                or not identity["version"].strip()))):
+            or not _is_semver(identity["version"])):
         result.update(status="invalid", error="Invalid plugin identity.")
     else:
         result.update(status="recorded", identity=deepcopy(identity))

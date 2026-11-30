@@ -249,6 +249,7 @@ class TestPluginProtocol(unittest.TestCase):
             self.assertEqual(info["origin"], "user")
             self.assertEqual(info["version"], "1.0.0")
             self.assertTrue(type_info(active)["available"])
+            self.assertEqual(type_info(active)["version"], "0.1.0")
             self.assertEqual(type_info(active)["schema_version"], 1)
             execute_tool("example")
 

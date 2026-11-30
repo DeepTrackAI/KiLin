@@ -54,8 +54,8 @@ Key Features
 
     Structural validation is independent of tool availability. The
     runtime catalog then binds each tool reference and records failures
-    with the type and field. The independent JSON schema version defaults
-    to 1 for existing definitions.
+    with the type and field. Every definition declares its implementation
+    version and the independent JSON schema generation explicitly.
 
 Module Structure
 ----------------
@@ -208,6 +208,7 @@ from kilin.defaults import (
     require_default_nonnegative_int,
 )
 from kilin.plugins._lifecycle import _ensure_runtime
+from kilin.plugins._versioning import _is_semver, _require_semver
 from kilin.retrievals.evidence_budget import (
     COVERAGE_MODES, EvidenceLimits,
 )
@@ -518,6 +519,10 @@ class ProjectType:
     ----------
     id: ProjectTypeId
         Identifier written to ``profile.ini``.
+    version: str
+        Explicit independent implementation version (SemVer 2.0.0).
+    schema_version: int
+        Declared JSON schema generation implemented by the definition.
     display_name: str
         Name shown when choosing a type.
     description: str
@@ -581,6 +586,8 @@ class ProjectType:
     """
 
     id: ProjectTypeId
+    version: str
+    schema_version: int
     display_name: str
     description: str
     extensions: tuple[str, ...]
@@ -909,11 +916,13 @@ def _schema_version(data: dict) -> int:
     Returns
     -------
     int
-        Supported schema version; missing means the original version 1.
+        Explicit supported schema generation.
 
     """
 
-    version = data.get("schema_version", 1)
+    if "schema_version" not in data:
+        raise ValueError("Project type requires explicit schema_version.")
+    version = data["schema_version"]
     if type(version) is not int or version != PROJECT_TYPE_SCHEMA_VERSION:
         raise ValueError(
             f"Project type schema_version {version!r} is unsupported; "
@@ -1193,12 +1202,16 @@ def _parse_project_type(
     if not isinstance(data, dict):
         raise ValueError(f"Project type {type_id!r} must be an object.")
 
-    _schema_version(data)
+    schema_version = _schema_version(data)
+    version = _require_semver(
+        data.get("version"), f"Project type {type_id!r} version",
+    )
     reject_unknown(
         type_id,
         data,
         (
             "schema_version",
+            "version",
             "display_name",
             "description",
             "extensions",
@@ -1409,6 +1422,8 @@ def _parse_project_type(
 
     return ProjectType(
         id=type_id,
+        version=version,
+        schema_version=schema_version,
         display_name=_text(type_id, data, "display_name"),
         description=_text(type_id, data, "description"),
         extensions=extensions,
@@ -1481,8 +1496,10 @@ class ProjectTypeInfo:
         when resolution itself failed.
     origin: str
         Distribution or user-level source of the definition.
+    version: str | None
+        Declared implementation version, if readable and valid SemVer.
     schema_version: int | None
-        Declared schema version, if readable and an integer.
+        Declared schema generation, if readable and an integer.
     required_tools: tuple[str, ...]
         Tool IDs from the structurally valid definition, in sorted order.
     error: str | None
@@ -1497,6 +1514,7 @@ class ProjectTypeInfo:
     type_id: str
     path: Path
     origin: str
+    version: str | None
     schema_version: int | None
     required_tools: tuple[str, ...]
     error: str | None
@@ -1514,6 +1532,7 @@ class ProjectTypeInfo:
 
         return {
             "type_id": self.type_id, "origin": self.origin,
+            "version": self.version,
             "schema_version": self.schema_version, "sha256": self.sha256,
         }
 
@@ -1623,6 +1642,7 @@ def _type_record(
     raw = None
     definition = None
     version = None
+    schema_version = None
     required = ()
     error = None
     digest = None
@@ -1636,9 +1656,12 @@ def _type_record(
         content = source.read_bytes()
         digest = sha256(content).hexdigest()
         raw = _read_type_json(source, content)
-        declared = raw.get("schema_version", 1)
-        if type(declared) is int:
+        declared = raw.get("version")
+        if _is_semver(declared):
             version = declared
+        declared_schema = raw.get("schema_version")
+        if type(declared_schema) is int:
+            schema_version = declared_schema
         structure = _parse_project_type(path.stem, raw, bind_tools=False)
         required = tuple(sorted({
             intent.tool.name for intent in structure.intents.values()
@@ -1649,8 +1672,8 @@ def _type_record(
     except (Exception, SystemExit) as failure:
         error = str(failure) or type(failure).__name__
     info = ProjectTypeInfo(
-        path.stem, source, origin, version, required, error, digest,
-        bind_tools,
+        path.stem, source, origin, version, schema_version, required,
+        error, digest, bind_tools,
     )
     return _ProjectTypeRecord(info, raw, definition)
 
@@ -1682,7 +1705,7 @@ def _build_project_type_catalog(
     for path in sorted(Path(directory).glob("*.json")):
         if path.stem in reserved:
             info = ProjectTypeInfo(
-                path.stem, path.absolute(), origin, None, (),
+                path.stem, path.absolute(), origin, None, None, (),
                 f"Project type ID {path.stem!r} is already registered.",
             )
             record = _ProjectTypeRecord(info, None, None)
@@ -1733,7 +1756,7 @@ def _runtime_catalog() -> dict[str, _ProjectTypeRecord]:
                 except (OSError, ValueError) as error:
                     rejected.append(ProjectTypeInfo(
                         "<project types directory>", user_dir, "user",
-                        None, (), str(error),
+                        None, None, (), str(error),
                     ))
                 _rejected_types = tuple(rejected)
                 _catalog = records

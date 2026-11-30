@@ -146,8 +146,9 @@ def validate_project_type(
     Returns
     -------
     ProjectTypeInfo
-        Captured schema information, required tools and any error. The
-        bound flag distinguishes structural checks from fully bound types.
+        Captured implementation version, schema, required tools and any
+        error. The bound flag distinguishes structural checks from fully
+        bound types.
 
     """
 

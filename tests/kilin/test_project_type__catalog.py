@@ -77,6 +77,7 @@ class TestProjectTypeCatalog(unittest.TestCase):
         self.assertEqual(kilin.project_type_ids(), ("alpha", "zeta"))
         self.assertEqual(catalog["alpha"].origin, "distribution")
         self.assertEqual(catalog["alpha"].path, self.types / "alpha.json")
+        self.assertEqual(catalog["alpha"].version, "0.1.0")
         self.assertEqual(catalog["alpha"].schema_version, 1)
         self.assertEqual(catalog["bad-version"].schema_version, 2)
         self.assertIn("schema_version", catalog["bad-version"].error)

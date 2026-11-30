@@ -11,8 +11,9 @@ trusted validation or installation. See the [authoring guide](../../docs/PLUGIN_
 | [source_note](tools/source_note/) | [source-notes.json](project_types/source-notes.json) | Public data contracts, optional metadata, declared resource, recorded choice, exact evidence and unique output. |
 | [word_count](tools/word_count/) | [output-word-count.json](project_types/output-word-count.json) | Tutorial 180's bounded deterministic analysis of a Markdown output. |
 
-All examples use the public tool API v1 and declare their individual version
-as `0.1.0`. No model calls or third-party dependencies beyond KíLín are needed
+All example tools use the public tool API v1 and declare their individual
+version as `0.1.0`. Each example project type declares version `0.1.0` and
+schema generation 1. No model calls or third-party dependencies beyond KíLín are needed
 by the operations. Ordinary application startup and indexing can still
 require configured models. The package folder name must be preserved, or
 changed consistently with its descriptor ID and JSON references.
