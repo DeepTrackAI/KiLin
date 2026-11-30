@@ -133,7 +133,7 @@ paths and source paths remain subject to downstream core validation.
 | `add_project_sources` | `sources` | Optional `decisions` maps `sources/` paths to sync actions. Copy eligible new sources, apply supplied choices for existing copies, and reindex once. |
 | `remove_project_sources` | `paths` | Remove confirmed copied project sources |
 | `sync_sources` | None | Optional `decisions` maps `sources/` paths to `import`, `replace`, `keep_both`, `delete` or `keep`; an explicit map leaves unlisted files untouched. Omitted or `null` decisions use the core automatic policy: update changed unedited copies, remove deleted unedited copies, and import no new files. Reindex afterward. |
-| `edit_folder` | None | `folder`, `operation` default to `""`; other fields forwarded as keyword arguments |
+| `edit_folder` | None | `folder` is an editable workspace-relative directory (including a nested directory); `operation` is `add`, `replace`, `remove`, or `mkdir`. For `mkdir`, provide `name` as one directory component; other fields are forwarded as keyword arguments. Returns `folder_changed` on success. |
 | `rename_project` | `name` | Rename the project |
 | `delete_project` | `project` | Move that closed project to `.deleted/` beside it (`kilin.project.delete_project`); then send `projects` |
 | `apply_indexing` | `settings` | Atomically save validated indexing settings, reopen the project and revalidate its index; send `indexing_applied` with the `profile` only after reopening succeeds |

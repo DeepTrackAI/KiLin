@@ -275,6 +275,7 @@ from .trace_logging import (
 )
 from .project_files import (
     add_project_files,
+    create_project_folder,
     list_project_files,
     remove_project_files,
     replace_project_file,
@@ -437,6 +438,7 @@ __all__ = [
     "SourceChanges",
     "SourceVersion",
     "add_project_files",
+    "create_project_folder",
     "replace_project_file",
     "remove_project_files",
     "list_project_files",
