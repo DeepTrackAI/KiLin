@@ -76,7 +76,44 @@
       "before": "study brain network memory capacity"
     }
   ],
-  "suggestions": [],
+  "suggestions": [
+    {
+      "text": "Free and open-source software platforms for brain connectivity analysis include GAT.",
+      "original": "hosseini12gat.pdf"
+    },
+    {
+      "text": "Free and open-source software platforms for brain connectivity analysis include BrainNet Viewer.",
+      "original": "xia13brainnet.pdf"
+    },
+    {
+      "text": "Free and open-source software platforms for brain connectivity analysis include GRETNA.",
+      "original": "wang15gretna.pdf"
+    },
+    {
+      "text": "Free and open-source software platforms for brain connectivity analysis include BRAPH 1.",
+      "original": "mijalkov17braph.pdf"
+    },
+    {
+      "text": "BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning.",
+      "original": "yao25connecting.pdf"
+    },
+    {
+      "text": "BRAPH 2 has been used to implement a standalone distribution for reservoir computing to study brain network memory capacity.",
+      "original": "mijalkov25computational.pdf"
+    },
+    {
+      "text": "BRAPH 2 has been used to create a specialized pipeline for dendritic spine loss in postmortem brain tissue.",
+      "original": "mijalkov21dendritic.pdf"
+    },
+    {
+      "text": "Network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions.",
+      "original": "tanner24multimodal.pdf"
+    },
+    {
+      "text": "Machine learning workflows in healthcare increasingly require reproducibility, maintainability, and long-term reliability.",
+      "original": "yan25roadmap.pdf"
+    }
+  ],
   "_examples": {
     "references": {
       "19": "mijalkov17braph.pdf",
