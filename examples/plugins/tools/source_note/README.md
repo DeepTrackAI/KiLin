@@ -14,7 +14,7 @@ Settings (defaults in `defaults.json` and parser):
   not on overall source-index size.
 
 `MODEL_CALLS.THINKING` is `inherit`; no model calls are made. The copied
-`templates/source_note_guide.md` is an explanatory workspace resource, not a
+`templates/source_note/source_note_guide.md` is an explanatory workspace resource, not a
 runtime prompt. Edits to the guide do not change the runner. The tool does not
 perform exhaustive search or summarize a complete source, and does not infer
 unindexed evidence. Source content is copied to the workspace output only.

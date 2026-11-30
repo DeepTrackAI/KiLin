@@ -91,6 +91,13 @@ from kilin.tools import (
     ask_choice,
     confirm_plan,
 )
+from kilin.tools._registry import TOOL_PROJECT_SUMMARY
+from kilin.tools._shared.report_selection import (
+    ReportEntry,
+    report_entries,
+    select_report_matches,
+    sibling_report_entries,
+)
 from kilin.tools._shared.report_templates import (
     SCOPE_PROJECT,
     SECTION_SOURCE_DOCUMENTS,
@@ -102,7 +109,6 @@ from kilin.tools._shared.report_templates import (
     check_report,
     load_template,
     section_problem,
-    template_names,
 )
 from . import _configuration as _config
 from ._documents import (
@@ -144,7 +150,11 @@ from ._reduce import (
     per_document_markdown,
     section_prompt,
 )
-from kilin.workspace_resources import WorkspaceResource, templates_folder
+from kilin.workspace_resources import (
+    WorkspaceResource,
+    template_resource,
+    templates_folder,
+)
 
 __all__ = [
     "SHIPPED_TEMPLATES_DIR",
@@ -292,108 +302,27 @@ def workspace_resources(
         source = SHIPPED_TEMPLATES_DIR / f"{settings.template}.md"
         sources = [source] if source.exists() else []
     return tuple(
-        WorkspaceResource(source, f"templates/{source.name}")
+        template_resource(source, TOOL_PROJECT_SUMMARY)
         for source in sources
     )
 
 
-def project_templates(
-    folder: Path,
-) -> list[tuple[str, ReportTemplate | None, str]]:
-    """Return the project templates in a templates folder.
+def project_templates(folder: Path) -> list[ReportEntry]:
+    """Inspect the whole-project report namespace.
 
     Parameters
     ----------
     folder: pathlib.Path
-        A project's templates folder.
+        The tool's project-owned template directory.
 
     Returns
     -------
-    list[tuple[str, ReportTemplate | None, str]]
-        Each project template's file name, the template (None when it
-        breaks a rule) and the error (``""`` when valid), by name; a file
-        that breaks a rule is listed when it says ``scope: project``.
-        Templates for one document are left out.
+    list[ReportEntry]
+        Entries and validation problems, including misplaced templates.
 
     """
 
-    if not folder.is_dir():
-        return []
-    found: list[tuple[str, ReportTemplate | None, str]] = []
-    for name in template_names(folder):
-        try:
-            template = load_template(name, folder, _config.TEMPLATE_RULES)
-        except (ValueError, UnicodeError, OSError) as error:
-            # The scope is still readable if the file has invalid UTF-8.
-            # Do not let a broken template prevent discovery of the rest.
-            try:
-                text = (folder / f"{name}.md").read_text(
-                    encoding="utf-8", errors="replace"
-                )
-            except OSError:
-                text = ""
-            if re.search(r"^scope:\s*project\s*$", text, re.M | re.I):
-                found.append((name, None, str(error)))
-            continue
-        if template.scope == SCOPE_PROJECT:
-            found.append((name, template, ""))
-    return found
-
-
-def _named_templates(
-    question: str,
-    found: list[tuple[str, ReportTemplate | None, str]],
-) -> list[tuple[str, ReportTemplate | None, str]]:
-    """Find templates named by complete IDs, filenames, or titles.
-
-    Separators are interchangeable. A shorter name embedded in a longer
-    matched name is not an additional match; separate names are ambiguous.
-
-    Parameters
-    ----------
-    question: str
-        The user's request.
-    found: list[tuple[str, ReportTemplate | None, str]]
-        Project templates, including unusable ones without a title.
-
-    Returns
-    -------
-    list[tuple[str, ReportTemplate | None, str]]
-        All distinct matching templates, in folder order.
-
-    """
-
-    text = " ".join(question.casefold().split())
-    hits: list[tuple[str, tuple[int, int]]] = []
-    for name, template, _ in found:
-        aliases = {name, f"{name}.md"}
-        if template is not None:
-            aliases.add(template.title)
-        for alias in aliases:
-            words = [
-                part for part in re.split(r"[\s_-]+", alias.casefold())
-                if part
-            ]
-            if not words:
-                continue
-            pattern = (
-                r"(?<!\w)" + r"[\s_-]+".join(
-                    re.escape(word) for word in words
-                ) + r"(?!\w)"
-            )
-            hits.extend(
-                (name, match.span())
-                for match in re.finditer(pattern, text)
-            )
-    named = {
-        name for name, (start, end) in hits
-        if not any(
-            other_start <= start and end <= other_end
-            and (other_start, other_end) != (start, end)
-            for _, (other_start, other_end) in hits
-        )
-    }
-    return [item for item in found if item[0] in named]
+    return report_entries(folder, _config.TEMPLATE_RULES, SCOPE_PROJECT)
 
 
 def _ambiguous_templates(
@@ -425,6 +354,8 @@ def choose_template(
     folder: Path,
     default: str,
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
+    *,
+    other: list[ReportEntry] | None = None,
 ) -> ReportTemplate | None:
     """Pick the project template a question asks for, or ask which.
 
@@ -439,6 +370,8 @@ def choose_template(
         ``TEMPLATE_CHOOSE``.
     choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
         ``ToolContext.choose``. Defaults to ``None``.
+    other: list[ReportEntry] or None, optional
+        Validated individual-document entries for cross-scope diagnostics.
 
     Returns
     -------
@@ -457,7 +390,9 @@ def choose_template(
     """
 
     found = project_templates(folder)
-    named = _named_templates(question, found)
+    named = select_report_matches(
+        question, TOOL_PROJECT_SUMMARY, found, other or []
+    )
     if len(named) > 1:
         raise ValueError(_ambiguous_templates(named))
     if named:
@@ -465,26 +400,6 @@ def choose_template(
         if template is None:
             raise ValueError(f"`{name}.md` cannot be used: {error}")
         return template
-    # An explicitly named document template must not silently fall back
-    # to an unrelated project template when routing chose this tool.
-    known = {name for name, _, _ in found}
-    document_templates = []
-    for name in template_names(folder):
-        if name in known:
-            continue
-        try:
-            other = load_template(name, folder, _config.TEMPLATE_RULES)
-        except (ValueError, UnicodeError, OSError):
-            continue
-        if other.scope != SCOPE_PROJECT:
-            document_templates.append((name, other, ""))
-    wrong_scope = _named_templates(question, document_templates)
-    if wrong_scope:
-        names = ", ".join(f"`{name}.md`" for name, _, _ in wrong_scope)
-        raise ValueError(
-            f"{names} belongs to individual-document reports, not "
-            "reports on the whole project."
-        )
     if default != TEMPLATE_CHOOSE:
         try:
             template = load_template(default, folder, _config.TEMPLATE_RULES)
@@ -502,9 +417,9 @@ def choose_template(
     if not usable:
         raise ValueError(
             "This project has no project report template. A project "
-            "template is a Markdown file in `templates/` with `scope: "
-            "project` in its front matter; `templates/README.md` explains "
-            "the format."
+            "template is a Markdown file in "
+            "`templates/project_summary/` with `scope: project` in its "
+            "front matter; see that tool's template guide."
         )
     if len(usable) == 1:
         return usable[0]
@@ -556,7 +471,7 @@ def routing(
     claimed = {other.template for other in others}
     usable = [
         template for name, template, _ in
-        project_templates(templates_folder(root))
+        project_templates(templates_folder(root, TOOL_PROJECT_SUMMARY))
         if template is not None and name not in claimed
     ]
     if not usable:
@@ -940,7 +855,6 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "project_summary"}
-    folder = templates_folder(context.project_root)
     # Emit the choice event to the GUI before blocking for its reply.
     chooser = (
         partial(ask_choice, context=context)
@@ -948,10 +862,15 @@ def run(
         else None
     )
     try:
+        folder = templates_folder(context.project_root, TOOL_PROJECT_SUMMARY)
+        other = sibling_report_entries(
+            context.project_root, TOOL_PROJECT_SUMMARY
+        )
         template = choose_template(
             request.question, folder, settings.template, chooser,
+            other=other,
         )
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         context.done("No project template", evidence_count=0)
         return ToolResult(str(error), (), summary)
     if template is None:

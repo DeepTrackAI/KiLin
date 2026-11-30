@@ -16,6 +16,8 @@ resources also live in its package. The workspace planner rejects files
 outside their declaring tool package. Only the configured resources are
 installed into new project workspaces. The core always creates the
 `templates/` folder, including when the selected tools have no templates.
+Declared template files are installed under `templates/<registered_tool_name>/`.
+Each tool owns its formats and validation rules.
 
 The following files and directories form private infrastructure rather
 than tools callable by project types:

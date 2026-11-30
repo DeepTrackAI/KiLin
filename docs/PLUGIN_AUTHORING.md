@@ -194,3 +194,12 @@ introduces the tool contract. The guided LLM-assisted exercises in
 [Tutorial 210](../tutorials/210_develop_tools_with_llm.ipynb) cover requirements,
 drafting, review, correction, and model-free checks in a disposable store.
 Installation in the regular user store remains an explicit manual step.
+
+## Project-owned templates
+
+Declare packaged templates with `kilin.tools.template_resource(source, name)`
+and resolve the project's directory with `kilin.tools.templates_folder(root,
+name)`. The namespace is `templates/<registered_tool_name>/`; the core
+checks declarations and copies only missing resources during creation or
+explicit repair. Existing project files are not rewritten on plugin upgrade.
+See the [tool API](PLUGIN_API.md).

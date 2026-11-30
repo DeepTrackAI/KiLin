@@ -5,7 +5,8 @@ Every project, including one created without the desktop interface, owns
 select tools through their intents; each registered tool may declare
 packaged resources for its validated settings. Only those resources are
 installed when a new profile is created. Opening an existing project never
-reinstalls deleted or edited templates.
+reinstalls deleted or edited templates. Templates are installed under
+``templates/<registered_tool_name>/``.
 
 The planner performs no writes. Materialization validates paths, preserves
 existing project files, and does not execute tool code. A project workspace
@@ -77,6 +78,7 @@ from kilin.workspace_resources import (
     PROJECT_SOURCES_DIRECTORY,
     TEMPLATES_FOLDER,
     WorkspaceResource,
+    _template_owner,
 )
 
 __all__ = [
@@ -146,11 +148,20 @@ def _safe_destination(destination: str) -> PurePosixPath:
         or "\\" in destination
         or len(parts) < 2
         or any(part in ("", ".", "..") for part in parts)
-        or parts[0] in _RESERVED_RESOURCE_ROOTS
-        or parts[0] == "profile.ini"
+        or parts[0].casefold() in _RESERVED_RESOURCE_ROOTS
+        or parts[0].casefold() == "profile.ini"
         or ":" in destination
+        or "\x00" in destination
+        or any(part.endswith((".", " ")) for part in parts)
     ):
         raise ValueError(f"Unsafe tool resource destination: {destination}")
+    if parts[0].casefold() == TEMPLATES_FOLDER:
+        if parts[0] != TEMPLATES_FOLDER or len(parts) < 3:
+            raise ValueError(
+                "Template resources must use templates/<tool_name>/<file>: "
+                f"{destination}"
+            )
+        _template_owner(parts[1])
     return path
 
 
@@ -235,6 +246,7 @@ def plan_project_layout(type_id: str) -> ProjectLayout:
 
     definition = project_type(type_id)
     resources: dict[str, WorkspaceResource] = {}
+    spellings: dict[str, str] = {}
     for intent in definition.intents.values():
         use = intent.tool
         if use is None:
@@ -246,13 +258,34 @@ def plan_project_layout(type_id: str) -> ProjectLayout:
         for resource in declaration(use.settings):
             destination = _safe_destination(resource.destination)
             source = _tool_owned_source(resource.source, tool)
+            if (
+                destination.parts[0] == TEMPLATES_FOLDER
+                and destination.parts[1] != tool.name
+            ):
+                raise ValueError(
+                    f"Tool {tool.name!r} must declare templates under "
+                    f"templates/{tool.name}/, not {destination}."
+                )
             key = destination.as_posix()
+            # Resource paths must also be unambiguous on case-insensitive
+            # filesystems. Check directory prefixes as well as leaves.
+            for length in range(1, len(destination.parts) + 1):
+                prefix = "/".join(destination.parts[:length])
+                previous = spellings.setdefault(prefix.casefold(), prefix)
+                if previous != prefix:
+                    raise ValueError(
+                        f"Conflicting resource paths: {previous}, {prefix}."
+                    )
             old = resources.get(key)
             if old is not None and old.source != source:
                 raise ValueError(
                     f"Conflicting project resources for {key}."
                 )
             resources[key] = WorkspaceResource(source, key)
+    for key in resources:
+        for parent in PurePosixPath(key).parents:
+            if parent.as_posix() in resources:
+                raise ValueError(f"Conflicting project resources for {key}.")
     return ProjectLayout(tuple(resources[key] for key in sorted(resources)))
 
 

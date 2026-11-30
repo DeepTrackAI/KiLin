@@ -147,8 +147,8 @@ class _Project(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = TemporaryDirectory()
         self.root = Path(self.folder.name)
-        self.templates = self.root / "templates"
-        self.templates.mkdir()
+        self.templates = self.root / "templates/project_summary"
+        self.templates.mkdir(parents=True)
         (self.templates / "lab_overview.md").write_text(LAB)
         self.chunks = [
             chunk(name[0], text, path=name) for name, text in PAPERS.items()
@@ -739,8 +739,11 @@ class TestTemplates(_Project):
         self.assertIn("project_summary", TOOL_REGISTRY)
         shipped = {r.destination for r in workspace_resources(
             ProjectSummarySettings())}
-        self.assertEqual(shipped, {"templates/project_overview.md",
-                                   "templates/literature_table.md"})
+        self.assertEqual(shipped, {
+            "templates/project_summary/project_overview.md",
+            "templates/project_summary/literature_table.md",
+            "templates/project_summary/README.md",
+        })
 
     def test_shipped_templates(self) -> None:
         for path in SHIPPED_TEMPLATES_DIR.glob("*.md"):
@@ -786,7 +789,7 @@ class TestTemplates(_Project):
             ("write lab_notes.md for the project", "lab_notes"),
             ("make Lab Notes report", "lab_notes"),
             ("write LAB-NOTES.MD", "lab_notes"),
-            ("use templates/lab_notes.md", "lab_notes"),
+            ("use templates/project_summary/lab_notes.md", "lab_notes"),
             ("make lab.md report", "lab"),
             ("write the lab report", "lab"),
             ("make a collaboration report", "lab_overview"),

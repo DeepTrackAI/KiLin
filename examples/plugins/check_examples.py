@@ -116,7 +116,7 @@ def _notes(root: Path) -> None:
 
     workspace = root / "notes"
     kilin.initialize_project(workspace, "source-notes")
-    guide = workspace / "templates" / "source_note_guide.md"
+    guide = workspace / "templates/source_note/source_note_guide.md"
     original = (EXAMPLES / "tools/source_note/templates/source_note_guide.md")
     assert guide.read_bytes() == original.read_bytes()
     guide.write_text("User-edited guide.\n", encoding="utf-8")
@@ -272,7 +272,8 @@ def _removed(root: Path) -> None:
     workspace = root / "notes"
     assert (workspace / "profile.ini").is_file()
     assert len(list((workspace / "outputs").glob("source_note*.md"))) == 3
-    assert (workspace / "templates/source_note_guide.md").read_text(
+    assert (workspace / "templates/source_note"
+            / "source_note_guide.md").read_text(
         encoding="utf-8"
     ) == "User-edited guide.\n"
     assert (root / "counts/outputs/report.md").read_text(

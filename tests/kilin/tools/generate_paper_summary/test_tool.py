@@ -53,8 +53,10 @@ class TestGeneratePaperSummary(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.folder = templates_folder(self.root)
-        self.folder.mkdir()
+        self.folder = templates_folder(
+            self.root, TOOL_GENERATE_PAPER_SUMMARY
+        )
+        self.folder.mkdir(parents=True)
 
     def test_tool_registry_points_to_package(self) -> None:
         """Resolve parser, runner and resource declarations by identity.
@@ -219,7 +221,8 @@ class TestGeneratePaperSummary(unittest.TestCase):
         resources = workspace_resources(settings)
         self.assertEqual(len(resources), 1)
         self.assertEqual(
-            resources[0].destination, "templates/technical_summary.md"
+            resources[0].destination,
+            "templates/generate_paper_summary/technical_summary.md"
         )
         self.assertEqual(
             resources[0].source,

@@ -4,7 +4,7 @@ The tool turns one paper into a report that follows a Markdown template
 from ``report_template``, such as ``research_briefing`` (the one-page
 Research Briefing format of Nature-family journals), and saves it in the
 project's ``outputs/`` folder. Templates live in the project's
-``templates/`` folder, which receives only the project type's required
+``templates/generate_paper_summary/`` folder, which receives the required
 templates on creation; the question picks one by title or name, and the
 intent's default applies otherwise. It is KíLín's reference example of a
 custom tool (see tutorial 170): it composes existing capabilities instead
@@ -148,7 +148,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 import re
@@ -206,6 +206,7 @@ from kilin.tools import (
 from kilin.workspace_resources import (
     PROJECT_SOURCES_DIRECTORY,
     WorkspaceResource,
+    template_resource,
     templates_folder,
 )
 from ._configuration import (
@@ -238,19 +239,33 @@ from ._configuration import (
     RUNNING_LINE_WORDS,
     SECTION_PROMPT_TOKENS,
 )
+from kilin.tools._registry import (
+    TOOL_GENERATE_PAPER_SUMMARY,
+    TOOL_PROJECT_SUMMARY,
+)
 from kilin.tools._shared.report_templates import SCOPE_DOCUMENT
+from kilin.tools._shared.report_selection import (
+    CHECK_TEMPLATE,
+    LIST_TEMPLATES,
+    ReportEntry,
+    report_entries,
+    report_matches,
+    select_report_matches,
+    sibling_report_entries,
+    without_report_references,
+)
 from ._report_template import (
     SECTION_SOURCE_CITATION,
     SECTION_SOURCE_NOTES,
     SECTION_SOURCE_REFERENCES,
     SHIPPED_TEMPLATES_DIR,
+    TEMPLATE_RULES,
     ReportTemplate,
     TemplateSection,
     check_report,
     count_words,
     load_template,
     section_problem,
-    template_names,
 )
 
 __all__ = [
@@ -304,16 +319,6 @@ _WRITE_WORDS: Final[str] = (
     r"do|give\s+me|turn)\b[^\n]{0,60}?"
 )
 _FOR_WORDS: Final[str] = r"\s+(?:of|for|on|from|about)\b"
-# A request for the project's templates, or to check one.
-_LIST_TEMPLATES: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:list|which|what|show|available)\b[^\n]{0,40}\btemplates\b"
-    r"|\btemplates\b[^\n]{0,40}\b(?:do\s+(?:i|we)\s+have|available)\b",
-    re.IGNORECASE,
-)
-_CHECK_TEMPLATE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:check|validate|test|verify)\b[^\n]{0,40}\btemplate\b",
-    re.IGNORECASE,
-)
 # Templates described to the router, and characters of each description.
 _ROUTED_TEMPLATES: Final[int] = 30
 _ROUTED_DESCRIPTION: Final[int] = 120
@@ -371,7 +376,7 @@ class SummarySettings:
     ----------
     template: str
         Template used when the question names none: a file name without
-        ``.md`` in the project's ``templates/`` folder.
+        ``.md`` in the tool's project template directory.
     part_tokens: int
         Estimated tokens of paper per reading part (1000-16000).
     repair_attempts: int
@@ -477,8 +482,7 @@ def workspace_resources(
         One shipped template to install when available, otherwise
         an empty tuple for a user-provided custom template. An intent
         using any template (``TEMPLATE_CHOOSE``) installs every shipped
-        template and ``templates/README.md``, which explains how to
-        write one.
+        template and its ``README.md`` format guide.
 
     Notes
     -----
@@ -489,7 +493,7 @@ def workspace_resources(
 
     if settings.template == TEMPLATE_CHOOSE:
         return tuple(
-            WorkspaceResource(source, f"templates/{source.name}")
+            template_resource(source, TOOL_GENERATE_PAPER_SUMMARY)
             for source in sorted(SHIPPED_TEMPLATES_DIR.glob("*.md"))
         )
     name = f"{settings.template}.md"
@@ -497,7 +501,7 @@ def workspace_resources(
     if not source.exists():
         # A custom project-type template may be supplied by the user later.
         return ()
-    return (WorkspaceResource(source, f"templates/{name}"),)
+    return (template_resource(source, TOOL_GENERATE_PAPER_SUMMARY),)
 
 
 def _mentions_output_name(text: str, name: str) -> bool:
@@ -573,6 +577,13 @@ def choose_paper(
     """
 
     root = context.project_root
+    # A qualified report path names a format, never a source or output.
+    question = without_report_references(request.question)
+    if question != request.question:
+        request = replace(
+            request, question=question,
+            text=without_report_references(request.text),
+        )
     outputs = [
         path
         for path in output_files(root)
@@ -668,6 +679,8 @@ def choose_template(
     folder: Path,
     default: str,
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
+    *,
+    other: list[ReportEntry] | None = None,
 ) -> ReportTemplate | None:
     """Pick the template a question asks for, or ask which.
 
@@ -684,6 +697,8 @@ def choose_template(
         ``ToolContext.choose``, to ask which template when the default is
         ``TEMPLATE_CHOOSE`` and the question names none. Defaults to
         ``None``.
+    other: list[ReportEntry] or None, optional
+        Validated whole-project entries for cross-scope diagnostics.
 
     Returns
     -------
@@ -704,7 +719,9 @@ def choose_template(
     """
 
     found = _templates(folder)
-    named = _named_templates(question, found)
+    named = select_report_matches(
+        question, TOOL_GENERATE_PAPER_SUMMARY, found, other or []
+    )
     if len(named) > 1:
         raise ValueError(_ambiguous_templates(named))
     if named:
@@ -714,7 +731,12 @@ def choose_template(
         return template
 
     if default != TEMPLATE_CHOOSE:
-        template = load_template(default, folder)
+        try:
+            template = load_template(default, folder)
+        except (UnicodeError, OSError) as error:
+            raise ValueError(
+                f"Cannot read report template {default!r}: {error}"
+            ) from error
         if template.scope != SCOPE_DOCUMENT:
             raise ValueError(
                 f"Template {template.name!r} is for project reports, "
@@ -725,12 +747,12 @@ def choose_template(
     if len(usable) == 1:
         return usable[0]
     if not usable:
-        raise ValueError(templates_answer(folder))
+        raise ValueError(templates_answer(folder, other=other))
     if choose is None:
         raise ValueError(
             "Which template? Name one in the question, for example "
             f"“write a {usable[0].title.lower()} of smith20”.\n\n"
-            + templates_answer(folder)
+            + templates_answer(folder, other=other)
         )
     index = choose(
         "Which template should the report use?",
@@ -741,96 +763,22 @@ def choose_template(
     return usable[index]
 
 
-def _templates(
-    folder: Path,
-) -> list[tuple[str, ReportTemplate | None, str]]:
-    """Return the project's templates, read and checked.
+def _templates(folder: Path) -> list[ReportEntry]:
+    """Inspect the individual-document template namespace.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The project's templates folder.
+        The tool's template directory.
 
     Returns
     -------
-    list[tuple[str, ReportTemplate | None, str]]
-        Each template's file name (without ``.md``), the template (None
-        when it breaks a rule) and the error (``""`` when valid), by name;
-        empty without the folder. Project templates (``scope: project``),
-        for reports on a whole project, are left out.
+    list[ReportEntry]
+        Entries and problems in filename order, including misplaced files.
 
     """
 
-    if not folder.is_dir():
-        return []
-    found: list[tuple[str, ReportTemplate | None, str]] = []
-    for name in template_names(folder):
-        try:
-            template = load_template(name, folder)
-        except ValueError as error:
-            found.append((name, None, str(error)))
-            continue
-        if template.scope == SCOPE_DOCUMENT:
-            found.append((name, template, ""))
-    return found
-
-
-def _named_templates(
-    question: str,
-    found: list[tuple[str, ReportTemplate | None, str]],
-) -> list[tuple[str, ReportTemplate | None, str]]:
-    """Find templates named by complete IDs, filenames, or titles.
-
-    Shorter names embedded in a longer matched name are discarded, but
-    separate mentions of distinct templates remain ambiguous. Name
-    separators (space, underscore, hyphen) are interchangeable.
-
-    Parameters
-    ----------
-    question: str
-        The user's request.
-    found: list[tuple[str, ReportTemplate | None, str]]
-        Project templates, including invalid ones without a usable title.
-
-    Returns
-    -------
-    list[tuple[str, ReportTemplate | None, str]]
-        All distinct templates explicitly mentioned, in folder order.
-
-    """
-
-    text = " ".join(question.casefold().split())
-    hits: list[tuple[str, tuple[int, int]]] = []
-    for name, template, _ in found:
-        aliases = {name, f"{name}.md"}
-        if template is not None:
-            aliases.add(template.title)
-        for alias in aliases:
-            words = [
-                part for part in re.split(r"[\s_-]+", alias.casefold())
-                if part
-            ]
-            if not words:
-                continue
-            pattern = (
-                r"(?<!\w)" + r"[\s_-]+".join(
-                    re.escape(word) for word in words
-                ) + r"(?!\w)"
-            )
-            hits.extend(
-                (name, match.span())
-                for match in re.finditer(pattern, text)
-            )
-
-    named = {
-        name for name, (start, end) in hits
-        if not any(
-            other_start <= start and end <= other_end
-            and (other_start, other_end) != (start, end)
-            for _, (other_start, other_end) in hits
-        )
-    }
-    return [item for item in found if item[0] in named]
+    return report_entries(folder, TEMPLATE_RULES, SCOPE_DOCUMENT)
 
 
 def _ambiguous_templates(
@@ -857,123 +805,106 @@ def _ambiguous_templates(
     )
 
 
-def _project_templates(folder: Path) -> list[tuple[str, ReportTemplate]]:
-    """Return the valid project report templates in a folder.
+def templates_answer(
+    folder: Path, *, other: list[ReportEntry] | None = None,
+) -> str:
+    """List report formats grouped by their owning tool.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The project's templates folder.
-
-    Returns
-    -------
-    list[tuple[str, ReportTemplate]]
-        Each template with ``scope: project`` and its file name, by name.
-
-    """
-
-    if not folder.is_dir():
-        return []
-    found: list[tuple[str, ReportTemplate]] = []
-    for name in template_names(folder):
-        try:
-            template = load_template(name, folder)
-        except ValueError:
-            continue
-        if template.scope != SCOPE_DOCUMENT:
-            found.append((name, template))
-    return found
-
-
-def templates_answer(folder: Path) -> str:
-    """Return the answer listing the project's templates.
-
-    Parameters
-    ----------
-    folder: pathlib.Path
-        The project's templates folder.
+        Individual-document template directory.
+    other: list[ReportEntry] or None, optional
+        Whole-project entries, already checked with their own rules.
 
     Returns
     -------
     str
-        Each valid template's title, file name and description, then the
-        project report templates (``scope: project``, used by
-        ``project_summary``), the templates that break a rule with the
-        problem, and where the format is explained: the project's
-        ``templates/README.md``, or for a project created before it was
-        installed, the guide shipped with KíLín.
+        Template names, descriptions, validation problems and guide paths.
 
     """
 
     found = _templates(folder)
-    lines = [
-        f"- **{template.title}** (`{name}.md`): {template.description}"
-        for name, template, _ in found if template is not None
-    ]
-    projects = [
-        f"- **{template.title}** (`{name}.md`): {template.description}"
-        for name, template in _project_templates(folder)
-    ]
-    broken = [
-        f"- `{name}.md` cannot be used: {error}"
-        for name, template, error in found if template is None
-    ]
-    head = (
-        "**Report templates in this project**" if lines
-        else "This project has no usable report template."
-    )
-    parts = [head, "", *lines]
-    if projects:
-        parts += [
-            "", "**Report templates for the whole project**", "",
-            *projects,
-            "",
-            "These read every document of the project (“write a "
-            "project overview”).",
+    inventories = {
+        TOOL_GENERATE_PAPER_SUMMARY: found,
+        TOOL_PROJECT_SUMMARY: other or [],
+    }
+    parts = []
+    broken = []
+    for owner, entries in inventories.items():
+        lines = [
+            f"- **{template.title}** (`templates/{owner}/{name}.md`): "
+            f"{template.description}"
+            for name, template, _ in entries if template is not None
         ]
+        broken.extend(
+            f"- `templates/{owner}/{name}.md` cannot be used: {error}"
+            for name, template, error in entries if template is None
+        )
+        if owner == TOOL_GENERATE_PAPER_SUMMARY:
+            parts += [
+                "**Report templates in this project**" if lines else
+                "This project has no usable report template.", "", *lines,
+            ]
+        elif lines:
+            parts += [
+                "", "**Report templates for the whole project**", "",
+                *lines, "", "These read every document of the project.",
+            ]
     if broken:
         parts += ["", "**Templates with problems**", "", *broken]
     guide = (
-        "`templates/README.md` explains how to write one"
-        if (folder / "README.md").is_file()
-        else "the guide shipped with KíLín "
+        "`templates/generate_paper_summary/README.md` explains "
+        "how to write one"
+        if (folder / "README.md").is_file() else
+        "the guide shipped with KíLín "
         "(`kilin/tools/generate_paper_summary/templates/README.md`) "
         "explains how to write one"
     )
     parts += [
-        "",
-        "Name one to use it (“write a research briefing of smith20”). "
-        "Templates are Markdown files in the project's `templates/` "
-        f"folder; {guide}.",
+        "", "Name a template by title, filename, or qualified path. "
+        f"For individual-document reports, {guide}. "
+        "For project reports see the `project_summary` template guide.",
     ]
     return "\n".join(parts)
 
 
-def _template_check(question: str, folder: Path) -> str:
-    """Return the answer to a request to check a template.
+def _template_check(
+    question: str, folder: Path, other: list[ReportEntry],
+) -> str:
+    """Check a named report template in either report namespace.
 
     Parameters
     ----------
     question: str
-        The question, naming the template.
+        Request naming the template.
     folder: pathlib.Path
-        The project's templates folder.
+        Individual-document template directory.
+    other: list[ReportEntry]
+        Validated whole-project entries.
 
     Returns
     -------
     str
-        For the named template, that it can be used, with its sections
-        and their limits, or the rule it breaks; the list of templates
-        when the question names none.
+        Sections and limits, a diagnostic, or the template inventory.
 
     """
 
-    named = _named_templates(question, _templates(folder))
+    named = report_matches(question, {
+        TOOL_GENERATE_PAPER_SUMMARY: _templates(folder),
+        TOOL_PROJECT_SUMMARY: other,
+    })
     if len(named) > 1:
-        return _ambiguous_templates(named)
-    for name, template, error in named:
+        paths = ", ".join(f"`templates/{owner}/{entry[0]}.md`"
+                          for owner, entry in named)
+        return (
+            f"Several report templates match: {paths}. "
+            "Name exactly one template by its qualified path."
+        )
+    for owner, (name, template, error) in named:
+        path = f"templates/{owner}/{name}.md"
         if template is None:
-            return f"`{name}.md` cannot be used: {error}"
+            return f"`{path}` cannot be used: {error}"
         sections = []
         for section in template.sections:
             limit = (
@@ -985,13 +916,10 @@ def _template_check(question: str, folder: Path) -> str:
             )
             sections.append(f"- {section.name} ({limit})")
         return "\n".join([
-            f"**{template.title}** (`{name}.md`) can be used.",
-            "",
-            template.description,
-            "",
-            *sections,
+            f"**{template.title}** (`{path}`) can be used.",
+            "", template.description, "", *sections,
         ])
-    return templates_answer(folder)
+    return templates_answer(folder, other=other)
 
 
 def routing(
@@ -1030,7 +958,9 @@ def routing(
     claimed = {other.template for other in others}
     usable = [
         template
-        for name, template, _ in _templates(templates_folder(root))
+        for name, template, _ in _templates(
+            templates_folder(root, TOOL_GENERATE_PAPER_SUMMARY)
+        )
         if template is not None and name not in claimed
     ]
     if not usable:
@@ -1623,17 +1553,27 @@ def run(
 
     trace = context.trace
     summary: dict[str, object] = {"name": "generate_paper_summary"}
-    folder = templates_folder(context.project_root)
-    if _LIST_TEMPLATES.search(request.question):
-        context.done("Listed the templates", evidence_count=0)
-        summary["listed_templates"] = True
-        return ToolResult(templates_answer(folder), (), summary)
-    if _CHECK_TEMPLATE.search(request.question):
-        context.done("Checked the template", evidence_count=0)
-        summary["checked_template"] = True
-        return ToolResult(
-            _template_check(request.question, folder), (), summary
+    try:
+        folder = templates_folder(
+            context.project_root, TOOL_GENERATE_PAPER_SUMMARY
         )
+        other = sibling_report_entries(
+            context.project_root, TOOL_GENERATE_PAPER_SUMMARY
+        )
+        if LIST_TEMPLATES.search(request.question):
+            context.done("Listed the templates", evidence_count=0)
+            summary["listed_templates"] = True
+            return ToolResult(
+                templates_answer(folder, other=other), (), summary
+            )
+        if CHECK_TEMPLATE.search(request.question):
+            answer = _template_check(request.question, folder, other)
+            context.done("Checked the template", evidence_count=0)
+            summary["checked_template"] = True
+            return ToolResult(answer, (), summary)
+    except (ValueError, OSError) as error:
+        context.done("Could not read templates", evidence_count=0)
+        return ToolResult(str(error), (), summary)
     # Reuse the shared choice protocol: it emits the options to the GUI
     # before waiting for the callback, and validates the returned index.
     chooser = (
@@ -1647,6 +1587,7 @@ def run(
             folder,
             settings.template,
             chooser,
+            other=other,
         )
     except ValueError as error:
         context.done("Could not read the template", evidence_count=0)
