@@ -96,9 +96,12 @@ replacement, deletion, or manual resource edits may destroy historical inputs.
 
 Index preparation, including model loading, index reuse/rebuild decisions,
 source-card reconciliation, and preparation progress, is recorded in the
-project trace. The content manifest already computed by indexing is included
-in `index.check.completed` or `index.empty`; it records relative filenames,
-sizes, and SHA-256 digests without rereading files for tracing. Comparing these
+project trace. The physical repository manifest already computed by indexing
+is included under the existing `source_manifest` field in
+`index.check.completed` or `index.empty`; it records relative filenames,
+sizes, and SHA-256 digests without rereading files for tracing. The
+`manifest_path` field, where present, points to
+`indexes/index_source_state.json`. Comparing these
 manifests can detect changed or removed indexed source content. Source-card
 regeneration is recorded separately. Question-related model switches and
 inference, evidence, and mandatory checkpoints remain in conversation traces.

@@ -81,7 +81,7 @@ class TestSessionCards(unittest.TestCase):
 
     def _hashes(self, hashes):
         from hashlib import sha256
-        self.session._current_source_manifest = {
+        self.session._current_index_source_state = {
             "files": {name: {"sha256": sha256(value.encode()).hexdigest()}
                       for name, value in hashes.items()}
         }
