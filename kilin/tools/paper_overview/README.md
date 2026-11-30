@@ -2,6 +2,9 @@
 
 This package owns the `paper_overview` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Bibliography containers (`.bib` and `.bbl`) are excluded from paper
+selection. To inspect entries, ask an explicit bibliography question instead.
+
 ## Defaults
 
 ### `SETTINGS`

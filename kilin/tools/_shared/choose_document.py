@@ -95,6 +95,9 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.source_eligibility import (
+    bibliography_lookup, document_candidate, paper_request,
+)
 from kilin.retrievals.document_reading import dominant_path, named_paths
 from kilin.retrievals.source_descriptions import described_sources
 from kilin.tools._contract import ToolContext, ToolRequest
@@ -165,6 +168,7 @@ def choose_document(
     example: str,
     prefer: tuple[str, ...] = (),
     avoid: frozenset[Path] = frozenset(),
+    paper_only: bool = False,
 ) -> tuple[Path, str, bool] | str:
     """Choose one indexed source file for a request.
 
@@ -187,6 +191,9 @@ def choose_document(
         Files not to choose or offer unless the question names them, such
         as the papers already discussed when the user asks for "another
         paper". Defaults to an empty set.
+    paper_only: bool, optional
+        Require independent documents even for an explicit bibliography
+        operand. Defaults to False (explicit file lookup is permitted).
 
     Returns
     -------
@@ -198,6 +205,20 @@ def choose_document(
     """
 
     sources = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    explicit_lookup = bibliography_lookup(request.question)
+    if paper_only and explicit_lookup:
+        named = named_paths(request.question, sources)
+    else:
+        named = []
+    if named and not any(document_candidate(path) for path in named):
+        return (
+            "A bibliography is not an independent paper. Name the paper "
+            "instead, or ask to inspect the bibliography entries."
+        )
+    if paper_only or not explicit_lookup:
+        sources = [path for path in sources if document_candidate(path)]
+    if context.chunks and not sources:
+        return "The project has no eligible indexed document to select."
     known = set(sources)
     hits = named_paths(request.question, sources, authors=True)
     if len(hits) == 1:
@@ -223,8 +244,9 @@ def choose_document(
                 for path, _ in counts.most_common(2)
             ]
 
-        ranked = context.rank(request.text) if context.chunks else []
-        top = ranked[: context.retrieval_count]
+        ranked = context.rank(request.text) if sources else []
+        top = [result for result in ranked if result.chunk.path in known]
+        top = top[: context.retrieval_count]
         preferred = [
             path for path in sources if path.suffix.lower() in prefer
         ]
@@ -406,6 +428,8 @@ def document_scope(
 
     """
 
+    if paper_request(request.question):
+        sources = [path for path in sources if document_candidate(path)]
     named = named_paths(request.question, sources, authors=True)
     indexed = set(sources)
     described = described_sources(

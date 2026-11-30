@@ -49,6 +49,8 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.source_eligibility import document_candidate
+
 __all__ = ["described_sources"]
 
 # Nouns that end a description of one document.
@@ -120,6 +122,8 @@ def described_sources(
 
     """
 
+    cards = {path: card for path, card in cards.items()
+             if document_candidate(path)}
     matches: list[tuple[int, Path]] = []
     for match in _DESCRIPTION.finditer(question):
         path = _resolve(_tokens(match.group("words")), cards)

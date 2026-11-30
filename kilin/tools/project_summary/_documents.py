@@ -53,6 +53,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.source_eligibility import document_candidate
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 
@@ -149,7 +150,7 @@ def project_documents(
     Returns
     -------
     list[ProjectDocument]
-        One per source path with passages, sorted by path, with its
+        One per eligible document path with passages, sorted by path, with its
         passages in document order (notebook cells or PDF pages before
         their local lines) and its card, if any.
 
@@ -157,7 +158,8 @@ def project_documents(
 
     by_path: dict[Path, list[Chunk]] = defaultdict(list)
     for chunk in chunks:
-        by_path[chunk.path].append(chunk)
+        if document_candidate(chunk.path):
+            by_path[chunk.path].append(chunk)
     wanted = set(paths) if paths is not None else None
     documents: list[ProjectDocument] = []
     for path in sorted(by_path, key=lambda item: item.as_posix().casefold()):

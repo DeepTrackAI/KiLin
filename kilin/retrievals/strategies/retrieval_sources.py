@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import Protocol
 
 from kilin.defaults import load_defaults_section, require_default_int
+from kilin.source_eligibility import document_candidate
 from kilin.retrievals.strategies.retrieval_hybrid import (
     HybridResult,
     RankedResult,
@@ -134,6 +135,7 @@ def source_first_search(
     cards: Sequence[_CardRankedResult] = (),
     count: int = 5,
     rank_constant: int = _RRF_RANK_CONSTANT,
+    include_bibliographies: bool = False,
 ) -> list[SourceResult]:
     """Fuse one rank per distinct source in each available channel.
 
@@ -152,6 +154,9 @@ def source_first_search(
         Maximum number of sources returned. Defaults to ``5``.
     rank_constant: int, optional
         RRF smoothing constant from retrieval defaults.
+    include_bibliographies: bool, optional
+        Include bibliography text for explicit lookup, not paper cards.
+        Defaults to ``False``.
 
     Returns
     -------
@@ -177,6 +182,9 @@ def source_first_search(
     if type(rank_constant) is not int or rank_constant < 1:
         raise ValueError("rank_constant must be a positive whole number.")
 
+    if type(include_bibliographies) is not bool:
+        raise ValueError("include_bibliographies must be boolean.")
+
     positions: dict[Path, dict[str, int]] = {}
     rankings = (
         ("semantic", (item.chunk.path for item in semantic)),
@@ -187,7 +195,10 @@ def source_first_search(
     for channel, paths in rankings:
         seen: set[Path] = set()
         for path in paths:
-            if path in seen:
+            if path in seen or (
+                not document_candidate(path)
+                and (channel == "cards" or not include_bibliographies)
+            ):
                 continue
             seen.add(path)
             positions.setdefault(path, {})[channel] = len(seen)

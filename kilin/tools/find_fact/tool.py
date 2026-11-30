@@ -96,6 +96,7 @@ from time import perf_counter
 from typing import Final
 
 from kilin.tools import partial_result
+from kilin.source_eligibility import document_candidate, paper_request
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.citations import inspect_citations
@@ -317,6 +318,14 @@ def run(
     summary: dict[str, object] = {"name": "find_fact"}
     context.progress("Finding the documents to read")
     indexed = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    if paper_request(request.question):
+        indexed = [path for path in indexed if document_candidate(path)]
+        if not indexed:
+            context.done("No eligible documents", evidence_count=0)
+            return ToolResult(
+                "The project has no eligible indexed documents to read.",
+                (), summary,
+            )
     scope, why = document_scope(request, context.ask_router, indexed)
     files = scope or indexed
 

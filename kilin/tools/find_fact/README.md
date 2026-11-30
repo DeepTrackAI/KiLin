@@ -2,6 +2,10 @@
 
 This package owns the `find_fact` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Paper-oriented requests exclude bibliography containers before passage
+selection. Explicit bibliography lookup and generic file requests can still
+use their original indexed text.
+
 ## Defaults
 
 ### `SETTINGS`

@@ -2,6 +2,10 @@
 
 This package owns the `scan_and_list` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Literal scans of physical files include selected bibliography containers.
+A request explicitly about papers excludes them unless bibliography lookup
+is requested.
+
 ## Defaults
 
 ### `SETTINGS`

@@ -219,6 +219,7 @@ def run(
         question="Which paper should I summarize?",
         example="give me a short summary of smith2020.pdf",
         prefer=(".pdf",),
+        paper_only=True,
     )
     summary: dict[str, object] = {"name": "paper_overview"}
     if isinstance(chosen, str):

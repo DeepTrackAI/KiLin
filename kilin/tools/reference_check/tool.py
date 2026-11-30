@@ -122,6 +122,7 @@ from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
 )
+from kilin.source_eligibility import document_candidate, is_bibliography
 from kilin.chunking import Chunk
 from kilin.tools import (
     ToolContext,
@@ -1000,6 +1001,7 @@ def run(
         question="Which paper's references should I check?",
         example="check the references of smith2020.pdf or paper.tex",
         prefer=(".pdf", ".tex"),
+        paper_only=True,
     )
     summary: dict[str, object] = {"name": "reference_check"}
     if isinstance(chosen, str):
@@ -1034,7 +1036,7 @@ def run(
         for other, passages in by_file.items()
         if (
             other != path and other in selected
-            and other.suffix.lower() not in {".bib", ".bbl"}
+            and document_candidate(other)
         )
     ]
 
@@ -1055,7 +1057,7 @@ def run(
     bibliography_files = {}
     if path.suffix.lower() == ".tex":
         for name in selected:
-            if name.suffix.lower() not in {".bib", ".bbl"}:
+            if not is_bibliography(name):
                 continue
             found = _source_file(name, context, selected)
             if found is not None:

@@ -47,6 +47,10 @@ For "write a project overview", the tool:
    section shows up to ten. The `coverage` counts distinguish indexed,
    selected, and successfully read documents.
 
+Bibliography containers (`.bib` and `.bbl`) are excluded from the document
+list before `max_documents` and map-call allocation. The remaining documents
+are candidates, not necessarily verified scientific publications.
+
 ## Project templates
 
 A project template is a report template in `templates/project_summary/`

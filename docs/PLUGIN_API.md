@@ -209,7 +209,7 @@ fields and constructor semantics are part of the tool-facing contract.
 | `HybridResult` | `score` (rank-fusion score), `chunk`, `channels`. |
 | `CodeGraph` | `entities` and `relations`; `CodeEntity(name, kind, path)` and `CodeRelation(source, relation, target)`. |
 | `EvidenceLimits` | `max_sources`, `passages_per_source`, `max_passages`, `max_tokens`, `coverage` (`bounded` or `exhaustive`). |
-| `RetrievalRequest` | `query`, `limits`, `strategy` (`source_first` or `hybrid`), optional relative `scope`, `compare`, `card_kinds`. |
+| `RetrievalRequest` | `query`, `limits`, `strategy` (`source_first` or `hybrid`), optional relative `scope`, `compare`, `card_kinds`, `include_bibliographies` (`None`, `False`, or `True`; source-first only). |
 | `RetrievalResult` | Original `passages` in citation order, selected `sources`, and JSON-compatible `coverage`. Source selection does not imply exhaustive reading. |
 | `Suggestion` | `intent`, `question`. |
 | `ToolRouting` | Additional regex `cues` and router `description`. |

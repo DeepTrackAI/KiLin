@@ -2,6 +2,9 @@
 
 This package owns the `find_passages` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Paper-oriented requests exclude bibliography containers before selecting
+passages and sentences. Explicit bibliography lookup remains available.
+
 ## Defaults
 
 ### `SETTINGS`

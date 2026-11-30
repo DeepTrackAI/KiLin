@@ -80,6 +80,10 @@ class RetrievalRequest:
     card_kinds: tuple[str, ...], optional
         Restrict card discovery to these registered kind identifiers.
         Empty means all kinds. Valid only for ``source_first``.
+    include_bibliographies: bool | None, optional
+        Include bibliography passages in source-first lookup. None resolves
+        explicit lookup from the query/scope; False restricts discovery to
+        independent documents. Defaults to None.
 
     Raises
     ------
@@ -96,6 +100,7 @@ class RetrievalRequest:
     scope: tuple[Path, ...] = ()
     compare: bool = False
     card_kinds: tuple[str, ...] = ()
+    include_bibliographies: bool | None = None
 
     def __post_init__(self) -> None:
         """Reject ambiguous requests before indexing or model operations.
@@ -127,6 +132,12 @@ class RetrievalRequest:
             for kind in self.card_kinds
         ):
             raise ValueError("card_kinds must contain nonempty names.")
+        if (self.include_bibliographies is not None
+                and type(self.include_bibliographies) is not bool):
+            raise ValueError("include_bibliographies must be boolean.")
+        if (self.include_bibliographies is not None
+                and self.strategy != "source_first"):
+            raise ValueError("Bibliography policy requires source_first.")
         if self.card_kinds and self.strategy != "source_first":
             raise ValueError("Card filters require source_first retrieval.")
 
