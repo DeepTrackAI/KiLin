@@ -21,7 +21,7 @@ existing documented behavior within a generation.
 
 The runtime discovers distribution and user-level tool packages. Each
 bundled descriptor declares its individual version and API explicitly.
-New descriptors should do the same. Project types have a separate JSON
+Both declarations are required; missing fields are errors. Project types have a separate JSON
 `schema_version` and a runtime catalog retaining missing-tool diagnostics;
 see [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md).
 
@@ -122,7 +122,7 @@ def run(
 PLUGIN = Tool(
     name="repeat_question",
     summary="Repeat a question a specified number of times.",
-    version="1.0.0",
+    version="0.1.0",
     api_version=1,
     parse_settings=parse_settings,
     run=run,
@@ -143,8 +143,8 @@ could appear compatible. The descriptor has the following fields:
 | --- | --- |
 | `name` | Stable, registered string identifier; use lowercase package-safe names. |
 | `summary` | Human-readable explanation of the operation. |
-| `version` | Individual tool version, independent of KíLín. |
-| `api_version` | Integer version of the host API implemented by the descriptor. |
+| `version` | Required individual tool version, strict SemVer 2.0.0, independent of KíLín. |
+| `api_version` | Required integer generation of the host API implemented by the descriptor. |
 | `parse_settings(data, where)` | Validate a configuration mapping; return a settings dataclass or raise `ValueError` with the field/location. |
 | `run(settings, request, context)` | Execute with validated settings and return `ToolResult`. |
 | `follows_up` | Whether the tool always operates on an earlier answer; defaults to false. |

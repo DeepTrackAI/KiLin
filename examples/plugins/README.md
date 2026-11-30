@@ -12,7 +12,7 @@ trusted validation or installation. See the [authoring guide](../../docs/PLUGIN_
 | [word_count](tools/word_count/) | [output-word-count.json](project_types/output-word-count.json) | Tutorial 180's bounded deterministic analysis of a Markdown output. |
 
 All examples use the public tool API v1 and declare their individual version
-as `1.0.0`. No model calls or third-party dependencies beyond KíLín are needed
+as `0.1.0`. No model calls or third-party dependencies beyond KíLín are needed
 by the operations. Ordinary application startup and indexing can still
 require configured models. The package folder name must be preserved, or
 changed consistently with its descriptor ID and JSON references.

@@ -113,7 +113,7 @@ def run(
 PLUGIN = Tool(
     name="word_count",
     summary="Count words in a Markdown output file.",
-    version="1.0.0",
+    version="0.1.0",
     api_version=1,
     parse_settings=parse_settings,
     run=run,

@@ -26,7 +26,8 @@ source distribution, not installed as executable tools in the wheel.
    of success, failure and cancellation before implementing.
 2. Choose a unique stable ID. Keep a draft directory outside the user plugin
    store. Write `__init__.py` exposing `PLUGIN = Tool(...)`, with an explicit
-   individual version and literal `api_version=1`. Keep package-local imports
+   SemVer 2.0.0 implementation version (initially `0.1.0`) and literal
+   `api_version=1`. Both are required. Keep package-local imports
    relative. A minimal tool needs no metadata files; more advanced tools can
    declare their own settings metadata, defaults and workspace resources.
 3. Use only supported `kilin.tools` imports and the supplied request/context
@@ -46,8 +47,10 @@ source distribution, not installed as executable tools in the wheel.
    with the core API or the desktop Plugins panel, then close every process
    using that store. Restart and check catalog diagnostics and tool binding.
    Use a disposable workspace before testing on valuable data.
-7. Increment the individual version when changing behavior or resources;
-   source digests also change even when a version is accidentally unchanged.
+7. Assess the individual version against the last published implementation
+   using the [versioning policy](versioning.md). Increment it when behavior
+   or the contract warrants a new release; source digests can also change
+   when the declared version remains unchanged.
    Review updates for compatibility with saved workspace settings. Never edit
    an installed package while a runtime is active.
 
@@ -76,7 +79,7 @@ Bounds: [maximum work, input size, token or output limits].
 Failure and cancellation behavior: [what must be preserved, what to report].
 
 Use a JSON-compatible settings dataclass and explicit validators. Declare
-api_version=1 and an individual version. No network access, package
+api_version=1 and version="0.1.0" (strict SemVer). No network access, package
 installation, subprocesses or filesystem writes at import time. Do not
 introduce private host imports or dependencies on other plugins. Use safe
 workspace resource and output helpers. Do not invent evidence.

@@ -97,6 +97,6 @@ PLUGIN = Tool(
     summary="List and count every exact mention of the question's terms.",
     parse_settings=parse_settings,
     run=run,
-    version="1.0.0",
+    version="0.1.0",
     api_version=1,
 )

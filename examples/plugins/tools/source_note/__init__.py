@@ -11,7 +11,7 @@ from .tool import parse_settings, run, workspace_resources
 PLUGIN = Tool(
     name="source_note",
     summary="Save one complete indexed excerpt as a source-linked note.",
-    version="1.0.0",
+    version="0.1.0",
     api_version=1,
     parse_settings=parse_settings,
     run=run,

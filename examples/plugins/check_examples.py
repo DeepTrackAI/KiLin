@@ -63,7 +63,7 @@ def _stage(root: Path) -> None:
         assert not structural.runtime_checked
         verified = plugins.validate_tool(path, trusted=True)
         assert verified.available and verified.runtime_checked, verified
-        assert verified.api_version == 1 and verified.version == "1.0.0"
+        assert verified.api_version == 1 and verified.version == "0.1.0"
         change = plugins.install_tool(path, trusted=True)
         assert change.sha256 == verified.sha256, change
     for name in TYPES:
@@ -232,7 +232,7 @@ def _exercise(root: Path) -> None:
     draft = root / "drafts/tools/repeat_question"
     source = draft / "__init__.py"
     text = source.read_text(encoding="utf-8")
-    text = text.replace('version="1.0.0"', 'version="1.1.0"')
+    text = text.replace('version="0.1.0"', 'version="0.2.0"')
     text = text.replace(r'answer="\n".join', 'answer=" | ".join')
     source.write_text(text, encoding="utf-8")
     previous = next(x for x in plugins.list_tools()
@@ -251,7 +251,7 @@ def _updated(root: Path) -> None:
     _repeat("hello | hello")
     info = next(x for x in plugins.list_tools()
                 if x.name == "repeat_question")
-    assert info.version == "1.1.0"
+    assert info.version == "0.2.0"
     for name in TOOLS:
         assert plugins.uninstall_tool(name).action == "remove"
     for name in TYPES:

@@ -83,7 +83,7 @@ def run(
 PLUGIN = Tool(
     name="repeat_question",
     summary="Repeat a question a specified number of times.",
-    version="1.0.0",
+    version="0.1.0",
     api_version=1,
     parse_settings=parse_settings,
     run=run,
