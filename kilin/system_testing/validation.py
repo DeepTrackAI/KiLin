@@ -32,6 +32,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+import kilin
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.models import (
@@ -1439,7 +1440,8 @@ def _environment_warnings(recording: Recording) -> list[ValidationIssue]:
 
     """
     differences = set()
-    versions = {}
+    # The executing checkout may differ from installed distribution metadata.
+    versions: dict[str, str | None] = {"kilin": kilin.__version__}
     for event in recording.events:
         if event.event_type != "trace.started":
             continue
