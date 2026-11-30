@@ -83,5 +83,7 @@ towards `max_words`.
 “Which templates do I have?” lists both report namespaces. “Check my
 lab_overview template” reports validation problems or the section limits.
 If a name is ambiguous, include its full `templates/project_summary/`
-path. Templates on individual documents belong in the other report tool's
+path, for example `templates/project_summary/lab notes.md` in backticks
+or quotes. Include `.md` in an unquoted path followed by other words.
+Templates on individual documents belong in the other report tool's
 namespace. Structural validation does not establish factual accuracy.

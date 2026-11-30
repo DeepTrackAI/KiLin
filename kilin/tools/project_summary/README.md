@@ -72,7 +72,15 @@ review or other document).
 Templates for one document belong in `templates/generate_paper_summary/`.
 That tool also lists and checks both report namespaces. A qualified path
 such as `templates/project_summary/project_overview.md` distinguishes
-identical names belonging to different report tools.
+identical names belonging to different report tools. If a name is shared,
+an explicit report scope can resolve the tie; otherwise KíLín requests a
+qualified path rather than choosing a tool by its order. Enclose complex
+paths in backticks or quotes, for example
+`templates/project_summary/lab notes.v2.md`. Include `.md` when an
+unquoted path is followed by other words; its first complete `.md` suffix
+ends the path. Qualified references match filenames, not title aliases.
+A qualified path in an unrelated plugin's namespace cannot select a
+built-in report template of the same name.
 
 ## Reading the selected documents (the map step)
 

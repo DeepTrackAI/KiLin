@@ -32,6 +32,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final, TypeAlias
+from unicodedata import normalize
 
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY,
@@ -71,9 +72,14 @@ OwnedReportEntry: TypeAlias = tuple[str, ReportEntry]
 _OWNERS: Final[tuple[str, str]] = (
     TOOL_GENERATE_PAPER_SUMMARY, TOOL_PROJECT_SUMMARY,
 )
-_QUALIFIED: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w/])templates/(" + "|".join(_OWNERS)
-    + r")/([A-Za-z0-9][\w-]*)(?:\.md)?(?![\w/-]|\.[\w./-])",
+_QUALIFIED_START: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?P<quote>[`'\"])|(?<![\w/\\`'\"]))templates/(?P<owner>"
+    r"[a-z][a-z0-9_]*)/",
+    re.I,
+)
+_PATH_END: Final[str] = r"(?=$|[\s,;:!?)\]}]|\.(?![\w./-]))"
+_BARE_MARKDOWN: Final[re.Pattern[str]] = re.compile(
+    r"[^/\\\r\n`\"]*?\.md" + _PATH_END,
     re.I,
 )
 _PROJECT_SCOPE: Final[re.Pattern[str]] = re.compile(
@@ -181,6 +187,73 @@ def sibling_report_entries(
     return report_entries(folder, rules, scope)
 
 
+def _fold_name(name: str) -> str:
+    """Normalize case and equivalent Unicode spellings for name matching.
+
+    Parameters
+    ----------
+    name: str
+        Filename stem, title or text containing a template reference.
+
+    Returns
+    -------
+    str
+        Case-folded NFC text, independent of filesystem normalization.
+
+    """
+
+    return normalize("NFC", name.casefold())
+
+
+def _qualified_mentions(
+    question: str,
+) -> list[tuple[str, str, tuple[int, int]]]:
+    """Find complete qualified template paths and their text spans.
+
+    Parameters
+    ----------
+    question: str
+        User request containing workspace-relative report paths.
+
+    Returns
+    -------
+    list of tuple
+        Owner, case-folded stem, and span of each reference, including
+        delimiters. An unclosed delimiter produces an empty stem.
+
+    Notes
+    -----
+    Quoted paths take their entire filename literally. A bare Markdown
+    path ends at the first complete .md suffix; an extensionless path
+    consumes the remaining text up to the next reference or line break.
+    Never truncate a possible filename at its first space or period.
+
+    """
+
+    starts = list(_QUALIFIED_START.finditer(question))
+    mentions = []
+    for index, match in enumerate(starts):
+        stop = (starts[index + 1].start() if index + 1 < len(starts)
+                else len(question))
+        tail = question[match.end():stop].split("\n", 1)[0]
+        quote = match["quote"]
+        if quote:
+            closing = tail.find(quote)
+            filename = tail[:closing] if closing >= 0 else ""
+            length = closing + 1 if closing >= 0 else len(tail)
+        else:
+            markdown = _BARE_MARKDOWN.match(tail)
+            filename = (markdown[0] if markdown else
+                        tail.rstrip(" \t\r.,;:!?)]}"))
+            length = len(filename)
+        stem = _fold_name(filename)
+        if stem.endswith(".md"):
+            stem = stem[:-3]
+        mentions.append((match["owner"].casefold(), stem,
+                         (match.start(), match.end() + length)))
+    return mentions
+
+
 def qualified_references(question: str) -> tuple[tuple[str, str], ...]:
     """Return distinct explicitly qualified report references.
 
@@ -192,13 +265,15 @@ def qualified_references(question: str) -> tuple[tuple[str, str], ...]:
     Returns
     -------
     tuple[tuple[str, str], ...]
-        Tool IDs and case-folded filename stems in mention order.
+        Tool IDs and normalized, case-folded stems in mention order. A
+        malformed quoted path retains its owner with an empty stem so
+        routing can return a diagnostic instead of selecting a default.
 
     """
 
     return tuple(dict.fromkeys(
-        (match.group(1).casefold(), match.group(2).casefold())
-        for match in _QUALIFIED.finditer(question)
+        (owner, stem) for owner, stem, _ in _qualified_mentions(question)
+        if owner in _OWNERS
     ))
 
 
@@ -213,11 +288,14 @@ def without_report_references(question: str) -> str:
     Returns
     -------
     str
-        Question without the qualified report paths.
+        Question without the qualified template paths.
 
     """
 
-    return _QUALIFIED.sub(" ", question)
+    # Remove exactly the same spans used to resolve the requested format.
+    for _, _, (start, end) in reversed(_qualified_mentions(question)):
+        question = question[:start] + " " + question[end:]
+    return question
 
 
 def _scope_owner(question: str) -> str | None:
@@ -242,6 +320,33 @@ def _scope_owner(question: str) -> str | None:
     return TOOL_PROJECT_SUMMARY if project else TOOL_GENERATE_PAPER_SUMMARY
 
 
+def _alias_spans(alias: str, text: str) -> list[tuple[int, int]]:
+    """Find complete mentions of a report alias in normalized text.
+
+    Parameters
+    ----------
+    alias: str
+        Template name, filename or title.
+    text: str
+        Case-folded, NFC-normalized request with collapsed whitespace.
+
+    Returns
+    -------
+    list of tuple
+        Matching character spans, allowing natural separator variants.
+
+    """
+
+    words = [word for word in re.split(r"[\s_-]+", _fold_name(alias))
+             if word]
+    if not words:
+        return []
+    pattern = r"(?<!\w)" + r"[\s_-]+".join(
+        re.escape(word) for word in words
+    ) + r"(?!\w)"
+    return [match.span() for match in re.finditer(pattern, text)]
+
+
 def report_matches(
     question: str, inventories: dict[str, list[ReportEntry]],
 ) -> list[OwnedReportEntry]:
@@ -263,18 +368,51 @@ def report_matches(
     Raises
     ------
     ValueError
-        If a qualified path does not identify an existing report template.
+    If a qualified path is malformed, ambiguous, belongs to another
+    tool, or does not identify an existing report template.
 
     """
 
     entries = [(owner, entry) for owner, values in inventories.items()
                for entry in values]
-    qualified = qualified_references(question)
+    mentions = _qualified_mentions(question)
+    qualified = tuple(dict.fromkeys(
+        (owner, name) for owner, name, _ in mentions
+    ))
     if qualified:
+        for owner, _ in qualified:
+            if owner not in _OWNERS:
+                raise ValueError(
+                    f"Template namespace {owner!r} belongs to another "
+                    "tool, not a built-in report tool."
+                )
+        # A bare .md terminator can also occur inside a longer filename.
+        # If the longer reading is present in the inventory, require a
+        # quote instead of silently choosing a shorter format.
+        for owner, _, (start, end) in mentions:
+            if question[start] in "`'\"":
+                continue
+            tail = _fold_name(question[start:])
+            path = _fold_name(question[start:end])
+            for key, entry in entries:
+                if key != owner:
+                    continue
+                candidate = f"templates/{owner}/{_fold_name(entry[0])}.md"
+                if (candidate.startswith(path) and len(candidate) > len(path)
+                    and re.match(re.escape(candidate) + _PATH_END, tail)):
+                    raise ValueError(
+                        "Ambiguous unquoted report path. Name exactly one "
+                        "template by its complete path in backticks or quotes."
+                    )
         matches = []
         for owner, name in qualified:
+            if not name:
+                raise ValueError(
+                    f"Invalid qualified report reference for {owner!r}. "
+                    "Name a complete template path."
+                )
             named = [(key, entry) for key, entry in entries
-                     if key == owner and entry[0].casefold() == name]
+                     if key == owner and _fold_name(entry[0]) == name]
             if not named:
                 raise ValueError(
                     f"Unknown report template `templates/{owner}/{name}.md`. "
@@ -285,22 +423,14 @@ def report_matches(
 
     # Discard shorter aliases embedded in longer matches, across namespaces.
     # Separate mentions and identical titles remain distinct candidates.
-    text = " ".join(question.casefold().split())
+    text = " ".join(_fold_name(question).split())
     hits: list[tuple[int, tuple[int, int]]] = []
     for index, (_, (name, template, _)) in enumerate(entries):
         aliases = {name, f"{name}.md"}
         if template is not None:
             aliases.add(template.title)
         for alias in aliases:
-            words = [word for word in re.split(r"[\s_-]+", alias.casefold())
-                     if word]
-            if not words:
-                continue
-            pattern = r"(?<!\w)" + r"[\s_-]+".join(
-                re.escape(word) for word in words
-            ) + r"(?!\w)"
-            hits.extend((index, match.span())
-                        for match in re.finditer(pattern, text))
+            hits.extend((index, span) for span in _alias_spans(alias, text))
     surviving = [(index, (start, end)) for index, (start, end) in hits
                  if not any(
                      left <= start and end <= right
@@ -394,7 +524,8 @@ def report_intent_override(
                 if intent.tool is not None and intent.tool.name == owner]
         for owner in _OWNERS
     }
-    if (LIST_TEMPLATES.search(question) or CHECK_TEMPLATE.search(question)):
+    action = without_report_references(question)
+    if LIST_TEMPLATES.search(action) or CHECK_TEMPLATE.search(action):
         # The existing inventory/check operation belongs to the document
         # tool but may describe both namespaces without running a report.
         if qualified or any(key in matched for key, _ in
@@ -412,12 +543,29 @@ def report_intent_override(
             return next((key for other in _OWNERS
                          for key, _ in by_owner[other]), None)
         fixed = [key for key, intent in candidates
-                 if intent.tool.settings.template.casefold() == name]
+                 if _fold_name(intent.tool.settings.template) == name]
         generic = [key for key, intent in candidates
                    if intent.tool.settings.template == "choose"]
         return (fixed or generic or [key for key, _ in candidates])[0]
-    scope = _scope_owner(question)
-    if scope and all(any(key in matched for key, _ in by_owner[owner])
-                     for owner in _OWNERS):
-        return next(key for key, _ in by_owner[scope] if key in matched)
+    scope = _scope_owner(action)
+    if scope and by_owner[scope] and any(
+        key in matched for owner in _OWNERS if owner != scope
+        for key, _ in by_owner[owner]
+    ):
+        candidates = by_owner[scope]
+        cued = [key for key, _ in candidates if key in matched]
+        if cued:
+            return cued[0]
+        # A fixed report intent need not contribute a dynamic cue. A
+        # sibling's cue must not override an explicit report scope.
+        text = " ".join(_fold_name(action).split())
+        fixed = [key for key, intent in candidates
+                 if intent.tool.settings.template != "choose"
+                 and _alias_spans(intent.tool.settings.template, text)]
+        if len(fixed) == 1:
+            return fixed[0]
+        generic = [key for key, intent in candidates
+                   if intent.tool.settings.template == "choose"]
+        if generic:
+            return generic[0]
     return None
