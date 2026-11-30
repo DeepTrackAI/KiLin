@@ -370,6 +370,22 @@ the minimal tool above:
 {
   "version": "0.1.0",
   "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "document",
+      "notes"
+    ],
+    "default_role": "document",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
   "display_name": "Repetition",
   "description": "Repeat a question using a deterministic tool.",
   "extensions": [".txt", ".md"],

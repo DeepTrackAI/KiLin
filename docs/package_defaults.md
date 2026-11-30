@@ -221,6 +221,13 @@ The recent-turn default is a nonnegative exact integer no greater than 100,
 and may be zero. The document budget is a positive exact integer between
 1,000 and 200,000, matching the project-type parser's validation bounds.
 
+Source-organization defaults are owned by the individual type definitions
+and the [source-organization schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations),
+not by `kilin_defaults.json`. An omitted declaration has only the
+`unassigned` role, generic `attached_to` and `related_to` relations, and no
+automatic rules. Omitted ordinary-intent relation policies default to empty
+arrays. These values are declarative, not current index settings.
+
 ## `RETRIEVAL` — ranking and document-selection heuristics
 
 Owned by retrieval modules in `kilin/retrievals/`. These settings affect
