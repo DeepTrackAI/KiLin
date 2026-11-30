@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from typing import Final
 from uuid import uuid4
 
 from kilin.atomic_writes import atomic_write_text
@@ -52,6 +53,9 @@ __all__ = [
     "update_project_type", "uninstall_project_type", "list_installed_plugins",
     "pending_changes", "cancel_pending_change",
 ]
+
+# The private journal is independent of the application and plugin API.
+PENDING_OPERATION_FORMAT_VERSION: Final[int] = 1
 
 _FOLDERS = {"tool": "tools", "project_type": "project_types"}
 _ACTIONS = ("install", "update", "remove")
@@ -374,7 +378,8 @@ def _stage(kind: str, name: str, action: str,
             payload = _directory(operation / "payload") / source.name
             _copy_candidate(kind, source, payload)
             change = _validate_payload(change, payload, runtime=True)
-        manifest = {"format": 1, **asdict(change)}
+        manifest = {"format": PENDING_OPERATION_FORMAT_VERSION,
+                    **asdict(change)}
         (operation / "change.json").write_text(
             json.dumps(manifest, sort_keys=True), encoding="utf-8",
         )
@@ -426,7 +431,8 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
         data = json.loads(manifest.read_text(encoding="utf-8"),
                           object_pairs_hook=_unique_pairs)
         version = data.pop("format")
-        if type(version) is not int or version != 1:
+        if (type(version) is not int
+                or version != PENDING_OPERATION_FORMAT_VERSION):
             raise ValueError("Unsupported operation format.")
         if set(data) != {"kind", "name", "action", "sha256",
                          "api_version", "error"}:

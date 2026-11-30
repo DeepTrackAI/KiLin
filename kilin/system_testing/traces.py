@@ -389,6 +389,7 @@ def _document(recording: Recording, path: str, payload: dict) -> None:
                 "project" if project else "conversation")):
         recording.issue("trace.format", "Unsupported trace format or scope.",
                         path)
+        return
     if payload.get("trace_incomplete") is not False:
         recording.issue("trace.incomplete", "Trace health is not complete.",
                         path)

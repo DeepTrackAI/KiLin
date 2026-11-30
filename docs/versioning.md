@@ -183,6 +183,31 @@ user data. An unnumbered format should be reported as such, not assigned an
 invented generation. Do not introduce a general migration framework without
 an actual compatibility requirement.
 
+The trace declaration is exposed as `kilin.TRACE_FORMAT_VERSION` (the
+same value is exported by `kilin.trace_logging`). Existing numbered format
+owners are listed below; these names are also the sources for version
+inventory consumers. The integers are independent contracts, not aliases
+for the trace format or the application version.
+
+| Format | Owning declaration |
+| --- | --- |
+| Trace and shared sequence counter | `kilin._trace_project.TRACE_FORMAT_VERSION` |
+| Operation recording | `kilin._trace_project.OPERATION_RECORDING_VERSION` |
+| Repository manifest | `kilin.repository._MANIFEST_VERSION` |
+| Managed source manifest | `kilin.workspace.SOURCE_MANIFEST_VERSION` |
+| Pending plugin operation | `kilin.plugins._management.PENDING_OPERATION_FORMAT_VERSION` |
+| Comparison report | `kilin.system_testing.comparison.COMPARISON_FORMAT_VERSION` |
+| Reference receipt | `kilin.system_testing.reference.REFERENCE_RECEIPT_FORMAT_VERSION` |
+| Replay receipt | `kilin.system_testing.replay_management.REPLAY_RECEIPT_FORMAT_VERSION` |
+
+Readers of a conversation document reject an explicitly declared trace
+version that is not a supported integer. A state-only conversation can
+exist without a trace header before tracing begins; this is not a claim of
+compatibility with an unsupported trace generation. System-test inspection
+reports unsupported traces without decoding their events. Existing numbered
+and descriptive retrieval, source-card, and settings format identifiers
+retain their own declarations and meanings.
+
 ## Project creation provenance
 
 A new project records immutable origin metadata in `profile.ini` at the

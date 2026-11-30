@@ -28,7 +28,7 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Final, TYPE_CHECKING
 
 from kilin.conversation_memory.feedback import FeedbackStore
 
@@ -58,7 +58,9 @@ from .validation import ValidationReport, validate_recording
 if TYPE_CHECKING:
     from .experiment import Experiment
 
-__all__ = ["Comparison", "compare"]
+__all__ = ["Comparison", "compare", "COMPARISON_FORMAT_VERSION"]
+
+COMPARISON_FORMAT_VERSION: Final[int] = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -839,7 +841,8 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
         conversations, turns = {}, {}
     left, right = _workspace(old, before), _workspace(new, after)
     data = {
-        "format_version": 1, "original": left, "replayed": right,
+        "format_version": COMPARISON_FORMAT_VERSION,
+        "original": left, "replayed": right,
         "alignment": {"status": status, "reason": reason,
                       "matched_operations": len(rows),
                       "original_unmatched": left["operations"][len(rows):],

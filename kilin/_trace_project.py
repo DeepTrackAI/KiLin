@@ -490,7 +490,8 @@ def project_trace_publication(
         if path.exists():
             previous = _read_object(path)
             if (
-                previous.get("trace_format_version") != TRACE_FORMAT_VERSION
+                type(previous.get("trace_format_version")) is not int
+                or previous["trace_format_version"] != TRACE_FORMAT_VERSION
                 or previous.get("trace_scope") != "project"
                 or previous.get("sequence_scope") != "project"
                 or not isinstance(previous.get("sessions"), dict)
@@ -515,6 +516,10 @@ def project_trace_publication(
 
             """
 
+            if (type(metadata.get("trace_format_version")) is not int
+                    or metadata["trace_format_version"]
+                    != TRACE_FORMAT_VERSION):
+                raise ValueError("Unsupported project trace format version.")
             saved = dict(previous.get("sessions", {}))
             # Preserve other runs, including their configuration snapshots.
             for key, value in sessions.items():

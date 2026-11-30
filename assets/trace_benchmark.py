@@ -244,7 +244,7 @@ def read_trace_operations(
     Raises
     ------
     ValueError
-        If the trace structure or label is invalid.
+        If the trace structure, declared version, or label is invalid.
     OSError
         If the file cannot be read.
     json.JSONDecodeError
@@ -268,6 +268,15 @@ def read_trace_operations(
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("A KíLín trace must contain a JSON object.")
+    # Older timing-only fixtures have no generation declaration. For a
+    # declared generation, use the runtime authority before decoding it.
+    if "trace_format_version" in payload:
+        from kilin import TRACE_FORMAT_VERSION
+
+        version = payload["trace_format_version"]
+        if (type(version) is not int
+                or version != TRACE_FORMAT_VERSION):
+            raise ValueError("Unsupported trace format version.")
     sessions = payload.get("sessions")
     if not isinstance(sessions, dict):
         raise ValueError("The trace has no valid sessions mapping.")

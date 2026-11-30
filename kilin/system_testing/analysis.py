@@ -39,6 +39,9 @@ import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from kilin._trace_project import TRACE_FORMAT_VERSION
+from .comparison import COMPARISON_FORMAT_VERSION
+
 __all__ = [
     "load_report", "discover_reports", "overview", "batch_overview",
     "question_explorer", "operation_explorer", "analysis_markdown",
@@ -565,7 +568,7 @@ def _status(data):
 
 
 def load_report(path: str | Path) -> dict:
-    """Read one native format-version-1 comparison snapshot.
+    """Read one native comparison snapshot of the supported format.
 
     Parameters
     ----------
@@ -590,7 +593,7 @@ def load_report(path: str | Path) -> dict:
         raise ValueError(f"Expected a regular comparison report: {path}")
     data = json.loads(path.read_text(encoding="utf-8"))
     if type(_at(data, "format_version")) is not int or (
-            data["format_version"] != 1):
+            data["format_version"] != COMPARISON_FORMAT_VERSION):
         raise ValueError("Unsupported comparison report format version.")
     for key in ("alignment", "summary", "original", "replayed", "files",
                 "final_state", "embedding_evaluation"):
@@ -1844,7 +1847,8 @@ def _trace_events(data):
             for child in value:
                 yield from visit(child)
 
-    if (data.get("trace_format_version") != 1
+    if (type(data.get("trace_format_version")) is not int
+            or data["trace_format_version"] != TRACE_FORMAT_VERSION
             or data.get("sequence_scope") != "project"):
         raise ValueError("Unsupported local trace format.")
     yield from visit(data.get("sessions"))
