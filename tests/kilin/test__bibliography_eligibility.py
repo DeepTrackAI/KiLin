@@ -12,6 +12,7 @@ indexed text. No test loads an answering or embedding model.
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -188,11 +189,30 @@ class TestBibliographyEligibility(unittest.TestCase):
         ):
             with self.subTest(tool=tool.__name__):
                 context = self._context(only)
+                if tool is project_summary:
+                    # The report format is resolved before sources are read.
+                    temporary = TemporaryDirectory()
+                    self.addCleanup(temporary.cleanup)
+                    context.project_root = Path(temporary.name)
+                    folder = context.project_root / "templates/project_summary"
+                    folder.mkdir(parents=True)
+                    shutil.copyfile(
+                        project_summary.SHIPPED_TEMPLATES_DIR
+                        / "project_overview.md",
+                        folder / "project_overview.md",
+                    )
                 result = tool.run(
                     tool.parse_settings({}, "test"),
                     ToolRequest(question, question), context,
                 )
                 self.assertFalse(result.evidence)
+                if tool is project_summary:
+                    self.assertEqual(result.summary["template"],
+                                     "project_overview")
+                    self.assertIn("no indexed documents", result.answer)
+                    context.done.assert_called_once_with(
+                        "No documents", evidence_count=0,
+                    )
                 for callback in (context.ask_model, context.ask_router,
                                  context.rank, context.write, context.choose,
                                  context.confirm, context.card):

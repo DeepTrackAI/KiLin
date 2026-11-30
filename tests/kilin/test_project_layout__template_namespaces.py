@@ -46,6 +46,8 @@ from kilin.tools.project_summary import (
     project_templates,
 )
 
+from tests.kilin.tools._shared._support import chunk
+
 _PAPER = "generate_paper_summary"
 _PROJECT = "project_summary"
 _DOC = """---
@@ -370,6 +372,31 @@ class TestTemplateNamespaces(unittest.TestCase):
                                  ToolRequest(request, request), context)
         self.assertTrue(result.summary["checked_template"])
         self.assertIn(f"templates/{_PROJECT}/shared_summary.md", result.answer)
+
+    def test_invalid_template_precedes_bibliography_eligibility(self) -> None:
+        """Reject a missing template even with only bibliography sources.
+
+        """
+
+        context = SimpleNamespace(
+            project_root=self.project.root,
+            chunks=[chunk("bib", "Reference entry", path="refs.bib")],
+            trace=Mock(), done=Mock(), choose=Mock(), card=Mock(),
+            ask_model=Mock(), rank=Mock(), confirm=Mock(),
+        )
+        question = f"use templates/{_PROJECT}/missing.md"
+        result = run_project_report(
+            ProjectSummarySettings(), ToolRequest(question, question), context
+        )
+        self.assertIn("Unknown report template", result.answer)
+        self.assertNotIn("template", result.summary)
+        self.assertFalse(result.evidence)
+        context.done.assert_called_once_with(
+            "No project template", evidence_count=0,
+        )
+        for callback in (context.choose, context.card, context.ask_model,
+                         context.rank, context.confirm):
+            callback.assert_not_called()
 
     def test_flat_files_are_not_reinstalled_or_used(self):
         profile = (self.project.root / "profile.ini").read_bytes()

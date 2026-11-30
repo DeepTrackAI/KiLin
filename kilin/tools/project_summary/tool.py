@@ -73,7 +73,6 @@ from typing import Final
 from kilin._model_completion import strip_thinking
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.source_eligibility import document_candidate
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -856,14 +855,6 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "project_summary"}
-    if context.chunks and not any(
-        document_candidate(chunk.path) for chunk in context.chunks
-    ):
-        context.done("No documents", evidence_count=0)
-        return ToolResult(
-            "The project has no indexed documents to report on.", (),
-            summary,
-        )
     # Emit the choice event to the GUI before blocking for its reply.
     chooser = (
         partial(ask_choice, context=context)
@@ -887,6 +878,8 @@ def run(
         return ToolResult("No template was chosen.", (), summary)
     summary["template"] = template.name
 
+    # Resolve the report format before accessing sources. The document
+    # inventory already excludes bibliography containers before planning.
     documents = project_documents(
         context.chunks, getattr(context, "card", None)
     )
