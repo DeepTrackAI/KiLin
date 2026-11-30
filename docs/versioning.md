@@ -11,10 +11,7 @@ inconsistency rather than inventing a different versioning rule.
 
 KíLín `0.1.0b1` is the first published beta. The next intended release is
 `0.1.0b2`, followed by release candidates and the first stable release,
-`0.1.0`. This policy defines the target contracts for beta 2 and later.
-During the implementation of the versioning work, some requirements below
-are introduced by separate, sequential PRs; the policy does not imply that
-an intermediate development checkout already implements all of them.
+`0.1.0`. This policy defines the versioning contracts for beta 2 and later.
 
 Versions identify different objects and MUST evolve independently:
 
@@ -360,9 +357,10 @@ steps. For every application release, the release maintainer MUST:
    Change only the declarations whose contracts or implementations warrant
    an increment. Check that all required plugin declarations are explicit.
 2. Set the canonical application version in `pyproject.toml` and synchronize
-   the root package entry in `uv.lock`. Update the release version and actual
-   release date in `CITATION.cff`. Maintain consistency assertions against the
-   authoritative manifest instead of duplicating the current version in tests.
+   the root package entry in `uv.lock` without unrelated dependency changes.
+   Update the release version in `CITATION.cff`; set the actual release date
+   when it is known. Maintain consistency assertions against the authoritative
+   manifest instead of duplicating the current version in tests.
 3. Update current-release information in `README.md`, including badges,
    installation commands, GitHub release URLs, and versioned native assets.
    Regenerate `README.pypi.md` with `python -m setup.generate_pypi_readme`

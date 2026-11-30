@@ -20,12 +20,12 @@ macOS uses ad-hoc signing rather than Developer ID signing and is **not
 notarized**; Windows is unsigned. Gatekeeper or SmartScreen may block
 ordinary installation. No signing credentials are used by this workflow.
 
-The release sequence is `0.1.0b1` → `0.1.0rc1` → `0.1.0`, with Git tags
-`v0.1.0b1`, `v0.1.0rc1`, and `v0.1.0`. Installer specs must match the
-exact PyPI version. On macOS, `CFBundleShortVersionString` uses the numeric
-base (`0.1.0` for all three), while `CFBundleVersion` distinguishes beta,
-RC, and stable builds using numeric release stages: `0.1.1001`, `0.1.2001`,
-and `0.1.3000`, respectively. Later patch numbers occupy higher ranges.
+The release sequence is `0.1.0b1` → `0.1.0b2` → `0.1.0rc1` → `0.1.0`,
+with matching immutable Git tags. Installer specs must match the exact
+PyPI version. On macOS, `CFBundleShortVersionString` uses the numeric base
+(`0.1.0` for all four), while `CFBundleVersion` distinguishes the release
+stages: `0.1.1001`, `0.1.1002`, `0.1.2001`, and `0.1.3000`, respectively.
+Later patch numbers occupy higher ranges.
 On Windows, update comparisons use the semantic order beta < RC < stable.
 
 To build from the published PyPI version or from a checkout wheel:
@@ -182,7 +182,7 @@ a basic answer.
 ## Automatic native release assets
 
 Push an annotated tag matching the version in `pyproject.toml`, such as
-`v0.1.0b1`, after validating the tagged commit. The tag workflow checks
+`v0.1.0b2`, after validating the tagged commit. The tag workflow checks
 the generated PyPI README and calls both reusable platform workflows.
 It packages `KiLin-<version>-macos-arm64.dmg`,
 `KiLin-Setup-<version>.exe`, and `SHA256SUMS.txt` for that same tag.
