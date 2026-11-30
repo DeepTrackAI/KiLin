@@ -36,10 +36,12 @@ release MUST NOT automatically promote tools or project types to `1.0.0`.
 Runtime consumers MUST use `kilin.__version__`, which resolves the executing
 source checkout's version when available and the installed distribution
 version otherwise. Traces, project creation metadata, replay receipts, CLI
-output, and GUI responses MUST use that same value. Third-party dependency
-versions can be read from their own installed distribution metadata. Build
-and release tooling that runs before installation MAY read the manifest
-directly; it MUST NOT introduce an independent application version.
+output, and GUI responses MUST use that same value. Recording validation MUST
+also compare recorded application versions against the inspecting runtime's
+`kilin.__version__`, without rewriting historical values. Third-party
+dependency versions can be read from their own installed distribution metadata.
+Build and release tooling that runs before installation MAY read the
+manifest directly; it MUST NOT introduce an independent application version.
 
 KíLín uses the canonical PEP 440 subset `MAJOR.MINOR.PATCH`,
 `MAJOR.MINOR.PATCHbN`, and `MAJOR.MINOR.PATCHrcN`. Components are nonnegative
