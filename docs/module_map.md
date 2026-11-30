@@ -248,6 +248,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/trace_logging.py`](../kilin/trace_logging.py) | Record structured execution events and resumable conversation state. | [Trace recording](trace_recording.md) | [Core tests](../tests/kilin/) |
 | [`kilin/workspace.py`](../kilin/workspace.py) | Copy selected local sources into a managed multi-source workspace. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/workspace_resources.py`](../kilin/workspace_resources.py) | Represent packaged resources installed into a KíLín project workspace. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
+| [`kilin/versioning.py`](../kilin/versioning.py) | Collect the authoritative application, plugin and persistent-format version inventory. | [Versioning](versioning.md) | [Version inventory tests](../tests/kilin/test_versioning.py) |
 
 ## Module owner summary
 
@@ -270,8 +271,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Tool packages | 2 |
 | Trace architecture | 2 |
 | Trace recording | 1 |
+| Versioning | 1 |
 
-**Total production Python modules: 226.**
+**Total production Python modules: 227.**
 
 ## Non-Python resources and UI assets
 

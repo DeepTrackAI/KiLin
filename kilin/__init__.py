@@ -293,6 +293,8 @@ from .workspace import (
     sync_project_sources,
 )
 
+from .versioning import version_info
+
 __all__ = [
     "project_type_ids",
     "tool_choices",
@@ -300,6 +302,7 @@ __all__ = [
     "get_settings_info",
     "get_tool_settings_info",
     "__version__",
+    "version_info",
     "ANSWER_PHASE_CHOICES",
     "ANSWER_PHASE_COMPLETED",
     "ANSWER_PHASE_EVIDENCE_READY",

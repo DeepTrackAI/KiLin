@@ -319,7 +319,25 @@ The lightweight `kilin --version` displays only the
 application version without discovering plugins. Inventory collection may
 use the normal trusted runtime catalog initialization and lifecycle; it MUST
 NOT initialize models, run tools, or execute staged replacement code merely
-for reporting. The GUI uses the same runtime data for the application banner,
+for reporting. The structured inventory has top-level `application`, `contracts`,
+`persistent_formats`, `tools`, `project_types`, `installed`, `pending`,
+`directory`, and `errors` fields. Each catalog record retains the declared
+version, compatibility generation, origin, availability, fingerprint, and
+diagnostic fields. Installed entries alone are not proof of a validated
+implementation. Collection initializes the runtime catalogs before reading
+installed and pending state, so completed startup activation is reflected
+in the latter inventories. Each inventory failure is reported independently.
+Descriptive format identifiers remain strings, including unnumbered markers.
+
+Use `kilin --version` for the application alone, `kilin --versions` for a
+human-readable report, or `kilin --versions --json` for the complete structured
+inventory. JSON output is intended for automation; trusted plugin discovery
+messages printed through Python's standard output are redirected to standard
+error by the CLI. In Python, `kilin.version_info()` returns an independent
+snapshot suitable for JSON serialization. Reports can contain local paths and
+plugin diagnostics, so inspect them before sharing outside the local system.
+
+The GUI uses the same runtime data for the application banner,
 plugin panel, and project creation provenance. It does not maintain version
 strings independently in frontend assets.
 
