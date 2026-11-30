@@ -1560,13 +1560,14 @@ def run(
         other = sibling_report_entries(
             context.project_root, TOOL_GENERATE_PAPER_SUMMARY
         )
-        if LIST_TEMPLATES.search(request.question):
+        action = without_report_references(request.question)
+        if LIST_TEMPLATES.search(action):
             context.done("Listed the templates", evidence_count=0)
             summary["listed_templates"] = True
             return ToolResult(
                 templates_answer(folder, other=other), (), summary
             )
-        if CHECK_TEMPLATE.search(request.question):
+        if CHECK_TEMPLATE.search(action):
             answer = _template_check(request.question, folder, other)
             context.done("Checked the template", evidence_count=0)
             summary["checked_template"] = True

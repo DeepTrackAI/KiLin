@@ -190,8 +190,14 @@ a Markdown file there, without editing a project type:
   (the four fixed Literature intents) are left to that intent.
 - **Choosing.** A complete template ID, filename (with or without `.md`),
   or title names the format. Use the qualified workspace path to resolve
-  ambiguous names across report tools. Spaces, underscores, and hyphens are
-  interchangeable; a shorter name within a longer one is not a second
+  ambiguous names across report tools. For example, use the complete path
+  in backticks: `templates/generate_paper_summary/lab notes.md`.
+  Single or double quotes also delimit a path. Unquoted qualified paths
+  end at the first complete `.md` suffix; quote paths with punctuation or
+  an embedded `.md` that could be mistaken for the end of the filename.
+  Include `.md` in an unquoted path followed by other words. In unqualified
+  names, spaces, underscores, and hyphens are interchangeable; a shorter
+  name within a longer one is not a second
   match. If two distinct templates are named, KíLín asks for exactly one
   filename instead of silently picking the first. When none is named,
   the project's only valid template is used, or the user chooses one

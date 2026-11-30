@@ -7,6 +7,10 @@ template. To use one, name it in the chat by its title or file name:
 - "fill the lab notes template for patil25"
 - "use the minutes template for smith20"
 
+If the same name is used by another report tool, name the complete path,
+for example `templates/generate_paper_summary/lab notes.md`, in backticks
+or quotes. Include `.md` in an unquoted path followed by other words.
+
 KíLín reads the document in parts, writes each section of the template
 from what it read, checks every section against its limits, and saves the
 report to `outputs/`. When you ask for a report without naming a template,
