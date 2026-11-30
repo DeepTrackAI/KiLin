@@ -2660,8 +2660,10 @@ def _package_versions() -> dict[str, str | None]:
 
     """
 
+    # The executing checkout may differ from installed distribution metadata.
+    import kilin
+
     names = (
-        "kilin",
         "huggingface-hub",
         "numpy",
         "pypdf",
@@ -2671,7 +2673,7 @@ def _package_versions() -> dict[str, str | None]:
         "transformers",
         "PySide6",
     )
-    resolved: dict[str, str | None] = {}
+    resolved: dict[str, str | None] = {"kilin": kilin.__version__}
     for name in names:
         try:
             resolved[name] = version(name)
