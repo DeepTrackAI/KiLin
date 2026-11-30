@@ -146,7 +146,8 @@ assert kind.available and kind.required_tools == ("user_repeat",)
 assert kind.origin == "user" and len(kind.sha256) == 64
 root = Path("workspace").resolve()
 kilin.initialize_project(root, "user-repeat")
-assert (root / "templates/user_repeat/example.md").read_text() == "# User\\n"
+template = root / "templates/user_repeat/template.md"
+assert template.read_text(encoding="utf-8") == "# User\\n"
 assert project_tool_settings(root)[0]["settings"]["count"] == 3
 save_tool_settings(root, "user_repeat", {"count": 4})
 use = kilin.project_type("user-repeat").intents["explain"].tool
