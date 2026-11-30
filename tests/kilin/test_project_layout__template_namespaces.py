@@ -257,7 +257,9 @@ class TestTemplateNamespaces(unittest.TestCase):
         from kilin.tools._shared.report_templates import parse_template
         from kilin.tools.project_summary._configuration import TEMPLATE_RULES
 
-        guide = (SHIPPED_TEMPLATES_DIR / "README.md").read_text()
+        guide = (SHIPPED_TEMPLATES_DIR / "README.md").read_text(
+            encoding="utf-8"
+        )
         text = re.search(r"```markdown\n(.*?)```", guide, re.S).group(1)
         template = parse_template(text, "lab_overview", TEMPLATE_RULES)
         self.assertEqual(template.scope, "project")

@@ -268,13 +268,13 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 32 |
 | Source pipeline | 23 |
 | System testing | 21 |
-| Tool extension contracts | 27 |
+| Tool extension contracts | 28 |
 | Tool packages | 2 |
 | Trace architecture | 2 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 227.**
+**Total production Python modules: 228.**
 
 ## Non-Python resources and UI assets
 
