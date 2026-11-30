@@ -775,7 +775,7 @@ class TestGUIProtocolEvents(unittest.TestCase):
             "settings_info", "settings_info_failed", "project_behavior",
             "terms_acceptance_failed", "terms_acceptance_saved",
             "trace_ready",
-            "usage_progress",
+            "usage_progress", "versions",
         })
 
 

@@ -7261,7 +7261,6 @@ function onEvent(raw) {
       || (data.event === "projects_folder" && switchingProjectsFolder)) {
     globalThis.kilinPluginPanel?.interrupted();
     globalThis.kilinVersionPanel?.interrupted();
-    if (data.event === "backend_restarted") globalThis.kilinVersionPanel?.invalidate();
   }
   if (data.event === "trace_ready") {
     activeTracePath = data.trace_path || "";
@@ -7942,6 +7941,7 @@ function onEvent(raw) {
       setBusy(true, "Reopening the project after backend recovery…");
       bridge.resumeProjectConversation(openProjectPath, activeConversationId);
     }
+    globalThis.kilinVersionPanel?.invalidate();
   } else if (data.event === "workspace_conflict") {
     // Creation never reuses a project; opening one is a separate decision.
     setBusy(false);
