@@ -1,5 +1,8 @@
 # Authoring your own KíLín plugins
 
+The authoritative [versioning policy](versioning.md) governs release numbers,
+compatibility generations, and changelog maintenance.
+
 ## Choose the smallest extension
 
 A project type is declarative: use JSON alone to configure source types,

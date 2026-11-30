@@ -1,5 +1,8 @@
 # Project-type JSON schema (version 1)
 
+The authoritative [versioning policy](versioning.md) governs release numbers,
+compatibility generations, and changelog maintenance.
+
 ## Identity and compatibility
 
 A project type is a single UTF-8 JSON object, not executable Python. It

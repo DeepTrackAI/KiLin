@@ -1,5 +1,8 @@
 # Project workspaces and tool resources
 
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
 KíLín creates and opens project workspaces through **core Python APIs**.
 The GUI does not decide which folders or packaged tool resources a project
 needs. This document describes the filesystem contract and how to extend it
