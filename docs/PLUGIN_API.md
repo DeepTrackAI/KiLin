@@ -445,7 +445,8 @@ plugins.install_tool(Path("drafts/repeat_question"), trusted=True)
 for entry in plugins.list_installed_plugins():
     print(entry.kind, entry.name, entry.path)
 for change in plugins.pending_changes():
-    print(change.kind, change.name, change.action, change.error)
+    print(change.kind, change.name, change.action, change.version,
+          change.api_version, change.schema_version, change.error)
 
 # Later, after the initial installation has activated:
 # plugins.update_tool(Path("drafts/repeat_question"), trusted=True)
@@ -459,8 +460,11 @@ The `InstalledPlugin` and `PendingPluginChange` records are immutable.
 `list_installed_plugins()` enumerates user entries without importing them,
 including broken packages and user entries conflicting with bundled IDs.
 `pending_changes()` lists complete queued operations, including activation
-errors. These queries do not initialize the active catalog or acquire a
-runtime lease. By contrast, `list_tools()` and `list_project_types()` inspect
+errors and each validated replacement's `version`, `sha256`, and applicable
+`api_version` (tool) or `schema_version` (project type). A removal has no
+replacement identity. The replacement may differ from the still-active
+catalog entry. These queries do not initialize the active catalog or
+acquire a runtime lease. By contrast, `list_tools()` and `list_project_types()` inspect
 the active catalogs and may start a runtime. Management raises a validation
 or filesystem error on an unsuccessful copy or candidate check; it does not
 publish an incomplete operation. A project-type JSON may be installed before
@@ -492,7 +496,13 @@ before discovering packages. Recoverable errors preserve the old entry and
 retain a diagnostic in the queue; cancel the operation or repair the cause
 and restart. Canceling a pending change never undoes a published installation.
 A corrupt or ambiguous private journal fails closed rather than overwriting
-an unknown entry. Do not edit the journal manually. The mechanism protects
+an unknown entry. Replacement identities are captured from staged content
+and verified against its digest before activation. The tool descriptor is
+not executed again merely to obtain its queued version. Project-type
+metadata is also rechecked during structural validation. Complete or cancel
+pending operations in an older prerelease checkout before switching to a
+checkout requiring the new journal fields; incomplete old records are not
+migrated or assigned guessed versions. Do not edit the journal manually. The mechanism protects
 against cooperating-process interruption, not sudden storage loss, malicious
 plugins, or manual edits to an active or pending installation. Use a local
 filesystem supporting the operating system's file locks and atomic renames.
@@ -526,7 +536,8 @@ copy, even if the original candidate was already validated.
 replacement with the same ID. **Remove** queues removal, including for broken
 entries; neither operation modifies workspaces. Structurally valid project
 types may be queued even when the current runtime lacks required tools. Pending
-changes and recovery errors are displayed separately from the active inventory;
+changes and recovery errors are displayed separately from the active inventory,
+with the replacement version, API/schema generation, and digest.
 Cancel pending change discards an uncommitted operation. The core retains final
 authority over paths, conflicts, validation and activation. No changes are
 silently applied on closing Settings, closing a project or restarting the

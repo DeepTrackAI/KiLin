@@ -310,7 +310,12 @@ application version, supported API/schema/trace generations, individual
 bundled and user plugin versions and origins, available/unavailable status,
 active and pending changes, other authoritative persistent-format identifiers,
 and diagnostics. Unknown values remain unknown. Report active and pending
-versions separately. The lightweight `kilin --version` displays only the
+versions separately. A queued installation or replacement retains its
+validated implementation version, applicable API/schema generation, and
+content digest in the durable pending-operation record. A removal has no
+replacement identity. Pending metadata describes the validated candidate,
+not an active registration; reading it does not execute candidate code.
+The lightweight `kilin --version` displays only the
 application version without discovering plugins. Inventory collection may
 use the normal trusted runtime catalog initialization and lifecycle; it MUST
 NOT initialize models, run tools, or execute staged replacement code merely

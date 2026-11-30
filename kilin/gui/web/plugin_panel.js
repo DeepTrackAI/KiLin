@@ -275,7 +275,11 @@ class PluginPanel {
         const line = document.createElement("div");
         line.className = "plugin-entry";
         line.append(this.note(`${row.action}: ${row.name} (${row.kind === "tool" ? "tool" : "project type"})`));
-        if (row.api_version !== null && row.api_version !== undefined) line.append(this.note(`API ${row.api_version}`));
+        if (row.action !== "remove") {
+          line.append(this.note(`Version ${row.version ?? "unknown"}`));
+          if (row.kind === "tool") line.append(this.note(`API ${row.api_version ?? "unknown"}`));
+          else line.append(this.note(`Schema ${row.schema_version ?? "unknown"}`));
+        }
         if (row.sha256) {
           const digest = this.note(`SHA-256 ${row.sha256.slice(0, 12)}…`);
           digest.title = row.sha256;

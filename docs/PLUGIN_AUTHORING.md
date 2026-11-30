@@ -152,8 +152,9 @@ The headless equivalents are `plugins.install_tool(path, trusted=True)`,
 `plugins.install_project_type(path)`, the explicit `update_*` and
 `uninstall_*` operations, `plugins.pending_changes()` and
 `plugins.cancel_pending_change(kind, name)`. Paths and returned records are
-described in the [plugin API](PLUGIN_API.md). Dependencies must already be
-available in the active interpreter. The manager does not install wheels,
+described in the [plugin API](PLUGIN_API.md). The queued replacement identity
+is distinct from the active plugin's identity until activation. Dependencies
+must already be available in the active interpreter. The manager does not install wheels,
 PyPI packages or ZIP archives or resolve dependencies. Keep drafts and tests
 under version control separately from the active plugin store. Do not edit
 its private management journal.
