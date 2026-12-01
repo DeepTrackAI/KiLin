@@ -168,6 +168,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/_shared/paths.py`](../kilin/tools/_shared/paths.py) | Name sources by the shortest unique ending of each path. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/planning.py`](../kilin/tools/_shared/planning.py) | Plan expensive tool runs and let the user confirm them or choose. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/references.py`](../kilin/tools/_shared/references.py) | Find a paper's reference lists and split one into entries, as printed. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/_shared/search_sources.py`](../kilin/tools/_shared/search_sources.py) | Bind documentary or physical source views for exhaustive searches and report unindexed selections. | [Retrieval pipeline](retrieval_pipeline.md#remaining-tool-consumers) | [Source consumer tests](../tests/kilin/tools/test__remaining_source_consumers.py) |
 | [`kilin/tools/_shared/scan_settings.py`](../kilin/tools/_shared/scan_settings.py) | Validate shared mention-scanning fields with caller-owned defaults. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/source_access.py`](../kilin/tools/_shared/source_access.py) | Resolve source files only from an authorized project selection. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/) |
 | [`kilin/tools/_shared/sentences.py`](../kilin/tools/_shared/sentences.py) | Split indexed text into distinct sentences with source positions. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -277,7 +278,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Plugin API | 9 |
 | Project workspaces | 6 |
 | Project-type schema | 1 |
-| Retrieval pipeline | 34 |
+| Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 24 |
 | System testing | 21 |
@@ -287,7 +288,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 239.**
+**Total production Python modules: 240.**
 
 ## Non-Python resources and UI assets
 
