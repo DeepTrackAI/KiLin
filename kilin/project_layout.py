@@ -53,7 +53,7 @@ Module Structure
 
 - ``source_scan_exclusions``
 
-    Exclude managed folders only when the workspace root is also its source.
+    Exclude managed project paths from the configured source scan.
 
 Examples
 --------
@@ -71,6 +71,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 from typing import Final
 
+from kilin._source_manifest import SOURCE_MANIFEST_FILE
 from kilin.project_type import project_type
 from kilin.tools import Tool, registered_tools
 from kilin.workspace_resources import (
@@ -101,6 +102,8 @@ _PROJECT_SOURCE_EXCLUDES: Final[tuple[str, ...]] = (
     "profile.ini",
     "sources.json",
     "source_snapshot.json",
+    SOURCE_MANIFEST_FILE,
+    f".{SOURCE_MANIFEST_FILE}.lock",
 )
 
 
@@ -404,8 +407,9 @@ def source_scan_exclusions(root: Path, source: Path) -> tuple[str, ...]:
     -------
     tuple[str, ...]
         Managed top-level folders to exclude when source is the project
-        root; the reserved version folder for managed sources; otherwise
-        an empty tuple.
+        root; the reserved version folder for managed sources; the exact
+        semantic manifest and sidecar when source contains the project;
+        otherwise an empty tuple.
 
     Notes
     -----
@@ -424,4 +428,9 @@ def source_scan_exclusions(root: Path, source: Path) -> tuple[str, ...]:
         and (resolved_root / "sources.json").is_file()
     ):
         return (".kilin_versions",)
+    if resolved_root.is_relative_to(resolved_source):
+        prefix = resolved_root.relative_to(resolved_source)
+        return tuple((prefix / name).as_posix() for name in (
+            SOURCE_MANIFEST_FILE, f".{SOURCE_MANIFEST_FILE}.lock",
+        ))
     return ()

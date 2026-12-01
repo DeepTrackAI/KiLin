@@ -178,6 +178,13 @@ paths, including empty directories and symbolic links, are refused. Move or
 remove an earlier replay yourself before running another. The package never
 automatically replaces or deletes a workspace.
 
+A recording containing `source_organization.committed` events or an edited
+[semantic source manifest](source_manifest.md) is currently rejected with
+`source.organization.unsupported`. Creation-only revision-zero manifests
+are permitted. Full semantic command replay is not implemented yet; validation
+must not certify a history whose accepted role or relationship changes would
+be ignored.
+
 ### Execution and settings
 
 Replay calls the synchronous `ChatEngine` commands used by the ordinary

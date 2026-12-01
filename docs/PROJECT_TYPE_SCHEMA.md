@@ -79,9 +79,11 @@ an identifier structurally, rather than importing a generator by name.
 
 `source_organization` declares a vocabulary, not assignments to individual
 files. It is independent of intrinsic file eligibility, physical indexing,
-source-card kinds and conversation memory. This stage validates declarations
-only; it neither creates a semantic manifest nor executes discovery or expands
-retrieval. Both distribution and user types use the same parser.
+source-card kinds and conversation memory. Both distribution and user types use the same declaration parser. New projects
+capture the accepted vocabulary and exact type identity in the
+[semantic source manifest](source_manifest.md); later changes to installed
+defaults require explicit adoption. Discovery execution and retrieval expansion
+remain subsequent work.
 
 If the object is omitted, the neutral default is the single role
 `unassigned`, the two generic relations, and no automatic rules. If supplied,

@@ -2,9 +2,9 @@
 
 Project types describe a vocabulary, not the role of any actual source file.
 The declarations are immutable, contain no executable references, and can be
-validated without loading models, tools or project workspaces. The future
-semantic manifest will capture accepted declarations separately from installed
-project-type defaults.
+validated without loading models, tools or project workspaces. The semantic
+manifest captures accepted declarations separately from installed project-type
+defaults.
 
 Key Features
 ------------

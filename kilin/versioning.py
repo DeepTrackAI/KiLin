@@ -128,11 +128,13 @@ def _persistent_formats() -> dict[str, int | str]:
         REPLAY_RECEIPT_FORMAT_VERSION,
     )
     from kilin.workspace import SOURCE_MANIFEST_VERSION
+    from kilin.source_manifest import SOURCE_ORGANIZATION_FORMAT
 
     formats = {
         "operation_recording": OPERATION_RECORDING_VERSION,
         "repository_manifest": repository._MANIFEST_VERSION,
         "managed_source_manifest": SOURCE_MANIFEST_VERSION,
+        "source_organization": SOURCE_ORGANIZATION_FORMAT,
         "pending_plugin_operation": PENDING_OPERATION_FORMAT_VERSION,
         "comparison_report": COMPARISON_FORMAT_VERSION,
         "reference_receipt": REFERENCE_RECEIPT_FORMAT_VERSION,

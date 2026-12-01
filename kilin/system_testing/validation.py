@@ -41,6 +41,7 @@ from kilin.conversation_memory.models import (
 )
 from kilin.project import _read_project
 from kilin.repository import _manifest_files
+from kilin.source_manifest import SOURCE_MANIFEST_FILE, _read_manifest_file
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
 from ._filesystem import is_incidental_metadata
@@ -1497,6 +1498,30 @@ def validate_recording(recording: Recording) -> ValidationReport:
 
     """
     _sequence_checks(recording)
+    for event in recording.events:
+        if event.event_type == "source_organization.committed":
+            recording.issue(
+                "source.organization.unsupported",
+                "Semantic source mutations are not yet replayable.",
+                event.path, event.sequence,
+            )
+    try:
+        path = safe_path(recording.root, SOURCE_MANIFEST_FILE)
+        if path.exists() or path.is_symlink():
+            manifest = _read_manifest_file(path).manifest
+            if (manifest.revision != 0 or manifest.relations
+                    or manifest.suppressed_automatic or manifest.unresolved
+                    or any(item.origin != "default" or item.role !=
+                           manifest.organization.declaration.default_role
+                           for item in manifest.files)):
+                recording.issue(
+                    "source.organization.unsupported",
+                    "Edited source organization is not yet replayable.",
+                    SOURCE_MANIFEST_FILE,
+                )
+    except (ValueError, OSError) as error:
+        recording.issue("source.organization.invalid", str(error),
+                        SOURCE_MANIFEST_FILE)
     operations = build_timeline(recording)
     creations = [op for op in operations if op.kind == "create_project"]
     if (len(creations) != 1 or not operations

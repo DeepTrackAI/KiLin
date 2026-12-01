@@ -243,6 +243,10 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         """Save ordinary relation policies without changing the vocabulary."""
 
         original = project_type("literature")
+        manifest = self.first / kilin.SOURCE_MANIFEST_FILE
+        accepted = manifest.read_bytes()
+        other = self.second / kilin.SOURCE_MANIFEST_FILE
+        other_accepted = other.read_bytes()
         payload = project_behavior_settings(self.first)
         item = next(x for x in payload["intents"]
                     if x["id"] == "question_answering")
@@ -263,7 +267,8 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         self.assertEqual(config.source_organization,
                          original.source_organization)
         self.assertEqual(effective_project_type(self.second), original)
-        self.assertFalse((self.first / "source_manifest.json").exists())
+        self.assertEqual(manifest.read_bytes(), accepted)
+        self.assertEqual(other.read_bytes(), other_accepted)
         path = self.first / PROJECT_BEHAVIOR_FILE
         before = path.read_bytes()
         values["retrieval"]["related_lookup"] = ["unknown"]
@@ -273,11 +278,14 @@ class TestProjectBehavior(ProjectBehaviorFixture):
                 expected_revision=saved["revision"],
             )
         self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(manifest.read_bytes(), accepted)
         save_project_behavior(
             self.first, "intent", item["defaults"],
             intent_id="question_answering",
         )
         self.assertEqual(effective_project_type(self.first), original)
+        self.assertEqual(manifest.read_bytes(), accepted)
+        self.assertEqual(other.read_bytes(), other_accepted)
 
     def test_tool_and_global_editors_cannot_change_relation_ownership(self):
         """Leave vocabulary with the type and policies with their owners."""

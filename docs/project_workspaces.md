@@ -19,6 +19,7 @@ Every newly initialized project has the following core entries:
 ```text
 project/
     profile.ini
+    source_manifest.json
     sources/
     indexes/
     logs/
@@ -39,14 +40,18 @@ project-owned results. Neither `outputs/` nor `templates/` is indexed as a
 source directory by default. When a project's source is its own root
 (`source = .`), KíLín's RAG scans explicitly exclude these managed
 folders and the project-owned metadata files `profile.ini`, `sources.json`,
-and `source_snapshot.json`; ordinary external source directories and files
+`source_snapshot.json`, `source_manifest.json` and its lock sidecar;
+ordinary external source directories and files
 with these names are not globally excluded.
 
 The derived `indexes/index_source_state.json` records the physical source
 inventory used for index reuse; it is distinct from `sources.json` (managed
 imports and retained versions) and `source_snapshot.json` (single-source
-mirror bookkeeping). The project-root `source_manifest.json` is reserved
-for source organization and is not created or consumed by this implementation.
+mirror bookkeeping). The project-root `source_manifest.json` holds accepted
+source organization, initialized before profile publication for new projects.
+Existing projects require explicit initialization; opening remains read-only.
+See [Accepted source organization](source_manifest.md) for the schema,
+editing API, reconciliation, and writer ownership.
 See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)
 for cache reuse and rebuild behavior.
 

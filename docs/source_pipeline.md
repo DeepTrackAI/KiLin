@@ -243,6 +243,12 @@ projects; the active RAG pipeline passes its project's saved values.
 
 ## 5. Refreshing sources and avoiding unnecessary embeddings
 
+[Accepted source organization](source_manifest.md) uses the authoritative
+selected inventory for explicit role and relationship editing. These edits
+do not read source content, update physical fingerprints, or rebuild indexes.
+Automatic reconciliation after existing-project source updates is subsequent
+work; use an explicit empty-batch preview/apply for now.
+
 The derived index source state (`indexes/index_source_state.json`) stores
 a repository manifest of selected file fingerprints for change comparison.
 After a source update, `RAGSession.refresh_sources(project)`
