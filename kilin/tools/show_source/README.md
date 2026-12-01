@@ -2,6 +2,13 @@
 
 This package owns the `show_source` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+The earlier turn supplies the saved citation text and physical coordinates.
+The tool searches only those selected physical files in the accepted indexed
+generation, without ranking unrelated files. It adds neighboring sentences
+only when the saved quotation can be located unambiguously. Missing or
+changed passages are shown as saved earlier evidence, not verified current
+text. This is an indexed-text comparison, not a fresh raw-file verification.
+
 ## Defaults
 
 ### `SETTINGS`

@@ -111,6 +111,7 @@ class TestIndependentRecovery(unittest.TestCase):
         passage = chunk("1", text)
         context = _context([_failure()])
         context.chunks = [passage]
+        bind_sources(context)
         request = ToolRequest("Show the source", "Show the source", earlier=(
             EarlierTurn(1, "Explain method", (passage.path,), (text,), (1,)),
         ))
@@ -231,6 +232,7 @@ class TestIndependentRecovery(unittest.TestCase):
         context.choose = None
         with TemporaryDirectory() as directory:
             context.project_root = Path(directory)
+            bind_sources(context)
 
             def export(ctx, **kwargs):
                 return save_output_file(ctx.project_root, "partial.md",

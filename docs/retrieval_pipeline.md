@@ -695,7 +695,8 @@ ranking quality separately before claiming a retrieval improvement.
 files, consulting installed project-type defaults, constructing models or
 changing indexes. The records and services are also exported through
 `kilin.tools`. Ordinary RAG search, complete-document reading, current
-reference reuse and bounded tool retrieval now enforce these views. The
+reference reuse, bounded tool retrieval and remaining source-aware tools
+now enforce these views. The
 session captures the accepted manifest and its loaded physical generation
 before retrieval. The view is read-only: no role assignment, discovery,
 index construction or new embedding model is needed to resolve it.
@@ -999,8 +1000,8 @@ in grouped mode), and a deterministic coverage report. A selected source may not
 selection is **not** evidence that it supports the user's question.
 
 Tools must opt in; `ToolContext.rank(query)` still returns a complete hybrid
-ranking without source cards or hard evidence limits. Exhaustive scanners
-continue using full rankings or original chunks. `retrieve()` never inherits
+ranking without source cards or hard evidence limits. Exhaustive scanners use full rankings or original chunks **within their
+bound source views**, without imposing ordinary retrieval limits. `retrieve()` never inherits
 ordinary answering-intent limits: tools must declare their own budgets in
 validated tool settings. The hard limits cover selected original passages,
 source headers and estimated evidence tokens, not model output, full chat
@@ -1015,6 +1016,30 @@ cards. Reference suggestions explicitly use `False`.
 See [Tool retrieval and settings](tool_packages.md#tool-retrieval-and-settings)
 and [suggest_reference](../kilin/tools/suggest_reference/README.md) for the
 first opt-in consumer.
+
+### Remaining tool consumers
+
+`find_fact`, `find_passages`, `scan_and_list`, and `batch_classify` bind a
+source view before scanning or ranking. Explicit paper-oriented requests
+use independent current document anchors; literal physical lookups retain
+selected dependents, retained versions, and bibliography containers. No
+relationship expansion is implicit in these tools. Exact restrictions
+preserve selected but unindexed members as coverage omissions, not negative
+matches. Long-list exports validate their captured view after confirmation.
+
+`writing_check` resolves one selected physical file and reads its verified
+bytes through a restricted `raw` view. It does not assemble a logical group.
+A named dependent or retained version may be checked explicitly, but it
+cannot become an independent discovery candidate. Binary document readers
+receive a temporary copy of the verified bytes. The tool revalidates the
+operation and byte identity before report publication or rewrite return.
+
+`show_source` may add context only from selected indexed files whose saved
+quotation still matches its original coordinate. Otherwise it labels the
+saved quotation as historical evidence. `filter_results` classifies saved
+items without fresh retrieval. Neither historical operation turns earlier
+text into verified current evidence. Physical project inventory and assistant
+guide retain their existing physical-inventory contracts.
 
 ### Regeneration and memory-safe refresh
 

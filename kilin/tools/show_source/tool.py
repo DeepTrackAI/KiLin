@@ -86,6 +86,7 @@ from typing import Final
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.source_views import SourcePolicy, SourceScope
 from . import _configuration as _config
 from kilin.tools._shared.earlier_turns import newest_listed
 from kilin.tools import (
@@ -95,6 +96,7 @@ from kilin.tools import (
     ToolResult,
     check_int,
     reject_unknown,
+    require_source_services,
 )
 from kilin.tools._shared.sentences import Sentence, split_sentences
 
@@ -252,10 +254,23 @@ def run(
         f"{'passage' if len(items) == 1 else 'passages'} from turn "
         f"{turn.number}"
     )
+    physical = require_source_services(
+        context, SourcePolicy(purpose="lookup")
+    )
+    selected = {path.as_posix() for path in physical.view.targets}
+    operands = tuple(dict.fromkeys(
+        turn.paths[index] for index in items
+        if turn.paths[index].as_posix() in selected
+    ))
+    services = require_source_services(
+        context, SourcePolicy(purpose="lookup"),
+        SourceScope("restricted", operands),
+    )
     shown: list[tuple[Path, list[Sentence], int | None]] = []
+    historical = []
     for index in items:
-        sentences, focus = _window(
-            context.chunks,
+        sentences, focus, matched = _window(
+            services.chunks,
             turn.paths[index],
             turn.lines[index] if turn.lines else 0,
             turn.texts[index],
@@ -263,6 +278,9 @@ def run(
             settings.context_sentences,
         )
         shown.append((turn.paths[index], sentences, focus))
+        if not matched:
+            historical.append(len(shown))
+    services.validate()
     context.done(
         f"Read {len(shown)} cited "
         f"{'passage' if len(shown) == 1 else 'passages'}",
@@ -270,7 +288,9 @@ def run(
     )
 
     windows = [
-        (number, path.name, _join(sentences, focus, ">>", "<<"))
+        (number, path.name + (" (saved earlier evidence)"
+                              if number in historical else ""),
+         _join(sentences, focus, ">>", "<<"))
         for number, (path, sentences, focus) in enumerate(shown, start=1)
     ]
     system, prompt = explain_prompt(request.question, windows)
@@ -281,11 +301,14 @@ def run(
         explanation = ""
         failures.append({"item": "Source explanation", **error.to_dict()})
 
+    services.validate()
     lines: list[str] = []
     evidence: list[dict[str, object]] = []
     for number, (path, sentences, focus) in enumerate(shown, start=1):
         first = sentences[0].line if sentences else 0
-        lines.append(f"**{path.name}, line {first}** [{number}]")
+        label = ("; saved earlier evidence, not verified current text"
+                 if number in historical else "")
+        lines.append(f"**{path.name}, line {first}{label}** [{number}]")
         lines.append("> " + _join(sentences, focus, "**", "**"))
         lines.append("")
         evidence.append(
@@ -299,7 +322,8 @@ def run(
                 "cell": None,
             }
         )
-    summary.update({"turn": turn.number, "passages": len(shown)})
+    summary.update({"turn": turn.number, "passages": len(shown),
+                    "historical_passages": historical})
     answer = "\n".join(lines) + explanation.strip()
     return partial_result(
         ToolResult(answer, tuple(evidence), summary), failures,
@@ -400,14 +424,13 @@ def _window(
     text: str,
     clue: set[str],
     around: int,
-) -> tuple[list[Sentence], int | None]:
-    """Return the cited passage's sentences in context, and the focus.
+) -> tuple[list[Sentence], int | None, bool]:
+    """Return sentences, focus and whether current text matched.
 
-    The cited passage is found in the index by its file and first line (or
-    its text); its neighbours in the same file give the sentences before
-    and after. The focus is the cited sentence that best matches the
-    clue; None when no sentence matches, and then the whole passage is
-    shown.
+    Match the saved text and its physical coordinate before using current
+    neighbours. If it cannot be matched, show only the saved evidence.
+    The focus is the cited sentence that best matches the clue; None
+    when no sentence matches, and then the saved passage is shown.
 
     Parameters
     ----------
@@ -426,20 +449,20 @@ def _window(
 
     Returns
     -------
-    tuple[list[Sentence], int | None]
-        the cited passage's sentences in context, and the focus.
+    tuple[list[Sentence], int | None, bool]
+        Sentences, focus and whether the saved evidence matched the index.
 
     """
 
-    paper = [chunk for chunk in chunks if chunk.path == path]
-    found = next(
-        (
-            index
-            for index, chunk in enumerate(paper)
-            if chunk.start_line == line or chunk.text == text
-        ),
-        None,
-    )
+    paper = [chunk for chunk in chunks
+             if chunk.path.as_posix() == path.as_posix()]
+    normalized = " ".join(text.split())
+    matches = [
+        index for index, chunk in enumerate(paper)
+        if (not line or chunk.start_line <= line <= chunk.end_line)
+        and normalized and normalized in " ".join(chunk.text.split())
+    ]
+    found = matches[0] if len(matches) == 1 else None
     if found is None:
         # No longer indexed as it was: show the cited text on its own.
         alone = Chunk(
@@ -455,27 +478,30 @@ def _window(
         sentences = split_sentences([alone], min_words=_config.MIN_WORDS) or [
             Sentence(path, line, " ".join(text.split()), alone)
         ]
-        return sentences, None
+        return sentences, None, False
 
     # The passages before and after give the surrounding sentences.
     nearby = paper[max(0, found - 1) : found + 2]
     sentences = split_sentences(nearby, min_words=_config.MIN_WORDS)
-    cited = " ".join(paper[found].text.split()).casefold()
+    cited = normalized.casefold()
     inside = [
         index
         for index, sentence in enumerate(sentences)
-        if sentence.text.casefold() in cited
+        if sentence.chunk.identifier == paper[found].identifier
+        and " ".join(sentence.text.split()).casefold() in cited
     ]
     if not inside:
-        return sentences, None
+        # The saved quotation may be shorter than a whole sentence.
+        # Do not substitute unrelated current sentences for it.
+        return _window((), path, line, text, clue, around)
 
     scores = _score([sentences[index].text for index in inside], clue)
     if max(scores) <= 0:
-        return [sentences[index] for index in inside], None
+        return [sentences[index] for index in inside], None, True
 
     focus = inside[scores.index(max(scores))]
     start = max(0, focus - around)
-    return sentences[start : focus + around + 1], focus - start
+    return sentences[start : focus + around + 1], focus - start, True
 
 
 def _join(

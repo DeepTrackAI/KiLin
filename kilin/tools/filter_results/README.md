@@ -2,6 +2,10 @@
 
 This package owns the `filter_results` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Filtering operates exclusively on saved items from the earlier turn. It does
+not perform a new source search or assert that the cited text is current. The
+result records the earlier-turn origin.
+
 ## Defaults
 
 ### `SETTINGS`

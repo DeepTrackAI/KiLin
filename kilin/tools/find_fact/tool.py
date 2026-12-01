@@ -96,7 +96,6 @@ from time import perf_counter
 from typing import Final
 
 from kilin.tools import partial_result
-from kilin.source_eligibility import document_candidate, paper_request
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.citations import inspect_citations
@@ -107,6 +106,9 @@ from kilin.tools._shared.document_notes import (
     take_notes,
 )
 from kilin.tools._shared.choose_document import document_scope
+from kilin.tools._shared.search_sources import (
+    restrict_sources, search_sources, unindexed_sources,
+)
 from . import _configuration as _config
 from kilin.tools import (
     ToolContext,
@@ -317,22 +319,35 @@ def run(
     started = perf_counter()
     summary: dict[str, object] = {"name": "find_fact"}
     context.progress("Finding the documents to read")
-    indexed = list(dict.fromkeys(chunk.path for chunk in context.chunks))
-    if paper_request(request.question):
-        indexed = [path for path in indexed if document_candidate(path)]
-        if not indexed:
-            context.done("No eligible documents", evidence_count=0)
-            return ToolResult(
-                "The project has no eligible indexed documents to read.",
-                (), summary,
-            )
-    scope, why = document_scope(request, context.ask_router, indexed)
-    files = scope or indexed
+    sources = search_sources(request, context)
+    summary["unsearchable_files"] = [
+        p.as_posix() for p in unindexed_sources(sources)
+    ]
+    if not sources.chunks:
+        context.done("No eligible documents", evidence_count=0)
+        return ToolResult(
+            "The requested scope has no eligible indexed documents.",
+            (), summary,
+        )
+    scope, why = document_scope(
+        request, context.ask_router, list(sources.view.targets)
+    )
+    if scope:
+        sources = restrict_sources(context, sources, scope)
+    files = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
+    unavailable = unindexed_sources(sources)
+    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
+    if not files:
+        context.done("No eligible documents", evidence_count=0)
+        return ToolResult(
+            "The requested scope has no eligible indexed documents.",
+            (), summary,
+        )
 
     # One passage numbering across all files: each file's parts hold
     # indices into ``passages``.
     per_file = [
-        (path, [chunk for chunk in context.chunks if chunk.path == path])
+        (path, [chunk for chunk in sources.chunks if chunk.path == path])
         for path in files
     ]
     passages: list[Chunk] = [
@@ -353,7 +368,7 @@ def run(
     order = {chunk.identifier: index for index, chunk in enumerate(passages)}
     ranking = list(dict.fromkeys(
         order[result.chunk.identifier]
-        for result in context.rank(request.text)
+        for result in sources.rank(request.text)
         if result.chunk.identifier in order
     ))
     ranked = ranking[: context.retrieval_count]
@@ -518,6 +533,7 @@ def run(
             ),
             failures, completed=False,
         )
+    sources.validate()
     context.done(
         f"Read {read} of {len(passages)} passages",
         evidence_count=read,
@@ -534,7 +550,11 @@ def run(
             "\n\nSome reading parts failed. Answer only from the supplied "
             "notes; do not infer absence from missing notes."
         )
+    if unavailable:
+        prompt += ("\n\nSome selected files have no indexed text. "
+                   "Do not infer facts or absence from those files.")
     answer = context.write(system, prompt, None)
+    sources.validate()
     number_of = {index: number for number, index in numbering.items()}
     answer, quotes = quote_citations(
         answer, {number_of[index]: texts[index] for index in given}
@@ -560,6 +580,10 @@ def run(
             f"\n\n*Read {read} of {len(passages)} passages; "
             "reading coverage is incomplete.*"
         )
+    if unavailable:
+        answer += "\n\n*No searchable text: " + ", ".join(
+            path.as_posix() for path in unavailable
+        ) + ".*"
     summary.update(
         {
             "files": len(files),
@@ -592,7 +616,7 @@ def run(
             "cell": passages[index].cell,
         }
         for number, index in numbering.items()
-        if number in cited
+        if number in cited and index in given
     )
     return partial_result(
         ToolResult(answer, evidence, summary, streamed=True), failures,

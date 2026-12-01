@@ -428,6 +428,8 @@ def run(
             },
             turn_id=context.trace_turn_id,
         )
+    if found.services is not None:
+        found.services.validate()
     classified = sorted(index for batch in runs for index in batch)
     evidence = classification_evidence(
         scan, labels, categories, settings.max_listed
@@ -442,6 +444,13 @@ def run(
         quick=choice == PLAN_CHOICE_QUICK,
         scope_note=found.scope_note,
     )
+    if found.unsearchable:
+        answer += (
+            "\n\nSelected files without searchable text were not "
+            "classified: " + ", ".join(
+                path.as_posix() for path in found.unsearchable
+            ) + "."
+        )
     counts = {category: 0 for category in [*categories, UNCLEAR]}
     for label in labels.values():
         counts[label.category] += 1
