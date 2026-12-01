@@ -24,6 +24,8 @@ class SourceOrganizationPanel {
     this.notice = "";
     this.lifecycleNotice = "";
     this.lastLifecycle = null;
+    this.pendingScope = null;
+    this.mode = "files";
     this.errorType = "";
     this.dialog = this.element("dialog");
     this.bind("open", "click", () => this.open());
@@ -39,21 +41,26 @@ class SourceOrganizationPanel {
     this.bind("pending-only", "change", () => this.renderFiles());
     this.bind("files", "change", () => this.renderSelection(true));
     this.bind("role", "change", () => this.updateControls());
+    this.bind("full-editor", "click", () => this.showFullEditor());
+    this.bind("default-role-choice", "change", () => {
+      if (!this.available() || this.element("adopt-type").checked) return;
+      this.element("default-role").value = this.element("default-role-choice").value;
+      this.invalidatePreview();
+    });
     this.bind("relation", "change", () => this.updateControls());
     this.bind("target", "change", () => this.updateControls());
     this.bind("stage-role", "click", () => this.stageRoles(this.element("role").value));
     this.bind("reset-role", "click", () => this.stageRoles(null));
     this.bind("restore-file", "click", () => this.stageResolutions(true));
     this.bind("reset-file", "click", () => this.stageResolutions(false));
-    this.bind("stage-link", "click", () => {
-      const [source] = this.selection();
-      this.stage([{kind: "relation", source,
-        target: this.element("target").value,
-        relation: this.element("relation").value, action: "link"}]);
-    });
+    this.bind("stage-link", "click", () => this.stageLink());
     for (const id of this.settingsFields()) {
-      this.bind(id, "input", () => this.invalidatePreview());
-      this.bind(id, "change", () => this.invalidatePreview());
+      const changed = () => {
+        this.invalidatePreview();
+        if (["roles", "rules", "adopt-type"].includes(id)) this.renderOrdinarySettings();
+      };
+      this.bind(id, "input", changed);
+      this.bind(id, "change", changed);
     }
     this.bind("discard", "click", () => this.discard());
     this.bind("preview", "click", () => this.requestPreview());
@@ -111,11 +118,12 @@ class SourceOrganizationPanel {
 
   /** Replace local state on open/reopen; do not retain an old preview. */
   opened(project, payload) {
-    const lifecycle = this.lastLifecycle?.project === project ? this.lastLifecycle.notice : "";
+    const lifecycle = this.lastLifecycle?.project === project ? this.lastLifecycle : null;
     this.interrupted();
     this.project = project;
-    this.lifecycleNotice = lifecycle;
-    this.accept(payload || {}, lifecycle);
+    this.lastLifecycle = lifecycle;
+    this.lifecycleNotice = lifecycle?.notice || "";
+    this.accept(payload || {}, this.lifecycleNotice);
   }
 
   /** Drop all local authority when the project or engine is released. */
@@ -129,6 +137,7 @@ class SourceOrganizationPanel {
     this.notice = "";
     this.lifecycleNotice = "";
     this.lastLifecycle = null;
+    this.pendingScope = null;
     this.errorType = "";
     this.selectedPaths = new Set();
     this.dialog.close();
@@ -145,7 +154,11 @@ class SourceOrganizationPanel {
     if (data.new_pending_roles?.length) {
       warnings.push(`${data.new_pending_roles.length} newly added files need roles.`);
     }
-    this.lastLifecycle = {project: data.project, notice: warnings.join(" ")};
+    // A physical import can emit several observations before the final
+    // opened event (including a refresh with no additional files).
+    const queued = this.lastLifecycle?.project === data.project ? this.lastLifecycle.pending : [];
+    this.lastLifecycle = {project: data.project, notice: warnings.join(" "),
+      pending: [...new Set([...(queued || []), ...(data.new_pending_roles || [])])]};
     if (data.project !== this.project || data.project !== this.currentProject()) return;
     this.lifecycleNotice = this.lastLifecycle.notice;
     this.epoch++;
@@ -176,24 +189,80 @@ class SourceOrganizationPanel {
     this.render();
   }
 
+  /** Restrict import notifications to paths still pending in this project. */
+  newPendingPaths() {
+    if (this.lastLifecycle?.project !== this.project) return [];
+    const current = new Set(this.inspection?.pending_roles || []);
+    return (this.lastLifecycle.pending || []).filter((path) => current.has(path));
+  }
+
+  /** Consume newly pending paths only once, after the physical operation. */
+  promptNewPending() {
+    if (!this.available() || this.lastLifecycle?.project !== this.project) return;
+    const pending = this.newPendingPaths();
+    this.lastLifecycle = null;
+    if (pending.length && !this.dialog.open) this.open("pending", "", pending);
+  }
+
   /** Display the editor without performing a mutation. */
-  open(section = "files", path = "") {
-    if (!this.available()) return;
+  open(section = "files", path = "", pendingPaths = null) {
+    if (!this.available() || this.dialog.open) return false;
+    this.mode = section;
+    this.pendingScope = section === "pending"
+      ? new Set(pendingPaths || this.inspection?.pending_roles || []) : null;
+    if (this.pendingScope && this.lastLifecycle?.project === this.project) {
+      const current = new Set(this.inspection?.pending_roles || []);
+      for (const name of this.lastLifecycle.pending || []) {
+        if (current.has(name)) this.pendingScope.add(name);
+      }
+      this.lastLifecycle = null;
+    }
+    this.element("direction").value = "outgoing";
     this.element("settings-section").open = section === "settings";
     this.element("files-section").open = section !== "settings";
-    this.element("links-section").open = section !== "settings";
+    this.element("links-section").open = section !== "settings" && !this.pendingScope;
     this.element("filter").value = "";
     this.element("pending-only").checked = section === "pending";
-    if (!this.dialog.open) {
-      this.dialog.showModal();
-      this.dropTargetsChanged();
-    }
+    this.renderMode();
+    this.dialog.showModal();
+    this.dropTargetsChanged();
     this.render();
-    if (path) {
-      this.element("files").value = path;
-      this.renderSelection(true);
+    if (path) this.element("files").value = path;
+    if (this.pendingScope) {
+      for (const option of this.element("files").options) option.selected = true;
+      this.element("role").value = "";
     }
+    if (path || this.pendingScope) this.renderSelection(Boolean(path));
     if (!this.usable() && !this.errorType) this.send("inspect");
+    return true;
+  }
+
+  /** Focus shortcuts on their requested task without changing authority. */
+  renderMode() {
+    const pending = this.mode === "pending";
+    const linking = this.mode === "link";
+    const quick = this.mode === "quick";
+    const focused = pending || linking || quick;
+    this.dialog.classList.toggle("source-org-pending-dialog", focused);
+    this.element("title").textContent = pending ? "Assign source roles"
+      : linking ? "Link source files" : quick ? "Review source change" : "Source organization";
+    this.element("full-editor").classList.toggle("hidden", !focused);
+    this.element("links-section").classList.toggle("hidden", pending || quick);
+    this.element("settings-section").classList.toggle("hidden", focused);
+    this.element("files-section").classList.toggle("hidden", linking || quick);
+    this.element("file-filters").classList.toggle("hidden", pending);
+  }
+
+  /** Expand the focused editor without discarding staged edits. */
+  showFullEditor() {
+    if (!this.available()) return;
+    this.pendingScope = null;
+    this.mode = "files";
+    this.renderMode();
+    this.element("pending-only").checked = false;
+    this.element("files-section").open = true;
+    this.element("links-section").open = true;
+    this.render();
   }
 
   /** Close and abandon only unsaved edits; a running request cannot be closed. */
@@ -205,6 +274,7 @@ class SourceOrganizationPanel {
     if (epoch !== this.epoch || this.request) return;
     this.discard();
     this.dialog.close();
+    this.pendingScope = null;
     this.dropTargetsChanged();
     this.render();
   }
@@ -285,6 +355,7 @@ class SourceOrganizationPanel {
 
   /** A transport error is not proof that a mutation failed or rolled back. */
   transportFailed(message) {
+    this.lastLifecycle = null;
     if (!this.request) return;
     this.request = null;
     this.accept({}, `Command outcome uncertain. Refresh inspection. ${message || ""}`);
@@ -300,6 +371,58 @@ class SourceOrganizationPanel {
     for (const id of ["role-mapping", "relation-mapping"]) this.element(id).value = "{}";
     for (const id of ["adopt-type", "adopt-detectors", "rebind"]) this.element(id).checked = false;
     this.savedSettings = this.settingsFingerprint();
+  }
+
+  /** Render ordinary settings from the same draft used for core validation. */
+  renderOrdinarySettings() {
+    const roles = this.element("roles").value.split("\n").map((role) => role.trim()).filter(Boolean);
+    const current = this.element("default-role").value;
+    const options = [...new Set(roles)].map((role) => [role, role]);
+    if (!roles.includes(current)) options.unshift([current, current ? `${current} (not declared)` : "Choose default…"]);
+    this.options("default-role-choice", options, false);
+    this.element("default-role-choice").value = current;
+    const host = this.element("rule-controls");
+    host.replaceChildren();
+    let rules;
+    try {
+      rules = JSON.parse(this.element("rules").value);
+      if (!Array.isArray(rules) || rules.some((rule) => !rule || typeof rule.id !== "string"
+          || !["apply", "propose"].includes(rule.mode))
+          || new Set(rules.map((rule) => rule.id)).size !== rules.length) throw new Error();
+    } catch {
+      host.textContent = "Correct the discovery-rule JSON in Advanced settings first.";
+      return;
+    }
+    // A rule removed in the draft can be restored before saving. Rules
+    // already absent from the accepted declaration are not guessed.
+    const declared = this.manifest()?.organization.automatic_rules || [];
+    const catalog = new Map([...declared, ...rules].map((rule) => [rule.id, rule]));
+    for (const [id, rule] of catalog) {
+      const label = document.createElement("label");
+      label.className = "source-org-rule";
+      label.textContent = `${id} (${rule.relation})`;
+      const select = document.createElement("select");
+      select.className = "source-org-rule-mode";
+      for (const [value, name] of [["apply", "Apply automatically"], ["propose", "Propose for review"], ["", "Disabled"]]) {
+        const option = document.createElement("option");
+        option.value = value; option.textContent = name; select.append(option);
+      }
+      select.value = rules.find((item) => item.id === id)?.mode || "";
+      select.addEventListener("change", () => {
+        if (!this.available() || this.element("adopt-type").checked) return;
+        const next = rules.filter((item) => item.id !== id);
+        if (select.value) {
+          const index = rules.findIndex((item) => item.id === id);
+          next.splice(index < 0 ? next.length : index, 0, {...rule, mode: select.value});
+        }
+        this.element("rules").value = JSON.stringify(next, null, 2);
+        this.invalidatePreview();
+        this.renderOrdinarySettings();
+      });
+      label.append(select); host.append(label);
+    }
+    if (!catalog.size) host.textContent = "No discovery rules configured. Add rules in Advanced settings or adopt type defaults.";
+    this.updateControls();
   }
 
   /** Detect all draft edits, including currently invalid JSON text. */
@@ -443,7 +566,8 @@ class SourceOrganizationPanel {
     const filter = this.element("filter").value.toLowerCase();
     const onlyPending = this.element("pending-only").checked;
     this.options("files", [...paths].sort().filter((path) => path.toLowerCase().includes(filter)
-      && (!onlyPending || pending.has(path))).map((path) => {
+      && (!onlyPending || pending.has(path))
+      && (!this.pendingScope || this.pendingScope.has(path))).map((path) => {
       const assignment = Object.hasOwn(manifest.files, path) ? manifest.files[path] : null;
       const status = retained.has(path) ? "retained version"
         : pending.has(path) ? "pending" : !selected.has(path) ? "inactive"
@@ -470,6 +594,7 @@ class SourceOrganizationPanel {
     }
     info.textContent = single ? `${path}: ${assignment ? `${assignment.role} (${assignment.origin})` : "no saved assignment"}${reason ? `; unresolved: ${reason}` : ""}`
       : paths.length ? `${paths.length} files selected.` : "Select one or more sources.";
+    this.element("link-source").textContent = single ? `Selected source: ${path}` : "Select one source.";
     this.options("target", [["", "Choose target…"], ...this.inspection.selected.filter((p) => p !== path).map((p) => [p, p])]);
     const host = this.element("links");
     host.replaceChildren();
@@ -490,6 +615,20 @@ class SourceOrganizationPanel {
     }
     if (!host.children.length) host.textContent = single ? "No stored incident relationships." : "Select one file to inspect its relationships.";
     this.updateControls();
+  }
+
+  /** Stage either direction of a dependency; core validates the edge. */
+  stageLink() {
+    const paths = this.selection();
+    const relation = this.element("relation").value;
+    const target = this.element("target").value;
+    const behavior = this.manifest()?.organization.relation_types[relation]?.behavior;
+    if (!this.available() || paths.length !== 1 || !behavior
+        || !this.canEditRole(paths[0]) || !this.canEditRole(target)
+        || target === paths[0]) return;
+    const incoming = behavior === "dependency" && this.element("direction").value === "incoming";
+    this.stage([{kind: "relation", source: incoming ? target : paths[0],
+      target: incoming ? paths[0] : target, relation, action: "link"}]);
   }
 
   /** A stable edge identity for presentation; the core normalizes links. */
@@ -611,6 +750,7 @@ class SourceOrganizationPanel {
       this.options("relation", Object.entries(org.relation_types).map(([id, spec]) => [id, `${id} (${spec.behavior})`]));
       this.renderFiles();
       this.renderDraft();
+      this.renderOrdinarySettings();
     } else {
       for (const id of ["files", "role", "target", "relation", "draft", "links"]) this.element(id).replaceChildren();
       for (const id of ["file-info", "identity", "provenance"]) this.element(id).textContent = "";
@@ -620,16 +760,97 @@ class SourceOrganizationPanel {
     this.decorateWorkspace();
   }
 
-  /** Add presentation-only role labels without changing physical tree paths. */
+  /** Return active incident edges using the core's accepted inspection. */
+  incidentRelations(path) {
+    return (this.inspection?.active_relations || []).filter(({key}) =>
+      key.source === path || key.target === path);
+  }
+
+  /** Describe direction, type and origin without inferring graph semantics. */
+  relationLabel(path, {key, origin, rule}) {
+    const behavior = this.manifest()?.organization.relation_types[key.type]?.behavior;
+    const other = key.source === path ? key.target : key.source;
+    const direction = behavior === "association" ? "Associated with"
+      : key.source === path ? "Depends on" : "Has dependent";
+    return `${direction} ${other} (${key.type}; ${origin === "rule" ? `automatic: ${rule}` : "manual"})`;
+  }
+
+  /** Bind menu callbacks to the displayed project and accepted inspection. */
+  workspaceActions(path, showMenu) {
+    if (!this.usable() || !this.available() || this.dialog.open) return [];
+    const inspection = this.inspection, epoch = this.epoch;
+    const guard = (action) => () => {
+      if (this.available() && !this.dialog.open && this.inspection === inspection
+          && this.epoch === epoch && this.selectedPaths.has(path)) action();
+    };
+    const stage = (edit) => guard(() => {
+      if (!this.open("quick", path)) return;
+      this.stage([edit]);
+      this.requestPreview();
+    });
+    const items = [];
+    if (this.canEditRole(path)) {
+      const choices = this.manifest().organization.roles.map((role) => [role,
+        stage({kind: "role", path, role})]);
+      choices.push(["Reset to accepted default", stage({kind: "role", path, role: null})]);
+      items.push(["Set role…", guard(() => showMenu(choices))]);
+      if (this.inspection.selected.some((target) => target !== path && this.canEditRole(target))) {
+        items.push(["Link to…", guard(() => {
+          if (this.open("link", path)) this.element("relation").focus();
+        })]);
+      }
+    }
+    const incident = this.incidentRelations(path);
+    if (incident.length) items.push(["Disconnect from…", guard(() => showMenu(
+      incident.map((link) => [this.relationLabel(path, link), stage({kind: "relation",
+        source: link.key.source, target: link.key.target, relation: link.key.type, action: "unlink"})])
+    ))]);
+    items.push(["Manage relationships…", guard(() => this.open("files", path))]);
+    return items;
+  }
+
+  /** Add presentation-only role labels and active relationship indicators. */
   decorateWorkspace() {
     const manifest = this.manifest();
     const pending = new Set(this.inspection?.pending_roles || []);
     const retained = new Set(this.inspection?.retained_versions || []);
     const active = new Map((this.inspection?.active_files || []).map((item) => [item.path, item]));
+    // Build one adjacency map for the entire tree, not one scan per row.
+    const incident = new Map();
+    const dependent = new Set();
+    for (const link of this.inspection?.active_relations || []) {
+      const {source, target, type} = link.key;
+      for (const path of [source, target]) {
+        if (!incident.has(path)) incident.set(path, []);
+        incident.get(path).push(link);
+      }
+      if (manifest?.organization.relation_types[type]?.behavior === "dependency") dependent.add(source);
+    }
     for (const row of document.querySelectorAll("#workspace-tree .tree-file")) {
       row.querySelector(".source-org-role-badge")?.remove();
+      row.querySelector(".source-org-chain")?.remove();
+      row.classList.remove("source-org-dependent");
       const relative = this.workspaceSource(row.dataset.path || "");
       if (!relative || !manifest) continue;
+      row.classList.toggle("source-org-dependent", dependent.has(relative));
+      const links = incident.get(relative) || [];
+      if (links.length) {
+        const chain = document.createElement("button");
+        chain.className = "source-org-chain";
+        chain.type = "button";
+        chain.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7M14 11a5 5 0 0 0-7.1 0l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/></svg>';
+        chain.title = links.map((link) => this.relationLabel(relative, link)).join("\n");
+        chain.setAttribute("aria-label", `Manage relationships for ${relative}: ${chain.title}`);
+        chain.disabled = !this.available() || this.dialog.open;
+        // Pointer and keyboard activation of the icon must not open the file.
+        const inspection = this.inspection;
+        chain.addEventListener("keydown", (event) => event.stopPropagation());
+        chain.addEventListener("click", (event) => {
+          event.stopPropagation();
+          if (inspection === this.inspection) this.open("files", relative);
+        });
+        row.append(chain);
+      }
       const assignment = active.get(relative);
       const label = pending.has(relative) ? "Pending role" : retained.has(relative)
         ? "Retained version" : assignment?.role;
@@ -660,6 +881,8 @@ class SourceOrganizationPanel {
     this.element("settings-status").textContent = [summary, this.lifecycleNotice].filter(Boolean).join(" ");
     this.element("open").disabled = !available;
     this.element("settings-open").disabled = !available;
+    for (const chain of document.querySelectorAll("#workspace-tree .source-org-chain"))
+      chain.disabled = !available || this.dialog.open;
     if (!this.dialog.open) return;
     const status = usable && !Number.isSafeInteger(this.inspection.revision)
       ? "Revision exceeds the browser's exact integer range; use the Python API to edit."
@@ -676,6 +899,10 @@ class SourceOrganizationPanel {
       this.element(id).disabled = !editable || (this.element("adopt-type").checked
         && ["roles", "default-role", "relation-types", "rules"].includes(id));
     }
+    this.element("default-role-choice").disabled = !editable || this.element("adopt-type").checked;
+    for (const select of this.element("rule-controls").querySelectorAll("select"))
+      select.disabled = !editable || this.element("adopt-type").checked;
+    this.element("full-editor").disabled = !available;
     const paths = usable ? this.selection() : [];
     const roles = editable && paths.length > 0 && paths.every((path) => this.canEditRole(path));
     this.element("stage-role").disabled = !roles || !this.element("role").value;
@@ -683,6 +910,8 @@ class SourceOrganizationPanel {
     const resolve = editable && paths.length > 0 && paths.every((path) => this.canResolve(path));
     this.element("restore-file").disabled = !resolve;
     this.element("reset-file").disabled = !resolve;
+    this.element("direction").disabled = !editable ||
+      this.manifest()?.organization.relation_types[this.element("relation").value]?.behavior !== "dependency";
     this.element("stage-link").disabled = !editable || !binding || paths.length !== 1
       || !this.canEditRole(paths[0]) || !this.element("relation").value
       || !this.canEditRole(this.element("target").value);

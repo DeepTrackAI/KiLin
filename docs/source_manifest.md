@@ -429,15 +429,20 @@ changes retain their normal indexing lifecycle. The command recording
 contract is described in [Trace architecture](trace_architecture.md).
 
 In the desktop GUI, **Organize sources** in Workspace (or the source
-organization entry in Settings > General) opens the same editor. Select
-one or more source-relative paths to stage role assignments or default
-resets, or select one to inspect and edit its relationships. Inactive records,
-retained versions and pending roles are visible but not automatically
-restored. Unresolved selected files can be restored or reset explicitly.
-The settings section edits the accepted declaration, explicit vocabulary
-mappings, installed defaults and detector adoption, or a deliberate root
-rebind. Every staged batch is previewed through the core before Apply;
-closing the editor without applying leaves the manifest unchanged.
+organization entry in Settings > General) opens the same editor. Workspace
+rows display accepted roles and active links, with subdued styling only for
+active dependency sources. Right-click role, link and disconnect shortcuts
+use the same preview/apply transaction; no file is moved or hidden. Newly
+pending assignments prompt once when the physical operation completes.
+Select one or more source-relative paths to stage role assignments or
+explicit default resets, or select one to inspect and edit relationships.
+Inactive records, retained versions and pending roles are visible but not
+automatically restored. Unresolved selected files can be restored or reset
+explicitly. Ordinary settings provide role and discovery-mode controls;
+advanced settings retain explicit vocabulary mappings, rule declarations,
+installed defaults and detector adoption, and deliberate root rebinding.
+Every staged batch is previewed through the core before Apply; closing the
+editor without applying leaves the manifest unchanged.
 Missing metadata can be initialized after confirmation, while malformed
 metadata remains an inspection error. See the [GUI guide](../kilin/gui/README.md#source-organization).
 

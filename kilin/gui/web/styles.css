@@ -1064,3 +1064,14 @@ details[open]::details-content { block-size: auto; }
 .source-org-dialog select[multiple] { background-image: none; padding-right: 8px; }
 .source-org-footer { position: sticky; bottom: -24px; z-index: 1; padding: 10px 0 12px; margin: 12px 0 -12px; border-top: 1px solid var(--line); background: var(--surface); }
 .source-org-footer .hint { flex: 1 1 200px; min-width: 0; max-height: 4.5em; overflow-y: auto; margin: 0; overflow-wrap: anywhere; }
+
+/* Accepted relationships affect presentation only, not file accessibility. */
+.workspace-panel .tree-file.source-org-dependent { color: var(--muted); }
+.workspace-panel .tree-file.source-org-dependent:hover,
+.workspace-panel .tree-file.source-org-dependent:focus-visible { color: var(--text); }
+.source-org-chain { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-height: 0; padding: 2px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.source-org-chain:hover, .source-org-chain:focus-visible { color: var(--text); background: var(--hover); }
+.source-org-pending-dialog { width: min(calc(100% - 32px), 560px); }
+.source-org-dialog .source-org-rule { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.source-org-rule select { flex: 0 1 190px; margin-left: auto; }
+.context-menu { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; overflow-wrap: anywhere; }

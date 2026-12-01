@@ -243,21 +243,40 @@ Use **Organize sources** in Workspace, right-click an eligible source file,
 or choose **Source organization settings** in Settings > General. This edits
 semantic metadata, not the source files or physical indexes. The Workspace
 entry shows the number of selected files and pending role assignments.
-Role labels beside selected source files reflect accepted state only.
+Role labels beside selected source files reflect accepted state only. A chain
+button identifies active relationships; hover to see the other files,
+directions, types and origins, or activate it to manage those relationships.
+Dependent files have subdued names while remaining visible and openable in
+the same physical folders. A symmetric association alone does not dim a file.
+A dependent shared by several parents remains subdued until its last active
+dependency is disconnected.
 
-- Filter paths or show only pending assignments; select multiple files to
-  stage a shared explicit role or reset to the accepted default. Select one
-  source to inspect its stored and suppressed relationships. Dependencies
-  point from the selected dependent to its parent; associations are symmetric.
-- Stage links, disconnects, manual pins, or restoration of automatic eligibility.
-  Selected unresolved paths require explicit restoration or reset before
-  assignment. Inactive records and retained historical versions remain visible.
-- Expand Accepted organization settings to edit role identifiers, default role,
-  relationship types and discovery rules, or explicitly adopt the installed
-  type's declarations or detector versions. The declaration fields use the
+- Right-click a selected source for **Set role**, **Link to** (choose the other
+  source, type and dependency direction), **Disconnect from** (choose an
+  individual active relationship), or **Manage relationships**. Role and
+  disconnect shortcuts open a focused preview, not an immediate mutation.
+  Disconnecting an automatic relationship suppresses its recreation.
+- When creating a project or adding or synchronizing sources introduces new
+  pending role assignments, a compact assignment dialog opens after the
+  engine reports that the project is ready. Select roles individually or in
+  batches. Sources with accepted defaults need no prompt. Closing without
+  applying leaves the pending roles visible; reopening alone does not repeat
+  the prompt. Pending attachments return the unsent question to the composer.
+- In the full editor, filter paths or show only pending assignments; select
+  multiple files to stage a shared explicit role or reset to the accepted
+  default. Select one source to inspect stored and suppressed relationships.
+  Stage links, disconnects, manual pins, or restoration of automatic
+  eligibility. Selected unresolved paths require explicit restoration or
+  reset before assignment. Inactive records and retained historical versions
+  remain visible.
+- Accepted organization settings provide a role list, default-role selector
+  and a mode selector for each configured discovery rule (apply, propose or
+  disable). Disabling removes that rule from the declaration; restore it in
+  Advanced settings or explicitly adopt the installed type's declarations.
+  Advanced settings retain relationship types, rule definitions, explicit
+  JSON mappings, detector adoption and deliberate source-root rebinding.
+  The core validates all declaration fields against the
   [source organization schema](../../docs/PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
-  Supply explicit JSON mappings when a used role or relation is incompatible.
-  A different source-root binding requires a deliberate rebind preview.
 - Review the ordered staged changes and choose **Preview / reconcile**. The
   engine validates the batch and reports canonical differences, discovery
   diagnostics and proposed automatic links. Stage a proposal as a manual link
