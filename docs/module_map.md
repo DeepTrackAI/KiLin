@@ -78,6 +78,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/project_type.py`](../kilin/project_type.py) | Load project types from the JSON files in ``kilin/project_types/``. | [Configuration](configuration.md) | [Core tests](../tests/kilin/) |
 | [`kilin/source_manifest.py`](../kilin/source_manifest.py) | Inspect, edit and reconcile accepted source organization. | [Source manifest](source_manifest.md) | [Manifest tests](../tests/kilin/test_source_manifest.py), [Lifecycle tests](../tests/kilin/test_source_manifest__lifecycle.py) |
 | [`kilin/source_organization.py`](../kilin/source_organization.py) | Validate immutable role, relation and discovery declarations. | [Project-type schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations) | [Core tests](../tests/kilin/) |
+| [`kilin/source_views.py`](../kilin/source_views.py) | Resolve immutable operation views of accepted source organization. | [Retrieval pipeline](retrieval_pipeline.md#source-views-and-operation-snapshots) | [Source-view tests](../tests/kilin/test_source_views.py) |
 | [`kilin/query_formats.py`](../kilin/query_formats.py) | Define the supported embedding-query formats and Qwen3 query formatter. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/question_suggestions.py`](../kilin/question_suggestions.py) | Write suggested questions about a project's own sources. | [Configuration](configuration.md) | [Core tests](../tests/kilin/test_question_suggestions.py) |
 | [`kilin/rag.py`](../kilin/rag.py) | Coordinate retrieval, chat generation, and resumable project conversations. | [Answering pipeline](answering_pipeline.md) | [Core tests](../tests/kilin/) |
@@ -273,7 +274,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Plugin API | 8 |
 | Project workspaces | 6 |
 | Project-type schema | 1 |
-| Retrieval pipeline | 32 |
+| Retrieval pipeline | 33 |
 | Source manifest | 5 |
 | Source pipeline | 24 |
 | System testing | 21 |
@@ -283,7 +284,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 235.**
+**Total production Python modules: 236.**
 
 ## Non-Python resources and UI assets
 

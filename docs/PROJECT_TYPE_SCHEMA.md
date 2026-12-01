@@ -82,8 +82,10 @@ files. It is independent of intrinsic file eligibility, physical indexing,
 source-card kinds and conversation memory. Both distribution and user types use the same declaration parser. New projects
 capture the accepted vocabulary and exact type identity in the
 [semantic source manifest](source_manifest.md); later changes to installed
-defaults require explicit adoption. Discovery execution and retrieval expansion
-remain subsequent work.
+defaults require explicit adoption. Deterministic discovery executes under
+accepted settings. [Source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+resolve accepted declarations without I/O; ranking integration remains
+subsequent work.
 
 If the object is omitted, the neutral default is the single role
 `unassigned`, the two generic relations, and no automatic rules. If supplied,
@@ -208,11 +210,13 @@ be tool-owned. Ordinary intents may retain declarations when retrieval is
 `none`, but no retrieval is enabled by these fields. Literature, writing and
 reviewing ordinary search intents declare `supplement_to` for evidence and
 `bibliography_for` for lookup. Other intents default to empty arrays. These
-are validated configuration for subsequent source-view integration, not
-currently active relationship expansion. `project_behavior.json` may override
-these ordinary intent arrays but cannot edit the vocabulary. Once accepted
-project vocabularies are persisted, runtime policy compatibility with that
-accepted vocabulary must be checked separately.
+are validated configuration; live answering does not yet expand relationships
+from them. `project_behavior.json` may override these ordinary intent arrays
+but cannot edit the vocabulary. The core source-view resolver validates a
+`SourcePolicy` using these relation IDs against the project's **accepted**
+vocabulary; an installed type update does not silently import new relation
+semantics. Unknown IDs require explicit adoption or revised policy. See
+[source views](retrieval_pipeline.md#source-views-and-operation-snapshots).
 
 ### Tool object
 

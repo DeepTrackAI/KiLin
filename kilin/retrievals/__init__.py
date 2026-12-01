@@ -185,6 +185,8 @@ Examples
 from kilin.retrievals.requests import (
     RetrievalRequest,
     RetrievalResult,
+    SourceGroupCoverage,
+    group_coverage,
 )
 from kilin.retrievals.persistence import (
     PersistentIndexes,
@@ -257,6 +259,8 @@ __all__ = [
     "PersistentIndexes",
     "RetrievalRequest",
     "RetrievalResult",
+    "SourceGroupCoverage",
+    "group_coverage",
     "ContextExpansionPlan",
     "SemanticIndex",
     "SemanticResult",

@@ -209,8 +209,14 @@ fields and constructor semantics are part of the tool-facing contract.
 | `HybridResult` | `score` (rank-fusion score), `chunk`, `channels`. |
 | `CodeGraph` | `entities` and `relations`; `CodeEntity(name, kind, path)` and `CodeRelation(source, relation, target)`. |
 | `EvidenceLimits` | `max_sources`, `passages_per_source`, `max_passages`, `max_tokens`, `coverage` (`bounded` or `exhaustive`). |
-| `RetrievalRequest` | `query`, `limits`, `strategy` (`source_first` or `hybrid`), optional relative `scope`, `compare`, `card_kinds`, `include_bibliographies` (`None`, `False`, or `True`; source-first only). |
-| `RetrievalResult` | Original `passages` in citation order, selected `sources`, and JSON-compatible `coverage`. Source selection does not imply exhaustive reading. |
+| `RetrievalRequest` | `query`, `limits`, `strategy` (`source_first` or `hybrid`), relative `scope`, `scope_mode`, `compare`, `card_kinds`, `include_bibliographies` (`None`, `False`, or `True`; source-first only), optional resolved `view`. |
+| `RetrievalResult` | Original `passages` in citation order, selected physical `sources`, JSON-compatible `coverage`, optional logical `groups` and resolved `view`. Source selection does not imply exhaustive reading. |
+| `SourceScope`, `ScopeMode` | Immutable mode and ordered explicit path operands; project, preferred or restricted. |
+| `SourcePolicy`, `SourcePurpose` | Document/lookup/raw purpose, target/candidate/evidence/lookup role filters, permitted `related_evidence` and `related_lookup`, and opt-in `grouped`. |
+| `SourceFileState`, `SourceInventory` | Physical path, recorded digest, indexed availability and captured index generation. |
+| `SourceOperation`, `SourceView` | Frozen semantic and physical generation, effective policy/scope, targets, candidates and groups. |
+| `SourceGroup`, `UnavailableMember` | Anchor-centered physical evidence/lookup membership and unavailable-path reasons. |
+| `SourceGroupCoverage` | Actual represented members and anchor representation; not full-document review. |
 | `Suggestion` | `intent`, `question`. |
 | `ToolRouting` | Additional regex `cues` and router `description`. |
 | `WorkspaceResource` | Package-owned file `source`, workspace-relative POSIX `destination`. |
@@ -218,6 +224,36 @@ fields and constructor semantics are part of the tool-facing contract.
 See the [retrieval pipeline](retrieval_pipeline.md) and the [retrieval request
 contracts](../kilin/retrievals/requests.py) for semantics of limits, source
 coverage and evidence. A card is not original source evidence.
+
+### Source-view services
+
+The immutable source-view records and these functions are exported from
+`kilin.tools`, without initializing the catalog or loading models:
+
+| Service | Contract |
+| --- | --- |
+| `capture_source_inventory(inspection, index_state, indexed, index_generation)` | Capture the host's coherent physical selection and index identities. |
+| `resolve_source_view(inspection, inventory, policy, scope)` | Validate against accepted project vocabulary and selected membership; resolve one-hop views without I/O. |
+| `validate_source_view(view, inspection, inventory, policy, scope)` | Compare with current supplied state; raise `SourceViewConflict` on incompatible or stale views. |
+| `read_source_bytes(project_root, source_root, view, path)` | Read a permitted selected file and verify its captured digest, preserving the existing workspace raw-read boundary. |
+| `group_coverage(group, passages)` | Derive physical group representation from original returned chunks. |
+
+See [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+for field defaults, purpose, scope, relationship direction, availability and
+snapshot semantics. `scope=None`/omitted is project-wide; `scope=()` is
+restricted empty. A nonempty explicit scope defaults to restricted except
+for a single comparison operand, which defaults to preferred. An explicit
+mode takes precedence. `compare` does not enable grouping.
+
+The records and pure resolver are available to host code and controlled
+fixtures. Live `ToolContext` view resolution, scoped ranking, card access
+and retrieval adapters are subsequent work. The current `retrieve()`
+rejects a request carrying a resolved `view` or an unsupported preferred
+mode; authors must not discard the view or fall back to unrestricted
+`rank()` when a required service is unavailable. Do not scan the project
+or open metadata independently from a tool to invent an operation snapshot.
+These APIs preserve correctness of selection and provenance, not security
+against arbitrary trusted in-process Python. No plugin sandbox is provided.
 
 ## Results, failures and interactions
 

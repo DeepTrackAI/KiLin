@@ -685,15 +685,171 @@ labels, old-cache rejection and explicit failure cases. A deterministic
 unit substitute validates structure, not live embedding quality; evaluate
 ranking quality separately before claiming a retrieval improvement.
 
+## Source views and operation snapshots
+
+`kilin.source_views` resolves accepted source organization without reading
+files, consulting installed project-type defaults, constructing models or
+changing indexes. The records and services are also exported through
+`kilin.tools`. This is the declaration and resolution layer: ordinary RAG
+ranking, complete-document reading and tool service adapters do not yet
+consume resolved views. Until those paths are integrated, the bounded
+retrieval coordinator rejects requests carrying a view rather than silently
+ignoring it.
+
+### Scope and purpose
+
+| Scope mode | Meaning |
+| --- | --- |
+| `project` | No explicit operands; consider eligible anchors project-wide. |
+| `preferred` | Keep explicit target operands first and permit other eligible candidates. |
+| `restricted` | Limit anchors to the explicit operands; an empty tuple means no targets, candidates or members. |
+
+`SourceScope` uses distinct canonical source-relative `Path` operands.
+Both syntax and exact membership in the inspected selected inventory are
+validated. Unknown or ineligible explicit operands raise an error; they do
+not trigger a project-wide search. Related members may be included in a
+restricted view only by the effective relationship policy for its anchors.
+
+`SourcePolicy` selects the purpose (`document`, `lookup` or `raw`), optional
+role filters and permitted relation IDs. It never changes accepted roles or
+imports files. For `document`, targets and independent candidates must have
+active accepted roles, cannot be active dependency children or retained
+historical versions, and cannot be bibliography containers. This is an
+eligibility rule, not a scientific-publication classifier. `lookup` and
+`raw` can explicitly target any selected physical file, including a
+bibliography, a dependent, an unresolved assignment or a retained version.
+They do not discover independent publications; their anchors are lookup
+members. A source without an active role cannot satisfy a named-role filter.
+
+| Policy field | Meaning and default |
+| --- | --- |
+| `target_roles` | Target roles; `None` permits any eligible target. |
+| `candidate_roles` | Independent candidate roles; `None` inherits `target_roles`. |
+| `evidence_roles` | Related evidence member roles; `None` permits any eligible member. |
+| `lookup_roles` | Related lookup member roles; `None` permits any eligible member. |
+| `related_evidence` | One-hop relation IDs allowed for supporting evidence; empty by default. |
+| `related_lookup` | One-hop relation IDs allowed for lookup; empty by default. |
+| `grouped` | Opt into logical-group ranking and quotas once supported; false by default. |
+
+An explicit empty role tuple permits no matching roles; role filters for
+related members do not remove a selected anchor. Unknown policy identifiers
+are rejected against the **accepted** vocabulary, not today's installed
+project type. A mismatch requires explicit settings adoption or a revised
+policy. Comparison and grouping are separate from scope. The current
+`compare` behavior is not a grouping switch.
+
+### Physical members and logical anchors
+
+A `SourceGroup` has one physical anchor, a tuple of physical evidence members,
+lookup members and unavailable-member diagnostics. For a dependency, expand
+from parent to immediate dependent; for an association, expand symmetrically
+only if its relation type is allowed. The latter never changes independence.
+Do not follow a dependent's own links recursively. If two anchors share a
+supplement or bibliography, both groups retain its path and the view's union
+contains it only once. Bibliography containers cannot enter scientific
+support membership even if an evidence relation or role names them. Inactive
+relationships are diagnostic only and cannot authorize access to missing
+files or unresolved roles.
+
+Membership and availability differ: a selected file without extracted
+passages can be a member, reported as `unindexed`. A missing or unresolved
+related path is reported as `unselected` or `unresolved` and is not included
+in usable membership. `raw_unavailable` identifies missing captured byte
+identity or a source root outside the workspace; it need not imply that
+indexed evidence is absent. The view does not assert that a source was read
+or that its content supports a claim.
+
+### Capturing and validating an operation
+
+Use the authoritative `inspect_source_manifest(project)` result and the
+same physical generation's original indexed paths and repository manifest
+(`indexes/index_source_state.json`). `capture_source_inventory()` captures
+physical paths, recorded SHA-256 identities and whether each has indexed
+passages. The host supplies a SHA-256 index-generation identity including
+applicable indexing configuration (not just a chunk/graph fingerprint).
+Unindexed selected paths without captured hashes are visible but cannot be
+verified for a raw read. Stale index entries outside the selection are
+rejected. A `SourceOperation` freezes semantic revision, exact manifest-byte
+digest, source-root binding, physical inventory/generation, retained-version
+identities, scope and effective policy. Do not refresh one service's view
+mid-operation while another service uses the old snapshot.
+
+For a host/notebook that already captured its physical state, for example:
+
+```python
+from pathlib import Path
+import kilin
+from kilin.tools import (
+    SourcePolicy, SourceScope, capture_source_inventory,
+    resolve_source_view, validate_source_view,
+)
+
+inspection = kilin.inspect_source_manifest(project)
+# index_state, indexed_paths and index_generation are captured by the host.
+inventory = capture_source_inventory(
+    inspection, index_state, indexed_paths, index_generation,
+)
+policy = SourcePolicy(
+    target_roles=("primary",),
+    related_evidence=("supplement_to",),
+    related_lookup=("bibliography_for",),
+    grouped=True,
+)
+scope = SourceScope("restricted", (Path("manuscript.pdf"),))
+view = resolve_source_view(inspection, inventory, policy, scope)
+print(view.targets, view.evidence, view.lookup, view.unavailable)
+validate_source_view(view, inspection, inventory, policy, scope)
+```
+
+The example assumes a Reviewing vocabulary and an accepted primary
+assignment. `validate_source_view()` compares the resolved view with an
+explicitly supplied current inspection, inventory and policy; mismatches
+raise `SourceViewConflict`. The resolver does not rescan or hash source
+bytes. Reuse one validated immutable view for an operation. No lock is held
+during model work. The host must supply coherent captured generations and
+validate current state before using a view with different index objects.
+
+`read_source_bytes(project.root, project.source, view, path)` allows only a
+member of the captured view, applies the existing selected-file workspace
+containment checks, and returns bytes only when their SHA-256 matches the
+captured identity. A changed root, unselected member, missing digest,
+symlink escape or changed bytes raises `SourceViewConflict`. This is a
+best-effort consistency and containment service, not a race-free filesystem
+opener or a Python sandbox. Trusted plugins retain the user's permissions.
+
+### Group coverage contract
+
+`RetrievalResult` keeps original chunks and physical `sources`. With a
+resolved view, `SourceGroupCoverage` records actual represented physical
+members, omitted available members, unavailable members and whether the
+anchor has an original returned passage. `group_coverage(group, passages)`
+derives representation from those passages. `RetrievalResult.groups` holds
+selected groups' coverage and `coverage["groups"]` is its JSON-compatible
+representation. The view-aware result validates membership and duplicate
+physical passages; a shared chunk can represent more than one group without
+changing its path or identifier. Representation does not mean complete
+review, and a supplement alone does not represent its anchor. Allocation,
+group ranking and live group traces remain subsequent integration work.
+
 ## Tool-owned bounded retrieval
 
 The core `RetrievalRequest` and `RetrievalResult` records in
 `retrievals/requests.py` provide an explicit, model-free retrieval boundary
 for registered tools. `ToolContext.retrieve(request)` delegates to the same
 `RAGSession._retrieve()` path used by ordinary answering. The request owns
-its strategy (`hybrid` or `source_first`), `EvidenceLimits`, optional
+its strategy (`hybrid` or `source_first`), `EvidenceLimits`, explicit
 source-relative scope, comparison behavior, and optional registered
-source-card-kind filter. The result returns original indexed `Chunk` objects
+source-card-kind filter. Omitted `scope` is project-wide; `scope=()` is an
+empty restriction. `scope_mode` explicitly selects the scope, or defaults
+to preferred for a single comparison operand and restricted for other
+explicit operands. Use `request.source_scope` for the normalized record.
+The current coordinator validates explicit operands against the captured
+physical inventory and handles empty restrictions without querying models.
+It supports the existing single-source preferred source-first comparison;
+other preferred modes and requests carrying a resolved `view` fail clearly
+until view-aware retrieval is integrated. Nonempty physical-scope behavior
+otherwise remains unchanged; complete before-ranking scope enforcement is
+subsequent work. The result returns original indexed `Chunk` objects
 in citation order, the source-ranked candidates, and a deterministic coverage
 report. A selected source may not have a passage that fits the token budget;
 selection is **not** evidence that it supports the user's question.

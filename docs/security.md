@@ -160,6 +160,14 @@ which is not a security sandbox. Review all source and dependencies before
 trusted validation or installation. Managed activation coordinates cooperating
 runtimes; it does not contain malicious code. See [plugin authoring](PLUGIN_AUTHORING.md)
 for safe draft testing and confidentiality when using a frontier LLM.
+Resolved [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+never grant access outside the selected inventory. The verified raw-byte
+service additionally retains workspace containment and checks captured
+content digests. External source roots remain unavailable for raw reads.
+These checks are best effort, not race-free or protection from malicious
+trusted Python. Live retrieval services must adopt the resolved operation
+view before claiming role-aware restrictions.
+
 There is no general agentic OS-shell execution boundary documented as
 implemented in this repository snapshot.
 

@@ -5287,6 +5287,11 @@ class RAGSession:
             If the request is not a validated retrieval request.
         RuntimeError
             If returned evidence cannot be located in the source index.
+        ValueError
+            If explicit scope operands are outside the selected inventory.
+        NotImplementedError
+            If a resolved semantic view or unsupported preferred mode was
+            requested before view-aware channels have been integrated.
 
         Notes
         -----
@@ -5302,8 +5307,35 @@ class RAGSession:
         limits = request.limits
         for kind in request.card_kinds:
             SOURCE_CARD_KINDS.get(kind)
+        # The view contract is available before the retrieval channels are
+        # migrated. Never treat a new semantic view as an unscoped request.
+        if request.view is not None:
+            raise NotImplementedError(
+                "View-aware retrieval is not supported by this coordinator."
+            )
+        if request.scope_mode == "restricted" and not request.scope:
+            coverage = coverage_report((), (), mode=limits.coverage)
+            coverage.update(scope_mode="restricted", scope_operands=[])
+            getattr(self, "trace", NullTraceLogger()).emit(
+                "retrieval.tool.coverage", component="retrieval",
+                data=coverage, turn_id=trace_turn_id,
+            )
+            return RetrievalResult((), (), coverage)
+        if request.scope:
+            selected = {path.as_posix() for path in self._source_files()}
+            if not {path.as_posix() for path in request.scope} <= selected:
+                raise ValueError("Source scope contains unselected operands.")
+        if request.scope_mode == "preferred" and not (
+            request.strategy == "source_first" and request.compare
+            and len(request.scope) == 1
+        ):
+            raise NotImplementedError(
+                "This coordinator supports preferred scope only for a "
+                "single source-first comparison."
+            )
         source_first = (
-            (limits.max_sources, request.compare)
+            (limits.max_sources, request.compare
+             and request.scope_mode != "restricted")
             if request.strategy == "source_first"
             else None
         )
@@ -5319,10 +5351,13 @@ class RAGSession:
             card_kinds=request.card_kinds,
             include_bibliographies=request.include_bibliographies,
         )
-        if request.scope and (len(request.scope) > 1 or not request.compare):
+        if request.scope_mode == "restricted":
             allowed = set(request.scope)
             evidence = tuple(item for item in evidence if item.path in allowed)
         chosen_sources = tuple(details.get("selected_sources", ()))
+        if request.scope_mode == "restricted":
+            chosen_sources = tuple(path for path in chosen_sources
+                                   if path in allowed)
         final = allocate_evidence(
             evidence,
             limits,
@@ -5396,6 +5431,10 @@ class RAGSession:
                 path for path in requested if path not in indexed
             ),
             limits_hit=tuple(sorted(hits)),
+        )
+        coverage.update(
+            scope_mode=request.scope_mode,
+            scope_operands=[path.as_posix() for path in request.scope],
         )
         getattr(self, "trace", NullTraceLogger()).emit(
             "retrieval.tool.coverage",

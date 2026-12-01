@@ -76,6 +76,58 @@ class TestToolRetrieval(unittest.TestCase):
             chunk.path in request.scope for chunk in result.passages
         ))
 
+    def test_restricted_empty_does_not_embed_or_widen(self):
+        for strategy in ("hybrid", "source_first"):
+            with self.subTest(strategy=strategy):
+                session = _session()
+                result = session._retrieve_for_tool(RetrievalRequest(
+                    "memory", EvidenceLimits(2, 1, 2, 1000, "exhaustive"),
+                    strategy=strategy, scope=(),
+                ))
+                self.assertEqual(result.sources, ())
+                self.assertEqual(result.passages, ())
+                self.assertEqual(result.coverage["requested_sources"], 0)
+                self.assertEqual(result.coverage["scope_mode"], "restricted")
+                self.assertEqual(result.coverage["scope_operands"], [])
+                session.embedding_session.embed_query.assert_not_called()
+
+    def test_unknown_and_stale_scope_never_embed(self):
+        session = _session()
+        for path in (Path("absent.pdf"), Path("A.pdf")):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, "unselected"):
+                    session._retrieve_for_tool(RetrievalRequest(
+                        "memory", EvidenceLimits(2, 1, 2, 1000),
+                        scope=(path,),
+                    ))
+        session._current_index_source_state = {"files": {}}
+        with self.assertRaisesRegex(ValueError, "unselected"):
+            session._retrieve_for_tool(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 1000),
+                scope=(Path("a.pdf"),),
+            ))
+        session.embedding_session.embed_query.assert_not_called()
+
+    def test_restricted_comparison_does_not_expand_to_other_sources(self):
+        session = _session()
+        result = session._retrieve_for_tool(RetrievalRequest(
+            "memory", EvidenceLimits(3, 1, 3, 1000),
+            scope=(Path("a.pdf"),), scope_mode="restricted", compare=True,
+        ))
+        self.assertEqual(result.sources, (Path("a.pdf"),))
+        self.assertTrue(result.passages)
+        self.assertTrue(all(item.path == Path("a.pdf")
+                            for item in result.passages))
+
+    def test_unsupported_preferred_scope_is_explicit(self):
+        session = _session()
+        with self.assertRaises(NotImplementedError):
+            session._retrieve_for_tool(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 1000),
+                scope=(Path("a.pdf"), Path("b.pdf")), scope_mode="preferred",
+            ))
+        session.embedding_session.embed_query.assert_not_called()
+
     def test_unknown_kind_rejected_without_query(self):
         session = _session()
         request = RetrievalRequest(
