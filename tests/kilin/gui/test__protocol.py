@@ -782,6 +782,7 @@ class TestGUIProtocolEvents(unittest.TestCase):
             "reference_error",
             "reference_preview", "reset", "settings", "source_changes",
             "sources_checked", "status", "stopped", "tool_settings",
+            "source_organization", "source_organization_lifecycle",
             "settings_info", "settings_info_failed", "project_behavior",
             "terms_acceptance_failed", "terms_acceptance_saved",
             "trace_ready",
@@ -951,6 +952,24 @@ class TestGUIProtocolBridge(unittest.TestCase):
             [json.loads(event) for event in self.events],
             [{"event": "error", "message": "Invalid sources."}],
         )
+
+    def test_source_organization_command_forwarding(self) -> None:
+        """Forward the exact envelope; leave semantic checks to the core."""
+        request = {
+            "project": "/project", "request_id": 1, "operation": "preview",
+            "revision": 0, "sha256": "a" * 64,
+            "edits": [{"kind": "role", "path": "nested/a.md",
+                       "role": "primary"}],
+        }
+        self.bridge.sourceOrganization(json.dumps(request))
+        self.assertEqual(self.commands, [{
+            "action": "source_organization", "request": request,
+        }])
+        self.bridge.sourceOrganization("{")
+        self.assertEqual(len(self.commands), 1)
+        self.assertEqual([json.loads(event) for event in self.events], [{
+            "event": "error", "message": "Invalid source command JSON.",
+        }])
 
     def test_tool_settings_command_payloads(self) -> None:
         """Ask for the tools; save one tool's settings as an object."""

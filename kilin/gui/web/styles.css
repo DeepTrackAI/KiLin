@@ -1036,3 +1036,31 @@ details[open]::details-content { block-size: auto; }
 @media (max-width: 640px) {
   .sidebar-logo .sidebar-logo-mark { width: 74px; }
 }
+
+/* Semantic editing is a separate modal; physical tree/drop targets stay put. */
+.source-org-entry { margin: 6px 0 10px; }
+.source-org-entry .hint { margin: 4px 0; overflow-wrap: anywhere; }
+.source-org-entry button { width: 100%; font-size: 12px; }
+.source-org-dialog { width: min(calc(100% - 32px), 820px); max-height: calc(100vh - 32px); overflow-y: auto; }
+.source-org-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.source-org-heading h2 { margin: 0; }
+.source-org-dialog details { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; }
+.source-org-dialog summary { font-size: 14px; font-weight: 650; cursor: pointer; }
+.source-org-dialog label:not(.check-row) { display: block; margin: 10px 0 4px; }
+.source-org-dialog select, .source-org-dialog input:not([type="checkbox"]), .source-org-dialog textarea { width: 100%; min-width: 0; max-width: 100%; }
+.source-org-dialog textarea { padding: 8px; resize: vertical; font: 12px monospace; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.source-org-dialog select[multiple] { min-height: 145px; }
+.source-org-status { overflow-wrap: anywhere; white-space: pre-wrap; font-size: 13px; }
+.source-org-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 10px 0; }
+.source-org-actions select { flex: 1 1 180px; width: auto; }
+.source-org-actions button { flex: 0 1 auto; }
+.source-org-edge, .source-org-list li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.source-org-edge span, .source-org-list li span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.source-org-list { padding: 0; margin: 8px 0; }
+.source-org-dialog pre { padding: 10px; max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); font-size: 12px; }
+.source-org-dialog button { white-space: normal; }
+.source-org-role-badge { flex: 0 1 auto; max-width: min(100px, 40%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; border: 1px solid var(--line); border-radius: 5px; padding: 1px 4px; }
+.source-org-role-badge.pending { color: var(--accent); }
+.source-org-dialog select[multiple] { background-image: none; padding-right: 8px; }
+.source-org-footer { position: sticky; bottom: -24px; z-index: 1; padding: 10px 0 12px; margin: 12px 0 -12px; border-top: 1px solid var(--line); background: var(--surface); }
+.source-org-footer .hint { flex: 1 1 200px; min-width: 0; max-height: 4.5em; overflow-y: auto; margin: 0; overflow-wrap: anywhere; }
