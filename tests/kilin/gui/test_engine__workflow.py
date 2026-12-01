@@ -134,8 +134,10 @@ class TestEngineWorkflow(unittest.TestCase):
         engine.close()
 
         prepare.assert_called_once_with(
-            ["/original"], "code", str(session.project.root)
+            ["/original"], "code", str(session.project.root),
+            on_organization=ANY,
         )
+        self.assertTrue(callable(prepare.call_args.kwargs["on_organization"]))
         self.assert_question_forwarded(session, "New question")
         session.reset.assert_not_called()
         session.switch_conversation.assert_called_once()
@@ -171,8 +173,9 @@ class TestEngineWorkflow(unittest.TestCase):
 
         prepare.assert_called_once_with(
             [], "literature", None, selected_files={},
-            workspace_root=self.root,
+            workspace_root=self.root, on_organization=ANY,
         )
+        self.assertTrue(callable(prepare.call_args.kwargs["on_organization"]))
         rag_session.assert_not_called()
         self.assertEqual(events[-1]["event"], "error")
         self.assertIn("allocation unavailable", events[-1]["message"])

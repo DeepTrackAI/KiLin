@@ -205,8 +205,11 @@ class TestEngineResume(unittest.TestCase):
                     self.engine, "_refresh_sources"
                 ) as refresh:
                     self.engine.sync_sources(decisions)
+                callback = sync.call_args.kwargs["on_organization"]
+                self.assertTrue(callable(callback))
                 sync.assert_called_once_with(
-                    self.project, decisions=decisions
+                    self.project, decisions=decisions,
+                    on_organization=callback,
                 )
                 refresh.assert_called_once_with(self.project)
                 errors = [

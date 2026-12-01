@@ -3436,7 +3436,8 @@ class RAGSession:
             raise errors[0]
 
     def refresh_sources(
-        self: RAGSession, project: QAProject,
+        self: RAGSession, project: QAProject, *,
+        on_organization: Callable[[SourceLifecycleResult], None] | None = None,
     ) -> SourceLifecycleResult:
         """Update the indexes after sources were added, changed, or removed.
 
@@ -3448,6 +3449,9 @@ class RAGSession:
         ----------
         project: QAProject
             The project reopened after its sources changed.
+        on_organization: Callable or None, optional
+            Observe the semantic outcome before indexing starts, including
+            when subsequent indexing fails. Defaults to None.
 
         Returns
         -------
@@ -3462,11 +3466,13 @@ class RAGSession:
 
         """
 
+        if on_organization is not None and not callable(on_organization):
+            raise TypeError("on_organization must be callable or None.")
         self.project = project
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
         )
-        _report_lifecycle(organization, None)
+        _report_lifecycle(organization, on_organization)
         self._suggestion_pool = None
         self._progress_last_trace_percent.clear()
         identity_fields = (

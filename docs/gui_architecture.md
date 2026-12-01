@@ -100,6 +100,21 @@ Adding/removing confirmed managed sources refreshes retrieval; editing
 outputs/templates through `project_files` does not. These are core operations
 with different ownership, even when adjacent in the interface.
 
+### Accepted source organization
+
+The headless engine delegates role, relationship and discovery edits to the
+core [source manifest](source_manifest.md). Its private adapter retains one
+project-bound, single-use preview and serializes inspections and lifecycle
+outcomes. It does not reimplement semantic validation or accept a replacement
+manifest from a client. Successful semantic edits refresh session metadata
+and saved suggestions without model generation or index rebuilding. Physical
+source operations continue to refresh indexes; semantic reconciliation is
+reported independently, even if a subsequent index build fails.
+
+The [semantic source command protocol](gui_protocol.md#semantic-source-commands)
+is available independently of Qt. A browser editor and native bridge are
+separate integration work.
+
 ## Workspace ownership and paths
 
 `gui/_paths.py` resolves writable config/data locations independently of Qt;
