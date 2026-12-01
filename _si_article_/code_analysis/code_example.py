@@ -516,6 +516,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "environment": describe_environment(),
         "indexed_revision": revision,
         "use_router": not args.no_router,
+        "temperature": project.profile.temperature,
         "question_sets": sorted({item.get("set") for item in questions}),
         "retrieval_count": args.retrieval_count,
     }

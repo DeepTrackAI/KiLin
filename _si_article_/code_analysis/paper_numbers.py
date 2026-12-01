@@ -247,19 +247,8 @@ def export_revision(
     return {"ref": ref, "commit": commit, "excluded": list(excludes)}
 
 
-def _disable_downloads(profile_path: Path) -> None:
-    """Set ``allow_download = false`` in a sandbox project profile."""
-
-    text = profile_path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r"^(\s*allow_download\s*=\s*).*$",
-        r"\1false",
-        text,
-        flags=re.M,
-    )
-    if count != 1:
-        raise RuntimeError("Could not find allow_download in profile.ini.")
-    profile_path.write_text(updated, encoding="utf-8")
+# Every run generates at temperature 0, so reruns give the same answers.
+TEMPERATURE = 0.0
 
 
 def prepare_code_project(
@@ -280,7 +269,8 @@ def prepare_code_project(
     Returns
     -------
     tuple[kilin.QAProject, dict[str, object]]
-        The sandbox project and the description of the indexed revision.
+        The sandbox project, set to generate at temperature 0
+        (``TEMPERATURE``), and the description of the indexed revision.
 
     Notes
     -----
@@ -324,8 +314,12 @@ def prepare_code_project(
                 f"Expected the sandbox workspace {workspace}, "
                 f"got {project.root}."
             )
-    if not allow_download:
-        _disable_downloads(project.root / "profile.ini")
+    from kilin.project import configure_project
+
+    project = configure_project(
+        project.root,
+        {"temperature": TEMPERATURE, "allow_download": allow_download},
+    )
     return project, revision
 
 
@@ -573,6 +567,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ["git", "-C", str(REPOSITORY_ROOT), "rev-parse", "HEAD"]
         ),
         "use_router": not args.no_router,
+        "temperature": TEMPERATURE,
     }
 
     # 1. Export the pinned revision outside the repository and mirror it.
