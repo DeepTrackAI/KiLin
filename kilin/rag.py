@@ -265,14 +265,18 @@ from kilin.retrievals.evidence_budget import (
     COVERAGE_EXHAUSTIVE,
     EvidenceLimits,
     allocate_evidence,
+    allocate_group_evidence,
     coverage_report,
     evidence_block,
 )
 from kilin.retrievals.model_identity import embedding_model_identity
-from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
-from kilin.retrievals._scope import rank_members, scoped_indexes
+from kilin.retrievals.requests import (
+    RetrievalRequest, RetrievalResult, SourceGroupCoverage,
+)
+from kilin.retrievals._scope import rank_members, scoped_graph, scoped_indexes
 from kilin.source_views import (
-    ScopeMode, SourceInventory, SourcePolicy, SourceScope, SourceView,
+    ScopeMode, SourceGroup, SourceInventory, SourcePolicy, SourceScope,
+    SourceView,
     SourceViewConflict, capture_source_inventory, resolve_source_view,
     validate_source_view,
 )
@@ -281,11 +285,14 @@ from kilin.retrievals.strategies.retrieval_semantic import (
 )
 from kilin.retrievals.source_coverage import (
     asks_for_all_sources,
+    group_operation_data,
+    grouped_coverage_report,
     requested_source_count,
 )
 from kilin.retrievals.strategies.retrieval_code import CodeResult
 from kilin.retrievals.strategies.retrieval_lexical import LexicalResult
 from kilin.retrievals.strategies.retrieval_sources import (
+    SourceResult,
     relevant_sources,
     select_source_passages,
     source_first_search,
@@ -2278,6 +2285,7 @@ class RAGSession:
             retrieval_started = perf_counter()
             coverage_notice = ""
             operation_view = None
+            answer_groups: tuple[SourceGroupCoverage, ...] = ()
             live_workspace = isinstance(self.project, QAProject)
             if mode == RETRIEVAL_MODE_REUSE:
                 previous_turns = [self.turns[number - 1]
@@ -2328,6 +2336,8 @@ class RAGSession:
                 )
                 source_limits = None
                 source_report: dict[str, object] = {}
+                if intent.grouped and not live_workspace:
+                    raise ValueError("Grouping requires a prepared workspace.")
                 if (intent.retrieval_strategy
                         == RETRIEVAL_STRATEGY_SOURCE_FIRST):
                     source_limits = intent.source_limits()
@@ -2477,7 +2487,23 @@ class RAGSession:
                         earlier = self._current_evidence_turns(
                             earlier, operation_view,
                         )
-                    evidence = _add_related_evidence(evidence, earlier)
+                    grouped = (operation_view is not None
+                               and operation_view.operation.policy.grouped)
+                    if grouped:
+                        selected = _selected_groups(
+                            operation_view,
+                            source_report.get("selected_sources", ()),
+                        )
+                        members = {path for group in selected
+                                   for path in group.evidence}
+                        earlier = [replace(turn, evidence=tuple(
+                            item for item in turn.evidence
+                            if item.path in members
+                        )) for turn in earlier]
+                    evidence = _add_related_evidence(
+                        evidence, earlier,
+                        **({"exact_identity": True} if grouped else {}),
+                    )
                     effective["related_evidence_count"] = len(evidence) - found
                     effective["evidence_from_turns"] = related_turns
                 if operation_view is None and (
@@ -2491,10 +2517,17 @@ class RAGSession:
                     chosen_sources = tuple(
                         source_report.get("selected_sources", ())
                     )
-                    limited = allocate_evidence(
-                        evidence,
-                        source_limits,
-                        priority_sources=chosen_sources,
+                    grouped = (operation_view is not None
+                               and operation_view.operation.policy.grouped)
+                    groups = (_selected_groups(operation_view, chosen_sources)
+                              if grouped else ())
+                    limited = (
+                        allocate_group_evidence(
+                            evidence, source_limits, groups,
+                        ) if grouped else allocate_evidence(
+                            evidence, source_limits,
+                            priority_sources=chosen_sources,
+                        )
                     )
                     evidence = tuple(
                         replace(item, citation=index)
@@ -2505,7 +2538,16 @@ class RAGSession:
                     )
                     # Exhaustive mode means *all requested sources*, not
                     # merely those retained by the source-count cap.
-                    if operation_view is not None:
+                    if grouped:
+                        requested = (
+                            tuple(group.anchor
+                                  for group in operation_view.groups)
+                            if source_limits.coverage == COVERAGE_EXHAUSTIVE
+                            else tuple(dict.fromkeys(
+                                (*scope, *chosen_sources)
+                            ))
+                        )
+                    elif operation_view is not None:
                         if source_limits.coverage == COVERAGE_EXHAUSTIVE:
                             requested = rank_members(operation_view)
                         else:
@@ -2543,23 +2585,28 @@ class RAGSession:
                     if len(candidates) > len(chosen_sources):
                         if len(chosen_sources) >= source_limits.max_sources:
                             source_hits.append("sources")
-                        if len(chosen_sources) >= source_limits.max_passages:
+                        if (not grouped and len(chosen_sources)
+                                >= source_limits.max_passages):
                             source_hits.append("passages")
                     hits = tuple(
                         dict.fromkeys(
                             (*raw_hits, *source_hits, *limited.limits_hit)
                         )
                     )
-                    coverage = coverage_report(
-                        requested,
-                        evidence,
-                        mode=source_limits.coverage,
-                        unavailable=unreadable,
-                        limits_hit=hits,
-                    )
+                    if grouped:
+                        coverage, answer_groups = grouped_coverage_report(
+                            operation_view, evidence, groups, requested,
+                            mode=source_limits.coverage, limits_hit=hits,
+                        )
+                    else:
+                        coverage = coverage_report(
+                            requested, evidence, mode=source_limits.coverage,
+                            unavailable=unreadable, limits_hit=hits,
+                        )
+                    represented = (coverage["represented_anchors"] if grouped
+                                   else len({item.path for item in evidence}))
                     specified = requested_source_count(question)
                     if specified:
-                        represented = len({item.path for item in evidence})
                         coverage["specified_source_count"] = specified
                         coverage["specified_count_met"] = (
                             represented >= specified
@@ -2572,7 +2619,24 @@ class RAGSession:
                         data=coverage,
                         turn_id=turn_id,
                     )
-                    if (
+                    if grouped and (coverage["missing_anchors"] or (
+                        source_limits.coverage == COVERAGE_EXHAUSTIVE
+                        and not coverage["complete"]
+                    )):
+                        coverage_notice = (
+                            "Coverage incomplete: original anchor evidence "
+                            f"represents {represented} of "
+                            f"{coverage['requested_groups']} requested "
+                            "logical documents. Supporting passages do not "
+                            "establish "
+                            "that an unrepresented anchor was read."
+                        )
+                        if not coverage["physical_complete"]:
+                            coverage_notice += (
+                                " Some physical evidence members were omitted "
+                                "or unavailable."
+                            )
+                    elif (
                         source_limits.coverage == COVERAGE_EXHAUSTIVE
                         and not coverage["complete"]
                     ):
@@ -2588,7 +2652,6 @@ class RAGSession:
                                 " Some sources had no searchable text."
                             )
                     if specified and not coverage["specified_count_met"]:
-                        represented = len({item.path for item in evidence})
                         shortfall = (
                             f"The question requested {specified} sources; "
                             f"evidence represents only {represented}. "
@@ -2867,6 +2930,7 @@ class RAGSession:
                     resolved_guidance,
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
+                    **({"groups": answer_groups} if answer_groups else {}),
                 )
                 trace.emit(
                     "generation.input.prepared",
@@ -4874,6 +4938,7 @@ class RAGSession:
         policy = SourcePolicy(
             related_evidence=intent.related_evidence,
             related_lookup=intent.related_lookup,
+            grouped=route_scope and intent.grouped,
         )
         project_view = resolve_source_view(inspection, inventory, policy)
         selected = inventory.selected
@@ -4889,7 +4954,7 @@ class RAGSession:
             named and not paper_request(request.question)
             and any(path not in project_view.targets for path in named)
         ):
-            policy = replace(policy, purpose="lookup")
+            policy = replace(policy, purpose="lookup", grouped=False)
             project_view = resolve_source_view(inspection, inventory, policy)
         scope, _ = document_scope(
             request, self._ask_router if route_scope else _all_documents,
@@ -4910,7 +4975,7 @@ class RAGSession:
         if (policy.purpose == "document"
                 and not paper_request(request.question)
                 and any(path not in project_view.targets for path in scope)):
-            policy = replace(policy, purpose="lookup")
+            policy = replace(policy, purpose="lookup", grouped=False)
         mode = "preferred" if compare and len(scope) == 1 else "restricted"
         return resolve_source_view(
             inspection, inventory, policy, SourceScope(mode, tuple(scope)),
@@ -5105,6 +5170,9 @@ class RAGSession:
             raise ValueError("Source limits require source_first retrieval.")
         if card_kinds and source_first is None:
             raise ValueError("Card filters require source_first retrieval.")
+        grouped = view is not None and view.operation.policy.grouped
+        if grouped and (source_first is None or source_limits is None):
+            raise ValueError("Grouped retrieval requires source_first limits.")
         allowed = None
         if view is not None:
             self._check_index_generation(view)
@@ -5115,6 +5183,24 @@ class RAGSession:
             include_bibliographies = view.operation.policy.purpose == "lookup"
         elif scope_mode == "restricted":
             allowed = frozenset(scope)
+        if grouped and not any(
+            chunk.path in allowed for chunk in self.chunks
+        ):
+            # Named/unindexed anchors and exhaustive membership remain
+            # visible without embedding a query against an empty index.
+            self._source_passages(
+                (), (), (), (), count=source_limits.max_passages,
+                max_sources=source_limits.max_sources,
+                compare=source_first[1], scope=scope,
+                trace_turn_id=trace_turn_id,
+                per_source=source_limits.passages_per_source,
+                metadata=source_report,
+                exhaustive=source_limits.coverage == COVERAGE_EXHAUSTIVE,
+                requested=requested_source_count(question),
+                scope_mode=scope_mode, view=view,
+            )
+            report("No indexed group evidence; skipping retrieval")
+            return ()
         if not self.chunks or allowed == frozenset():
             report("No indexed source passages; skipping retrieval")
             return ()
@@ -5375,6 +5461,8 @@ class RAGSession:
         sources_chosen = False
         chosen_source_paths: tuple[Path, ...] = ()
         source_metadata: dict[str, object] = {}
+        selected_groups: tuple[SourceGroup, ...] = ()
+        group_candidates: list[HybridResult] = []
         if source_first is not None:
             card_matches = (
                 search_source_cards(
@@ -5419,12 +5507,26 @@ class RAGSession:
                 include_bibliographies=include_bibliographies,
                 **({"scope_mode": scope_mode}
                    if scope_mode is not None else {}),
+                **({"view": view} if grouped else {}),
             )
             chosen_source_paths = tuple(
                 source_metadata.get("selected_sources", ())
             )
             if source_report is not None:
                 source_report.update(source_metadata)
+            if grouped:
+                selected_groups = _selected_groups(view, chosen_source_paths)
+                # Keep the complete group ranking as a fallback for the
+                # budgeter (a top anchor passage may be too large). Expand
+                # only bounded seeds within the selected physical members.
+                group_candidates = chosen
+                chosen = chosen[:count]
+                allowed = frozenset(path for group in selected_groups
+                                    for path in group.evidence)
+                candidates = [item for item in candidates
+                              if item.chunk.path in allowed]
+                chunks = [chunk for chunk in chunks if chunk.path in allowed]
+                graph = scoped_graph(graph, allowed)
             if chosen or scope_mode is not None:
                 combined = chosen
                 sources_chosen = True
@@ -5520,8 +5622,10 @@ class RAGSession:
             relevance,
         )
         if source_first is not None and source_limits is not None:
-            # Expansion must not bypass the selected source set.
-            allowed = set(chosen_source_paths)
+            # Expansion must not bypass the selected source set. Group
+            # anchors authorize their evidence members, not lookup text.
+            if not grouped:
+                allowed = set(chosen_source_paths)
             expanded = [chunk for chunk in expanded if chunk.path in allowed]
         elif (scope_mode is None and source_first is not None
               and len(named) > 1):
@@ -5598,6 +5702,14 @@ class RAGSession:
             data=expansion_data,
             turn_id=trace_turn_id,
         )
+        if grouped:
+            # Consider every ranked eligible original passage, not just
+            # the initial seed count. This lets the allocator reserve a
+            # lower-ranked fitting anchor instead of losing it to long SI.
+            seen = {chunk.identifier for chunk in expanded}
+            expanded.extend(item.chunk for item in group_candidates
+                            if item.chunk.identifier not in seen)
+            expanded.sort(key=lambda chunk: priorities[context_role(chunk)])
         evidence = tuple(
             Evidence(
                 citation=index,
@@ -5612,10 +5724,13 @@ class RAGSession:
             for index, chunk in enumerate(expanded, start=1)
         )
         if source_limits is not None:
-            selected = allocate_evidence(
-                evidence,
-                source_limits,
-                priority_sources=chosen_source_paths,
+            selected = (
+                allocate_group_evidence(evidence, source_limits,
+                                        selected_groups)
+                if grouped else allocate_evidence(
+                    evidence, source_limits,
+                    priority_sources=chosen_source_paths,
+                )
             )
             evidence = tuple(
                 replace(item, citation=index)
@@ -5682,8 +5797,6 @@ class RAGSession:
             If returned evidence cannot be located in the source index.
         ValueError
             If explicit scope operands are outside the selected inventory.
-        NotImplementedError
-            If a view requests grouped quotas before group ranking exists.
         SourceViewConflict
             If a supplied view no longer matches the live operation.
 
@@ -5703,7 +5816,7 @@ class RAGSession:
             SOURCE_CARD_KINDS.get(kind)
         view = request.view
         if view is not None:
-            # Reject grouped/raw ranking independently of data availability.
+            # Reject raw ranking independently of data availability.
             members = rank_members(view)
             if (request.include_bibliographies is False
                     and any(not document_candidate(path) for path in members)):
@@ -5730,8 +5843,13 @@ class RAGSession:
             selected = set(self._source_files())
             if not set(request.scope) <= selected:
                 raise ValueError("Source scope contains unselected operands.")
+        grouped = view is not None and view.operation.policy.grouped
         if request.scope_mode == "restricted" and not request.scope:
-            coverage = coverage_report((), (), mode=limits.coverage)
+            coverage = (
+                grouped_coverage_report(view, (), (), (),
+                                        mode=limits.coverage)[0]
+                if grouped else coverage_report((), (), mode=limits.coverage)
+            )
             coverage.update(scope_mode="restricted", scope_operands=[])
             getattr(self, "trace", NullTraceLogger()).emit(
                 "retrieval.tool.coverage", component="retrieval",
@@ -5769,10 +5887,14 @@ class RAGSession:
             or not set(chosen_sources) <= allowed
         ):
             raise SourceViewConflict("Retrieval exceeded the source view.")
-        final = allocate_evidence(
-            evidence,
-            limits,
-            priority_sources=chosen_sources or request.scope,
+        selected_groups = (_selected_groups(view, chosen_sources)
+                           if grouped else ())
+        final = (
+            allocate_group_evidence(evidence, limits, selected_groups)
+            if grouped else allocate_evidence(
+                evidence, limits,
+                priority_sources=chosen_sources or request.scope,
+            )
         )
         evidence = final.items
         keys = {
@@ -5801,11 +5923,17 @@ class RAGSession:
                     "Retrieved evidence is absent from indexed chunks."
                 )
             passages.append(keys[key])
-        if request.strategy == "source_first":
+        if request.strategy == "source_first" and not grouped:
             sources = chosen_sources
         else:
             sources = tuple(dict.fromkeys(item.path for item in passages))
-        if view is not None and limits.coverage == COVERAGE_EXHAUSTIVE:
+        if grouped:
+            requested = (
+                tuple(group.anchor for group in view.groups)
+                if limits.coverage == COVERAGE_EXHAUSTIVE else
+                tuple(dict.fromkeys((*request.scope, *chosen_sources)))
+            )
+        elif view is not None and limits.coverage == COVERAGE_EXHAUSTIVE:
             requested = rank_members(view)
         elif limits.coverage == COVERAGE_EXHAUSTIVE:
             requested = request.scope or tuple(
@@ -5831,20 +5959,25 @@ class RAGSession:
         candidates = details.get("candidate_sources", ())
         hits = set(final.limits_hit)
         hits.update(details.get("budget_limits_hit", ()))
-        if len(candidates) > len(sources):
-            if len(sources) >= limits.max_sources:
+        selected_count = len(chosen_sources) if grouped else len(sources)
+        if len(candidates) > selected_count:
+            if selected_count >= limits.max_sources:
                 hits.add("sources")
-            if len(sources) >= limits.max_passages:
+            if not grouped and selected_count >= limits.max_passages:
                 hits.add("passages")
-        coverage = coverage_report(
-            requested,
-            evidence,
-            mode=limits.coverage,
-            unavailable=tuple(
-                path for path in requested if path not in indexed
-            ),
-            limits_hit=tuple(sorted(hits)),
-        )
+        if grouped:
+            coverage, group_rows = grouped_coverage_report(
+                view, evidence, selected_groups, requested,
+                mode=limits.coverage, limits_hit=tuple(sorted(hits)),
+            )
+        else:
+            group_rows = ()
+            coverage = coverage_report(
+                requested, evidence, mode=limits.coverage,
+                unavailable=tuple(path for path in requested
+                                  if path not in indexed),
+                limits_hit=tuple(sorted(hits)),
+            )
         coverage.update(
             scope_mode=request.scope_mode,
             scope_operands=[path.as_posix() for path in request.scope],
@@ -5857,7 +5990,8 @@ class RAGSession:
         )
         if view is not None:
             self._check_index_generation(view)
-        return RetrievalResult(tuple(passages), sources, coverage, view=view)
+        return RetrievalResult(tuple(passages), sources, coverage,
+                               groups=group_rows, view=view)
 
     def _run_tool(
         self: RAGSession,
@@ -6433,6 +6567,7 @@ class RAGSession:
         requested: int = 0,
         include_bibliographies: bool = False,
         scope_mode: ScopeMode | None = None,
+        view: SourceView | None = None,
     ) -> list[HybridResult]:
         """Select sources by four-channel RRF, then original passages.
 
@@ -6476,6 +6611,10 @@ class RAGSession:
             permitted supporting members. None keeps the private legacy
             convention.
 
+        view: SourceView | None, optional
+            Grouped document operation. Returns the complete ranking of
+            selected groups' original evidence for final budget allocation.
+
         Returns
         -------
         list[HybridResult]
@@ -6500,19 +6639,32 @@ class RAGSession:
                        if document_candidate(item.chunk.path)]
             code = [item for item in code
                     if document_candidate(item.chunk.path)]
+        groups = view.groups if view is not None else None
         ranked_sources = source_first_search(
             semantic=semantic,
             lexical=lexical,
             code=code,
             cards=cards,
-            count=max(len(self.chunks), len(cards), 1),
+            count=max(len(self.chunks), len(cards), len(groups or ()), 1),
             include_bibliographies=include_bibliographies,
+            **({"groups": groups} if groups is not None else {}),
         )
         indexed_paths = {chunk.path for chunk in self.chunks}
-        available = [
-            item for item in ranked_sources if item.path in indexed_paths
-        ]
         named = list(dict.fromkeys(scope))
+        if groups is not None:
+            ranked_paths = {item.path for item in ranked_sources}
+            # Explicit or exhaustive requests retain unavailable anchors.
+            # A member can rank a group even when its anchor is unindexed.
+            ranked_sources.extend(
+                SourceResult(group.anchor, 0.0, ()) for group in groups
+                if group.anchor not in ranked_paths and (
+                    exhaustive or group.anchor in named or not ranked_paths
+                )
+            )
+            available = list(ranked_sources)
+        else:
+            available = [item for item in ranked_sources
+                         if item.path in indexed_paths]
         if scope_mode is not None:
             available.sort(key=lambda item: item.path not in named)
         elif len(named) > 1:
@@ -6527,7 +6679,7 @@ class RAGSession:
             semantic=semantic,
             lexical=lexical,
             code=code,
-            count=len(self.chunks),
+            count=max(len(self.chunks), 1),
         )
         unrelated: list[Path] = []
         if not exhaustive and (scope_mode is not None or len(named) < 2):
@@ -6537,19 +6689,25 @@ class RAGSession:
                 depth=count,
                 keep=named,
                 minimum=max(2 if compare else 1, requested),
+                **({"groups": groups} if groups is not None else {}),
             )
             unrelated = [
                 item.path for item in available if item not in relevant
             ]
             available = relevant
-        limit = min(max_sources, count)
+        limit = (max_sources if groups is not None
+                 else min(max_sources, count))
         chosen = [item.path for item in available[:limit]]
-        passages = select_source_passages(
-            full_passages,
-            chosen,
-            count=count,
-            per_source=per_source,
-        )
+        if groups is not None:
+            selected_groups = _selected_groups(view, chosen)
+            members = {path for group in selected_groups
+                       for path in group.evidence}
+            passages = [item for item in full_passages
+                        if item.chunk.path in members]
+        else:
+            passages = select_source_passages(
+                full_passages, chosen, count=count, per_source=per_source,
+            )
         if metadata is not None:
             metadata.update(
                 {
@@ -6580,6 +6738,11 @@ class RAGSession:
                 "passage_count": len(passages),
                 "scope": named,
                 "unrelated": unrelated,
+                **({
+                    "grouped": True,
+                    "source_operation": group_operation_data(view),
+                    "groups": [asdict(group) for group in selected_groups],
+                } if groups is not None else {}),
             },
             turn_id=trace_turn_id,
         )
@@ -6679,7 +6842,8 @@ class RAGSession:
 
         view: SourceView | None, optional
             Frozen source scope; only eligible target documents can be
-            selected for complete-document reading.
+            selected for complete-document reading. Grouped views require
+            source-first retrieval, not complete-document reading.
 
         Returns
         -------
@@ -6695,6 +6859,8 @@ class RAGSession:
 
         """
 
+        if view is not None and view.operation.policy.grouped:
+            raise ValueError("Grouped views require source-first retrieval.")
         trace = getattr(self, "trace", NullTraceLogger())
         if not self.chunks or (
             view is None and not bibliography_lookup(question) and not any(
@@ -8133,6 +8299,28 @@ def _all_documents(system: str, prompt: str, tokens: int) -> str:
     return "ALL"
 
 
+def _selected_groups(
+    view: SourceView, anchors: Sequence[Path],
+) -> tuple[SourceGroup, ...]:
+    """Resolve selected group anchors without changing their ranking order.
+
+    Parameters
+    ----------
+    view: SourceView
+        Frozen operation containing all eligible logical groups.
+    anchors: Sequence[pathlib.Path]
+        Ranked selected anchors, possibly without indexed passages.
+
+    Returns
+    -------
+    tuple[SourceGroup, ...]
+        Exact resolved memberships of the selected anchors.
+
+    """
+    by_anchor = {group.anchor: group for group in view.groups}
+    return tuple(by_anchor[anchor] for anchor in anchors)
+
+
 def _evidence_identity(item: Evidence | Chunk) -> tuple:
     """Identify exact indexed text and its original physical coordinates.
 
@@ -8154,6 +8342,7 @@ def _evidence_identity(item: Evidence | Chunk) -> tuple:
 def _add_related_evidence(
     fresh: tuple[Evidence, ...],
     turns: list[ConversationTurn],
+    *, exact_identity: bool = False,
 ) -> tuple[Evidence, ...]:
     """Append the evidence earlier related turns relied on.
 
@@ -8163,6 +8352,9 @@ def _add_related_evidence(
         Evidence just retrieved for the new question; it keeps its numbers.
     turns: list[ConversationTurn]
         Earlier turns the router marked as related, oldest first.
+    exact_identity: bool, optional
+        Preserve distinct physical cells and exact text for grouped evidence.
+        False retains the existing ungrouped deduplication rule.
 
     Returns
     -------
@@ -8174,7 +8366,24 @@ def _add_related_evidence(
 
     """
 
-    seen = {(str(item.path), item.start_line, item.end_line) for item in fresh}
+    def identity(item: Evidence) -> tuple:
+        """Return the applicable physical passage comparison key.
+
+        Parameters
+        ----------
+        item: Evidence
+            Original physical evidence.
+
+        Returns
+        -------
+        tuple
+            Physical identity under the selected deduplication rule.
+
+        """
+        return (_evidence_identity(item) if exact_identity else
+                (str(item.path), item.start_line, item.end_line))
+
+    seen = {identity(item) for item in fresh}
     extra: list[Evidence] = []
     for turn in reversed(turns):
         cited = {
@@ -8186,7 +8395,7 @@ def _add_related_evidence(
         if not cited:
             chosen = list(turn.evidence[:_UNCITED_RELATED_EVIDENCE])
         for item in chosen:
-            key = (str(item.path), item.start_line, item.end_line)
+            key = identity(item)
             if key not in seen and len(extra) < _MAX_RELATED_EVIDENCE:
                 seen.add(key)
                 extra.append(item)
@@ -8296,6 +8505,7 @@ def _answer_prompt(
     *,
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
+    groups: Sequence[SourceGroupCoverage] = (),
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -8315,6 +8525,9 @@ def _answer_prompt(
     memory_recall_checked: bool, optional
         Whether the project memory was checked for an explicit historical
         topic; include cautious interpretation even when no match is found.
+    groups: Sequence[SourceGroupCoverage], optional
+        Selected logical groups with actual physical evidence representation.
+        Defaults to empty, preserving the ungrouped prompt.
 
     Returns
     -------
@@ -8337,6 +8550,12 @@ def _answer_prompt(
 
     """
 
+    if groups:
+        instructions = _group_answer_instruction(groups, evidence)
+        guidance = "\n\n".join(filter(None, (
+            guidance.strip() if isinstance(guidance, str) else "",
+            instructions,
+        )))
     if memory_recall_checked and not memory_hits and not evidence:
         sections = [
             f"CURRENT REQUEST:\n{question}",
@@ -8400,7 +8619,7 @@ def _answer_prompt(
     )
     if isinstance(guidance, str) and guidance.strip():
         sections[-1] += " " + guidance.strip()
-    per_source = _per_source_instruction(question, evidence)
+    per_source = "" if groups else _per_source_instruction(question, evidence)
     if per_source:
         sections[-1] += " " + per_source
     if memory_hits:
@@ -8425,6 +8644,41 @@ def _answer_prompt(
         f"requests:\n{question}"
     )
     return "\n\n".join(sections)
+
+
+def _group_answer_instruction(
+    groups: Sequence[SourceGroupCoverage], evidence: Sequence[Evidence],
+) -> str:
+    """Describe group membership using original citation numbers only.
+
+    Parameters
+    ----------
+    groups: Sequence[SourceGroupCoverage]
+        Selected logical documents and their represented members.
+    evidence: Sequence[Evidence]
+        Final deduplicated original passages in citation order.
+
+    Returns
+    -------
+    str
+        Non-evidentiary prompt instructions, not merged document text.
+
+    """
+    lines = [
+        "LOGICAL DOCUMENT GROUPS (membership, not evidence):",
+        "Use physical citations as given. Shared members may support "
+        "multiple groups; do not count a supplement as another paper or "
+        "claim that an absent anchor was read. Do not claim to have read "
+        "groups omitted from the supplied context.",
+    ]
+    for row in groups:
+        numbers = [f"[{item.citation}]" for item in evidence
+                   if item.path in row.group.evidence]
+        anchor = ("anchor represented" if row.anchor_represented
+                  else "anchor NOT represented")
+        lines.append(f"{row.group.anchor.as_posix()}: {anchor}; "
+                     f"evidence {', '.join(numbers) or 'none'}.")
+    return "\n".join(lines)
 
 
 def _per_source_instruction(

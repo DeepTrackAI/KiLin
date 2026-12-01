@@ -31,7 +31,10 @@ relations, and explicit scope; bibliographies are not publications. Use
 custom role and relation IDs only when declared in the accepted vocabulary.
 Test two parents sharing a dependency and a restricted empty scope. Do not
 make a relation or a role grant filesystem access. Bounded `retrieve()`
-now validates and enforces ungrouped views and explicit scopes. View-bound
+validates and enforces explicit scopes and views; grouped documentary views
+require source-first retrieval. Count anchors for logical quotas and unique
+physical passages for hard budgets. Inspect `result.groups` and anchor
+coverage rather than counting physical `result.sources` as papers. View-bound
 raw ranks, chunks and other tool services are still pending. Fail explicitly
 when a required service is unavailable, rather than falling back to
 unrestricted ranking or raw reads.

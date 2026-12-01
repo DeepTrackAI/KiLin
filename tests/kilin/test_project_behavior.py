@@ -287,6 +287,29 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         self.assertEqual(manifest.read_bytes(), accepted)
         self.assertEqual(other.read_bytes(), other_accepted)
 
+    def test_grouped_override_preserves_manifest_and_other_projects(self):
+        manifest = self.first / kilin.SOURCE_MANIFEST_FILE
+        before = manifest.read_bytes()
+        payload = project_behavior_settings(self.first)
+        record = next(item for item in payload["intents"]
+                      if item["id"] == "question_answering")
+        self.assertFalse(record["values"]["retrieval"]["grouped"])
+        values = deepcopy(record["values"])
+        values["retrieval"]["grouped"] = True
+        self.save_intent("question_answering", retrieval=values["retrieval"])
+        self.assertTrue(effective_project_type(self.first)
+                        .intents["question_answering"].grouped)
+        self.assertFalse(effective_project_type(self.second)
+                         .intents["question_answering"].grouped)
+        self.assertEqual(manifest.read_bytes(), before)
+        values["retrieval"]["strategy"] = "hybrid"
+        with self.assertRaisesRegex(ValueError, "grouped"):
+            self.save_intent("question_answering",
+                             retrieval=values["retrieval"])
+        self.assertTrue(effective_project_type(self.first)
+                        .intents["question_answering"].grouped)
+
+
     def test_tool_and_global_editors_cannot_change_relation_ownership(self):
         """Leave vocabulary with the type and policies with their owners."""
 

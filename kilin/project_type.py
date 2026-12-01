@@ -476,7 +476,10 @@ class Intent:
         Defaults to empty; distinct from related conversation evidence.
     related_lookup: tuple[str, ...]
         Declared relation types for linked lookup material. Defaults to
-        empty. Neither relation policy is applied until source views exist.
+        empty. Lookup material is not automatically scientific evidence.
+    grouped: bool
+        Opt into logical-group source-first quotas for an ordinary search.
+        False preserves physical-file quotas.
     memory_indexing: "automatic" | "explicit" | "never"
         Whether this intent can enter long-term memory automatically, only
         when selected, or never. Applies independently to questions/answers.
@@ -509,6 +512,7 @@ class Intent:
     memory_read: bool = True
     related_evidence: tuple[str, ...] = ()
     related_lookup: tuple[str, ...] = ()
+    grouped: bool = False
 
     def source_limits(self) -> EvidenceLimits:
         """Resolve the validated source-first limits for this intent.
@@ -1078,6 +1082,7 @@ def _parse_intent(
             "include_related_evidence",
             "related_evidence",
             "related_lookup",
+            "grouped",
             "prefer_source_code",
             "max_tokens",
             "max_sources",
@@ -1103,7 +1108,9 @@ def _parse_intent(
             else _tool_reference(where, data["tool"])
         )
     relation_fields = ("related_evidence", "related_lookup")
-    if tool is not None and any(key in retrieval for key in relation_fields):
+    if tool is not None and any(
+        key in retrieval for key in (*relation_fields, "grouped")
+    ):
         raise ValueError(
             f"Intent {where!r} relation policies belong to ordinary "
             "intents; tool-backed intents use tool-owned policies."
@@ -1143,6 +1150,18 @@ def _parse_intent(
         raise ValueError(
             f"Intent {where!r} retrieval strategy must be one of: "
             f"{', '.join(RETRIEVAL_STRATEGY_CHOICES)}."
+        )
+
+    grouped = retrieval.get("grouped", False)
+    if type(grouped) is not bool:
+        raise ValueError(
+            f"Intent {where!r} retrieval.grouped must be boolean."
+        )
+    if grouped and (mode != RETRIEVAL_MODE_SEARCH
+                    or strategy != RETRIEVAL_STRATEGY_SOURCE_FIRST):
+        raise ValueError(
+            f"Intent {where!r} retrieval.grouped requires source_first "
+            "search."
         )
 
     numeric_limits = (
@@ -1238,6 +1257,7 @@ def _parse_intent(
         memory_read=memory_read,
         related_evidence=related_evidence,
         related_lookup=related_lookup,
+        grouped=grouped,
     )
 
 

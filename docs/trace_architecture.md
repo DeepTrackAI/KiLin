@@ -115,6 +115,16 @@ same identity and state fields on a changed manifest. Neither is the physical
 default-only additive lifecycle chains; explicit mutations and nontrivial
 semantic organization remain unsupported until command replay is available.
 
+Grouped source-first operations retain the physical citation records. Their
+`retrieval.sources.ranked` diagnostics describe the selected anchors and
+member paths under `source_operation`, including semantic revision, manifest
+digest, selection/index generation, effective policy and scope. Final
+`retrieval.coverage` and `retrieval.tool.coverage` report requested/selected/
+represented groups, represented anchors, unique physical evidence counts,
+unselected groups and unavailable members. A shared physical passage is
+recorded once and may represent several selected groups. These diagnostics
+are representation records, not full-review or replay certificates.
+
 ### Configuration and lifecycle
 
 The GUI emits `gui.project.creation.settings` with the original request,

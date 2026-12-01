@@ -174,6 +174,13 @@ turns compete for the same final evidence budget. An explicit request for
 all sources triggers exhaustive source-coverage reporting; when a source
 cannot be represented, a deterministic notice is appended **after** the
 model reply. This reports source representation, not full-document review.
+When the selected source-first intent opts into `grouped`, the source quota
+counts logical anchors, original anchor passages receive priority, and
+shared physical evidence is charged only once. The answer prompt lists
+selected logical groups with their original physical citation numbers.
+Coverage distinguishes evidence-bearing groups from represented anchors;
+a supplement-only match cannot satisfy a request for a read manuscript.
+Lookup-only members do not provide scientific supporting evidence.
 Details and example per-intent JSON are in
 [Retrieval pipeline](retrieval_pipeline.md#per-intent-source-first-configuration).
 Tool-backed intents keep their separately validated tool settings.

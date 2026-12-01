@@ -36,11 +36,11 @@ Module Structure
 
 - ``source_first_search``
 
-    Fuse the four supplied rankings at source level.
+    Fuse four supplied rankings at physical-file or logical-group level.
 
 - ``relevant_sources``
 
-    Keep the ranked sources that the question is about.
+    Keep the ranked sources or logical groups the question is about.
 
 - ``select_source_passages``
 
@@ -61,6 +61,8 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+from kilin.source_views import SourceGroup
 
 from kilin.defaults import load_defaults_section, require_default_int
 from kilin.source_eligibility import document_candidate
@@ -136,6 +138,7 @@ def source_first_search(
     count: int = 5,
     rank_constant: int = _RRF_RANK_CONSTANT,
     include_bibliographies: bool = False,
+    groups: Sequence[SourceGroup] | None = None,
 ) -> list[SourceResult]:
     """Fuse one rank per distinct source in each available channel.
 
@@ -157,6 +160,9 @@ def source_first_search(
     include_bibliographies: bool, optional
         Include bibliography text for explicit lookup, not paper cards.
         Defaults to ``False``.
+    groups: Sequence[SourceGroup] | None, optional
+        Opt into logical anchors. Only their evidence members contribute;
+        shared members can vote once for each parent. None ranks files.
 
     Returns
     -------
@@ -173,7 +179,9 @@ def source_first_search(
     Repeated chunks and cards do not change a source's channel position.
     Source ranks are consecutive after deduplication, rather than the
     positions of the original chunks. Raw similarity scores are never
-    compared between channels. No model or index is queried here.
+    compared between channels. A shared best member gives its parents the
+    same group rank; later ranks skip the tied positions. No model or index
+    is queried here.
 
     """
 
@@ -185,6 +193,9 @@ def source_first_search(
     if type(include_bibliographies) is not bool:
         raise ValueError("include_bibliographies must be boolean.")
 
+    if groups is not None and include_bibliographies:
+        raise ValueError("Grouped discovery cannot rank bibliography lookup.")
+    memberships = _group_memberships(groups) if groups is not None else None
     positions: dict[Path, dict[str, int]] = {}
     rankings = (
         ("semantic", (item.chunk.path for item in semantic)),
@@ -195,13 +206,16 @@ def source_first_search(
     for channel, paths in rankings:
         seen: set[Path] = set()
         for path in paths:
-            if path in seen or (
-                not document_candidate(path)
-                and (channel == "cards" or not include_bibliographies)
-            ):
+            if (not document_candidate(path)
+                    and (channel == "cards" or not include_bibliographies)):
                 continue
-            seen.add(path)
-            positions.setdefault(path, {})[channel] = len(seen)
+            anchors = ((path,) if memberships is None
+                       else memberships.get(path, ()))
+            rank = len(seen) + 1
+            for anchor in anchors:
+                if anchor not in seen:
+                    seen.add(anchor)
+                    positions.setdefault(anchor, {})[channel] = rank
 
     results = []
     for path, ranks in positions.items():
@@ -224,6 +238,7 @@ def relevant_sources(
     depth: int,
     keep: Collection[Path] = (),
     minimum: int = 1,
+    groups: Sequence[SourceGroup] | None = None,
 ) -> list[SourceResult]:
     """Keep the ranked sources that the question is about.
 
@@ -246,6 +261,9 @@ def relevant_sources(
     minimum: int, optional
         Fewest sources kept when that many are ranked (2 for a
         comparison). Defaults to ``1``.
+    groups: Sequence[SourceGroup] | None, optional
+        In grouped mode, measure relevance depth in distinct anchors,
+        using their best evidence member. None keeps physical-file depth.
 
     Returns
     -------
@@ -268,8 +286,15 @@ def relevant_sources(
         raise ValueError("minimum must be a positive whole number.")
 
     best: dict[Path, int] = {}
-    for position, result in enumerate(passages):
-        best.setdefault(result.chunk.path, position)
+    if groups is None:
+        for position, result in enumerate(passages):
+            best.setdefault(result.chunk.path, position)
+    else:
+        memberships = _group_memberships(groups)
+        for result in passages:
+            position = len(best)
+            for anchor in memberships.get(result.chunk.path, ()):
+                best.setdefault(anchor, position)
     kept = [
         item for item in ranked
         if item.path in keep
@@ -368,3 +393,30 @@ def select_source_passages(
             selected.append(result)
             seen.add(result.chunk.identifier)
     return selected
+
+
+def _group_memberships(
+    groups: Sequence[SourceGroup],
+) -> dict[Path, tuple[Path, ...]]:
+    """Map scientific evidence members to their independent anchors.
+
+    Parameters
+    ----------
+    groups: Sequence[SourceGroup]
+        Distinct resolved logical groups, without lookup-only votes.
+
+    Returns
+    -------
+    dict[pathlib.Path, tuple[pathlib.Path, ...]]
+        Original physical paths mapped to all eligible parent anchors.
+
+    """
+    by_path: dict[Path, list[Path]] = {}
+    anchors: set[Path] = set()
+    for group in groups:
+        if group.anchor in anchors:
+            raise ValueError("Duplicate group anchor.")
+        anchors.add(group.anchor)
+        for path in group.evidence:
+            by_path.setdefault(path, []).append(group.anchor)
+    return {path: tuple(parents) for path, parents in by_path.items()}

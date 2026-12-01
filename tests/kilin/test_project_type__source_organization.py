@@ -126,6 +126,31 @@ class TestProjectTypeSourceOrganization(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "tool-backed"):
                 _parse_project_type("example", raw, bind_tools=False)
 
+    def test_grouped_retrieval_is_explicit_and_source_first_only(self):
+        raw = _organized_type()
+        retrieval = raw["intents"]["explain"]["retrieval"]
+        self.assertFalse(_parse_project_type(
+            "example", raw, bind_tools=False,
+        ).intents["explain"].grouped)
+        retrieval.update(strategy="source_first", grouped=True)
+        self.assertTrue(_parse_project_type(
+            "example", raw, bind_tools=False,
+        ).intents["explain"].grouped)
+        for key, value in (("grouped", 1), ("strategy", "hybrid"),
+                           ("mode", "document")):
+            invalid = deepcopy(raw)
+            invalid["intents"]["explain"]["retrieval"][key] = value
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "grouped"):
+                    _parse_project_type("example", invalid, bind_tools=False)
+        raw["intents"]["explain"] = {
+            "description": "Use tool", "tool": {"name": "not_loaded"},
+            "retrieval": {"grouped": False},
+        }
+        with self.assertRaisesRegex(ValueError, "tool-backed"):
+            _parse_project_type("example", raw, bind_tools=False)
+
+
     def test_structural_validation_does_not_bind_tools(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "example.json"

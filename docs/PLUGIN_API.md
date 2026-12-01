@@ -210,7 +210,7 @@ fields and constructor semantics are part of the tool-facing contract.
 | `CodeGraph` | `entities` and `relations`; `CodeEntity(name, kind, path)` and `CodeRelation(source, relation, target)`. |
 | `EvidenceLimits` | `max_sources`, `passages_per_source`, `max_passages`, `max_tokens`, `coverage` (`bounded` or `exhaustive`). |
 | `RetrievalRequest` | `query`, `limits`, `strategy` (`source_first` or `hybrid`), relative `scope`, `scope_mode`, `compare`, `card_kinds`, `include_bibliographies` (`None`, `False`, or `True`; source-first only), optional resolved `view`. |
-| `RetrievalResult` | Original `passages` in citation order, selected physical `sources`, JSON-compatible `coverage`, optional logical `groups` and resolved `view`. Source selection does not imply exhaustive reading. |
+| `RetrievalResult` | Original `passages` in citation order, selected physical `sources`, JSON-compatible `coverage`, optional logical `groups` and resolved `view`. In grouped mode `sources` contains distinct represented physical paths; `groups` records selected anchors. Source selection does not imply exhaustive reading. |
 | `SourceScope`, `ScopeMode` | Immutable mode and ordered explicit path operands; project, preferred or restricted. |
 | `SourcePolicy`, `SourcePurpose` | Document/lookup/raw purpose, target/candidate/evidence/lookup role filters, permitted `related_evidence` and `related_lookup`, and opt-in `grouped`. |
 | `SourceFileState`, `SourceInventory` | Physical path, recorded digest, indexed availability and captured index generation. |
@@ -248,8 +248,15 @@ mode takes precedence. `compare` does not enable grouping.
 The records and pure resolver are available to host code and controlled
 fixtures. A prepared `RAGSession.source_view(policy, scope)` resolves against
 the live accepted manifest and loaded index generation. `retrieve()` enforces
-an explicit scope or validated ungrouped `view` before all ranking channels
-and expansion; stale views and grouped or raw ranking requests fail clearly.
+an explicit scope or validated `view` before all ranking channels and
+expansion. Grouped documentary views require `source_first`; ungrouped
+views support both strategies. Stale views, grouped hybrid and raw ranking
+requests fail clearly. Grouped requests count anchors for `max_sources`,
+and `passages_per_source` is a target for each selected group. Shared
+original passages consume the hard global passage and estimated-token
+budgets only once. `groups` reports represented physical members, lookup
+membership, unavailable members and actual anchor representation; coverage
+counts evidence-bearing groups and anchors separately.
 The result carries its resolved view. Automatic tool-policy resolution and
 view-bound `ToolContext.rank`, `chunks`, card and raw-read services remain
 subsequent work. Authors must not discard a view or fall back to unrestricted

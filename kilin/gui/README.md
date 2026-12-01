@@ -350,6 +350,12 @@ Tutorial 160 explains
 project types and intents and builds a new type; tutorial 170 shows how to
 write and register a new tool.
 
+Ordinary source-first intents can opt into **Logical document groups** in
+the intent settings. Source limits then count logical anchors; the final
+passage and estimated-token limits continue to count physical evidence
+once. Grouping is off in the bundled defaults and does not alter the
+source files, physical indexes or card generation.
+
 ## Models and generation settings
 
 KíLín setup sits at the top of Settings. Below it, settings are grouped in

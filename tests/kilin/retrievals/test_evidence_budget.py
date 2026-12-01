@@ -10,13 +10,16 @@ The budgeter is pure and requires neither an embedding nor a chat model.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import unittest
 
 from kilin.rag import Evidence
+from kilin.source_views import SourceGroup
 from kilin.retrievals.evidence_budget import (
     EvidenceLimits,
     allocate_evidence,
+    allocate_group_evidence,
     coverage_report,
     evidence_block,
     evidence_tokens,
@@ -133,6 +136,75 @@ class TestEvidenceLimits(unittest.TestCase):
         )
         self.assertTrue(result["complete"])
         self.assertIn("not full content review", result["meaning"])
+
+
+class TestGroupEvidenceLimits(unittest.TestCase):
+
+    def setUp(self):
+        self.a, self.b, self.si, self.bib = map(Path, (
+            "a.pdf", "b.pdf", "si.pdf", "refs.bib",
+        ))
+        self.groups = (
+            SourceGroup(self.a, (self.a, self.si), (self.bib,)),
+            SourceGroup(self.b, (self.b, self.si), (self.bib,)),
+        )
+
+    def test_anchor_reservation_and_shared_physical_budget(self):
+        si = _item(str(self.si), 1, "shared measurement")
+        a, b = _item(str(self.a), 1), _item(str(self.b), 1)
+        items = (si, replace(si, citation=9), _item("si.pdf", 2),
+                 _item("refs.bib", 1), a, b)
+        limits = EvidenceLimits(2, 2, 3, 200)
+        result = allocate_group_evidence(items, limits, self.groups)
+        self.assertEqual(result.items, (a, b, si))
+        self.assertEqual(len({item.path for item in result.items}), 3)
+        self.assertIn("passages", result.limits_hit)
+        self.assertLessEqual(evidence_tokens(result.items), limits.max_tokens)
+
+    def test_oversized_anchor_and_attachment_do_not_hide_fitting_anchor(self):
+        big_a = _item(str(self.a), 1, "x" * 5000)
+        big_si = _item(str(self.si), 1, "s" * 5000)
+        small_a = _item(str(self.a), 2)
+        b = _item(str(self.b), 1)
+        limits = EvidenceLimits(2, 1, 2, 80)
+        result = allocate_group_evidence(
+            (big_si, big_a, b, small_a), limits, self.groups,
+        )
+        self.assertEqual(result.items, (small_a, b))
+        self.assertIn("tokens", result.limits_hit)
+        self.assertLessEqual(result.estimated_tokens, limits.max_tokens)
+
+    def test_unindexed_anchors_share_one_passage_and_keep_cells_distinct(self):
+        first = replace(_item(str(self.si), 1), cell=1)
+        second = replace(first, cell=2)
+        items = (first, replace(first, citation=2), second,
+                 _item(str(self.bib), 1))
+        result = allocate_group_evidence(
+            items, EvidenceLimits(2, 1, 2, 80), self.groups,
+        )
+        self.assertEqual(result.items, (first, second))
+        result = allocate_group_evidence(
+            items, EvidenceLimits(2, 1, 1, 80), self.groups,
+        )
+        self.assertEqual(result.items, (first,))
+
+    def test_per_group_target_does_not_multiply_for_attachments(self):
+        extra = Path("extra.pdf")
+        groups = (replace(self.groups[0], evidence=(self.a, self.si, extra)),
+                  SourceGroup(self.b, (self.b,), ()))
+        a, b = _item(str(self.a), 1), _item(str(self.b), 1)
+        si, other = _item(str(self.si), 1), _item(str(extra), 1)
+        b2 = _item(str(self.b), 2)
+        result = allocate_group_evidence(
+            (si, other, a, b, b2), EvidenceLimits(2, 2, 4, 500), groups,
+        )
+        self.assertEqual(result.items, (a, b, si, b2))
+
+    def test_selected_groups_cannot_exceed_source_limit(self):
+        with self.assertRaisesRegex(ValueError, "logical source limit"):
+            allocate_group_evidence((), EvidenceLimits(1, 1, 1, 50),
+                                    self.groups)
+
 
 
 if __name__ == "__main__":

@@ -469,8 +469,15 @@ class TestSourceViews(unittest.TestCase):
                             (self.nested,), {}, (), view)
         with self.assertRaisesRegex(ValueError, "Unindexed"):
             SourceGroupCoverage(view.groups[0], (self.a,))
+        with self.assertRaisesRegex(ValueError, "represented physical"):
+            RetrievalResult(passages, (self.a, self.si), {}, coverage, view)
+        bib_passages = (chunk("bib", "lookup", path=str(self.bib)),)
+        bib_coverage = tuple(group_coverage(group, bib_passages)
+                             for group in view.groups)
+        with self.assertRaisesRegex(ValueError, "eligible evidence"):
+            RetrievalResult(bib_passages, (self.bib,), {}, bib_coverage, view)
 
-    def test_request_keeps_view_and_grouped_quotas_are_deferred(self):
+    def test_request_keeps_view_and_rejects_incompatible_strategy(self):
         view = self.view()
         request = RetrievalRequest("memory", EvidenceLimits(3, 1, 3, 1000),
                                    view=view)
@@ -478,9 +485,14 @@ class TestSourceViews(unittest.TestCase):
         self.assertEqual(request.source_scope, self.scope)
         with self.assertRaisesRegex(ValueError, "differs"):
             replace(request, scope=())
+        with self.assertRaisesRegex(ValueError, "requires source_first"):
+            replace(request, strategy="hybrid")
         session = _session()
-        with self.assertRaisesRegex(NotImplementedError, "grouped quotas"):
-            session._retrieve_for_tool(request)
+        stale = replace(self.inventory, index_generation="d" * 64)
+        with patch.object(session, "_source_operation_state",
+                          return_value=(self.inspection, stale)):
+            with self.assertRaises(SourceViewConflict):
+                session._retrieve_for_tool(request)
         session.embedding_session.embed_query.assert_not_called()
 
     def test_forged_membership_does_not_validate_as_current_view(self):

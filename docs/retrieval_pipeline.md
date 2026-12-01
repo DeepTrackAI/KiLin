@@ -419,6 +419,8 @@ it does not guarantee that every requested source fits the evidence budget.
 from complete semantic, lexical, applicable code-graph and source-card
 rankings. Each available channel contributes one reciprocal-rank score per
 source; repeated chunks or card kinds do not inflate a source's rank.
+An opt-in grouped view substitutes logical anchors for physical sources;
+see [logical-group retrieval](#logical-group-retrieval).
 A card-ranked source need not have any globally top-ranked passage to
 be selected. All answer evidence still comes from the original chunks,
 not from generated card statements.
@@ -469,8 +471,9 @@ strategies).
 | Setting | Allowed values | Behavior |
 | --- | --- | --- |
 | `strategy` | `"source_first"` | Source-level four-channel RRF followed by original evidence. |
-| `max_sources` | Integer 1–50 | Upper bound on represented sources; default 3. |
-| `passages_per_source` | Integer 1–10 | Target per selected source; default 1. |
+| `grouped` | Boolean | Opt into logical-group source-first retrieval; default false. |
+| `max_sources` | Integer 1–50 | Upper bound on selected logical anchors in grouped mode, otherwise represented sources; default 3. |
+| `passages_per_source` | Integer 1–10 | Target per selected group or physical source; default 1. |
 | `max_passages` | Integer 1–200 | Final hard number of original evidence passages; default 8. |
 | `evidence_tokens` | Integer 1000–200000 | Final hard estimate of evidence tokens, including source headers; default 5000. |
 | `coverage` | `"bounded"` or `"exhaustive"` | Coverage policy; default `"bounded"`. |
@@ -730,7 +733,7 @@ members. A source without an active role cannot satisfy a named-role filter.
 | `lookup_roles` | Related lookup member roles; `None` permits any eligible member. |
 | `related_evidence` | One-hop relation IDs allowed for supporting evidence; empty by default. |
 | `related_lookup` | One-hop relation IDs allowed for lookup; empty by default. |
-| `grouped` | Opt into logical-group ranking and quotas once supported; false by default. |
+| `grouped` | Opt into logical-group ranking and quotas for documentary source-first retrieval; false by default. |
 
 An explicit empty role tuple permits no matching roles; role filters for
 related members do not remove a selected anchor. Unknown policy identifiers
@@ -862,9 +865,10 @@ vectors are scored. Related lookup members do not vote as documentary
 support. An explicitly preferred scope retains other eligible candidates
 but prioritizes its operands; restricted scopes admit only their permitted
 physical members. Complete-document mode selects one eligible target or
-candidate, not an automatically merged document. Existing physical-source,
-passage and token budgets still apply. Logical grouping is not yet ranked;
-`grouped=True` and `raw` ranking requests fail explicitly.
+candidate, not an automatically merged document. Grouped views support
+source-first retrieval only; hybrid, complete-document and raw ranking
+requests using them fail explicitly. Existing ungrouped retrieval retains
+physical-source quotas.
 
 New ordinary turns record `evidence_source_sha256` in saved parameters.
 Current reuse or related-turn merging retains only evidence in the active
@@ -873,9 +877,52 @@ coordinates, and unchanged on-disk source bytes. Only files actually reused
 are hashed, not the full corpus. Older or otherwise unverifiable evidence is
 not reused as current support; historical citations remain unchanged.
 
+### Logical-group retrieval
+
+Set `grouped: true` on an ordinary source-first search intent, or supply a
+resolved view with `SourcePolicy(grouped=True)` to a bounded retrieval
+request. The bundled defaults are unchanged (`false`); comparison alone
+never enables grouping. Grouped views have documentary purpose. An ordinary
+explicit bibliography lookup instead uses a physical lookup view.
+
+Each eligible evidence member can contribute its best channel position to
+its parent anchors, but an anchor receives at most one vote per channel.
+Repeated passages and card kinds cannot inflate its score. A shared best
+member gives its parents equal channel rank (subsequent positions skip the
+tied ranks). Equal fused scores are ordered by source-relative anchor path.
+Lookup-only members do not vote or appear as supporting evidence; cards
+remain physical discovery hints. One existing query embedding and the
+projected physical channels serve all groups. Grouping never rebuilds or
+merges indexes.
+
+`max_sources` limits selected anchors, not their combined physical files.
+`passages_per_source` is a desired number of passages per selected group,
+not per attachment. First reserve a fitting original anchor passage for
+each selected group, then try to represent any still-unrepresented groups,
+then approach their desired quotas and fill remaining capacity. A lower
+ranked fitting anchor passage may be selected when a larger passage does not
+fit. Expand context only within the selected groups' evidence membership.
+Deduplicate shared physical passages before charging `max_passages` and
+`evidence_tokens`; one shared passage may contribute to each selected parent
+but consumes the global budget once. The existing evidence token estimate
+includes physical citation headers and text, not the full model context.
+Any original lookup passages in a separate explicit lookup request are
+subject to that request's physical evidence budget.
+
+For example, two selected papers sharing one supplement and one bibliography
+can be represented by three original evidence passages (one per paper and
+one shared supplement) under `max_sources=2`, `passages_per_source=2` and
+`max_passages=3`. The bibliography is recorded as lookup membership but is
+not a fourth scientific passage. The original supplement citation is shared,
+not copied under synthetic paper paths. If neither anchor has an indexed
+passage, their shared supplement may still represent both groups under a
+one-passage cap, but neither anchor is represented.
+
 ### Group coverage contract
 
-`RetrievalResult` keeps original chunks and physical `sources`. With a
+`RetrievalResult` keeps original chunks and physical `sources`. In grouped
+mode `sources` lists distinct represented physical paths in citation order;
+`groups` records selected anchors even when no passage fits. With a
 resolved view, `SourceGroupCoverage` records actual represented physical
 members, omitted available members, unavailable members and whether the
 anchor has an original returned passage. `group_coverage(group, passages)`
@@ -884,8 +931,25 @@ selected groups' coverage and `coverage["groups"]` is its JSON-compatible
 representation. The view-aware result validates membership and duplicate
 physical passages; a shared chunk can represent more than one group without
 changing its path or identifier. Representation does not mean complete
-review, and a supplement alone does not represent its anchor. Allocation,
-group ranking and live group traces remain subsequent integration work.
+review, and a supplement alone does not represent its anchor.
+
+Grouped reports add `requested_groups`, `selected_groups`,
+`represented_groups` (at least one evidence member), `represented_anchors`
+(at least one passage of the anchor itself), `missing_groups`,
+`missing_anchors`, `unselected_groups` and `unselected_group_details`.
+The physical `requested_sources`/`represented_sources` counts refer to
+unique evidence paths, not the number of papers. Lookup memberships and
+unavailable members remain explicit in group rows. `complete` concerns
+representation of requested anchors and their authorized evidence paths;
+it does not certify that unavailable attachments were read. A shared
+member in an unselected group's diagnostic row does not count that group
+as selected or represented. Explicit requests for a number of documents
+are checked against represented anchors. Ordinary answer prompts identify
+the selected groups using original citation numbers, with missing anchors
+marked explicitly. Selection and final coverage traces also record the
+captured manifest revision/digest, physical generations, policy and scope.
+Group-aware complete-document reading is a separate operation, not enabled
+by this setting.
 
 ## Tool-owned bounded retrieval
 
@@ -902,12 +966,13 @@ explicit operands. Use `request.source_scope` for the normalized record.
 The current coordinator validates explicit operands against the captured
 physical inventory and handles empty restrictions without querying models.
 Both strategies support nonempty restricted and preferred operands and
-validated ungrouped views. The coordinator resolves an operation when the
+validated ungrouped views; source-first also accepts grouped documentary
+views. The coordinator resolves an operation when the
 caller omits a view, preserving independent-document source-first discovery
 and explicit physical lookup. The result returns the resolved view, original
 indexed `Chunk` objects
-in citation order, the source-ranked candidates, and a deterministic coverage
-report. A selected source may not have a passage that fits the token budget;
+in citation order, the source-ranked candidates (represented physical paths
+in grouped mode), and a deterministic coverage report. A selected source may not have a passage that fits the token budget;
 selection is **not** evidence that it supports the user's question.
 
 Tools must opt in; `ToolContext.rank(query)` still returns a complete hybrid

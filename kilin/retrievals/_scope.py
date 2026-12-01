@@ -9,7 +9,7 @@ Key Features
 ------------
 - Restrict all passage channels and the code graph to one membership set.
 - Preserve independent lookup and documentary evidence purposes.
-- Preserve ungrouped physical quotas until logical-group ranking is enabled.
+- Keep the evidence membership independent of logical-group quotas.
 
 Module Structure
 ----------------
@@ -40,7 +40,7 @@ from kilin.retrievals.strategies.retrieval_lexical import LexicalIndex
 from kilin.retrievals.strategies.retrieval_semantic import SemanticIndex
 from kilin.source_views import SourceView
 
-__all__ = ["rank_members", "scoped_indexes"]
+__all__ = ["rank_members", "scoped_graph", "scoped_indexes"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,16 +70,9 @@ def rank_members(view: SourceView) -> tuple[Path, ...]:
     ------
     ValueError
         If the view is intended for raw-file access, not retrieval.
-    NotImplementedError
-        If the operation requests logical-group quotas, which require the
-        subsequent group-aware ranking implementation.
 
     """
     policy = view.operation.policy
-    if policy.grouped:
-        raise NotImplementedError(
-            "View-aware retrieval does not yet support grouped quotas."
-        )
     if policy.purpose == "raw":
         raise ValueError("Raw-file views cannot rank indexed evidence.")
     return view.evidence if policy.purpose == "document" else view.lookup
@@ -130,6 +123,33 @@ def scoped_indexes(
             lexical.chunks, lexical.vectors, strict=True,
         ) if chunk.path in allowed
     )
+    return _ScopedIndexes(
+        selected,
+        SemanticIndex(tuple(pair[0] for pair in semantic_pairs),
+                      tuple(pair[1] for pair in semantic_pairs)),
+        LexicalIndex(tuple(pair[0] for pair in lexical_pairs),
+                     tuple(pair[1] for pair in lexical_pairs),
+                     lexical.inverse_document_frequency),
+        scoped_graph(graph, allowed),
+    )
+
+
+def scoped_graph(graph: CodeGraph, allowed: frozenset[Path]) -> CodeGraph:
+    """Restrict graph endpoints to selected physical membership.
+
+    Parameters
+    ----------
+    graph: CodeGraph
+        Original or already scoped code graph.
+    allowed: frozenset[pathlib.Path]
+        Physical evidence members eligible for context expansion.
+
+    Returns
+    -------
+    CodeGraph
+        Graph with excluded physical endpoints removed.
+
+    """
     entities = tuple(entity for entity in graph.entities
                      if entity.path in allowed)
     # With no excluded graph entities, retain the original graph,
@@ -142,12 +162,4 @@ def scoped_indexes(
                           if relation.source in names
                           and relation.target in names)
         projected_graph = CodeGraph(entities, relations)
-    return _ScopedIndexes(
-        selected,
-        SemanticIndex(tuple(pair[0] for pair in semantic_pairs),
-                      tuple(pair[1] for pair in semantic_pairs)),
-        LexicalIndex(tuple(pair[0] for pair in lexical_pairs),
-                     tuple(pair[1] for pair in lexical_pairs),
-                     lexical.inverse_document_frequency),
-        projected_graph,
-    )
+    return projected_graph
