@@ -1084,10 +1084,15 @@ def route_question(
         decision = RouteDecision(**{**_fields(decision), "intent": cued})
         intent = project.intents[cued]
     elif intent is not None and cued is None:
-        excluded = _unmeant_intents(project, question)
+        excluded = _unmeant_intents(
+            project,
+            question,
+            has_earlier=any(not item["skip"] for item in representations),
+        )
         if decision.intent in excluded:
-            # The wording rules out the router's choice: ask once more
-            # without it, and use the default intent when that fails.
+            # The wording, or a conversation without an earlier answer,
+            # rules out the router's choice: ask once more without it, and
+            # use the default intent when that fails.
             replaced = decision.intent
             retry = _reroute(
                 chat, project, representations, question, len(turns),
@@ -1405,7 +1410,9 @@ def _cued_intent(project: ProjectType, question: str) -> str | None:
     )
 
 
-def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
+def _unmeant_intents(
+    project: ProjectType, question: str, *, has_earlier: bool = True
+) -> dict[str, str]:
     """Return the intents a question's wording rules out, with the reason.
 
     Parameters
@@ -1414,6 +1421,9 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
         Current project type with its intents.
     question: str
         The new question.
+    has_earlier: bool, optional
+        Whether the conversation has an earlier answer to follow up (a turn
+        that is not small talk or excluded). Defaults to ``True``.
 
     Returns
     -------
@@ -1421,7 +1431,9 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
         Intent ID to reason. An intent with ``requires`` patterns is ruled
         out when the question matches none of them. A tool that works on an
         earlier answer (``follows_up``) is ruled out when the question
-        names a file and says nothing of earlier answers.
+        names a file and says nothing of earlier answers. Without an
+        earlier answer, such tools and intents that reuse earlier evidence
+        are always ruled out, since they could only fail.
 
     """
 
@@ -1430,10 +1442,16 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
     )
     excluded: dict[str, str] = {}
     for intent_id, intent in project.intents.items():
+        follows_up = intent.retrieval_mode == RETRIEVAL_MODE_REUSE or (
+            intent.tool is not None
+            and TOOL_REGISTRY[intent.tool.name].follows_up
+        )
         if intent.requires and not any(
             pattern.search(question) for pattern in intent.requires
         ):
             excluded[intent_id] = "the question lacks its required words"
+        elif follows_up and not has_earlier:
+            excluded[intent_id] = "there is no earlier answer to follow up"
         elif (
             new_about_file
             and intent.tool is not None

@@ -806,6 +806,50 @@ class TestRouting(unittest.TestCase):
                 if intent == literature.default_intent:
                     self.assertIn("names a file", decision.fallback)
 
+    def test_follow_ups_need_an_earlier_answer_in_the_conversation(
+        self,
+    ) -> None:
+        """Reroute follow-up intents chosen for a first question."""
+
+        question = (
+            "Where does KíLín decide which earlier turns are given to the "
+            "model as history?"
+        )
+        for routed in ("source_context", "conversation_followup"):
+            with self.subTest(routed=routed):
+                replies = [
+                    json.dumps({"intent": routed, "standalone": True}),
+                    '{"intent": "code_explanation", "standalone": true}',
+                ]
+                with patch.object(
+                    answering, "side_reply", side_effect=replies
+                ) as reply:
+                    decision = answering.route_question(
+                        object(), self.config, [], question
+                    )
+
+                self.assertEqual(decision.intent, "code_explanation")
+                self.assertIn(
+                    f"{routed} replaced by code_explanation: there is no "
+                    "earlier answer to follow up",
+                    decision.fallback,
+                )
+                second = reply.call_args_list[1].args[2]
+                self.assertNotIn("- source_context:", second)
+                self.assertNotIn("- conversation_followup:", second)
+
+        # The same choice stands once there is an earlier answer.
+        with patch.object(
+            answering, "side_reply",
+            return_value='{"intent": "source_context", "standalone": false, '
+            '"related_turns": [4]}',
+        ):
+            kept = answering.route_question(
+                object(), self.config, self.turns,
+                "Where exactly does it set that?",
+            )
+        self.assertEqual(kept.intent, "source_context")
+
     def test_follow_up_tools_are_rerouted_without_them(self) -> None:
         """Ask the router again without tools that need an earlier answer."""
 
