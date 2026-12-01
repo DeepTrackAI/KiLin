@@ -40,6 +40,7 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
@@ -49,6 +50,7 @@ from kilin.source_views import ScopeMode, SourceGroup, SourceScope, SourceView
 
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
+    from kilin.retrievals.evidence_budget import _EvidenceItem
 
 __all__ = [
     "RetrievalRequest",
@@ -138,6 +140,9 @@ class RetrievalRequest:
             raise ValueError("compare must be boolean.")
         if self.view is not None and type(self.view) is not SourceView:
             raise ValueError("view must be a resolved SourceView.")
+        if (self.view is not None and self.view.operation.policy.grouped
+                and self.strategy != "source_first"):
+            raise ValueError("Grouped retrieval requires source_first.")
         if self.scope is None and self.scope_mode is None and self.view:
             scope = self.view.operation.scope
         else:
@@ -212,6 +217,11 @@ class SourceGroupCoverage:
         return self.group.anchor in self.represented
 
     @property
+    def evidence_represented(self) -> tuple[Path, ...]:
+        """Return represented evidence members, excluding lookup-only paths."""
+        return tuple(p for p in self.group.evidence if p in self.represented)
+
+    @property
     def omitted(self) -> tuple[Path, ...]:
         """Return available members not represented in returned passages."""
         unavailable = {item.path for item in self.group.unavailable
@@ -228,6 +238,9 @@ class SourceGroupCoverage:
             "evidence_members": [p.as_posix() for p in self.group.evidence],
             "lookup_members": [p.as_posix() for p in self.group.lookup],
             "represented_members": [p.as_posix() for p in self.represented],
+            "represented_evidence_members": [
+                p.as_posix() for p in self.evidence_represented
+            ],
             "omitted_members": [p.as_posix() for p in self.omitted],
             "unavailable_members": [
                 {"path": item.path.as_posix(), "reason": item.reason}
@@ -237,7 +250,7 @@ class SourceGroupCoverage:
 
 
 def group_coverage(
-    group: SourceGroup, passages: tuple[Chunk, ...],
+    group: SourceGroup, passages: Sequence[Chunk | _EvidenceItem],
 ) -> SourceGroupCoverage:
     """Report which group members have actual returned original passages.
 
@@ -245,8 +258,9 @@ def group_coverage(
     ----------
     group: SourceGroup
         Resolved anchor and physical members.
-    passages: tuple[Chunk, ...]
-        Final original indexed chunks, shared chunks included only once.
+    passages: Sequence[Chunk | _EvidenceItem]
+        Final original indexed chunks or evidence with physical paths,
+        shared passages included only once.
 
     Returns
     -------
@@ -274,6 +288,8 @@ class RetrievalResult:
     sources: tuple[pathlib.Path, ...]
         Sources chosen by the strategy, ordered by source relevance. A
         selected source can have no fitting evidence under the token budget.
+        In grouped mode these are the distinct physical paths actually
+        represented; selected anchors are recorded separately in groups.
     coverage: dict[str, object]
         JSON-compatible source-representation report. Coverage does not
         establish that the complete content of a source was examined.
@@ -333,12 +349,19 @@ class RetrievalResult:
         if self.view.operation.policy.grouped:
             grouped_members = {
                 path.as_posix() for item in self.groups
-                for path in (*item.group.evidence, *item.group.lookup)
+                for path in item.group.evidence
             }
             if (not {p.as_posix() for p in self.sources} <= grouped_members
                     or any(item.path.as_posix() not in grouped_members
                            for item in self.passages)):
-                raise ValueError("Grouped retrieval requires group coverage.")
+                raise ValueError("Grouped retrieval requires group coverage "
+                                 "of eligible evidence members.")
+            represented = tuple(dict.fromkeys(
+                item.path for item in self.passages
+            ))
+            if self.sources != represented:
+                raise ValueError("Grouped sources must match represented "
+                                 "physical paths in citation order.")
         data = [item.data() for item in self.groups]
         if "groups" in self.coverage and self.coverage["groups"] != data:
             raise ValueError("Conflicting serialized group coverage.")

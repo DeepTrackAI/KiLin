@@ -10,6 +10,7 @@ physical indexes. Models are replaced, not ranking or source resolution.
 # pylint: disable=C0103:invalid-name
 
 from dataclasses import replace
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -26,7 +27,7 @@ from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
 from kilin.retrievals.source_cards.index import (
     SourceCardVector, SourceCardVectorIndex,
 )
-from kilin.retrievals.evidence_budget import EvidenceLimits
+from kilin.retrievals.evidence_budget import EvidenceLimits, evidence_tokens
 from kilin.source_views import SourcePolicy, SourceScope, SourceViewConflict
 from kilin.tools import EarlierTurn, RetrievalRequest, ToolRequest
 from tests.kilin._rag_support import _intent, _session, _turn, _type_config
@@ -405,6 +406,236 @@ class TestLiveSourceScope(unittest.TestCase):
                 {self.a, self.si},
             )
             session.embedding_session.embed_query.assert_not_called()
+
+    def test_grouped_shared_members_use_one_physical_budget(self):
+        self.edit(
+            kilin.RelationEdit(str(self.si), str(self.b), "supplement_to"),
+            kilin.RelationEdit(str(self.bib), str(self.b), "bibliography_for"),
+        )
+        view = self.view(self.a, self.b,
+                         policy=replace(self.policy, grouped=True))
+        limits = EvidenceLimits(2, 2, 3, 2000, "exhaustive")
+        result = self.session._retrieve_for_tool(RetrievalRequest(
+            "memory", limits, view=view,
+        ))
+        self.assertEqual(set(result.sources), {self.a, self.b, self.si})
+        self.assertEqual(len(result.passages), 3)
+        self.assertEqual(sum(item.path == self.si for item in result.passages),
+                         1)
+        for row in result.groups:
+            self.assertTrue(row.anchor_represented)
+            self.assertEqual(set(row.represented), {row.group.anchor, self.si})
+            self.assertIn(self.bib, row.group.lookup)
+            self.assertNotIn(self.bib, row.represented)
+        self.assertEqual(result.coverage["requested_groups"], 2)
+        self.assertEqual(result.coverage["selected_groups"], 2)
+        self.assertEqual(result.coverage["represented_groups"], 2)
+        self.assertEqual(result.coverage["represented_anchors"], 2)
+        self.assertEqual(result.coverage["requested_sources"], 3)
+        self.assertEqual(result.coverage["represented_sources"], 3)
+        self.assertTrue(result.coverage["complete"])
+        self.assertEqual(
+            result.coverage["source_operation"]["manifest_sha256"],
+            view.operation.manifest_sha256,
+        )
+        self.assertEqual(
+            result.coverage, json.loads(json.dumps(result.coverage)),
+        )
+        self.session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_limit_does_not_count_unselected_parent(self):
+        self.edit(kilin.RelationEdit(str(self.si), str(self.b),
+                                    "supplement_to"))
+        view = self.view(self.a, self.b,
+                         policy=replace(self.policy, grouped=True))
+        result = self.session._retrieve_for_tool(RetrievalRequest(
+            "memory", EvidenceLimits(1, 2, 3, 2000, "exhaustive"), view=view,
+        ))
+        row, = result.groups
+        other, = {self.a, self.b} - {row.group.anchor}
+        self.assertEqual(set(result.sources), {row.group.anchor, self.si})
+        self.assertEqual(result.coverage["selected_groups"], 1)
+        self.assertEqual(result.coverage["represented_anchors"], 1)
+        self.assertEqual(result.coverage["unselected_groups"], [str(other)])
+        self.assertEqual(result.coverage["missing_groups"], [str(other)])
+        self.assertIn("sources", result.coverage["limits_hit"])
+        detail, = result.coverage["unselected_group_details"]
+        self.assertIn(str(self.si), detail["represented_members"])
+        self.assertFalse(detail["anchor_represented"])
+        self.assertFalse(result.coverage["complete"])
+
+    def test_grouped_unchunked_anchor_is_not_read_by_supplement_match(self):
+        self.edit(kilin.RelationEdit(str(self.si), str(self.empty),
+                                    "supplement_to"))
+        view = self.view(self.empty, policy=replace(self.policy, grouped=True))
+        result = self.retrieve(view, count=1)
+        self.assertEqual(result.sources, (self.si,))
+        row, = result.groups
+        self.assertEqual(row.group.anchor, self.empty)
+        self.assertEqual(row.represented, (self.si,))
+        self.assertFalse(row.anchor_represented)
+        self.assertEqual(result.coverage["represented_groups"], 1)
+        self.assertEqual(result.coverage["represented_anchors"], 0)
+        self.assertEqual(result.coverage["missing_anchors"], [str(self.empty)])
+        self.assertFalse(result.coverage["complete"])
+        self.assertIn(str(self.empty), result.coverage["unindexed_sources"])
+        self.session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_shared_passage_represents_two_unindexed_groups(self):
+        self.edit(kilin.RelationEdit(str(self.si), str(self.empty),
+                                    "supplement_to"))
+        session = self.session
+        session.chunks = session.chunks[1:]
+        session.indexes.semantic = replace(
+            session.indexes.semantic, chunks=tuple(session.chunks),
+            embeddings=session.indexes.semantic.embeddings[1:],
+        )
+        session.indexes.lexical = build_lexical_index(session.chunks)
+        view = self.view(self.a, self.empty,
+                         policy=replace(self.policy, grouped=True))
+        result = session._retrieve_for_tool(RetrievalRequest(
+            "memory", EvidenceLimits(2, 1, 1, 2000, "exhaustive"),
+            view=view,
+        ))
+        self.assertEqual(result.sources, (self.si,))
+        self.assertEqual(len(result.passages), 1)
+        self.assertEqual(result.coverage["selected_groups"], 2)
+        self.assertEqual(result.coverage["represented_groups"], 2)
+        self.assertEqual(result.coverage["represented_anchors"], 0)
+        for row in result.groups:
+            self.assertEqual(row.represented, (self.si,))
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_document_read_rejects_unsupported_mode(self):
+        view = self.view(self.a, policy=replace(self.policy, grouped=True))
+        with self.assertRaisesRegex(ValueError, "source-first"):
+            self.session._read_document("memory", 2000, view=view)
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_grouped_empty_or_unindexed_scope_never_embeds(self):
+        policy = replace(self.policy, grouped=True)
+        for paths in ((), (self.empty,)):
+            with self.subTest(paths=paths):
+                result = self.retrieve(self.view(*paths, policy=policy))
+                self.assertEqual(result.passages, ())
+                self.assertEqual(result.sources, ())
+                self.assertEqual(
+                    result.coverage["requested_groups"], len(paths),
+                )
+                self.assertEqual(result.coverage["represented_anchors"], 0)
+                if paths:
+                    self.assertEqual(result.groups[0].group.anchor, self.empty)
+                    self.assertFalse(result.groups[0].anchor_represented)
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_grouped_budget_tries_lower_ranked_fitting_anchor(self):
+        session = self.session
+        huge = replace(session.chunks[0], text="memory " * 1000)
+        small = replace(session.chunks[0], identifier="a-small", text="data",
+                        start_line=2, end_line=2)
+        si = replace(session.chunks[2], text="memory " * 1000)
+        session.chunks = [huge, small, si, session.chunks[3]]
+        session.indexes.semantic = rag.SemanticIndex(tuple(session.chunks), (
+            (0.9, 0.1), (0.1, 0.9), (1.0, 0.0), (1.0, 0.0),
+        ))
+        session.indexes.lexical = build_lexical_index(session.chunks)
+        view = self.view(self.a, policy=replace(self.policy, grouped=True))
+        limits = EvidenceLimits(1, 1, 1, 60, "exhaustive")
+        result = session._retrieve_for_tool(RetrievalRequest(
+            "memory", limits, view=view,
+        ))
+        self.assertEqual(result.passages, (small,))
+        self.assertTrue(result.groups[0].anchor_represented)
+        self.assertIn("tokens", result.coverage["limits_hit"])
+        self.assertLessEqual(result.coverage["estimated_evidence_tokens"], 60)
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+        session = self.session
+        prior = self.earlier_turn()
+        session.turns = [prior]
+        intent = replace(
+            _intent(related=True), retrieval_strategy="source_first",
+            grouped=True, max_sources=1, passages_per_source=2,
+            max_passages=3, evidence_tokens=2000,
+            related_evidence=("supplement_to",),
+            related_lookup=("bibliography_for",),
+        )
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        decision = RouteDecision(
+            intent.intent_id, False, related_turn_ids=(1,),
+        )
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=decision),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+            patch.object(rag, "_answer_prompt",
+                         wraps=rag._answer_prompt) as prompt,
+        ):
+            session.ask("Compare two papers: manuscript.md and unrelated.md",
+                        use_router=False)
+        turn = session.turns[-1]
+        coverage = turn.parameters["coverage"]
+        self.assertTrue(coverage["grouped"])
+        self.assertEqual(coverage["requested_groups"], 2)
+        self.assertEqual(coverage["selected_groups"], 1)
+        self.assertFalse(coverage["specified_count_met"])
+        selected, = prompt.call_args.kwargs["groups"]
+        self.assertTrue({item.path for item in turn.evidence}
+                        <= set(selected.group.evidence))
+        rendered = rag._answer_prompt(*prompt.call_args.args,
+                                      **prompt.call_args.kwargs)
+        self.assertIn("LOGICAL DOCUMENT GROUPS", rendered)
+        self.assertIn("do not count a supplement as another paper", rendered)
+        self.assertIn("Coverage incomplete", turn.answer)
+        self.assertLessEqual(evidence_tokens(turn.evidence), 2000)
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_intent_explicit_lookup_remains_physical(self):
+        intent = replace(_intent(), retrieval_strategy="source_first",
+                         grouped=True,
+                         related_evidence=("supplement_to",),
+                         related_lookup=("bibliography_for",))
+        view = self.session._ordinary_source_view(
+            ToolRequest("Inspect refs.bib", "Inspect refs.bib"), intent,
+            route_scope=True,
+        )
+        self.assertEqual(view.operation.policy.purpose, "lookup")
+        self.assertFalse(view.operation.policy.grouped)
+        self.assertEqual(self.retrieve(view).sources, (self.bib,))
+
+    def test_grouped_graph_expansion_cannot_cross_unselected_groups(self):
+        session = self.session
+        names = ("main.target", "other.distractor", "extra.measure")
+        chunks = [replace(item, kind="python_function", symbol=name)
+                  for item, name in zip(session.chunks[:3], names)]
+        chunks.append(session.chunks[3])
+        session.chunks = chunks
+        session.indexes.semantic = replace(session.indexes.semantic,
+                                           chunks=tuple(chunks))
+        session.indexes.lexical = build_lexical_index(chunks)
+        session.indexes.code_graph = CodeGraph(tuple(
+            CodeEntity(name, "python_function", item.path)
+            for name, item in zip(names, chunks[:3])
+        ), (CodeRelation(names[0], "calls", names[1]),
+            CodeRelation(names[1], "calls", names[2])))
+        view = self.view(self.a, self.b,
+                         policy=replace(self.policy, grouped=True))
+        with patch.object(rag, "expand_retrieval_context",
+                          wraps=rag.expand_retrieval_context) as expand:
+            result = session._retrieve_for_tool(RetrievalRequest(
+                "Explain target()", EvidenceLimits(1, 2, 3, 2000), view=view,
+            ))
+        group, = result.groups
+        graph = expand.call_args.args[2]
+        self.assertTrue({entity.path for entity in graph.entities}
+                        <= set(group.group.evidence))
+        self.assertEqual(graph.relations, ())
+        session.embedding_session.embed_query.assert_called_once()
+
 
     def test_graph_projection_removes_disallowed_seeds_and_bridges(self):
         paths = [Path("a.py"), Path("b.py"), Path("c.py")]

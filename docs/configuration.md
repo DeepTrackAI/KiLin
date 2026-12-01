@@ -465,6 +465,12 @@ and related-turn evidence. `coverage` accepts `bounded` (default) or
 `exhaustive`; explicit requests about all sources demand exhaustive
 source coverage regardless of that default. Omitted sources cause a
 saved coverage record and, in exhaustive mode, a deterministic notice.
+Set `grouped` to `true` to count logical anchors instead of physical files
+for the source quota and apply the per-source target to each group. The
+global passage and estimated-token bounds still count original physical
+evidence once. Grouping is off by default and can be enabled only for
+ordinary source-first search. In the intent editor it appears as
+**Logical document groups**.
 
 These settings belong to the **selected effective intent**, not the
 answering model's context-token setting or a tool's internal batch

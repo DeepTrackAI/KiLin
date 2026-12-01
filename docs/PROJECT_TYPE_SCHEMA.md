@@ -193,11 +193,16 @@ all intents match the same broad question.
 | `max_passages` | Integer 1–200; defaults to 8. |
 | `evidence_tokens` | Integer 1000–200000; defaults to 5000. |
 | `coverage` | `bounded` (default) or `exhaustive`. |
+| `grouped` | Boolean, false by default; true selects logical-group source-first retrieval. |
 
 The five source-first fields (`max_sources` through `coverage`) may be
 specified only for non-tool intents with mode `search` and strategy
 `source_first`. Coverage describes the retrieval objective, not proof that
-all sources were read; budgets still apply. The mode `document` reads one
+all sources were read; budgets still apply. `grouped: true` is allowed only
+for an ordinary `source_first` search intent; tool-backed intents must omit
+the field. Grouped source quotas count logical anchors and passage quotas
+apply to groups, with shared physical passages counted once against global
+passage and estimated-token limits. The mode `document` reads one
 selected file/function subject to the budget, `reuse` uses related earlier
 evidence, and `none` requests no ordinary evidence. See the
 [retrieval pipeline](retrieval_pipeline.md) for precise behavior.

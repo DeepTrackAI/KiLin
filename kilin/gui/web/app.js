@@ -1877,7 +1877,7 @@ function behaviorValues(editor) {
     if (values.retrieval.mode !== "search"
         || values.retrieval.strategy !== "source_first") {
       for (const name of ["max_sources", "passages_per_source",
-        "max_passages", "evidence_tokens", "coverage"]) {
+        "max_passages", "evidence_tokens", "coverage", "grouped"]) {
         delete values.retrieval[name];
       }
     }
@@ -2194,6 +2194,10 @@ function createBehaviorEditor(scope, record, id = "") {
       limits.append(behaviorField(`retrieval.${key}`, title,
         valuesLimits[key] ?? defaults[key], "number",
         { min, max, ...restricted }));
+    }
+    if (!record.tool) {
+      limits.append(behaviorField("retrieval.grouped", "Logical document groups",
+        valuesLimits.grouped ?? false, "checkbox"));
     }
     limits.append(behaviorField("retrieval.coverage", "Coverage",
       valuesLimits.coverage ?? defaults.coverage, "select", { choices: [
