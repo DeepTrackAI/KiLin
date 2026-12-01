@@ -22,7 +22,9 @@ from kilin.tools import EarlierTurn, ToolRequest
 from kilin.tools._shared.document_notes import take_notes
 from kilin.tools._shared.mentions import MentionCollection, scan_mentions
 from kilin.tools._shared.outputs import save_output_file
+from kilin.retrievals.code_graph import CodeGraph
 from kilin.tools.batch_review import tool as review_tool
+from kilin.tools._shared.group_reading import GroupReading
 from kilin.tools.find_fact import tool as fact_tool
 from kilin.tools.batch_classify import tool as classify_tool
 from kilin.tools._shared.claims import Claim, VERDICT_FAILED, VERDICT_SUPPORTED
@@ -289,24 +291,22 @@ class TestIndependentRecovery(unittest.TestCase):
         pieces = [chunk("1", "First observation."),
                   chunk("2", "Second observation.", line=10)]
         context = _context([_failure(), "Second observation [2]"])
-        context.chunks, context.graph = pieces, None
+        context.chunks, context.graph = pieces, CodeGraph((), ())
         context.retrieval_count = 5
         context.rank = Mock(return_value=[])
         context.write = Mock(return_value="Second observation [2].")
-        selection = SimpleNamespace(chunks=pieces, path=Path("paper.md"),
-                                    functions=(), reason="named",
-                                    estimated_tokens=64)
+        bind_sources(context)
         with (
-            patch.object(
-                review_tool, "read_document", return_value=selection
-            ),
-            patch.object(review_tool, "plan_parts", return_value=[[0], [1]]),
+            patch.object(GroupReading, "parts", return_value=[[0], [1]]),
             patch.object(review_tool, "term_hits", return_value=([], [])),
             patch.object(review_tool, "confirm_plan",
                          return_value=("continue", False)),
         ):
             result = review_tool.run(review_tool.ReviewSettings(),
-                                     ToolRequest("Read", "Read"), context)
+                                     ToolRequest(
+                                         "Read paper.md", "Read paper.md"
+                                     ),
+                                     context)
         self.assertEqual(result.summary["status"], "partial")
         self.assertEqual(result.summary["passages_read"], 1)
         self.assertEqual(result.summary["parts_without_notes"], [])

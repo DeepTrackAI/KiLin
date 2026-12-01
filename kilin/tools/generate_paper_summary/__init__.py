@@ -82,6 +82,7 @@ from .tool import (
     paper_beginning,
     paper_citation,
     parse_settings,
+    source_policies,
     references_prompt,
     routing,
     run,
@@ -92,6 +93,7 @@ from .tool import (
 )
 
 __all__ = [
+    "source_policies",
     "PLUGIN",
     "LIMIT_TOLERANCE",
     "REFERENCE_LAYOUT",
@@ -135,6 +137,7 @@ PLUGIN = Tool(
     summary="Summarize one paper with a report template, check the structure, "
     "and save the Markdown to outputs/.",
     parse_settings=parse_settings,
+    source_policies=source_policies,
     run=run,
     routing=routing,
     workspace_resources=workspace_resources,

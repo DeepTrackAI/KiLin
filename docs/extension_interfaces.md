@@ -353,18 +353,18 @@ callback, so document the default policy and cost.
 | `project_inventory` | Summarize selected files and unsearchable source coverage. | [README](../kilin/tools/project_inventory/README.md) |
 | `scan_and_list` | Count and list literal mentions with source locations. | [README](../kilin/tools/scan_and_list/README.md) |
 | `batch_classify` | Classify many mentions in model-assisted batches. | [README](../kilin/tools/batch_classify/README.md) |
-| `batch_review` | Read one document in parts and answer from notes. | [README](../kilin/tools/batch_review/README.md) |
+| `batch_review` | Read one logical target in source-ordered parts and answer from notes. | [README](../kilin/tools/batch_review/README.md) |
 | `filter_results` | Filter items of an earlier answer against a follow-up. | [README](../kilin/tools/filter_results/README.md) |
 | `find_fact` | Find one fact or a complete set across a document/corpus. | [README](../kilin/tools/find_fact/README.md) |
 | `find_passages` | Locate relevant literal passages/sentences. | [README](../kilin/tools/find_passages/README.md) |
-| `paper_overview` | Produce a structured overview of a paper. | [README](../kilin/tools/paper_overview/README.md) |
+| `paper_overview` | Produce a bounded overview of an eligible paper and permitted evidence. | [README](../kilin/tools/paper_overview/README.md) |
 | `project_summary` | Write one report on every document of a project from a project template, with per-document entries assembled in code. | [README](../kilin/tools/project_summary/README.md) |
 | `reference_check` | Check a paper's references against the project's files, find their citations, and judge each claim against the cited paper. | [README](../kilin/tools/reference_check/README.md) |
 | `suggest_reference` | Suggest papers for a statement from model-assessed passages; include checked quotations when available. | [README](../kilin/tools/suggest_reference/README.md) |
 | `writing_check` | Check a document's grammar and style paragraph by paragraph, with consistency checks in code; suggest changes and save the report. | [README](../kilin/tools/writing_check/README.md) |
 | `assistant_guide` | Answer "What can you do for me?" with one ready-to-send example question per kind of request, about the project's own files. | [README](../kilin/tools/assistant_guide/README.md) |
 | `show_source` | Display requested exact source context. | [README](../kilin/tools/show_source/README.md) |
-| `generate_paper_summary` | Create template-driven reports and saved artifacts. | [README](../kilin/tools/generate_paper_summary/README.md) |
+| `generate_paper_summary` | Create template-driven reports with original physical citation sources. | [README](../kilin/tools/generate_paper_summary/README.md) |
 
 These tools do not have identical output formats, costs or confirmation
 policies. Consult their own READMEs, `defaults.json` and tests before

@@ -157,6 +157,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/_shared/_rating.py`](../kilin/tools/_shared/_rating.py) | Rate citation suitability from checked evidence, not search rank. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/) |
 | [`kilin/tools/_shared/choose_document.py`](../kilin/tools/_shared/choose_document.py) | Choose the source document a request is about, or ask the user. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/document_notes.py`](../kilin/tools/_shared/document_notes.py) | Shared reading, note-taking and citation checks for document tools. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/_shared/group_reading.py`](../kilin/tools/_shared/group_reading.py) | Plan source-ordered reading and report actual member coverage from bound views. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/enough_evidence.py`](../kilin/tools/_shared/enough_evidence.py) | Ask whether the passages found for a question are enough to answer it. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/earlier_turns.py`](../kilin/tools/_shared/earlier_turns.py) | Select an earlier turn with listed supporting evidence. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/latex_text.py`](../kilin/tools/_shared/latex_text.py) | Reduce lines of LaTeX to the readable text they print. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -280,13 +281,13 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Source manifest | 5 |
 | Source pipeline | 24 |
 | System testing | 21 |
-| Tool extension contracts | 28 |
+| Tool extension contracts | 29 |
 | Tool packages | 2 |
 | Trace architecture | 2 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 238.**
+**Total production Python modules: 239.**
 
 ## Non-Python resources and UI assets
 

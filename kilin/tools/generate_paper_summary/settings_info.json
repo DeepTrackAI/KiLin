@@ -9,7 +9,7 @@
     "part_tokens": {
       "title": "Part token budget",
       "summary": "Sets the token budget for one part of a multi-part operation.",
-      "description": "Constrains the context provided for each model call when work is split into parts."
+      "description": "Estimated tokens per physical reading part. An oversized indivisible passage remains a single part; parts never mix different physical files."
     },
     "repair_attempts": {
       "title": "Repair attempts",
@@ -18,8 +18,8 @@
     },
     "max_model_calls": {
       "title": "Maximum model calls",
-      "summary": "Caps model calls permitted for one tool operation.",
-      "description": "Limits computational cost and processing time. Work may stop early before every candidate is examined."
+      "summary": "Caps planned reading-part calls across all members.",
+      "description": "One shared limit for the chosen anchor and its evidence members, in physical source order. Synthesis, section writing and existing bounded model recovery are separate."
     },
     "confirmation": {
       "title": "Confirmation policy",
@@ -30,6 +30,21 @@
       "title": "Large workload threshold",
       "summary": "Sets the batch threshold used by the confirmation policy.",
       "description": "Used to decide whether a planned multi-batch operation is large enough to request confirmation."
+    },
+    "target_roles": {
+      "title": "Target roles",
+      "summary": "Restricts eligible document anchors.",
+      "description": "Accepted role identifiers. Empty permits all eligible anchors."
+    },
+    "evidence_roles": {
+      "title": "Related evidence roles",
+      "summary": "Restricts supporting member roles.",
+      "description": "Accepted role identifiers. Empty permits any eligible related evidence role."
+    },
+    "related_evidence": {
+      "title": "Related evidence",
+      "summary": "Selects relationships for group reading.",
+      "description": "Accepted relation identifiers. Empty reads only the selected physical document."
     }
   }
 }
