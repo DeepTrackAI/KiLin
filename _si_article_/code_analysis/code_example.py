@@ -56,6 +56,7 @@ from _si_article_.code_analysis.paper_numbers import (  # noqa: E402
     open_session,
     prepare_code_project,
     routed_intent,
+    set_router_model,
 )
 
 ANALYSIS_DIRECTORY = Path(__file__).resolve().parent
@@ -469,6 +470,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="use the default intent instead of the router",
     )
     parser.add_argument(
+        "--router-model", default=None,
+        help="intent (router) model of the project, a Hugging Face ID such "
+             "as Qwen/Qwen3-8B-MLX-4bit (default: the packaged default)",
+    )
+    parser.add_argument(
         "--retrieval-count",
         type=int,
         default=None,
@@ -516,6 +522,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "environment": describe_environment(),
         "indexed_revision": revision,
         "use_router": not args.no_router,
+        "router_model": set_router_model(project, args.router_model),
         "temperature": project.profile.temperature,
         "question_sets": sorted({item.get("set") for item in questions}),
         "retrieval_count": args.retrieval_count,

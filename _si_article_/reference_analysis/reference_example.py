@@ -86,6 +86,7 @@ from _si_article_.code_analysis.paper_numbers import (  # noqa: E402
     default_temperature,
     describe_environment,
     routed_intent,
+    set_router_model,
     show_progress,
 )
 
@@ -1069,6 +1070,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="run only this part; repeat for several",
     )
     parser.add_argument(
+        "--router-model", default=None,
+        help="intent (router) model of the project, a Hugging Face ID such "
+             "as Qwen/Qwen3-8B-MLX-4bit (default: the packaged default)",
+    )
+    parser.add_argument(
         "--allow-download", action="store_true",
         help="download models missing from the local cache",
     )
@@ -1146,6 +1152,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         projects["suggest"] = open_project(
             sources["suggest"], args.allow_download
         )
+
+    routers = {
+        name: set_router_model(project, args.router_model)
+        for name, project in projects.items()
+    }
+    results["router_model"] = next(iter(routers.values()), None)
 
     question = annotations["check_question"]
     if "check" in runs:
