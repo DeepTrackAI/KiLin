@@ -239,6 +239,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/experiment.py`](../kilin/system_testing/experiment.py) | Represent, inspect, replay, and compare recorded workspaces. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_plugin_provenance.py`](../kilin/system_testing/_plugin_provenance.py) | Decode historical plugin identities and preflight fresh replay requirements. | [Plugin API](PLUGIN_API.md) | [Plugin provenance tests](../tests/kilin/system_testing/test__plugin_provenance.py) |
 | [`kilin/system_testing/replay.py`](../kilin/system_testing/replay.py) | Execute validated chronological commands and map their outcomes. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/_semantic_replay.py`](../kilin/system_testing/_semantic_replay.py) | Validate and compare chronological semantic source organization and bound views. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_replay_sources.py`](../kilin/system_testing/_replay_sources.py) | Plan historical source selections and verify reproduced inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_filesystem.py`](../kilin/system_testing/_filesystem.py) | Recognize incidental regular filesystem metadata in test inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_replay_interactions.py`](../kilin/system_testing/_replay_interactions.py) | Match recorded responses against live prompts without guessing. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -282,14 +283,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 24 |
-| System testing | 21 |
+| System testing | 22 |
 | Tool extension contracts | 29 |
 | Tool packages | 2 |
 | Trace architecture | 2 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 241.**
+**Total production Python modules: 242.**
 
 ## Non-Python resources and UI assets
 

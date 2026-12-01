@@ -50,6 +50,7 @@ from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
 from ._filesystem import is_incidental_metadata
 from ._plugin_provenance import plugin_observations
+from ._semantic_replay import PREFIX, validate_semantic_history
 from .timeline import TimelineOperation, build_timeline, one
 from .traces import (
     Recording, TraceEvent, ValidationIssue, read_json, safe_path,
@@ -1509,7 +1510,7 @@ def _default_only_organization(manifest: SourceManifest) -> bool:
 
 
 def _check_source_organization(recording: Recording) -> None:
-    """Allow ordinary additive lifecycle replay, not semantic command replay.
+    """Validate additive default-only histories from pre-PR14 recordings.
 
     Parameters
     ----------
@@ -1521,8 +1522,7 @@ def _check_source_organization(recording: Recording) -> None:
     Lifecycle-only default additions are redundant with the validated
     physical creation/import history. Verify their exact revision chain;
     do not infer an unrecorded edit, detector adoption or relationship.
-    Nontrivial semantic histories remain unsupported until their replay
-    protocol is implemented.
+    Nontrivial histories without correlated commands remain unsupported.
 
     """
     lifecycle = []
@@ -1531,7 +1531,7 @@ def _check_source_organization(recording: Recording) -> None:
         if event.event_type == "source_organization.committed":
             recording.issue(
                 "source.organization.unsupported",
-                "Semantic source mutations are not yet replayable.",
+                "Semantic source mutations lack correlated replay commands.",
                 event.path, event.sequence,
             )
         elif event.event_type == "source_organization.reconciled":
@@ -1628,8 +1628,13 @@ def validate_recording(recording: Recording) -> ValidationReport:
 
     """
     _sequence_checks(recording)
-    _check_source_organization(recording)
     operations = build_timeline(recording)
+    if any(event.event_type.startswith(PREFIX) or
+           "source_organization_revision" in event.details
+           for event in recording.events):
+        validate_semantic_history(recording, operations)
+    else:
+        _check_source_organization(recording)
     creations = [op for op in operations if op.kind == "create_project"]
     if (len(creations) != 1 or not operations
             or operations[0].kind != "create_project"):

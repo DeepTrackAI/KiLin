@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 from kilin.repository import _manifest_files
 
+from ._semantic_replay import semantic_request
 from .timeline import TimelineOperation, one
 
 __all__ = []
@@ -286,6 +287,15 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
     if kind in ("add_sources", "sync_sources"):
         # Source paths and unretained no-effect selections can differ.
         # The actual imports and historical manifests are checked separately.
+        return
+    if kind == "source_organization":
+        _check(semantic_request(first) == semantic_request(second),
+               "Explicit semantic source command differs.")
+        if first["operation"] == "apply":
+            old_preview = before.events[0].details["preview_request"]
+            new_preview = after.events[0].details["preview_request"]
+            _check(semantic_request(old_preview) == semantic_request(
+                new_preview), "Applied semantic preview differs.")
         return
     if kind == "ask":
         keys = ("question", "title_question", "retrieval_count", "effort")

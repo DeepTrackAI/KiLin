@@ -178,15 +178,43 @@ paths, including empty directories and symbolic links, are refused. Move or
 remove an earlier replay yourself before running another. The package never
 automatically replaces or deletes a workspace.
 
-A recording containing `source_organization.committed` events or nontrivial
-[semantic source organization](source_manifest.md) is rejected with
-`source.organization.unsupported`. Creation-only default manifests and
-default-only additive `source_organization.reconciled` histories are permitted
-when the latter form a complete revision/digest chain from the initial
-physical inventory to the saved manifest. Relationships, suppressions,
-unresolved records, explicit role assignments and other changes are not
-replayed yet. Validation must not certify histories whose semantic decisions
-would be ignored.
+### Semantic source organization
+
+Recordings with the headless semantic command protocol retain creation and
+lifecycle observations, correlated inspect/preview/apply/initialize/reconcile
+commands, explicit edits, accepted revision/digest and question-start
+semantic identity. Validation verifies their chronological chain, validates
+explicit edits with the core's pure transformations, checks recorded automatic
+relationship deltas against the proposal and requires the final saved
+[semantic source organization](source_manifest.md) to match its recorded state.
+Physical indexing manifests remain separate. A direct core mutation without a
+correlated replayable command, missing or externally replaced metadata,
+incomplete preview linkage, stale question identity, or unrecorded mutation
+blocks validation. Older recordings without the command protocol retain the
+previous default-only additive validation rules; nontrivial older semantic
+histories cannot be reconstructed safely.
+
+Replay executes semantic commands through the ordinary headless engine. It
+rebinds preview requests to the actual replay revision and digest and uses the
+new single-use preview token for the corresponding apply. It never copies the
+final reference manifest, trusts a historical token, or imports later files
+before their recorded availability. Inherited project-type defaults and
+accepted detector identities are resolved in the new environment. Explicit
+historical edits, declarations, mappings and adoption requests are preserved;
+a command that no longer succeeds stops replay and retains the partial
+workspace. Initialization of an already initialized manifest is replayable as
+a no-op; external deletion of metadata is not a supported replay input.
+Physical source history is still additive: replacement, detachment and removal
+remain unsupported, and arbitrary source-root relocation is not replayed.
+
+Comparison reports include semantic snapshots and bound source-view scope,
+policy, group membership and coverage observations, including at questions.
+Changed inherited policies, discovery results and physical index generation
+are reported as differences rather than silently normalized. Preview tokens,
+command IDs and relocated project paths are not semantic inputs. Unavailable
+observations from older recordings are not treated as equal. The first
+observed divergence may be a semantic observation; this is not a causal
+claim.
 
 ### Execution and settings
 
