@@ -5840,8 +5840,10 @@ class RAGSession:
                 inspection, inventory, policy, request.source_scope,
             )
         elif request.scope:
-            selected = set(self._source_files())
-            if not set(request.scope) <= selected:
+            # Path equality is case-insensitive on Windows, whereas the
+            # selected source inventory uses exact portable identities.
+            selected = {path.as_posix() for path in self._source_files()}
+            if not {path.as_posix() for path in request.scope} <= selected:
                 raise ValueError("Source scope contains unselected operands.")
         grouped = view is not None and view.operation.policy.grouped
         if request.scope_mode == "restricted" and not request.scope:

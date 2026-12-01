@@ -108,6 +108,27 @@ class TestToolRetrieval(unittest.TestCase):
             ))
         session.embedding_session.embed_query.assert_not_called()
 
+    def test_case_insensitive_path_equality_does_not_authorize_alias(self):
+        # Exercise Windows-style equality even on a case-sensitive host.
+        class FoldedPath(type(Path())):
+            def __eq__(self, other):
+                return (isinstance(other, FoldedPath)
+                        and self.as_posix().casefold()
+                        == other.as_posix().casefold())
+
+            def __hash__(self):
+                return hash(self.as_posix().casefold())
+
+        original, alias = FoldedPath("a.pdf"), FoldedPath("A.pdf")
+        self.assertEqual(original, alias)
+        session = _session()
+        session._source_files = Mock(return_value={original: 10})
+        with self.assertRaisesRegex(ValueError, "unselected"):
+            session._retrieve_for_tool(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 1000), scope=(alias,),
+            ))
+        session.embedding_session.embed_query.assert_not_called()
+
     def test_restricted_comparison_does_not_expand_to_other_sources(self):
         session = _session()
         result = session._retrieve_for_tool(RetrievalRequest(

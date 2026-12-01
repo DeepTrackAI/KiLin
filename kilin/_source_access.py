@@ -67,7 +67,7 @@ def selected_source_file(
         return None
     if not path.parts or any(part in ("", ".", "..") for part in path.parts):
         return None
-    if path not in selected:
+    if path.as_posix() not in {item.as_posix() for item in selected}:
         return None
     try:
         root = project_root.resolve(strict=True)
