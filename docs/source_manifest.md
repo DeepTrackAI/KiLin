@@ -9,9 +9,14 @@ Explicit Python editing operations, creation, source updates and explicit
 source refresh reconcile accepted deterministic relationships. Immutable
 [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
 resolve the accepted graph and a captured physical generation for an explicit
-operation policy. Live retrieval integration, tool-specific policies and GUI
-editing remain subsequent work. Existing physical indexing and answering are
-unchanged by semantic edits.
+operation policy. Ordinary retrieval and source-aware tools use these views;
+logical document groups preserve the physical identity of every cited passage.
+The desktop editor delegates to the headless engine, and complete recorded
+semantic histories can be validated and replayed chronologically. Semantic
+edits change eligibility and grouping, not the underlying physical index.
+See [Retrieval](retrieval_pipeline.md#source-views-and-operation-snapshots),
+[GUI editing](../kilin/gui/README.md#source-organization), and
+[semantic replay](system_testing.md#semantic-source-organization).
 
 ## Ownership and initialization
 
@@ -48,8 +53,32 @@ bytes. The small saved vocabulary includes the default role, all relation
 behaviors, automatic rule declarations and detector identities. It does not
 snapshot the entire project type, tool registry or model configuration.
 The installed `latex_bibliography` detector has identity `1`. A different
-saved identity, including `not-implemented` from PR04, is not automatically
-reinterpreted. Explicit detector adoption previews the new behavior.
+saved identity, including the earlier placeholder `not-implemented`, is not
+automatically reinterpreted. Explicit detector adoption previews the new
+behavior.
+
+### Opening a workspace created before source organization
+
+1. Keep a backup of the workspace, including its profile, sources and logs.
+   Open it normally; existing source paths and the project type are preserved.
+2. In the GUI, use **Organize sources** and explicitly initialize missing
+   metadata when prompted. In Python, use `initialize_source_manifest()`.
+   Review the accepted declaration and pending assignments. Initialization
+   does not infer scientific roles from filenames or import new files.
+3. Assign roles and relationships with preview/apply, then refresh semantic
+   metadata for an active session. If the configured source root differs
+   from the saved binding, review and explicitly rebind rather than restoring
+   identities solely by filename.
+4. Physical index reuse is independent of this initialization. The old
+   `indexes/source_manifest.json` cache is not the semantic manifest; it
+   is ignored by current index preparation. Let normal index preparation
+   regenerate derived state when needed, and do not copy that cache to the
+   project root. Preserve historical recordings; older traces lacking the
+   semantic command history cannot reconstruct unrecorded edits.
+
+[Tutorial 160](../tutorials/160_project_types.ipynb) demonstrates accepted
+roles, automatic bibliography links, shared supplements, restricted views
+and stale-view rejection using fictional sources and no model inference.
 
 ## Format and graph rules
 
@@ -268,7 +297,7 @@ unchanged reconciliation does not write or advance the revision. A
 `propose` rule returns candidates without persisting them; accept one via
 an explicit `RelationEdit`, which pins a user-owned link.
 
-For an existing PR04 manifest, or a future detector implementation change,
+For a manifest saved with a different detector identity,
 preview adoption without changing the saved project-type declarations:
 
 ```python
@@ -383,10 +412,13 @@ the returned snapshot is still committed and must not be retried as if it
 had rolled back. Lifecycle refresh emits `source_organization.reconciled`
 with the same state and identity fields when it changes the manifest. Initial
 creation is part of the existing creation operation, not a separate mutation.
-System-test validation allows default-only additive lifecycle histories when
-their complete revision/digest chain matches the physical creation inventory
-and saved state. It rejects explicit edits, nontrivial organization and other
-semantic histories until command replay is implemented.
+System-test validation of older recordings without the semantic command
+protocol is limited to default-only additive lifecycle histories with a
+complete revision/digest chain. Recordings with the current protocol can
+include explicit edits, declarations and automatic-discovery outcomes, but
+must contain the complete chronological history. Direct core mutations
+without corresponding replayable engine commands are not replayable. See
+[semantic source organization in system testing](system_testing.md#semantic-source-organization).
 
 The [headless engine protocol](gui_protocol.md#semantic-source-commands)
 exposes these same operations with a correlated request and an opaque

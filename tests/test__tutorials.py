@@ -1,8 +1,8 @@
 """Check that the tutorial notebooks remain runnable source examples.
 
-Tests load notebook JSON as data and do not launch models, download files,
-or execute project workspaces. Runtime examples are also verified manually
-with controlled stand-in services during tutorial revisions.
+Most tests inspect notebook JSON as data. The source-organization example
+also executes its model-free cells in a temporary directory. No test loads
+models, downloads files or touches a real user's project.
 
 """
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 import unittest
 
 
@@ -147,6 +148,46 @@ class TestTutorials(unittest.TestCase):
                 self.assertIn(name, code)
         self.assertNotIn("SourceCardGenerator(", code)
         self.assertNotIn("download_model(", code)
+
+    def test_source_organization_tutorial_runs_without_models(self) -> None:
+        """Execute the actual source-organization exercise in isolation."""
+
+        import kilin
+
+        notebook = json.loads((
+            TUTORIALS / "160_project_types.ipynb"
+        ).read_text(encoding="utf-8"))
+        cells = [cell for cell in notebook["cells"]
+                 if cell["id"].startswith("organization-")
+                 and cell["cell_type"] == "code"]
+        self.assertEqual([cell["id"] for cell in cells], [
+            "organization-create", "organization-preview",
+            "organization-view", "organization-refresh",
+        ])
+        with TemporaryDirectory() as directory:
+            namespace = {"root": Path(directory), "kilin": kilin,
+                         "Path": Path, "json": json}
+            for cell in cells:
+                with self.subTest(cell=cell["id"]):
+                    exec(compile("".join(cell["source"]), cell["id"],
+                                 "exec"), namespace)
+            project = namespace["review"]
+            inspection = kilin.inspect_source_manifest(project)
+            self.assertFalse(inspection.pending_roles)
+            self.assertEqual(inspection.snapshot.manifest.revision, 2)
+            self.assertEqual(len(inspection.active_relations), 3)
+            manifest = inspection.snapshot.manifest
+            self.assertEqual(len(manifest.suppressed_automatic), 1)
+            for name, content in namespace["texts"].items():
+                with self.subTest(source=name):
+                    self.assertEqual(
+                        (project.source / name).read_bytes(),
+                        content.encode("utf-8"),
+                    )
+                    self.assertEqual(
+                        (namespace["originals"] / name).read_bytes(),
+                        content.encode("utf-8"),
+                    )
 
     def test_capstone_bundled_corpus_and_model_gate(self) -> None:
         """Keep the capstone offline-first and its data complete."""
