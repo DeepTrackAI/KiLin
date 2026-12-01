@@ -109,8 +109,11 @@ inference, evidence, and mandatory checkpoints remain in conversation traces.
 Explicit [semantic source-manifest mutations](source_manifest.md) emit
 `source_organization.committed` when tracing is supplied, with the previous
 and committed revision/digest and the state under `source_organization`.
-This is not the physical `source_manifest` field of index events. Replay
-validation rejects these mutations until semantic command replay is available.
+Lifecycle reconciliation emits `source_organization.reconciled` with the
+same identity and state fields on a changed manifest. Neither is the physical
+`source_manifest` field of index events. Replay validation permits only
+default-only additive lifecycle chains; explicit mutations and nontrivial
+semantic organization remain unsupported until command replay is available.
 
 ### Configuration and lifecycle
 

@@ -5,8 +5,8 @@ of why selected files belong to a project and how they are related. It is not
 an import inventory, a retrieval index, a scientific classification model, or
 permission to read a file. The core API works without Qt or model sessions.
 
-The explicit Python editing operations reconcile accepted deterministic
-relationships. Automatic integration with creation and source updates, retrieval
+Explicit Python editing operations, creation, source updates and explicit
+source refresh reconcile accepted deterministic relationships. Retrieval
 views, tool-specific policies and GUI editing are subsequent work. Existing
 physical indexing and answering are unchanged by semantic edits.
 
@@ -26,7 +26,9 @@ inside the existing exclusive creation transaction, after copying sources
 and before publishing `profile.ini`. A failure rolls back the journaled
 manifest with the other newly created resources. Each selected file receives
 the accepted default role with origin `default`, including explicitly imported
-unsupported formats and tracked retained versions. No content is extracted.
+unsupported formats and tracked retained versions. Literal bibliography
+declarations are discovered under the accepted rules, without model calls
+or full-document extraction.
 
 Opening a project never initializes or reconciles metadata. For an existing
 workspace missing the semantic manifest, call
@@ -290,15 +292,78 @@ For example, selected `paper.tex` and `other.tex` can both declare
 `refs.bib -> paper.tex`, `refs.bib -> other.tex`, and `paper.bbl -> paper.tex`.
 `reference_check` independently chooses inline references, then compiled
 references, then the database. The semantic graph does not change that
-consumption precedence or authorize an import. Discovery runs only through
-explicit semantic preview/apply operations at this stage; automatic source
-lifecycle integration follows separately.
+consumption precedence or authorize an import. Discovery runs in semantic
+previews and the source lifecycle, always under the saved detector identities.
+Retained historical copies are not candidates for automatic discovery.
+
+## Source lifecycle and metadata refresh
+
+Creation (including an empty project), managed batch imports, mirror and
+managed synchronization, and managed removal reconcile the actual selected
+inventory. Every newly selected path receives its saved default once per
+batch, including explicitly selected formats with no reader. Same-path
+replacement retains accepted roles and manual links. Known missing paths
+become unresolved; a reappearing path needs an explicit `ResolveSourceEdit`.
+An unobserved deletion and recreation between refreshes is indistinguishable
+from replacement at the same path.
+
+The physical APIs retain their original return types. Pass an optional
+`on_organization` observer to receive one immutable `SourceLifecycleResult`
+after publication, including on a partially completed update. The observer
+runs outside semantic writer ownership. For example:
+
+```python
+outcomes = []
+project = kilin.prepare_sources_workspace(
+    [paper, supplement], "reviewing", destination,
+    on_organization=outcomes.append,
+)
+outcome = outcomes[-1]
+if outcome.error:
+    print(outcome.error)
+else:
+    print(outcome.inspection.pending_roles)
+    print(outcome.discovery.proposed)
+```
+
+`added_files` records newly materialized defaults; intersect these paths with
+`inspection.pending_roles` to ask only about new files. The core does not
+prompt or assign scientific roles. `pending_roles` includes current
+`unassigned` roles and selected unresolved paths. `selected` includes all
+selected physical files; `current_files` excludes tracked historical copies
+listed in `retained_versions`. Retained versions remain individually editable
+and physically indexed under the existing policy. They do not become new
+current-primary candidates or automatic bibliography parents merely because
+`keep_both` saved them. Untracked contents of the reserved version directory
+are excluded from scans of managed sources.
+
+For manually arrived files or recovery after a partial operation, call
+`kilin.refresh_source_manifest(kilin.open_project(project.root))`. This also
+runs before explicit `RAGSession.refresh_sources(project)` indexing. A failed
+physical batch may leave successful copies or deletions in place; provenance
+and semantic reconciliation describe the actual completed portion, not the
+requested batch. A semantic error is returned separately, or warned about
+when the physical API has no observer. Observer failures cannot roll back
+completed operations. The original physical exception is still raised.
+Missing metadata requires explicit initialization, corruption requires
+review, and a changed configured source root requires explicit rebinding.
+Normal refresh never adopts installed type or detector defaults.
+
+After committing only role or relationship changes, call
+`session.refresh_source_metadata()`. The returned `SourceMetadataRefresh`
+contains a new inspection, suggestions and welcome prompts regenerated from
+the existing indexed chunks and saved word pool without a model call. It
+neither prepares physical indexes nor prepares source cards. The session's
+conversation, chunks, vectors, cards and models are retained. The role-aware
+retrieval and suggestion eligibility policies are not yet enforced; the
+existing physical suggestion policy remains in effect until those views are
+introduced.
 
 ## Write safety, tracing and replay
 
 A stable `.source_manifest.json.lock` sidecar uses the existing cross-process
-advisory ownership protocol. It is created on explicit editing/initialization,
-not on read, and remains on disk after releasing the lease. Do not remove a
+advisory ownership protocol. It is created on explicit editing, initialization
+or lifecycle refresh of an existing manifest, not on read, and remains on disk after releasing the lease. Do not remove a
 sidecar that could be in use. A competing writer or a stale revision,
 exact-content digest, root, source selection, or changed discovery outcome
 raises `SourceManifestConflict`.
@@ -312,9 +377,13 @@ If supplied with a caller-owned trace logger, a successful mutation emits
 and the committed state under `source_organization`. No event is emitted for
 a no-op. Trace failures after publication are reported by `result.trace_error`;
 the returned snapshot is still committed and must not be retried as if it
-had rolled back. Initial creation is part of the existing creation operation,
-not a separate mutation. System-test validation explicitly rejects semantic
-mutation events and edited manifests until command replay is implemented.
+had rolled back. Lifecycle refresh emits `source_organization.reconciled`
+with the same state and identity fields when it changes the manifest. Initial
+creation is part of the existing creation operation, not a separate mutation.
+System-test validation allows default-only additive lifecycle histories when
+their complete revision/digest chain matches the physical creation inventory
+and saved state. It rejects explicit edits, nontrivial organization and other
+semantic histories until command replay is implemented.
 
 Organization is not authorization. A link may refer to a selected SVG or
 other file with no reader; it does not make the contents searchable or widen

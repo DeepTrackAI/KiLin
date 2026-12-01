@@ -140,6 +140,7 @@ from .source_manifest import (
     SourceManifestInspection,
     SourceManifestPreview,
     SourceManifestResult,
+    SourceLifecycleResult,
     SourceManifestConflict,
     DiscoveryDiagnostic,
     SourceDiscovery,
@@ -152,6 +153,7 @@ from .source_manifest import (
     inspect_source_manifest,
     preview_source_manifest,
     apply_source_manifest,
+    refresh_source_manifest,
 )
 from .source_organization import (
     DiscoveryRule,
@@ -230,6 +232,7 @@ from .rag import (
     ProgressCallback,
     ProgressEvent,
     RAGSession,
+    SourceMetadataRefresh,
 )
 from .repository import (
     build_repository_manifest,
@@ -398,6 +401,7 @@ __all__ = [
     "ProgressEvent",
     "QAProject",
     "RAGSession",
+    "SourceMetadataRefresh",
     "ContextExpansionPlan",
     "SYSTEM_ROLE",
     "SelectedBackend",
@@ -548,6 +552,7 @@ __all__ = [
     "SourceManifestInspection",
     "SourceManifestPreview",
     "SourceManifestResult",
+    "SourceLifecycleResult",
     "SourceManifestConflict",
     "DiscoveryDiagnostic",
     "SourceDiscovery",
@@ -560,6 +565,7 @@ __all__ = [
     "inspect_source_manifest",
     "preview_source_manifest",
     "apply_source_manifest",
+    "refresh_source_manifest",
     "parse_source_organization",
     "PROJECT_TYPE_SCHEMA_VERSION",
     "RetrievalMode",

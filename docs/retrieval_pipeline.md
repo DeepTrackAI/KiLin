@@ -612,6 +612,13 @@ well as the obsolete cache file itself, are left untouched.
 
 ### Incremental updates
 
+`RAGSession.refresh_sources(project)` reconciles semantic metadata before
+physical preparation and returns its separate `SourceLifecycleResult`.
+After only a role/link edit, use `RAGSession.refresh_source_metadata()` to
+inspect current assignments, pending roles and retained versions and refresh
+headings from saved data. This path never calls embedding or card preparation
+and does not yet enforce new role-aware retrieval policies.
+
 `RAGSession` can reuse cached embeddings for unchanged chunks when a saved
 index and the current embedding-model snapshot and chunking configuration
 allow it. Changed/new chunks are embedded; removed entries disappear from

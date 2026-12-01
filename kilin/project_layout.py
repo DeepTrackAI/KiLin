@@ -423,10 +423,7 @@ def source_scan_exclusions(root: Path, source: Path) -> tuple[str, ...]:
     resolved_source = Path(source).resolve()
     if resolved_root == resolved_source:
         return _PROJECT_SOURCE_EXCLUDES
-    if (
-        resolved_source == resolved_root / PROJECT_SOURCES_DIRECTORY
-        and (resolved_root / "sources.json").is_file()
-    ):
+    if resolved_source == resolved_root / PROJECT_SOURCES_DIRECTORY:
         return (".kilin_versions",)
     if resolved_root.is_relative_to(resolved_source):
         prefix = resolved_root.relative_to(resolved_source)
