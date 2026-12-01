@@ -112,9 +112,11 @@ from typing import Final
 
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
-from kilin.source_eligibility import document_candidate, paper_request
 from kilin.retrievals.document_reading import estimate_tokens, named_paths
 from kilin.tools._shared.choose_document import document_scope
+from kilin.tools._shared.search_sources import (
+    restrict_sources, search_sources, unindexed_sources,
+)
 from . import _configuration as _config
 from kilin.tools._shared.model_results import selected_numbers
 from kilin.tools._shared.sentences import Sentence, split_sentences
@@ -383,15 +385,16 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "find_passages"}
-    indexed = list(dict.fromkeys(chunk.path for chunk in context.chunks))
-    if paper_request(request.question):
-        indexed = [path for path in indexed if document_candidate(path)]
-        if not indexed:
-            context.done("No eligible documents", evidence_count=0)
-            return ToolResult(
-                "The project has no eligible indexed documents to search.",
-                (), summary,
-            )
+    sources = search_sources(request, context)
+    summary["unsearchable_files"] = [
+        p.as_posix() for p in unindexed_sources(sources)
+    ]
+    if not sources.chunks:
+        context.done("No eligible documents", evidence_count=0)
+        return ToolResult(
+            "The requested scope has no eligible indexed documents.",
+            (), summary,
+        )
     context.progress("Finding the topic")
     topic, document, by_file = _topic(request.question, context)
     summary.update({"topic": topic, "document": document})
@@ -406,12 +409,23 @@ def run(
 
     # The router's document phrase is a fallback for a document that
     # ``document_scope`` does not find in the question itself.
-    scope, _ = document_scope(request, context.ask_router, indexed)
+    targets = list(sources.view.targets)
+    scope, _ = document_scope(request, context.ask_router, targets)
     if not scope and document:
-        scope = named_paths(document, indexed, authors=True)
-    eligible = set(scope or indexed)
+        scope = named_paths(document, targets, authors=True)
+    if scope:
+        sources = restrict_sources(context, sources, scope)
+    unavailable = unindexed_sources(sources)
+    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
+    eligible = {chunk.path for chunk in sources.chunks}
+    if not eligible:
+        context.done("No eligible documents", evidence_count=0)
+        return ToolResult(
+            "The requested scope has no eligible indexed documents.",
+            (), summary,
+        )
     chunks = sorted(
-        (chunk for chunk in context.chunks if chunk.path in eligible),
+        sources.chunks,
         key=lambda chunk: (str(chunk.path), chunk.start_line),
     )
     sentences = split_sentences(chunks, min_words=_config.MIN_WORDS)
@@ -423,7 +437,7 @@ def run(
     # the best-ranked passages, judged by the model.
     terms, hits = term_hits(request.question, context, chunks)
     ranked = [
-        result for result in context.rank(topic)
+        result for result in sources.rank(topic)
         if result.chunk.path in eligible
     ] if eligible else []
     if terms:
@@ -506,6 +520,7 @@ def run(
     )
     if exact_only:
         summary["exact_terms"] = list(terms)
+    sources.validate()
     context.done(
         f"Found {len(found)} sentences", evidence_count=len(found)
     )
@@ -535,7 +550,9 @@ def run(
         + f" about “{topic}”",
         name=file_name("passages", topic),
         markdown=full.answer,
+        validate=sources.validate,
     )
+    sources.validate()
     if saved:
         summary["saved"] = saved.as_posix()
         counts = full.answer.split("\n", 1)[0]
@@ -843,6 +860,9 @@ def _result(
             "coverage is incomplete."
         )
 
+    unavailable = summary.get("unsearchable_files", [])
+    if unavailable:
+        lines.append("No searchable text: " + ", ".join(unavailable) + ".")
     names = short_names(sorted({sentence.path for sentence in found}, key=str))
     if by_file:
         # One line per file: how many sentences match, and the first one.
@@ -864,7 +884,7 @@ def _result(
         if not found:
             lines.append(
                 "No match established; some files remain unassessed."
-                if summary.get("incomplete_items")
+                if summary.get("incomplete_items") or unavailable
                 else "No file in scope matches."
             )
         return partial_result(
@@ -890,7 +910,7 @@ def _result(
     if not found:
         lines.append(
             "No match established; some sentences remain unassessed."
-            if summary.get("incomplete_items")
+            if summary.get("incomplete_items") or unavailable
             else "No sentence in scope is about this topic."
         )
     return partial_result(

@@ -194,7 +194,7 @@ class TestBibliographyEligibility(unittest.TestCase):
             with self.subTest(tool=tool.__name__):
                 context = self._context(only)
                 if tool in (suggest_reference, reference_check, paper_overview,
-                            batch_review):
+                            batch_review, find_fact, find_passages):
                     bind_sources(context)
                 if tool is project_summary:
                     # The report format is resolved before sources are read.
