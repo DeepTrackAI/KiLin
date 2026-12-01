@@ -246,10 +246,13 @@ for a single comparison operand, which defaults to preferred. An explicit
 mode takes precedence. `compare` does not enable grouping.
 
 The records and pure resolver are available to host code and controlled
-fixtures. Live `ToolContext` view resolution, scoped ranking, card access
-and retrieval adapters are subsequent work. The current `retrieve()`
-rejects a request carrying a resolved `view` or an unsupported preferred
-mode; authors must not discard the view or fall back to unrestricted
+fixtures. A prepared `RAGSession.source_view(policy, scope)` resolves against
+the live accepted manifest and loaded index generation. `retrieve()` enforces
+an explicit scope or validated ungrouped `view` before all ranking channels
+and expansion; stale views and grouped or raw ranking requests fail clearly.
+The result carries its resolved view. Automatic tool-policy resolution and
+view-bound `ToolContext.rank`, `chunks`, card and raw-read services remain
+subsequent work. Authors must not discard a view or fall back to unrestricted
 `rank()` when a required service is unavailable. Do not scan the project
 or open metadata independently from a tool to invent an operation snapshot.
 These APIs preserve correctness of selection and provenance, not security

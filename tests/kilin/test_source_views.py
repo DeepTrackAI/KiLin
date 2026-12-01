@@ -470,7 +470,7 @@ class TestSourceViews(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unindexed"):
             SourceGroupCoverage(view.groups[0], (self.a,))
 
-    def test_request_keeps_view_and_old_coordinator_refuses_it(self):
+    def test_request_keeps_view_and_grouped_quotas_are_deferred(self):
         view = self.view()
         request = RetrievalRequest("memory", EvidenceLimits(3, 1, 3, 1000),
                                    view=view)
@@ -479,7 +479,7 @@ class TestSourceViews(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs"):
             replace(request, scope=())
         session = _session()
-        with self.assertRaisesRegex(NotImplementedError, "View-aware"):
+        with self.assertRaisesRegex(NotImplementedError, "grouped quotas"):
             session._retrieve_for_tool(request)
         session.embedding_session.embed_query.assert_not_called()
 

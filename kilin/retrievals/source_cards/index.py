@@ -684,6 +684,7 @@ def search_source_cards(
     query_vector: Sequence[float],
     *,
     count: int = 5,
+    allowed_paths: frozenset[Path] | None = None,
 ) -> tuple[SourceCardMatch, ...]:
     """Rank source-card groups by their best cosine similarity to a query.
 
@@ -695,6 +696,10 @@ def search_source_cards(
         Precomputed query embedding from the same embedding model.
     count: int, optional
         Maximum cards to return. Defaults to ``5``.
+
+    allowed_paths: frozenset[pathlib.Path] | None, optional
+        Only these physical files may participate in ranking. None permits
+        all eligible cards; an empty set permits none.
 
     Returns
     -------
@@ -717,6 +722,8 @@ def search_source_cards(
         raise ValueError("Query and card vector dimensions do not match.")
     results = []
     for record in vectors.records:
+        if allowed_paths is not None and record.path not in allowed_paths:
+            continue
         if (record.kind == "scientific_paper"
                 and not document_candidate(record.path)):
             continue

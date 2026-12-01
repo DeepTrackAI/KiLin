@@ -85,6 +85,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/repository.py`](../kilin/repository.py) | Select local source files and compare content manifests. | [Source pipeline](source_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/repository_reason_codes.py`](../kilin/repository_reason_codes.py) | Load canonical repository-selection reasons shared with the GUI. | [Source pipeline](source_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/retrievals/__init__.py`](../kilin/retrievals/__init__.py) | Expose KíLín's retrieval, code-graph, and index-persistence API. | [Retrieval pipeline](retrieval_pipeline.md) | [Retrieval tests](../tests/kilin/retrievals/) |
+| [`kilin/retrievals/_scope.py`](../kilin/retrievals/_scope.py) | Project existing physical indexes and graph onto authorized operation members before ranking. | [Retrieval pipeline](retrieval_pipeline.md#enforcing-a-view-before-ranking) | [Source-scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/retrievals/code_graph/__init__.py`](../kilin/retrievals/code_graph/__init__.py) | Expose the code-graph records and builder. | [Retrieval pipeline](retrieval_pipeline.md) | [Retrieval tests](../tests/kilin/retrievals/) |
 | [`kilin/retrievals/code_graph/code_graph.py`](../kilin/retrievals/code_graph/code_graph.py) | Build a source-oriented graph of code entities and relationships. | [Retrieval pipeline](retrieval_pipeline.md) | [Retrieval tests](../tests/kilin/retrievals/) |
 | [`kilin/retrievals/code_graph/extensions/__init__.py`](../kilin/retrievals/code_graph/extensions/__init__.py) | Group language-specific code-relationship extraction hooks. | [Retrieval pipeline](retrieval_pipeline.md) | [Retrieval tests](../tests/kilin/retrievals/) |
@@ -274,7 +275,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Plugin API | 8 |
 | Project workspaces | 6 |
 | Project-type schema | 1 |
-| Retrieval pipeline | 33 |
+| Retrieval pipeline | 34 |
 | Source manifest | 5 |
 | Source pipeline | 24 |
 | System testing | 21 |
@@ -284,7 +285,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 236.**
+**Total production Python modules: 237.**
 
 ## Non-Python resources and UI assets
 

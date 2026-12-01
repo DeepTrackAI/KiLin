@@ -165,8 +165,14 @@ never grant access outside the selected inventory. The verified raw-byte
 service additionally retains workspace containment and checks captured
 content digests. External source roots remain unavailable for raw reads.
 These checks are best effort, not race-free or protection from malicious
-trusted Python. Live retrieval services must adopt the resolved operation
-view before claiming role-aware restrictions.
+trusted Python. Ordinary retrieval and bounded tool `retrieve()` validate
+and enforce the resolved view before ranking, including code-graph traversal
+and context expansion. Stale views and invalid explicit restrictions cannot
+silently broaden selection. Current-evidence reuse additionally checks saved
+source digests, exact indexed passages and current file content. Historical
+turns are not rewritten. The remaining unbound tool services do not yet
+promise view-aware restrictions; trusted tools must not substitute them for
+a required bounded retrieval operation.
 
 There is no general agentic OS-shell execution boundary documented as
 implemented in this repository snapshot.

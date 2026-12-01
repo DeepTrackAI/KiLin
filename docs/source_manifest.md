@@ -357,10 +357,10 @@ After committing only role or relationship changes, call
 contains a new inspection, suggestions and welcome prompts regenerated from
 the existing indexed chunks and saved word pool without a model call. It
 neither prepares physical indexes nor prepares source cards. The session's
-conversation, chunks, vectors, cards and models are retained. The role-aware
-retrieval and suggestion eligibility policies are not yet enforced; the
-existing physical suggestion policy remains in effect until those views are
-introduced.
+conversation, chunks, vectors, cards and models are retained. Subsequent
+ordinary or bounded retrieval resolves a new view from the accepted metadata
+and loaded index. The existing physical suggestion eligibility policy remains
+in effect until the suggestion services adopt views.
 
 ## Write safety, tracing and replay
 
