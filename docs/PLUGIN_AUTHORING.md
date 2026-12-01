@@ -22,18 +22,19 @@ When defining source organization, use the declared vocabulary and closed
 set of detector names from the
 [project-type schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
 Do not name a Python function as a discovery detector. Keep ordinary-intent
-relation policies separate from tool-owned settings; the current declaration
-layer validates these settings; deterministic discovery operates under the
-accepted manifest. The [source-view contracts](PLUGIN_API.md#source-view-services)
+relation policies separate from tool-owned settings; ordinary answering
+applies them when resolving the active view, and deterministic discovery
+operates under the accepted manifest. The [source-view contracts](PLUGIN_API.md#source-view-services)
 resolve accepted roles and relationships for host-provided snapshots.
 Specify distinct target and candidate roles, supporting evidence and lookup
 relations, and explicit scope; bibliographies are not publications. Use
 custom role and relation IDs only when declared in the accepted vocabulary.
 Test two parents sharing a dependency and a restricted empty scope. Do not
-make a relation or a role grant filesystem access. Live view-aware retrieval
-and scoped tool services are not yet connected; fail explicitly when a
-required service is unavailable, rather than falling back to unrestricted
-ranking or raw reads.
+make a relation or a role grant filesystem access. Bounded `retrieve()`
+now validates and enforces ungrouped views and explicit scopes. View-bound
+raw ranks, chunks and other tool services are still pending. Fail explicitly
+when a required service is unavailable, rather than falling back to
+unrestricted ranking or raw reads.
 
 ## A repeatable development loop
 

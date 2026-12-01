@@ -210,8 +210,13 @@ be tool-owned. Ordinary intents may retain declarations when retrieval is
 `none`, but no retrieval is enabled by these fields. Literature, writing and
 reviewing ordinary search intents declare `supplement_to` for evidence and
 `bibliography_for` for lookup. Other intents default to empty arrays. These
-are validated configuration; live answering does not yet expand relationships
-from them. `project_behavior.json` may override these ordinary intent arrays
+are validated configuration; ordinary search now expands the allowed
+one-hop evidence and lookup members before ranking. For example, a restricted
+manuscript search with `related_evidence: ["supplement_to"]` can rank its
+selected supplement, but `related_lookup: ["bibliography_for"]` does not
+make bibliography text scientific support. A physical lookup view may use
+lookup members instead. `project_behavior.json` may override these ordinary
+intent arrays
 but cannot edit the vocabulary. The core source-view resolver validates a
 `SourcePolicy` using these relation IDs against the project's **accepted**
 vocabulary; an installed type update does not silently import new relation

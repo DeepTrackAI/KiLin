@@ -617,7 +617,8 @@ physical preparation and returns its separate `SourceLifecycleResult`.
 After only a role/link edit, use `RAGSession.refresh_source_metadata()` to
 inspect current assignments, pending roles and retained versions and refresh
 headings from saved data. This path never calls embedding or card preparation
-and does not yet enforce new role-aware retrieval policies.
+and does not rebuild the indexes. Subsequent retrieval resolves a fresh
+view from the accepted metadata and the loaded physical generation.
 
 `RAGSession` can reuse cached embeddings for unchanged chunks when a saved
 index and the current embedding-model snapshot and chunking configuration
@@ -690,11 +691,11 @@ ranking quality separately before claiming a retrieval improvement.
 `kilin.source_views` resolves accepted source organization without reading
 files, consulting installed project-type defaults, constructing models or
 changing indexes. The records and services are also exported through
-`kilin.tools`. This is the declaration and resolution layer: ordinary RAG
-ranking, complete-document reading and tool service adapters do not yet
-consume resolved views. Until those paths are integrated, the bounded
-retrieval coordinator rejects requests carrying a view rather than silently
-ignoring it.
+`kilin.tools`. Ordinary RAG search, complete-document reading, current
+reference reuse and bounded tool retrieval now enforce these views. The
+session captures the accepted manifest and its loaded physical generation
+before retrieval. The view is read-only: no role assignment, discovery,
+index construction or new embedding model is needed to resolve it.
 
 ### Scope and purpose
 
@@ -817,6 +818,61 @@ symlink escape or changed bytes raises `SourceViewConflict`. This is a
 best-effort consistency and containment service, not a race-free filesystem
 opener or a Python sandbox. Trusted plugins retain the user's permissions.
 
+### Enforcing a view before ranking
+
+A loaded `RAGSession` supplies a live view through `source_view(policy, scope)`.
+For example, a host with an already prepared session can request independent
+scientific evidence, including the permitted supplementary relation:
+
+```python
+from pathlib import Path
+from kilin.tools import SourcePolicy, SourceScope, RetrievalRequest
+from kilin.retrievals.evidence_budget import EvidenceLimits
+
+view = session.source_view(
+    SourcePolicy(related_evidence=("supplement_to",)),
+    SourceScope("restricted", (Path("manuscript.pdf"),)),
+)
+request = RetrievalRequest(
+    "What were the measured effects?",
+    EvidenceLimits(3, 2, 6, 3000),
+    view=view,
+)
+```
+
+This example assumes the Reviewing, Writing or Literature vocabulary and a
+selected independent manuscript. A bounded retrieval host validates a
+supplied view against the current accepted manifest and loaded physical
+generation before scoring. A stale or altered view raises
+`SourceViewConflict`; an explicitly empty restriction returns empty coverage
+without a query embedding. Ordinary search resolves the question's recognized
+operands and uses its intent's `related_evidence` and `related_lookup` arrays.
+Explicit physical lookup may include dependent or bibliography files. A
+recognized removed operand or an ineligible explicit documentary operand
+fails rather than widening the scope. Natural-language operand recognition
+remains the existing name/description resolver, not a general file parser.
+
+The private `_scope` projection limits semantic vectors, lexical vectors,
+chunks and the code-entity graph before scoring or rank fusion. Original
+corpus-wide TF-IDF weights and all eligible vector identities are reused.
+Excluded graph entities cannot seed a search or bridge between eligible files;
+context planning and expansion also receive the projected graph and chunks.
+Card paths must be indexed independent candidates in the view before their
+vectors are scored. Related lookup members do not vote as documentary
+support. An explicitly preferred scope retains other eligible candidates
+but prioritizes its operands; restricted scopes admit only their permitted
+physical members. Complete-document mode selects one eligible target or
+candidate, not an automatically merged document. Existing physical-source,
+passage and token budgets still apply. Logical grouping is not yet ranked;
+`grouped=True` and `raw` ranking requests fail explicitly.
+
+New ordinary turns record `evidence_source_sha256` in saved parameters.
+Current reuse or related-turn merging retains only evidence in the active
+view with matching captured source hashes, exact indexed chunk text and
+coordinates, and unchanged on-disk source bytes. Only files actually reused
+are hashed, not the full corpus. Older or otherwise unverifiable evidence is
+not reused as current support; historical citations remain unchanged.
+
 ### Group coverage contract
 
 `RetrievalResult` keeps original chunks and physical `sources`. With a
@@ -845,11 +901,11 @@ to preferred for a single comparison operand and restricted for other
 explicit operands. Use `request.source_scope` for the normalized record.
 The current coordinator validates explicit operands against the captured
 physical inventory and handles empty restrictions without querying models.
-It supports the existing single-source preferred source-first comparison;
-other preferred modes and requests carrying a resolved `view` fail clearly
-until view-aware retrieval is integrated. Nonempty physical-scope behavior
-otherwise remains unchanged; complete before-ranking scope enforcement is
-subsequent work. The result returns original indexed `Chunk` objects
+Both strategies support nonempty restricted and preferred operands and
+validated ungrouped views. The coordinator resolves an operation when the
+caller omits a view, preserving independent-document source-first discovery
+and explicit physical lookup. The result returns the resolved view, original
+indexed `Chunk` objects
 in citation order, the source-ranked candidates, and a deterministic coverage
 report. A selected source may not have a passage that fits the token budget;
 selection is **not** evidence that it supports the user's question.

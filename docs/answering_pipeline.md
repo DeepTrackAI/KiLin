@@ -298,8 +298,20 @@ question remains the question to answer even when search text differs.
 `RAGSession` then chooses among `search`, `document`, `reuse` and `none`.
 The retrieved evidence supplies exact text and source coordinates, with
 citation numbers referenced by the answer. A named-document operation may
-use extra document-scoped ranking or a full-document token budget; its
-semantics cannot be emulated reliably by global top-k alone.
+use a restricted [source view](retrieval_pipeline.md#source-views-and-operation-snapshots)
+or a full-document token budget; its semantics cannot be emulated reliably
+by global top-k alone. The session resolves one immutable operation from the
+accepted manifest and loaded index. Ordinary intent relation policies govern
+which one-hop evidence and lookup members may participate. Every search
+channel, card score and context-expansion step uses that membership. Named
+comparison operands may be preferred rather than restricted; an empty
+restriction does not become project-wide. Complete-document selection reads
+one eligible original target/candidate. The `reuse` path and
+`include_related_evidence` retain only current eligible passages whose
+saved source identity, indexed text/coordinates and on-disk content agree.
+New ordinary turns save their evidence-source hashes for this purpose;
+older unverified citations remain historical records, not current support.
+No-retrieval conversation and historical memory operations are unchanged.
 
 For ordinary **hybrid** `search` intents, routed answers make at most
 one evidence-sufficiency check per search round (one by default) using the

@@ -119,14 +119,19 @@ class TestToolRetrieval(unittest.TestCase):
         self.assertTrue(all(item.path == Path("a.pdf")
                             for item in result.passages))
 
-    def test_unsupported_preferred_scope_is_explicit(self):
-        session = _session()
-        with self.assertRaises(NotImplementedError):
-            session._retrieve_for_tool(RetrievalRequest(
-                "memory", EvidenceLimits(2, 1, 2, 1000),
-                scope=(Path("a.pdf"), Path("b.pdf")), scope_mode="preferred",
-            ))
-        session.embedding_session.embed_query.assert_not_called()
+    def test_multiple_preferred_operands_precede_other_candidates(self):
+        for strategy in ("source_first", "hybrid"):
+            with self.subTest(strategy=strategy):
+                session = _session()
+                result = session._retrieve_for_tool(RetrievalRequest(
+                    "memory", EvidenceLimits(2, 1, 2, 1000),
+                    scope=(Path("b.pdf"), Path("c.pdf")),
+                    scope_mode="preferred", strategy=strategy,
+                ))
+                self.assertTrue(result.passages)
+                self.assertIn(result.passages[0].path,
+                              (Path("b.pdf"), Path("c.pdf")))
+                session.embedding_session.embed_query.assert_called_once()
 
     def test_unknown_kind_rejected_without_query(self):
         session = _session()

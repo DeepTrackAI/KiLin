@@ -135,8 +135,9 @@ merged type before saving. Empty arrays select no linked relations; omitted
 configuration defaults to empty. The existing GUI retains the values from its
 editor payload; dedicated relationship controls come later. Tool-backed intents
 cannot set them. `include_related_evidence` still means earlier conversation
-evidence. No declaration changes current retrieval, indexing, or file access;
-source-view enforcement is subsequent work. The global editor cannot edit
+evidence. Ordinary retrieval uses the accepted relation vocabulary and
+resolved source view; changing these arrays does not rebuild indexes or
+grant new filesystem access. The global editor cannot edit
 `source_organization`; actual accepted vocabulary and graph state belong to
 the semantic manifest, not `project_behavior.json` or `profile.ini`.
 
