@@ -116,6 +116,11 @@ Module Structure
 
     Data records exchanged through the tool context.
 
+- ``SourceScope``, ``SourcePolicy``, ``SourceView``, ``SourceGroup``,
+  ``SourceOperation``, and physical inventory/coverage records
+
+    Immutable source-view declarations and operation membership services.
+
 - ``check_bool``, ``check_choice``, ``check_int``, and ``reject_unknown``
 
     Settings-validation helpers.
@@ -207,7 +212,26 @@ from kilin._model_completion import (
 from kilin.chunking import Chunk
 from kilin.retrievals import CodeEntity, CodeGraph, CodeRelation, HybridResult
 from kilin.retrievals.evidence_budget import EvidenceLimits
-from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
+from kilin.retrievals.requests import (
+    RetrievalRequest, RetrievalResult, SourceGroupCoverage, group_coverage,
+)
+from kilin.source_views import (
+    ScopeMode,
+    SourcePurpose,
+    SourceScope,
+    SourcePolicy,
+    SourceFileState,
+    SourceInventory,
+    SourceOperation,
+    SourceView,
+    SourceGroup,
+    UnavailableMember,
+    SourceViewConflict,
+    capture_source_inventory,
+    resolve_source_view,
+    validate_source_view,
+    read_source_bytes,
+)
 from kilin.workspace_resources import (
     WorkspaceResource,
     template_resource,
@@ -275,6 +299,23 @@ __all__ = [
     "IncompleteModelResponse",
     "RetrievalRequest",
     "RetrievalResult",
+    "ScopeMode",
+    "SourcePurpose",
+    "SourceScope",
+    "SourcePolicy",
+    "SourceFileState",
+    "SourceInventory",
+    "SourceOperation",
+    "SourceView",
+    "SourceGroup",
+    "UnavailableMember",
+    "SourceViewConflict",
+    "capture_source_inventory",
+    "resolve_source_view",
+    "validate_source_view",
+    "read_source_bytes",
+    "SourceGroupCoverage",
+    "group_coverage",
     "Suggestion",
     "ToolRouting",
     "WorkspaceResource",

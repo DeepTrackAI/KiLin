@@ -6,9 +6,12 @@ an import inventory, a retrieval index, a scientific classification model, or
 permission to read a file. The core API works without Qt or model sessions.
 
 Explicit Python editing operations, creation, source updates and explicit
-source refresh reconcile accepted deterministic relationships. Retrieval
-views, tool-specific policies and GUI editing are subsequent work. Existing
-physical indexing and answering are unchanged by semantic edits.
+source refresh reconcile accepted deterministic relationships. Immutable
+[source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+resolve the accepted graph and a captured physical generation for an explicit
+operation policy. Live retrieval integration, tool-specific policies and GUI
+editing remain subsequent work. Existing physical indexing and answering are
+unchanged by semantic edits.
 
 ## Ownership and initialization
 

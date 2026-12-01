@@ -41,10 +41,11 @@ Examples
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 from kilin.retrievals.evidence_budget import EvidenceLimits
+from kilin.source_views import ScopeMode, SourceGroup, SourceScope, SourceView
 
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
@@ -52,6 +53,8 @@ if TYPE_CHECKING:
 __all__ = [
     "RetrievalRequest",
     "RetrievalResult",
+    "SourceGroupCoverage",
+    "group_coverage",
 ]
 
 RetrievalStrategy = Literal["hybrid", "source_first"]
@@ -72,11 +75,13 @@ class RetrievalRequest:
         Tool- or caller-owned hard evidence limits.
     strategy: "hybrid" | "source_first", optional
         Retrieval strategy, defaulting to ``source_first``.
-    scope: tuple[pathlib.Path, ...], optional
-        Explicit source-relative paths. Multiple paths restrict the search.
+    scope: tuple[pathlib.Path, ...] | None, optional
+        Source-relative operands. Omission means project-wide; an explicit
+        empty tuple means restricted empty. Stored as a tuple after validation.
     compare: bool, optional
-        Allow other sources alongside a single named source. Defaults to
-        ``False``.
+        Comparison request, independent of logical grouping. Defaults to
+        False. Without an explicit scope mode, a single comparison operand
+        is preferred; other explicit operands are restricted.
     card_kinds: tuple[str, ...], optional
         Restrict card discovery to these registered kind identifiers.
         Empty means all kinds. Valid only for ``source_first``.
@@ -84,6 +89,13 @@ class RetrievalRequest:
         Include bibliography passages in source-first lookup. None resolves
         explicit lookup from the query/scope; False restricts discovery to
         independent documents. Defaults to None.
+    scope_mode: ScopeMode | None, optional
+        Explicit project, preferred or restricted mode. If omitted, resolve
+        from scope and comparison as described above. Stored as a mode.
+    view: SourceView | None, optional
+        Frozen resolved operation. Its scope must match the request, or
+        supplies the scope when both scope arguments are omitted. Hosts
+        without view-aware retrieval must reject it, not widen the request.
 
     Raises
     ------
@@ -97,10 +109,12 @@ class RetrievalRequest:
     query: str
     limits: EvidenceLimits
     strategy: RetrievalStrategy = "source_first"
-    scope: tuple[Path, ...] = ()
+    scope: tuple[Path, ...] | None = None
     compare: bool = False
     card_kinds: tuple[str, ...] = ()
     include_bibliographies: bool | None = None
+    scope_mode: ScopeMode | None = None
+    view: SourceView | None = None
 
     def __post_init__(self) -> None:
         """Reject ambiguous requests before indexing or model operations.
@@ -122,11 +136,26 @@ class RetrievalRequest:
             raise ValueError("Unknown retrieval strategy.")
         if type(self.compare) is not bool:
             raise ValueError("compare must be boolean.")
-        if type(self.scope) is not tuple:
-            raise ValueError("scope must be a tuple of relative paths.")
-        for path in self.scope:
-            if not isinstance(path, Path) or not _relative_path(path):
-                raise ValueError("scope requires valid relative paths.")
+        if self.view is not None and type(self.view) is not SourceView:
+            raise ValueError("view must be a resolved SourceView.")
+        if self.scope is None and self.scope_mode is None and self.view:
+            scope = self.view.operation.scope
+        else:
+            paths = () if self.scope is None else self.scope
+            mode = self.scope_mode
+            if mode is None:
+                if self.scope is None:
+                    mode = "project"
+                elif (self.compare and type(paths) is tuple
+                      and len(paths) == 1):
+                    mode = "preferred"
+                else:
+                    mode = "restricted"
+            scope = SourceScope(mode, paths)
+        if self.view is not None and scope != self.view.operation.scope:
+            raise ValueError("Request scope differs from the resolved view.")
+        object.__setattr__(self, "scope", scope.paths)
+        object.__setattr__(self, "scope_mode", scope.mode)
         if type(self.card_kinds) is not tuple or any(
             not isinstance(kind, str) or not kind.strip()
             for kind in self.card_kinds
@@ -141,32 +170,96 @@ class RetrievalRequest:
         if self.card_kinds and self.strategy != "source_first":
             raise ValueError("Card filters require source_first retrieval.")
 
+    @property
+    def source_scope(self) -> SourceScope:
+        """Return the validated explicit scope for operation resolution."""
+        return SourceScope(self.scope_mode, self.scope)
 
-def _relative_path(path: Path) -> bool:
-    """Check portable source-relative paths without filesystem access.
 
-    Parameters
+@dataclass(frozen=True, slots=True)
+class SourceGroupCoverage:
+    """Physical representation of one logical group in returned passages.
+
+    Attributes
     ----------
-    path: pathlib.Path
-        Candidate source path.
-
-    Returns
-    -------
-    bool
-        True for nonempty relative paths without parent traversal.
+    group: SourceGroup
+        Frozen membership including unavailable members.
+    represented: tuple[pathlib.Path, ...]
+        Members having at least one original returned passage. This does
+        not establish complete reading or scientific support.
 
     """
 
-    windows = PureWindowsPath(str(path))
-    return (
-        not path.is_absolute()
-        and not windows.is_absolute()
-        and not windows.drive
-        and not windows.root
-        and bool(path.parts)
-        and all(part not in ("", ".", "..") for part in path.parts)
-        and all(part not in ("", ".", "..") for part in windows.parts)
-    )
+    group: SourceGroup
+    represented: tuple[Path, ...]
+
+    def __post_init__(self) -> None:
+        """Reject representations that are not distinct group members."""
+        if type(self.group) is not SourceGroup:
+            raise ValueError("Coverage requires a SourceGroup.")
+        SourceScope("restricted", self.represented)
+        if not {p.as_posix() for p in self.represented} <= {
+            p.as_posix() for p in (*self.group.evidence, *self.group.lookup)
+        }:
+            raise ValueError("Coverage contains nonmembers.")
+        if any(item.path in self.represented and item.reason == "unindexed"
+               for item in self.group.unavailable):
+            raise ValueError("Unindexed members cannot be represented.")
+
+    @property
+    def anchor_represented(self) -> bool:
+        """Return whether the anchor itself has a returned passage."""
+        return self.group.anchor in self.represented
+
+    @property
+    def omitted(self) -> tuple[Path, ...]:
+        """Return available members not represented in returned passages."""
+        unavailable = {item.path for item in self.group.unavailable
+                       if item.reason != "raw_unavailable"}
+        return tuple(path for path in dict.fromkeys(
+            (*self.group.evidence, *self.group.lookup)
+        ) if path not in unavailable and path not in self.represented)
+
+    def data(self) -> dict[str, object]:
+        """Return JSON-compatible representation, not content coverage."""
+        return {
+            "anchor": self.group.anchor.as_posix(),
+            "anchor_represented": self.anchor_represented,
+            "evidence_members": [p.as_posix() for p in self.group.evidence],
+            "lookup_members": [p.as_posix() for p in self.group.lookup],
+            "represented_members": [p.as_posix() for p in self.represented],
+            "omitted_members": [p.as_posix() for p in self.omitted],
+            "unavailable_members": [
+                {"path": item.path.as_posix(), "reason": item.reason}
+                for item in self.group.unavailable
+            ],
+        }
+
+
+def group_coverage(
+    group: SourceGroup, passages: tuple[Chunk, ...],
+) -> SourceGroupCoverage:
+    """Report which group members have actual returned original passages.
+
+    Parameters
+    ----------
+    group: SourceGroup
+        Resolved anchor and physical members.
+    passages: tuple[Chunk, ...]
+        Final original indexed chunks, shared chunks included only once.
+
+    Returns
+    -------
+    SourceGroupCoverage
+        Representation of physical members of this group; a shared member
+        can appear in the coverage of each of its parents.
+
+    """
+    represented = {item.path.as_posix() for item in passages}
+    return SourceGroupCoverage(group, tuple(
+        path for path in dict.fromkeys((*group.evidence, *group.lookup))
+        if path.as_posix() in represented
+    ))
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,9 +277,69 @@ class RetrievalResult:
     coverage: dict[str, object]
         JSON-compatible source-representation report. Coverage does not
         establish that the complete content of a source was examined.
+        When a view is provided, group coverage is also serialized here.
+    groups: tuple[SourceGroupCoverage, ...], optional
+        Selected logical group representation, independent of physical paths.
+    view: SourceView | None, optional
+        Captured operation membership for scoped/grouped retrieval.
 
     """
 
     passages: tuple[Chunk, ...]
     sources: tuple[Path, ...]
     coverage: dict[str, object]
+    groups: tuple[SourceGroupCoverage, ...] = ()
+    view: SourceView | None = None
+
+    def __post_init__(self) -> None:
+        """Validate coverage without changing original chunk identity."""
+        if type(self.groups) is not tuple or any(
+            type(item) is not SourceGroupCoverage for item in self.groups
+        ):
+            raise ValueError("groups requires a tuple of SourceGroupCoverage.")
+        if self.view is None:
+            if self.groups or "groups" in self.coverage:
+                raise ValueError("Group coverage requires a resolved view.")
+            return
+        if type(self.view) is not SourceView:
+            raise ValueError("view must be a resolved SourceView.")
+        members = {p.as_posix() for p in (*self.view.evidence,
+                                         *self.view.lookup)}
+        SourceScope("restricted", self.sources)
+        if not {p.as_posix() for p in self.sources} <= members or any(
+            item.path.as_posix() not in members for item in self.passages
+        ):
+            raise ValueError("Retrieval result exceeds the resolved view.")
+        indexed = {item.path.as_posix()
+                   for item in self.view.operation.inventory.files
+                   if item.indexed}
+        if type(self.passages) is not tuple or any(
+            item.path.as_posix() not in indexed for item in self.passages
+        ):
+            raise ValueError("Passage is outside captured index generation.")
+        keys = {(item.path.as_posix(), item.identifier)
+                for item in self.passages}
+        if len(keys) != len(self.passages):
+            raise ValueError("Duplicate physical retrieval passages.")
+        anchors = tuple(item.group.anchor for item in self.groups)
+        if len(set(anchors)) != len(anchors):
+            raise ValueError("Duplicate group coverage anchors.")
+        by_anchor = {item.anchor: item for item in self.view.groups}
+        for item in self.groups:
+            if by_anchor.get(item.group.anchor) != item.group or (
+                item != group_coverage(item.group, self.passages)
+            ):
+                raise ValueError("Group coverage disagrees with passages.")
+        if self.view.operation.policy.grouped:
+            grouped_members = {
+                path.as_posix() for item in self.groups
+                for path in (*item.group.evidence, *item.group.lookup)
+            }
+            if (not {p.as_posix() for p in self.sources} <= grouped_members
+                    or any(item.path.as_posix() not in grouped_members
+                           for item in self.passages)):
+                raise ValueError("Grouped retrieval requires group coverage.")
+        data = [item.data() for item in self.groups]
+        if "groups" in self.coverage and self.coverage["groups"] != data:
+            raise ValueError("Conflicting serialized group coverage.")
+        object.__setattr__(self, "coverage", {**self.coverage, "groups": data})

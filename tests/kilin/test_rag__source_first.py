@@ -56,6 +56,10 @@ def _session(*, cards: bool = True) -> rag.RAGSession:
         chunk("b2", "memory assessment", path="b.pdf"),
         chunk("c1", "unrelated glucose", path="c.pdf"),
     ]
+    session._current_index_source_state = {
+        "files": {chunk.path.as_posix(): {"size_bytes": len(chunk.text)}
+                  for chunk in session.chunks}
+    }
     session.indexes = SimpleNamespace(
         semantic=rag.SemanticIndex(
             tuple(session.chunks),

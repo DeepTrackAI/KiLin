@@ -76,6 +76,10 @@ class TestBibliographyEligibility(unittest.TestCase):
 
         session = _session(cards=False)
         session.chunks = chunks
+        session._current_index_source_state = {
+            "files": {chunk.path.as_posix(): {"size_bytes": len(chunk.text)}
+                      for chunk in chunks}
+        }
         session.indexes = SimpleNamespace(
             semantic=rag.SemanticIndex(
                 tuple(chunks), tuple((1.0, 0.0) for _ in chunks),
