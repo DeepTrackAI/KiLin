@@ -126,10 +126,21 @@ performed by the editor.
 The panel correlates replies by project, request ID and operation. Reopening,
 engine recovery, physical lifecycle observations and draft changes invalidate
 local preview state. Errors after a possible commit require fresh inspection
-rather than an automatic retry. The Workspace tree's role labels are derived
-only when the source-root binding exactly matches `sources/`; context-menu
-editing does not alter nested paths, drag targets or physical file operations.
-Pending-role counts remain visible in the editor entry; a question with
+rather than an automatic retry. The Workspace tree's role labels and chain buttons are derived
+only when the source-root binding exactly matches `sources/`. Active
+relationships determine chain tooltips and dependency styling; associations
+alone do not subdue files. Context-menu role changes and exact-edge
+disconnects open focused previews, while linking supports either dependency
+direction. The tree remains a physical inventory with its existing nested
+paths, drag targets and file operations. Ordinary settings edit the same
+prospective declaration as the advanced JSON fields.
+
+Lifecycle observations can arrive before physical indexing completes. The
+browser accumulates newly pending roles for the reported project and consumes
+that notification once on successful activation (`opened`), intersecting it
+with the current pending paths. Existing pending files do not repeatedly
+prompt on reopening. The compact dialog offers batch assignments and a full
+editor; closing without applying retains pending status. A question with
 pending attached files is returned to the composer with its imported paths
 rather than sent automatically before the user reviews the roles.
 

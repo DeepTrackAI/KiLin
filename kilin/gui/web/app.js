@@ -3821,7 +3821,8 @@ function showSourceMenu(x, y, path, isFile) {
   const items = [];
   const panel = globalThis.kilinSourceOrganizationPanel;
   const relative = isFile ? panel?.workspaceSource(path) : null;
-  if (relative) items.push(["Organize this source…", () => panel.open("files", relative)]);
+  if (relative) items.push(...panel.workspaceActions(relative, (choices) =>
+    showWorkspaceMenu(x, y, choices)));
   items.push([isFile ? "Delete file from project…" : "Delete folder from project…",
     () => removeSource(path, isFile)]);
   showWorkspaceMenu(x, y, items);
@@ -3841,7 +3842,10 @@ function showWorkspaceMenu(x, y, items) {
     button.type = "button";
     button.setAttribute("role", "menuitem");
     button.textContent = label;
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      // A submenu replaces the clicked button; do not let the document's
+      // outside-click handler mistake that detached node for an outside click.
+      event.stopPropagation();
       hideSourceMenu();
       action();
     });
@@ -3850,8 +3854,8 @@ function showWorkspaceMenu(x, y, items) {
   sourceMenu.replaceChildren(...buttons);
   sourceMenu.classList.remove("hidden");
   const { width, height } = sourceMenu.getBoundingClientRect();
-  sourceMenu.style.left = `${Math.min(x, window.innerWidth - width - 8)}px`;
-  sourceMenu.style.top = `${Math.min(y, window.innerHeight - height - 8)}px`;
+  sourceMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+  sourceMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
   buttons[0]?.focus();
 }
 
@@ -7768,6 +7772,7 @@ function onEvent(raw) {
       attachedAsk = null;
       sendQuestion(ask);
     }
+    globalThis.kilinSourceOrganizationPanel?.promptNewPending();
   } else if (data.event === "question_suggestions") {
     const questions = (data.questions || []).filter((item) => item?.question);
     const welcome = (data.welcome || []).filter((text) => typeof text === "string" && text);
@@ -8520,16 +8525,20 @@ function sendQuestion(ask) {
   const listed = ask.files.map((path) => `- ${path}`).join("\n");
   const text = listed ? `${ask.question}\n\nAttached files:\n${listed}` : ask.question;
   const organization = globalThis.kilinSourceOrganizationPanel;
-  if (organization?.pendingAttachments(ask.files).length) {
+  const pendingAttachments = organization?.pendingAttachments(ask.files) || [];
+  const pendingRoles = [...new Set([...pendingAttachments,
+    ...(organization?.newPendingPaths?.() || [])])];
+  if (pendingRoles.length) {
     // The copies are already saved. Preserve their exact paths in the
     // draft rather than silently asking before their roles are reviewed.
     unansweredQuestion = "";
     answeringConversationId = "";
     setQuestionDraft(text);
-    error.textContent = "Some attached files need source roles. Review their organization, then send the draft when ready."
+    error.textContent = (pendingAttachments.length ? "Some attached files need source roles." : "Newly imported files need source roles.")
+      + " Review their organization, then send the draft when ready."
       + (ask.leftOut.length ? ` Not added: ${ask.leftOut.join(", ")}.` : "");
     error.classList.remove("hidden");
-    organization.open("pending");
+    organization.open("pending", "", pendingRoles);
     return;
   }
   addPendingTurn(text);

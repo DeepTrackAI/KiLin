@@ -548,7 +548,11 @@ The browser keeps one request and preview for the current open project.
 Only replies matching project, request ID and operation may settle a command.
 Project activation, lifecycle observations, draft edits and engine
 interruption invalidate local preview authority. A lifecycle observation is
-not an indexing or command-completion acknowledgement. The editor shows
+not an indexing or command-completion acknowledgement. On the corresponding
+`opened`, the browser can prompt once for the union of newly pending paths
+still pending in the fresh inspection. No semantic command or role change
+is sent merely by displaying the dialog. Workspace shortcuts and ordinary
+settings use the same existing preview/apply protocol. The editor shows
 pending assignments, retained versions, inactive records, discovery proposals
 and diagnostics. A preview displays canonical changes, and Apply sends only
 the opaque token; the browser does not write the manifest. A rejected or

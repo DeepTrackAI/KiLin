@@ -237,5 +237,225 @@ assert.match(error.textContent, /Not added: missing.pdf/);
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+    def test_workspace_shortcuts_use_current_accepted_state(self):
+        self._run(r'''
+const calls = [];
+let submenu;
+panel.open = (section, path) => {calls.push([section, path]); return true;};
+panel.inspection.active_relations = [
+  {key: {source: "supplement.md", target: "manuscript.md",
+         type: "supplement_to"}, origin: "manual"},
+];
+const actions = Object.fromEntries(panel.workspaceActions("manuscript.md",
+  items => {submenu = Object.fromEntries(items);}));
+actions["Set role…"]();
+assert(Object.hasOwn(submenu, "background"));
+submenu.background();
+assert.deepEqual(calls, [["quick", "manuscript.md"]]);
+assert.deepEqual(latest().edits, [{kind: "role", path: "manuscript.md",
+  role: "background"}]);
+assert.equal(latest().operation, "preview");
+assert.equal(sent.length, 1);
+reply({inspection: accepted, changed: true, preview_id: "role"});
+// A menu created before a lifecycle or project change has no authority.
+panel.opened(project, fixture.payload);
+actions["Set role…"](); submenu.background();
+assert.equal(sent.length, 1);
+panel.inspection.active_relations = [
+  {key: {source: "supplement.md", target: "manuscript.md",
+         type: "supplement_to"}, origin: "rule", rule: "example"},
+];
+const fresh = Object.fromEntries(panel.workspaceActions("manuscript.md",
+  items => {submenu = Object.fromEntries(items);}));
+fresh["Disconnect from…"]();
+assert.match(Object.keys(submenu)[0],
+  /Has dependent supplement.md.*automatic/);
+Object.values(submenu)[0]();
+assert.deepEqual(latest().edits, [{kind: "relation", source: "supplement.md",
+  target: "manuscript.md", relation: "supplement_to", action: "unlink"}]);
+assert.equal(latest().operation, "preview");
+assert.equal(sent.length, 2);
+''')
+
+    def test_link_direction_and_association_preserve_exact_paths(self):
+        self._run(r'''
+selected = ["manuscript.md"];
+panel.element("relation").value = "supplement_to";
+panel.element("target").value = "supplement.md";
+panel.element("direction").value = "incoming";
+panel.stageLink();
+assert.deepEqual(panel.edits, [{kind: "relation", source: "supplement.md",
+  target: "manuscript.md", relation: "supplement_to", action: "link"}]);
+panel.element("direction").value = "outgoing";
+panel.stageLink();
+assert.deepEqual(panel.edits.at(-1), {kind: "relation",
+  source: "manuscript.md",
+  target: "supplement.md", relation: "supplement_to", action: "link"});
+panel.element("direction").value = "incoming";
+panel.element("relation").value = "related_to";
+panel.stageLink();
+assert.deepEqual(panel.edits.at(-1), {kind: "relation",
+  source: "manuscript.md",
+  target: "supplement.md", relation: "related_to", action: "link"});
+for (const path of ["missing.md", "manuscript.md", "../supplement.md"]) {
+  panel.element("target").value = path;
+  panel.stageLink();
+}
+assert.equal(panel.edits.length, 3);
+assert.equal(sent.length, 0);
+''')
+
+    def test_pending_prompt_waits_for_opened_and_is_not_repeated(self):
+        self._run(r'''
+const prompts = [];
+panel.open = (section, path, paths) => {
+  prompts.push([section, paths]); return true;
+};
+panel.promptNewPending();
+assert.deepEqual(prompts, []);
+busy = true;
+panel.lifecycle({project, inspection: accepted,
+  new_pending_roles: ["supplement.md"]});
+panel.lifecycle({project, inspection: accepted, new_pending_roles: []});
+panel.promptNewPending();
+assert.deepEqual(prompts, []);
+panel.opened(project, fixture.payload);
+busy = false;
+panel.promptNewPending();
+assert.deepEqual(prompts, [["pending", ["supplement.md"]]]);
+panel.opened(project, fixture.payload);
+panel.promptNewPending();
+assert.equal(prompts.length, 1);
+// A subsequent inspection can show that a queued path is no longer pending.
+panel.lifecycle({project, inspection: accepted,
+  new_pending_roles: ["manuscript.md"]});
+const after = structuredClone(fixture.payload);
+after.inspection.pending_roles = ["supplement.md"];
+panel.opened(project, after); panel.promptNewPending();
+assert.equal(prompts.length, 1);
+// No delayed prompt following a failed physical operation or another project.
+panel.lifecycle({project, inspection: accepted,
+  new_pending_roles: ["supplement.md"]});
+panel.transportFailed("index error");
+panel.opened(project, fixture.payload); panel.promptNewPending();
+panel.lifecycle({project: "foreign", inspection: accepted,
+  new_pending_roles: ["supplement.md"]});
+panel.opened(project, fixture.payload); panel.promptNewPending();
+assert.equal(prompts.length, 1);
+''')
+
+    def test_workspace_decoration_uses_active_dependency_edges_only(self):
+        self._run(r'''
+function node(path = "") {
+  const classes = new Set(), children = [], listeners = new Map();
+  return {dataset: {path}, children, listeners, classes,
+    classList: {remove: name => classes.delete(name),
+      toggle: (name, value) => value ? classes.add(name) : classes.delete(name)
+    },
+    setAttribute() {},
+    addEventListener: (name, callback) => listeners.set(name, callback),
+    append(child) {
+      children.push(child);
+      child.remove = () => children.splice(children.indexOf(child), 1);
+    },
+    querySelector(selector) {
+      return children.find(child => child.className?.split(" ")
+        .includes(selector.slice(1)));
+    }
+  };
+}
+const parent = node("sources/manuscript.md");
+const dependent = node("sources/supplement.md");
+const unrelated = node("templates/supplement.md");
+globalThis.document = {querySelectorAll: () => [parent, dependent, unrelated],
+  createElement: () => node()};
+const edges = [
+  {key: {source: "supplement.md", target: "manuscript.md",
+         type: "supplement_to"}, origin: "manual"},
+  {key: {source: "manuscript.md", target: "supplement.md",
+         type: "related_to"}, origin: "manual"}
+];
+panel.inspection.active_relations = edges;
+panel.decorateWorkspace();
+assert(dependent.classes.has("source-org-dependent"));
+assert(!parent.classes.has("source-org-dependent"));
+assert.equal(unrelated.children.length, 0);
+const chain = dependent.querySelector(".source-org-chain");
+assert.match(chain.title, /Depends on manuscript.md/);
+assert.match(chain.title, /Associated with manuscript.md/);
+assert.equal(chain.type, "button");
+panel.decorateWorkspace();
+assert.equal(dependent.children.filter(child =>
+  child.className === "source-org-chain").length, 1);
+panel.inspection.active_relations = [edges[1]];
+panel.decorateWorkspace();
+assert(!dependent.classes.has("source-org-dependent"));
+assert(dependent.querySelector(".source-org-chain"));
+panel.inspection.active_relations = [];
+panel.decorateWorkspace();
+assert.equal(dependent.querySelector(".source-org-chain"), undefined);
+''')
+
+
+    def test_pending_import_preserves_question_with_assigned_attachments(self):
+        source = (_ROOT / "app.js").read_text(encoding="utf-8")
+        function = extract_function(source, "sendQuestion")
+        result = run_node(function + r'''
+const assert = require("node:assert/strict");
+const answerSettingsSave = {pending: false, uncertain: false};
+let unansweredQuestion, answeringConversationId, draft, opened;
+const activeConversationId = "chat";
+const setQuestionDraft = text => {draft = text;};
+const error = {textContent: "", classList: {remove() {}}};
+globalThis.kilinSourceOrganizationPanel = {
+  pendingAttachments: () => [],
+  newPendingPaths: () => ["supplement.md"],
+  open: (...args) => {opened = args;},
+};
+sendQuestion({question: "Check this", files: ["sources/manuscript.md"],
+  leftOut: []});
+assert.equal(draft, "Check this\n\nAttached files:\n- sources/manuscript.md");
+assert.deepEqual(opened, ["pending", "", ["supplement.md"]]);
+assert.match(error.textContent, /Newly imported files need source roles/);
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_discovery_controls_edit_the_same_declaration_draft(self):
+        self._run(r'''
+function node() {
+  return {children: [], value: "", append(item) {this.children.push(item);},
+    replaceChildren() {this.children = [];},
+    addEventListener(name, callback) {this[name] = callback;}};
+}
+const host = node();
+fields.set("rule-controls", host);
+const original = panel.element("rules").value;
+const rule = JSON.parse(original)[0];
+assert.equal(rule.mode, "apply");
+let defaultChoices;
+panel.options = (id, choices) => {defaultChoices = choices;};
+globalThis.document = {createElement: node};
+panel.renderOrdinarySettings();
+assert(defaultChoices.some(([id]) => id === "unassigned"));
+let control = host.children[0].children[0];
+assert.equal(control.value, "apply");
+control.value = "propose"; control.change();
+assert.deepEqual(panel.previewFields().organization.automatic_rules,
+  [{...rule, mode: "propose"}]);
+control = host.children[0].children[0];
+control.value = ""; control.change();
+assert.deepEqual(panel.previewFields().organization.automatic_rules, []);
+control = host.children[0].children[0];
+control.value = "apply"; control.change();
+assert.equal(panel.previewFields().organization, undefined);
+assert.equal(sent.length, 0);
+// An invalid advanced draft is reported, not silently replaced.
+panel.element("rules").value = "not valid JSON";
+panel.renderOrdinarySettings();
+assert.equal(panel.element("rules").value, "not valid JSON");
+assert.match(host.textContent, /Correct the discovery-rule JSON/);
+''')
+
+
 if __name__ == "__main__":
     unittest.main()
