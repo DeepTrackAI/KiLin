@@ -378,6 +378,8 @@ class ChatEngine:
         Delete managed source copies through the core and reindex.
     sync_sources(decisions)
         Apply the user's choice for each changed source, then reindex.
+    source_organization(request)
+        Inspect or explicitly edit accepted semantic source organization.
     edit_folder(folder, operation)
         Delegate editing outputs/ and templates/ to the core API.
     rename_project(name)
