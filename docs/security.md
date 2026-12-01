@@ -31,8 +31,8 @@ data protections remain important.
 
 ## Workspace source-access policy
 
-**Project tools may read source content only from the project's explicit
-source selection within its workspace.** A path appearing in a document,
+**Project tools and semantic discovery may read original source content
+only from the project's explicit source selection within its workspace.** A path appearing in a document,
 a model response, a bibliography command or a tool argument is a reference,
 not permission to import or read another file. The active selected-source
 inventory establishes authorization; filesystem existence alone does not.
@@ -50,7 +50,7 @@ redirect reads. They must not fall back from an absent selected source to
 another file with the same name at the workspace root or in the original
 import directory. Missing or ambiguous dependencies are reported.
 
-The reusable `tools/_shared/source_access.py` helper applies these checks
+The reusable core `_source_access.py` helper applies these checks
 for reference checking. In particular, `.tex` references to `.bib` and
 `.bbl` files resolve **only** to explicitly selected workspace sources;
 when the same filename exists in several selected directories, the

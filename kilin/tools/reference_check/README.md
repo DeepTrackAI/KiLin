@@ -76,7 +76,11 @@ For "check the references of the Smith paper", the tool:
    beside the referring `.tex` file takes precedence; otherwise one
    uniquely named selected file can be used. Ambiguous names, rejected
    paths and unavailable files are reported rather than guessed. The
-   workspace source boundary, including symlink and traversal checks,
+   semantic source manifest may link both the declared database and the
+   same-directory compiled companion. Discovery shares the literal name
+   and path-resolution primitives but does not select which reference
+   list this tool reads. See [deterministic discovery](../../../docs/source_manifest.md#deterministic-bibliography-discovery).
+   The workspace source boundary, including symlink and traversal checks,
    is described in [Security](../../../docs/security.md). `\bibitem` entries keep their
    printed order; `.bib` entries are assigned inferred numbers in
    order of first citation and only cited ones are listed, since a

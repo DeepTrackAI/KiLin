@@ -56,8 +56,8 @@ separately declare `retrieval.related_evidence` and `retrieval.related_lookup`;
 these are not conversation evidence or tool settings. See the
 [source-organization schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations)
 for defaults and validation. [Accepted source organization](source_manifest.md)
-owns project-local assignments, links and settings; discovery and relationship
-expansion remain subsequent work.
+owns project-local assignments, links, settings and deterministic discovery
+previews; retrieval relationship expansion remains subsequent work.
 
 The runtime catalog captures the raw JSON and validated definition once per
 process, in filename order. Structural validation precedes resolution of

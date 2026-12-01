@@ -193,8 +193,11 @@ auxiliary resources: a BibTeX entry and a compiled `\bibitem` can each
 be searched with its original source provenance. The lightweight
 extractors do not compile LaTeX or prove that a cited paper supports a
 scientific claim. Bibliographic declarations in a `.tex` document are
-resolved by `reference_check` only against files explicitly included
-in the workspace source inventory. See the
+resolved by the reference checker and semantic discovery only against files
+explicitly included in the workspace source inventory. The accepted manifest
+can link both declared databases and same-directory compiled companions during
+[deterministic discovery](source_manifest.md#deterministic-bibliography-discovery).
+The reference checker independently retains its consumption precedence. See the
 [workspace source-access policy](security.md#workspace-source-access-policy).
 
 The intrinsic eligibility rules in `source_eligibility.py` distinguish

@@ -202,6 +202,38 @@ class TestLatexReferences(unittest.TestCase):
         self.assertEqual(found.source, "draft.bbl")
         self.assertEqual(found.keys[2], "rubinov10")
 
+    def test_inline_compiled_database_consumption_precedence(self) -> None:
+        # Semantic discovery may link both files; the checker still uses
+        # exactly one bibliography strategy, in the established order.
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            paper = root / "draft.tex"
+            database = root / "refs.bib"
+            compiled = root / "draft.bbl"
+            database.write_text(BIB, encoding="utf-8")
+            compiled.write_text(BIBLIOGRAPHY, encoding="utf-8")
+            available = {
+                Path("refs.bib"): database,
+                Path("draft.bbl"): compiled,
+            }
+            inline = PAPER.replace(r"\end{document}",
+                                   BIBLIOGRAPHY + r"\end{document}")
+            paper.write_text(inline, encoding="utf-8")
+            result = latex_references(_chunks(inline), paper,
+                                      bibliography_files=available)
+            self.assertEqual(result.source, "thebibliography")
+            self.assertEqual(result.keys[1], "mij17")
+            paper.write_text(PAPER, encoding="utf-8")
+            result = latex_references(_chunks(PAPER), paper,
+                                      bibliography_files=available)
+            self.assertEqual(result.source, "draft.bbl")
+            self.assertEqual(result.keys[1], "mij17")
+            del available[Path("draft.bbl")]
+            result = latex_references(_chunks(PAPER), paper,
+                                      bibliography_files=available)
+            self.assertEqual(result.source, "refs.bib")
+            self.assertEqual(result.keys[1], "rubinov10")
+
     def test_verbatim_citations_are_not_real_citations(self) -> None:
         paper = (
             "\\begin{document}\n"
