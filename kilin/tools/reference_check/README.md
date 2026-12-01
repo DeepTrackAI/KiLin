@@ -66,20 +66,19 @@ For "check the references of the Smith paper", the tool:
    resolved to ("(Smith et al., 2020) [12]").
 
    A LaTeX paper (`.tex`) is read by `_latex.py` instead of steps 2 and 4.
-   Its references come from a `thebibliography` environment in the file,
-   else a **selected and indexed** `.bbl` companion, else the **selected
-   and indexed** `.bib` files named by `\bibliography` or
-   `\addbibresource` (with `@string` abbreviations expanded). The
-   checker never opens unselected files, even when a LaTeX command names
-   them or an unselected copy exists beside the paper. All files must
-   already be in the project source inventory. A matching bibliography
-   beside the referring `.tex` file takes precedence; otherwise one
-   uniquely named selected file can be used. Ambiguous names, rejected
-   paths and unavailable files are reported rather than guessed. The
-   semantic source manifest may link both the declared database and the
-   same-directory compiled companion. Discovery shares the literal name
-   and path-resolution primitives but does not select which reference
-   list this tool reads. See [deterministic discovery](../../../docs/source_manifest.md#deterministic-bibliography-discovery).
+   Its references come from an inline `thebibliography` environment,
+   else an accepted compiled `.bbl` companion, else accepted `.bib`
+   databases (declared order first, then explicitly linked databases).
+   The citing view permits only the configured lookup relations and
+   roles. Literature and Reviewing enable `bibliography_for`; an
+   unlinked or suppressed file cannot be reopened merely because a TeX
+   directive names it. The full selected inventory supplies names for
+   ambiguity and unavailable-file diagnostics, not access authority.
+   File reads verify original bytes against the captured index generation.
+   Independent publication candidates are selected separately from the
+   citing view; permitted related evidence may support a matched paper
+   without becoming a publication identity. Related quotes retain their
+   physical source path. No bibliography entry is scientific evidence.
    The workspace source boundary, including symlink and traversal checks,
    is described in [Security](../../../docs/security.md). `\bibitem` entries keep their
    printed order; `.bib` entries are assigned inferred numbers in
@@ -228,6 +227,19 @@ reference-resolution pipeline, without changing its lookup precedence.
 ## Defaults
 
 ### `SETTINGS`
+
+- `TARGET_ROLES` (default `[]`): Accepted roles for selecting the citing anchor.
+  Empty means unrestricted roles.
+- `CANDIDATE_ROLES` (default `[]`): Accepted roles for independent publication candidates.
+  Empty means unrestricted roles.
+- `EVIDENCE_ROLES` (default `[]`): Accepted roles for related scientific evidence.
+  Empty means unrestricted roles.
+- `LOOKUP_ROLES` (default `[]`): Accepted roles for related bibliography lookup.
+  Empty means unrestricted roles.
+- `RELATED_EVIDENCE` (default `[]`): One-hop relations permitting supporting passages.
+  Empty disables expansion.
+- `RELATED_LOOKUP` (default `[]`): One-hop relations permitting bibliography lookup.
+  Empty disables expansion.
 
 - `MAX_LISTED` (default `20`): Most items listed in the chat for each kind
   (found, probable and missing references, checked claims, those needing

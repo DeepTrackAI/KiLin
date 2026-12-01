@@ -58,9 +58,10 @@ from pathlib import Path
 from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
-from kilin.project import open_project
+from kilin.project import QAProject, open_project
 from kilin.project_type import ProjectTypeId, project_type
 from kilin.tools import ToolUse
+from kilin.tools._contract import _validate_tool_policies
 from kilin.tools._registry import _parse_settings, registered_tools
 from kilin.trace_logging import NullTraceLogger, TraceSink
 
@@ -106,6 +107,7 @@ def project_tool_settings(
     tools = []
     for name, uses in _tool_uses(project.profile.type_id).items():
         _, type_settings, per_intent = _split_settings(uses)
+        _validate_effective(project, name, uses, saved.get(name, {}))
         tools.append({
             "name": name,
             "summary": registered_tools()[name].summary,
@@ -166,11 +168,6 @@ def save_tool_settings(
             f"{name}: {', '.join(fixed)} cannot be changed for the project."
         )
     values = _json_values(settings)
-    for use in uses.values():
-        _parse_settings(
-            registered_tools()[name],
-            {**_json_values(asdict(use.settings)), **values}, name
-        )
     changed = {
         key: value
         for key, value in values.items()
@@ -187,6 +184,7 @@ def save_tool_settings(
         for key, value in before.items()
         if key not in values
     }
+    _validate_effective(project, name, uses, {**kept, **changed})
     parser.remove_section(section)
     if kept or changed:
         parser.add_section(section)
@@ -233,14 +231,63 @@ def with_project_settings(root: Path, use: ToolUse) -> ToolUse:
     saved = _saved_settings(root).get(use.name)
     if not saved:
         return use
-    return ToolUse(
-        use.name,
-        _parse_settings(
-            registered_tools()[use.name],
-            {**_json_values(asdict(use.settings)), **saved},
-            f"profile.ini [{TOOL_SECTION_PREFIX}{use.name}]",
-        ),
+    tool = registered_tools()[use.name]
+    parsed = _parse_settings(
+        tool, {**_json_values(asdict(use.settings)), **saved},
+        f"profile.ini [{TOOL_SECTION_PREFIX}{use.name}]",
     )
+    if tool.source_policies is not None:
+        _validate_accepted_policies(open_project(root), use.name, parsed)
+    return ToolUse(use.name, parsed)
+
+
+def _validate_accepted_policies(
+    project: QAProject, name: str, settings: object,
+) -> None:
+    """Validate tool policies without adopting newer installed settings.
+
+    Parameters
+    ----------
+    project: QAProject
+        Workspace owning the accepted vocabulary.
+    name: str
+        Registered tool identifier.
+    settings: object
+        Parsed effective settings for one use of the tool.
+
+    """
+    tool = registered_tools()[name]
+    if tool.source_policies is not None:
+        from kilin.source_manifest import read_source_manifest
+
+        declaration = read_source_manifest(project).manifest.organization
+        _validate_tool_policies(tool, settings, declaration.declaration)
+
+
+def _validate_effective(
+    project: QAProject, name: str, uses: dict[str, ToolUse],
+    overrides: dict[str, object],
+) -> None:
+    """Validate every intent against the merged persisted overrides.
+
+    Parameters
+    ----------
+    project: QAProject
+        Workspace owning accepted organization settings.
+    name: str
+        Registered tool identifier.
+    uses: dict[str, ToolUse]
+        Per-intent base settings.
+    overrides: dict[str, object]
+        Complete proposed project overrides, including retained values.
+
+    """
+    tool = registered_tools()[name]
+    for use in uses.values():
+        parsed = _parse_settings(
+            tool, {**_json_values(asdict(use.settings)), **overrides}, name,
+        )
+        _validate_accepted_policies(project, name, parsed)
 
 
 def _tool_uses(type_id: ProjectTypeId) -> dict[str, dict[str, ToolUse]]:

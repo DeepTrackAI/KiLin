@@ -45,10 +45,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from kilin._source_access import selected_source_file
-from kilin.tools._contract import ToolContext
+from kilin.tools._contract import ToolContext, ToolSourceServices
 
 __all__ = [
     "selected_paths",
+    "optional_source_bytes",
     "selected_source_file",
 ]
 
@@ -74,3 +75,29 @@ def selected_paths(context: ToolContext) -> frozenset[Path]:
     if callable(inventory):
         return frozenset(inventory())
     return frozenset(chunk.path for chunk in context.chunks)
+
+
+def optional_source_bytes(
+    services: ToolSourceServices, path: Path,
+) -> bytes | None:
+    """Read a verified member unless raw access was unavailable at capture.
+
+    Parameters
+    ----------
+    services: ToolSourceServices
+        Bound physical access service.
+    path: pathlib.Path
+        Exact member to read.
+
+    Returns
+    -------
+    bytes | None
+        Verified content, or None for recorded raw unavailability. A stale
+        identity or unauthorized member is an error, not a fallback.
+
+    """
+    if any(item.path.as_posix() == path.as_posix()
+           and item.reason == "raw_unavailable"
+           for item in services.view.unavailable):
+        return None
+    return services.read_bytes(path)

@@ -57,7 +57,8 @@ these are not conversation evidence or tool settings. See the
 [source-organization schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations)
 for defaults and validation. [Accepted source organization](source_manifest.md)
 owns project-local assignments, links, settings and deterministic discovery
-previews; retrieval relationship expansion remains subsequent work.
+previews; ordinary retrieval and scoped tool services resolve one-hop
+relationships against these accepted settings.
 
 The runtime catalog captures the raw JSON and validated definition once per
 process, in filename order. Structural validation precedes resolution of

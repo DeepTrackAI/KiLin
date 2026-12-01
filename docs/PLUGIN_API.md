@@ -151,6 +151,7 @@ could appear compatible. The descriptor has the following fields:
 | `follows_up` | Whether the tool always operates on an earlier answer; defaults to false. |
 | `follows_up_when(question)` | Optional predicate for conditional follow-up behavior. |
 | `routing(settings, project_root, others)` | Optional project-specific `ToolRouting` or `None`; `others` contains settings of other intents using the tool. |
+| `source_policies(settings)` | Optional pure tuple of `SourcePolicy` declarations; identifiers are validated at configuration boundaries. |
 | `workspace_resources(settings)` | Optional tuple of `WorkspaceResource` declarations for new workspaces. |
 
 Settings must round-trip through `dataclasses.asdict` and JSON. Use strings,
@@ -183,6 +184,7 @@ Treat indexed data and host-owned records as read-only.
 | `project_root`, `source_root` | Workspace root and optional saved source root. |
 | `chunks`, `graph`, `rank`, `retrieval_count` | Indexed `Chunk` records, `CodeGraph`, complete hybrid ranking and configured retrieval count. |
 | `source_files()`, `unsearchable(paths)` | Selected source paths and sizes; files without indexed text. |
+| `source_view(policy, scope)` | Optional host factory returning `ToolSourceServices` bound to one operation generation. |
 | `retrieve(request)` | Optional bounded retrieval returning `RetrievalResult`. |
 | `card(path)` | Optional indexed metadata/statements mapping or `None`, without a new model call. |
 | `ask_router(system, prompt, max_new_tokens)` | Controlled router call, greedy and without thinking. |
@@ -257,11 +259,46 @@ original passages consume the hard global passage and estimated-token
 budgets only once. `groups` reports represented physical members, lookup
 membership, unavailable members and actual anchor representation; coverage
 counts evidence-bearing groups and anchors separately.
-The result carries its resolved view. Automatic tool-policy resolution and
-view-bound `ToolContext.rank`, `chunks`, card and raw-read services remain
-subsequent work. Authors must not discard a view or fall back to unrestricted
-`rank()` when a required service is unavailable. Do not scan the project
-or open metadata independently from a tool to invent an operation snapshot.
+The result carries its resolved view. New scoped tools obtain services
+through `require_source_services(context, policy, scope)`. The host captures
+one generation lazily and resolves all subsequent views for that tool run
+against it. For example:
+
+```python
+from kilin.tools import SourcePolicy, SourceScope, require_source_services
+
+citing = require_source_services(
+    context, SourcePolicy(related_lookup=("bibliography_for",)),
+    SourceScope("restricted", (manuscript,)),
+)
+for path in citing.view.lookup:
+    data = citing.read_bytes(path)
+```
+
+This example assumes the project accepts `bibliography_for` and `manuscript`
+is an eligible relative `Path`. The returned `ToolSourceServices` exposes
+`view`, immutable `chunks`, `files` (including unindexed members), scoped
+`rank(text)`, `retrieve(request)`, `card(path)`, `read_bytes(path)` and
+`validate()`. Construct bounded requests with `view=services.view` to
+inherit the exact scope; the host rejects scope changes. Query embeddings
+are reused across views within one run. Raw views cannot rank. Cards are
+available only for eligible independent anchors, and lookup-only members
+are not document ranking evidence. `read_bytes` verifies the captured
+content digest and existing workspace containment. Validate before saving
+derived output. Changed operation identities cause an explicit conflict.
+
+Tools may declare `source_policies(settings)` on their descriptor;
+`check_source_ids` validates arrays of distinct identifiers, and
+`validate_source_policy` checks the accepted vocabulary. The bound type
+validates declared policies at load time; project overrides validate merged
+settings before persistence against accepted organization. Runtime views
+are always validated again. Empty role arrays in the reference tools mean
+unrestricted roles; empty relation arrays disable expansion. Missing scoped
+services are errors, not permission to fall back to `context.rank()`.
+The original `chunks`, `rank`, `source_files` and related inventory services
+remain available for tools intentionally working on physical inventory.
+Do not scan the project or open metadata independently from a tool to
+invent an operation snapshot.
 These APIs preserve correctness of selection and provenance, not security
 against arbitrary trusted in-process Python. No plugin sandbox is provided.
 

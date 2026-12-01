@@ -88,6 +88,33 @@ class TestProjectToolSettings(ToolSettingsFixture):
 
 class TestSaveToolSettings(ToolSettingsFixture):
 
+    def test_scoped_settings_validate_vocabulary_before_write(self):
+        profile = self.root / "profile.ini"
+        before = profile.read_bytes()
+        for values in (
+            {"candidate_roles": ["unknown"]},
+            {"related_lookup": ["unknown"]},
+            {"related_evidence": ["supplement_to", "supplement_to"]},
+            {"target_roles": "paper"},
+        ):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                save_tool_settings(self.root, "reference_check", values)
+            self.assertEqual(profile.read_bytes(), before)
+        save_tool_settings(self.root, "reference_check", {
+            "candidate_roles": ["paper"],
+            "related_evidence": ["supplement_to"],
+        })
+        use = next(intent.tool for intent in
+                   project_type("literature").intents.values()
+                   if intent.tool and intent.tool.name == "reference_check")
+        parsed = with_project_settings(self.root, use).settings
+        self.assertEqual(parsed.candidate_roles, ("paper",))
+        self.assertEqual(parsed.related_evidence, ("supplement_to",))
+        self.assertEqual(parsed.related_lookup, ("bibliography_for",))
+        save_tool_settings(self.root, "reference_check", {"verify": False})
+        self.assertEqual(with_project_settings(self.root, use).settings
+                         .candidate_roles, ("paper",))
+
     def test_only_changed_values_are_saved_and_shown(self):
         trace = MagicMock()
         tools = save_tool_settings(

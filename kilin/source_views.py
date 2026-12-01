@@ -19,6 +19,7 @@ Module Structure
 - ``SourceGroup`` and ``UnavailableMember``: anchor-centered membership.
 - ``capture_source_inventory`` and ``resolve_source_view``: pure services.
 - ``validate_source_view`` and ``read_source_bytes``: consistency checks.
+- ``validate_source_policy``: accepted-vocabulary validation.
 
 Examples
 --------
@@ -47,7 +48,7 @@ from kilin._source_manifest import (
     root_binding,
 )
 from kilin.source_eligibility import document_candidate
-from kilin.source_organization import _identifier
+from kilin.source_organization import SourceOrganization, _identifier
 
 if TYPE_CHECKING:
     from kilin.source_manifest import SourceManifestInspection
@@ -57,7 +58,7 @@ __all__ = [
     "SourceFileState", "SourceInventory", "SourceOperation", "SourceView",
     "SourceGroup", "UnavailableMember", "SourceViewConflict",
     "capture_source_inventory", "resolve_source_view",
-    "validate_source_view", "read_source_bytes",
+    "validate_source_view", "validate_source_policy", "read_source_bytes",
 ]
 
 ScopeMode: TypeAlias = Literal["project", "preferred", "restricted"]
@@ -531,6 +532,40 @@ def capture_source_inventory(
     ) for path in selected), index_generation)
 
 
+
+def validate_source_policy(
+    policy: SourcePolicy, organization: SourceOrganization,
+) -> None:
+    """Check a policy against the supplied accepted vocabulary.
+
+    Parameters
+    ----------
+    policy: SourcePolicy
+        Syntax-validated operation declaration.
+    organization: SourceOrganization
+        Vocabulary accepted by a project or declared by its type.
+
+    Raises
+    ------
+    ValueError
+        If a role or relation is not declared by the organization.
+
+    """
+    declaration = organization
+    for name in ("target_roles", "candidate_roles", "evidence_roles",
+                 "lookup_roles"):
+        values = getattr(policy, name)
+        unknown = set(values or ()) - set(declaration.roles)
+        if unknown:
+            raise ValueError(f"Policy {name} has unaccepted roles: "
+                             f"{sorted(unknown)}. Adopt or revise settings.")
+    unknown = set((*policy.related_evidence, *policy.related_lookup)) - set(
+        declaration.relation_ids
+    )
+    if unknown:
+        raise ValueError(f"Policy has unaccepted relations: {sorted(unknown)}."
+                         " Adopt or revise settings.")
+
 def _operation(
     inspection: SourceManifestInspection, inventory: SourceInventory,
     policy: SourcePolicy, scope: SourceScope,
@@ -572,19 +607,7 @@ def _operation(
         raise ValueError("Source scope contains unselected operands.")
     manifest = inspection.snapshot.manifest
     declaration = manifest.organization.declaration
-    for name in ("target_roles", "candidate_roles", "evidence_roles",
-                 "lookup_roles"):
-        values = getattr(policy, name)
-        unknown = set(values or ()) - set(declaration.roles)
-        if unknown:
-            raise ValueError(f"Policy {name} has unaccepted roles: "
-                             f"{sorted(unknown)}. Adopt or revise settings.")
-    unknown = set((*policy.related_evidence, *policy.related_lookup)) - set(
-        declaration.relation_ids
-    )
-    if unknown:
-        raise ValueError(f"Policy has unaccepted relations: {sorted(unknown)}."
-                         " Adopt or revise settings.")
+    validate_source_policy(policy, declaration)
     retained = tuple(Path(canonical_path(name))
                      for name in inspection.retained_versions)
     return SourceOperation(manifest.revision, inspection.snapshot.sha256,

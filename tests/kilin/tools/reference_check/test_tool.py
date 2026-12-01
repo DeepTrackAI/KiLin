@@ -35,7 +35,7 @@ from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
     assert_registry_entry,
 )
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 PAPER = """Introduction
 Brain networks can be analysed with graph theory [1]. Software such as
@@ -175,6 +175,7 @@ class TestReferenceCheckRun(unittest.TestCase):
             confirm=Mock(return_value=choice),
             trace=SimpleNamespace(emit=Mock()), trace_turn_id=None,
         )
+        bind_sources(context)
         request = ToolRequest(question, question)
         if not interactive:
             context.confirm = None

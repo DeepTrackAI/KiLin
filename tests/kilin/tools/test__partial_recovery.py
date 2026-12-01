@@ -32,7 +32,7 @@ from kilin.tools.find_passages import tool as passages_tool
 from kilin.tools.show_source import tool as source_tool
 from kilin.tools.reference_check import tool as reference_tool
 from kilin.tools.suggest_reference import tool as suggest_tool
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 from tests.kilin.tools.reference_check import test_tool as reference_fixture
 
 
@@ -146,6 +146,7 @@ class TestIndependentRecovery(unittest.TestCase):
             result = reference_tool._verify(
                 report, {passage.path: [passage]},
                 reference_tool.ReferenceCheckSettings(), context,
+                rank=context.rank,
             )
         self.assertEqual(context.ask_model.call_count, 3)
         self.assertEqual(len(result.verdicts), 3)
@@ -167,6 +168,7 @@ class TestIndependentRecovery(unittest.TestCase):
         context.chunks = pieces
         context.rank = lambda text: [SimpleNamespace(chunk=p) for p in pieces]
         context.ask_router = Mock(return_value="NONE")
+        bind_sources(context)
         question = "Suggest a reference for: cells exhibit diffusion in tissue"
         result = suggest_tool.run(
             suggest_tool.SuggestReferenceSettings(),
@@ -328,6 +330,7 @@ class TestIndependentRecovery(unittest.TestCase):
         context.rank = lambda text: [SimpleNamespace(chunk=p) for p in pieces]
         with TemporaryDirectory() as directory:
             context.project_root = Path(directory)
+            bind_sources(context)
             with patch.object(reference_tool, "choose_document",
                               return_value=(Path("paper.md"), "named", False)):
                 # Without splitting sentences, so the replies map to the
@@ -352,6 +355,7 @@ class TestIndependentRecovery(unittest.TestCase):
         context.chunks = [passage]
         context.rank = lambda text: [SimpleNamespace(chunk=passage)]
         context.ask_router = Mock(return_value="NONE")
+        bind_sources(context)
         question = "Suggest a reference for: cells exhibit diffusion in tissue"
         result = suggest_tool.run(
             suggest_tool.SuggestReferenceSettings(),

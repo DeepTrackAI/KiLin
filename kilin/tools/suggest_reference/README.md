@@ -81,11 +81,12 @@ maximum output tokens by default (`ANSWER_TOKENS` is `null`). An explicit
 `ANSWER_TOKENS` value imposes a per-call cap. Router calls remain
 deterministic.
 
-With `source_first`, card matches identify candidates but do not establish
-claim support. The tool still calls the complete hybrid `rank()` interface
-for each candidate's original passages and may therefore perform a second
-query embedding. Without the shared retrieval callback, opting in raises
-an explicit error rather than silently reverting to hybrid discovery.
+Both strategies rank only eligible independent publication anchors. Card
+matches identify candidates, not scientific support. Verification binds a
+separate view of the selected anchors, optionally including permitted
+related evidence, with shared query embeddings across the operation.
+Related passages retain original physical citation paths. The required
+scoped host service must be available; no unscoped fallback is allowed.
 
 Its `defaults.json` is independent of `kilin_defaults.json`.
 Project-type tool settings override the keys in `SETTINGS`. Other sections
@@ -99,6 +100,13 @@ publication itself.
 ## Defaults
 
 ### `SETTINGS`
+
+- `CANDIDATE_ROLES` (default `[]`): Accepted roles for independent publication candidates.
+  Empty means unrestricted roles.
+- `EVIDENCE_ROLES` (default `[]`): Accepted roles for related scientific evidence.
+  Empty means unrestricted roles.
+- `RELATED_EVIDENCE` (default `[]`): One-hop relations permitting supporting passages.
+  Empty disables expansion.
 
 - `FILES` (default `5`): Most papers judged, those with the best-ranked
   passages first. Allowed range: 1–20.

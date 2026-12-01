@@ -19,7 +19,10 @@ from kilin.tools import (
     check_int,
     reject_unknown,
     save_output_file,
-    selected_paths,
+    SourcePolicy,
+    SourceScope,
+    ToolSourceServices,
+    require_source_services,
 )
 
 
@@ -85,15 +88,17 @@ def workspace_resources(settings: Settings) -> tuple[WorkspaceResource, ...]:
     ),)
 
 
-def _eligible(settings: Settings, context: ToolContext) -> list[Chunk]:
+def _eligible(
+    settings: Settings, services: ToolSourceServices,
+) -> list[Chunk]:
     """Select at most one complete eligible chunk per selected file.
 
     Parameters
     ----------
     settings: Settings
         Validated limits.
-    context: ToolContext
-        Host-provided indexed chunks and selected source inventory.
+    services: ToolSourceServices
+        Bound lookup view of selected physical files.
 
     Returns
     -------
@@ -102,12 +107,10 @@ def _eligible(settings: Settings, context: ToolContext) -> list[Chunk]:
 
     """
 
-    selected = selected_paths(context)
     first: dict[Path, Chunk] = {}
-    for chunk in context.chunks:
+    for chunk in services.chunks:
         if (
-            chunk.path not in selected
-            or chunk.path.is_absolute()
+            chunk.path.is_absolute()
             or ".." in chunk.path.parts
             or not chunk.path.parts
             or chunk.path.suffix.lower() not in (".md", ".txt")
@@ -142,7 +145,9 @@ def run(
 
     """
 
-    excerpts = _eligible(settings, context)
+    policy = SourcePolicy(purpose="lookup")
+    services = require_source_services(context, policy)
+    excerpts = _eligible(settings, services)
     if not excerpts:
         return ToolResult(
             "No eligible indexed excerpt is available.", (),
@@ -160,6 +165,12 @@ def run(
             {"saved": None, "reason": "no_selection"},
         )
     chunk = excerpts[choice]
+    chosen = require_source_services(
+        context, policy, SourceScope("restricted", (chunk.path,)),
+    )
+    if chunk not in chosen.chunks:
+        raise RuntimeError("Selected excerpt is no longer available.")
+    chosen.validate()
     location = f"{chunk.path.as_posix()}:{chunk.start_line}-{chunk.end_line}"
     note = f"# Source note\n\nSource: {location}\n\n{chunk.text}\n"
     saved = save_output_file(context.project_root, "source_note.md", note)

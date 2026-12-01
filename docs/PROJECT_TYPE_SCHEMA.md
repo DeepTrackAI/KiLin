@@ -210,8 +210,12 @@ evidence, and `none` requests no ordinary evidence. See the
 The two relation policies are independent of `include_related_evidence` and
 comparison semantics. Both arrays must refer to the enclosing type's
 relation vocabulary; unknown IDs, duplicates and non-array values are errors.
-Tool-backed intents must omit both fields, even if empty; their policies will
-be tool-owned. Ordinary intents may retain declarations when retrieval is
+Tool-backed intents must omit both fields, even if empty; their policies are
+tool-owned. `reference_check` and `suggest_reference` declare role and
+relation settings in their `tool` objects. The registered tool validates
+identifier syntax and its optional policy callback is validated against
+the type vocabulary; project overrides additionally use the accepted
+manifest vocabulary. Ordinary intents may retain declarations when retrieval is
 `none`, but no retrieval is enabled by these fields. Literature, writing and
 reviewing ordinary search intents declare `supplement_to` for evidence and
 `bibliography_for` for lookup. Other intents default to empty arrays. These

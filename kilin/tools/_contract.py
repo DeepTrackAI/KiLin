@@ -33,6 +33,11 @@ Key Features
     KíLín's services, including optional bounded retrieval, as plain
     callables; complete hybrid ranking remains unchanged.
 
+- **Scoped sources**
+
+    Bind an immutable source view to original passages, ranking, cards,
+    verified raw bytes, and bounded retrieval services.
+
 - **Result**
 
     Answer, evidence fields, and a JSON-compatible summary.
@@ -64,6 +69,14 @@ Module Structure
 - ``ToolContext`` and ``ToolTrace``
 
     KíLín's services and the tool-facing trace interface.
+
+- ``ToolSourceServices`` and ``require_source_services``
+
+    View-bound source access without unscoped fallback.
+
+- ``check_source_ids``
+
+    Validate a list of distinct role or relation identifiers.
 
 - ``ToolResult``
 
@@ -113,6 +126,11 @@ from kilin.tools._model_calls import (
     load_optional_model_call_settings,
 )
 from kilin.workspace_resources import WorkspaceResource
+from kilin.source_organization import SourceOrganization, _identifier
+from kilin.source_views import (
+    SourceFileState, SourcePolicy, SourceScope, SourceView,
+    validate_source_policy,
+)
 
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
@@ -128,6 +146,9 @@ __all__ = [
     "ToolUse",
     "EarlierTurn",
     "ToolContext",
+    "ToolSourceServices",
+    "require_source_services",
+    "check_source_ids",
     "ToolRequest",
     "ToolTrace",
     "ToolResult",
@@ -291,6 +312,53 @@ class ToolTrace(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class ToolSourceServices:
+    """Bind source operations to one immutable, host-resolved view.
+
+    Attributes
+    ----------
+    view: SourceView
+        Accepted semantic and physical generation and allowed members.
+    chunks: tuple[Chunk, ...]
+        Original indexed passages for the view's ranking purpose, in
+        physical index order. Raw-only views expose no indexed passages.
+    rank: Callable[[str], list[HybridResult]]
+        Rank only authorized original passages before rank fusion.
+    retrieve: Callable[[RetrievalRequest], RetrievalResult]
+        Bounded retrieval; requests must use this view and its scope.
+    card: Callable[[pathlib.Path], Mapping[str, str] | None]
+        Read indexed metadata for an eligible independent anchor.
+    read_bytes: Callable[[pathlib.Path], bytes]
+        Return content-verified bytes of an evidence or lookup member.
+    validate: Callable[[], None]
+        Reject an operation whose semantic or physical state has changed.
+        Call before publishing any derived output.
+
+    Notes
+    -----
+    The host provides the callbacks. This is a provenance contract for
+    trusted tools, not a sandbox for arbitrary Python plugins.
+
+    """
+
+    view: SourceView
+    chunks: tuple[Chunk, ...]
+    rank: Callable[[str], list[HybridResult]]
+    retrieve: Callable[[RetrievalRequest], RetrievalResult]
+    card: Callable[[Path], Mapping[str, str] | None]
+    read_bytes: Callable[[Path], bytes]
+    validate: Callable[[], None]
+
+    @property
+    def files(self) -> tuple[SourceFileState, ...]:
+        """Return physical member identities, including unindexed files."""
+        names = {path.as_posix() for path in
+                 (*self.view.evidence, *self.view.lookup)}
+        return tuple(item for item in self.view.operation.inventory.files
+                     if item.path.as_posix() in names)
+
+
+@dataclass(frozen=True, slots=True)
 class ToolContext:
     """KíLín's services, as a tool may use them.
 
@@ -300,11 +368,13 @@ class ToolContext:
         The project folder (``outputs/`` and ``templates/`` live here; see
         ``kilin.tools._shared.outputs`` and the report-summary tool).
     chunks: Sequence[Chunk]
-        Every indexed chunk, in index order.
+        Every indexed chunk, in index order, for physical inventory tools.
+        Scoped consumers use ``source_view`` instead.
     graph: CodeGraph
         The project's code graph (empty without code).
     rank: Callable[[str], list[HybridResult]]
         Ranks every chunk for a text with the fused search channels.
+        This physical service is not appropriate for a scoped operation.
     retrieval_count: int
         The project's retrieval count, for "top results" decisions.
     unsearchable: Callable[[list[pathlib.Path]], list[pathlib.Path]]
@@ -312,7 +382,7 @@ class ToolContext:
         no indexed text (for coverage reports).
     source_files: Callable[[], dict[pathlib.Path, int]]
         Every selected source file (as in the source manifest) with its
-        size in bytes.
+        size in bytes. This is intentionally the full physical inventory.
     ask_router: Callable[[str, str, int], str]
         Asks the router model ``(system, prompt, max_new_tokens)`` with
         thinking off and greedy decoding; the conversation is untouched.
@@ -393,6 +463,11 @@ class ToolContext:
     fixed_suggestions: tuple[str, ...], optional
         The project type's fixed example requests, for a project without
         sources. Defaults to ``()``.
+    source_view: Callable | None, optional
+        Bind scoped operations to one captured generation for this tool
+        run. None when the host cannot provide these services. A tool
+        requiring them must fail explicitly, not fall back to ``rank`` or
+        ``chunks``.
 
     """
 
@@ -421,6 +496,49 @@ class ToolContext:
     ask_check: Callable[[str, str, int], str] | None = None
     suggestions: Callable[[], Sequence[Suggestion]] | None = None
     fixed_suggestions: tuple[str, ...] = ()
+    source_view: (
+        Callable[[SourcePolicy, SourceScope], ToolSourceServices] | None
+    ) = None
+
+
+def require_source_services(
+    context: ToolContext, policy: SourcePolicy = SourcePolicy(),
+    scope: SourceScope = SourceScope(),
+) -> ToolSourceServices:
+    """Request a scoped service, never an implicit physical fallback.
+
+    Parameters
+    ----------
+    context: ToolContext
+        Active tool host services.
+    policy: SourcePolicy, optional
+        Effective source policy, document discovery by default.
+    scope: SourceScope, optional
+        Explicit scope, project-wide by default.
+
+    Returns
+    -------
+    ToolSourceServices
+        Bound source services for this operation.
+
+    Raises
+    ------
+    RuntimeError
+        If the host does not supply the requested policy and scope.
+
+    """
+    bind = getattr(context, "source_view", None)
+    if not callable(bind):
+        raise RuntimeError("Scoped access requires ToolContext.source_view.")
+    result = bind(policy, scope)
+    if not isinstance(result, ToolSourceServices):
+        raise RuntimeError("Host did not return scoped source services.")
+    operation = result.view.operation
+    if (operation.policy != policy or operation.scope.mode != scope.mode
+            or tuple(p.as_posix() for p in operation.scope.paths)
+            != tuple(p.as_posix() for p in scope.paths)):
+        raise RuntimeError("Host returned a different policy or scope.")
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -511,6 +629,10 @@ class Tool:
         Package directory assigned by the registry, not by the author.
     workspace_resources: Callable | None
         Optional declaration of packaged resources for a new project.
+    source_policies: Callable[[object], tuple[SourcePolicy, ...]] | None
+        Optional pure declaration of policies used by validated settings.
+        The core validates their identifiers against the project type and
+        the project's accepted vocabulary before running the tool.
     version: str
         Required independent implementation version (SemVer 2.0.0).
     api_version: int
@@ -531,6 +653,9 @@ class Tool:
     ) = None
     workspace_resources: (
         Callable[[object], tuple[WorkspaceResource, ...]] | None
+    ) = None
+    source_policies: (
+        Callable[[object], tuple[SourcePolicy, ...]] | None
     ) = None
     version: str = field(kw_only=True)
     api_version: int = field(kw_only=True)
@@ -745,3 +870,60 @@ def check_choice(
         )
 
     return value
+
+
+def check_source_ids(
+    where: str, data: Mapping[str, object], key: str,
+    default: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Read distinct role or relation identifiers without normalization.
+
+    Parameters
+    ----------
+    where: str
+        Diagnostic location of the settings.
+    data: Mapping[str, object]
+        Raw JSON-compatible tool settings.
+    key: str
+        Setting containing a list of identifiers.
+    default: tuple[str, ...], optional
+        Immutable value used when the key is absent. Defaults to empty.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Ordered identifiers. Vocabulary validation occurs separately.
+
+    """
+    values = data.get(key, default)
+    if not isinstance(values, (list, tuple)):
+        raise ValueError(f"{where}.{key} requires a list of identifiers.")
+    result = tuple(_identifier(value, f"{where}.{key}") for value in values)
+    if len(set(result)) != len(result):
+        raise ValueError(f"{where}.{key} contains duplicate identifiers.")
+    return result
+
+
+def _validate_tool_policies(
+    tool: Tool, settings: object, organization: SourceOrganization,
+) -> None:
+    """Validate the policies declared by a tool's effective settings.
+
+    Parameters
+    ----------
+    tool: Tool
+        Registered descriptor, with optional policy declaration.
+    settings: object
+        Validated settings from the type or project overrides.
+    organization: SourceOrganization
+        Vocabulary for the configuration boundary being checked.
+
+    """
+    if tool.source_policies is not None:
+        policies = tool.source_policies(settings)
+        if not isinstance(policies, tuple) or any(
+            not isinstance(policy, SourcePolicy) for policy in policies
+        ):
+            raise ValueError(f"{tool.name}: invalid source policies.")
+        for policy in policies:
+            validate_source_policy(policy, organization)

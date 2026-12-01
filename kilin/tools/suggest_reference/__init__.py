@@ -54,6 +54,7 @@ from .tool import (
     name_statement,
     named_subject,
     parse_settings,
+    source_policies,
     request_of,
     run,
     statement_of,
@@ -67,6 +68,7 @@ __all__ = [
     "name_statement",
     "named_subject",
     "parse_settings",
+    "source_policies",
     "request_of",
     "run",
     "statement_of",
@@ -79,6 +81,7 @@ PLUGIN = Tool(
     "statement, judging each with a quote from its own passages.",
     parse_settings=parse_settings,
     run=run,
+    source_policies=source_policies,
     version="0.1.0",
     api_version=1,
 )

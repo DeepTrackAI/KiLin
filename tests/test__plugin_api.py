@@ -69,10 +69,13 @@ from kilin.tools import (
     SourceInventory, SourceOperation, SourceView, SourceGroup,
     UnavailableMember, SourceViewConflict, SourceGroupCoverage,
     capture_source_inventory, resolve_source_view, validate_source_view,
-    read_source_bytes, group_coverage,
+    read_source_bytes, group_coverage, ToolSourceServices,
+    require_source_services, check_source_ids, validate_source_policy,
 )
 import kilin
 assert kilin.SourcePolicy is SourcePolicy
+assert kilin.ToolSourceServices is ToolSourceServices
+assert kilin.require_source_services is require_source_services
 assert kilin.resolve_source_view is resolve_source_view
 assert SourceScope("restricted").paths == ()
 assert SourcePolicy().grouped is False

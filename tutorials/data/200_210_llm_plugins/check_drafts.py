@@ -206,7 +206,7 @@ def _check_tool(workspace: Path, config: ProjectType) -> None:
         source_files=dict, ask_router=_unexpected, ask_model=_unexpected,
         write=_unexpected, model_id="offline-tutorial", progress=Mock(),
         done=Mock(), confirm=None, trace=Mock(), trace_turn_id="tutorial",
-        source_root=workspace / "sources",
+        source_root=workspace / "sources", source_view=_unexpected,
     )
     folder = workspace / "outputs"
     folder.mkdir(exist_ok=True)

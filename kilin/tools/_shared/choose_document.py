@@ -100,7 +100,7 @@ from kilin.source_eligibility import (
 )
 from kilin.retrievals.document_reading import dominant_path, named_paths
 from kilin.retrievals.source_descriptions import described_sources
-from kilin.tools._contract import ToolContext, ToolRequest
+from kilin.tools._contract import ToolContext, ToolRequest, ToolSourceServices
 from kilin.tools._shared.planning import ask_choice
 
 __all__ = [
@@ -169,6 +169,7 @@ def choose_document(
     prefer: tuple[str, ...] = (),
     avoid: frozenset[Path] = frozenset(),
     paper_only: bool = False,
+    services: ToolSourceServices | None = None,
 ) -> tuple[Path, str, bool] | str:
     """Choose one indexed source file for a request.
 
@@ -194,6 +195,9 @@ def choose_document(
     paper_only: bool, optional
         Require independent documents even for an explicit bibliography
         operand. Defaults to False (explicit file lookup is permitted).
+    services: ToolSourceServices | None, optional
+        Bound target view and ranking service. Defaults to None for
+        existing physical-document consumers.
 
     Returns
     -------
@@ -204,7 +208,16 @@ def choose_document(
 
     """
 
-    sources = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    chunks = context.chunks if services is None else services.chunks
+    sources = list(dict.fromkeys(chunk.path for chunk in chunks))
+    if services is not None:
+        names = {path.as_posix() for path in services.view.targets}
+        sources = [path for path in sources if path.as_posix() in names]
+        selected = services.view.operation.inventory.selected
+        named = named_paths(request.question, list(selected))
+        if named and any(path not in sources for path in named):
+            return "The named file is not an eligible indexed paper."
+
     explicit_lookup = bibliography_lookup(request.question)
     if paper_only and explicit_lookup:
         named = named_paths(request.question, sources)
@@ -217,7 +230,7 @@ def choose_document(
         )
     if paper_only or not explicit_lookup:
         sources = [path for path in sources if document_candidate(path)]
-    if context.chunks and not sources:
+    if (chunks or services is not None) and not sources:
         return "The project has no eligible indexed document to select."
     known = set(sources)
     hits = named_paths(request.question, sources, authors=True)
@@ -244,7 +257,10 @@ def choose_document(
                 for path, _ in counts.most_common(2)
             ]
 
-        ranked = context.rank(request.text) if sources else []
+        ranked = []
+        if sources:
+            rank = context.rank if services is None else services.rank
+            ranked = rank(request.text)
         top = [result for result in ranked if result.chunk.path in known]
         top = top[: context.retrieval_count]
         preferred = [
