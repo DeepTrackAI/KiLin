@@ -8,8 +8,8 @@ documents that meet a condition. The tool:
    the shared GUI choice protocol, validating the returned choice.
 2. Plans the work (one call per document, one per section) and asks
    before a large run; the quick version reads a shorter excerpt of each
-   document (its card and opening).
-3. Reads each selected document once (``_documents``, ``_mapping``):
+   logical group (anchor card and original physical passages).
+3. Maps each selected logical group (``_documents``, ``_mapping``):
    notes for each section, and checked per-document answers.
 4. Writes the report (``_reduce``), checks its structure and completeness,
    and saves it to ``outputs/``. Failed or omitted documents make the result
@@ -20,8 +20,8 @@ Key Features
 
 - **Whole-project scope**
 
-    All indexed documents are considered without a search filter. Limits
-    and failed reads are disclosed rather than marked fully validated.
+    Accepted independent anchors are enumerated before report limits.
+    Related evidence shares an anchor budget; unread members are disclosed.
 
 - **Any project template**
 
@@ -63,6 +63,7 @@ Examples
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -78,6 +79,9 @@ from kilin.tools import (
     ToolRequest,
     ToolResult,
     ToolRouting,
+    SourcePolicy,
+    check_source_ids,
+    require_source_services,
     check_choice,
     check_int,
     reject_unknown,
@@ -92,6 +96,7 @@ from kilin.tools import (
     confirm_plan,
 )
 from kilin.tools._registry import TOOL_PROJECT_SUMMARY
+from kilin.tools._shared.group_reading import reading_policy
 from kilin.tools._shared.report_selection import (
     ReportEntry,
     report_entries,
@@ -112,9 +117,11 @@ from kilin.tools._shared.report_templates import (
 )
 from . import _configuration as _config
 from ._documents import (
+    DocumentExcerpt,
     ProjectDocument,
-    document_excerpt,
-    project_documents,
+    group_documents,
+    physical_citations,
+    prepare_excerpt,
     query_words,
 )
 from ._mapping import (
@@ -148,6 +155,7 @@ from ._reduce import (
     note_groups,
     numeric_support_problem,
     per_document_markdown,
+    physical_marker,
     section_prompt,
 )
 from kilin.workspace_resources import (
@@ -160,6 +168,7 @@ __all__ = [
     "SHIPPED_TEMPLATES_DIR",
     "TEMPLATE_CHOOSE",
     "ProjectSummarySettings",
+    "source_policies",
     "choose_template",
     "parse_settings",
     "project_templates",
@@ -198,9 +207,9 @@ class ProjectSummarySettings:
         ``TEMPLATE_CHOOSE`` to use the one the question names or the user
         chooses.
     document_tokens: int
-        Tokens read from each document (300-16000).
+        Aggregate approximate excerpt tokens per logical group (300-16000).
     max_documents: int
-        Most documents read (1-2000); the others are reported as not read.
+        Most independent anchors (1-2000); others are reported as omitted.
     repair_attempts: int
         Rewrites of a section that misses its limits (0-4).
     confirmation: str
@@ -208,6 +217,12 @@ class ProjectSummarySettings:
     large_batches: int
         With ``when_large``, plans with more model calls than this ask
         first (0-1000).
+    target_roles: tuple[str, ...]
+        Eligible independent anchors; empty imposes no role filter.
+    evidence_roles: tuple[str, ...]
+        Eligible supporting member roles; empty imposes no role filter.
+    related_evidence: tuple[str, ...]
+        Accepted relations to expand; empty reads only each anchor.
 
     """
 
@@ -217,6 +232,9 @@ class ProjectSummarySettings:
     repair_attempts: int = _config.DEFAULT_REPAIR_ATTEMPTS
     confirmation: str = _config.DEFAULT_CONFIRMATION
     large_batches: int = _config.DEFAULT_LARGE_BATCHES
+    target_roles: tuple[str, ...] = _config.DEFAULT_TARGET_ROLES
+    evidence_roles: tuple[str, ...] = _config.DEFAULT_EVIDENCE_ROLES
+    related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
 
 
 def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
@@ -245,7 +263,8 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
     reject_unknown(
         where, data,
         ("template", "document_tokens", "max_documents", "repair_attempts",
-         "confirmation", "large_batches"),
+         "confirmation", "large_batches", "target_roles",
+         "evidence_roles", "related_evidence"),
     )
     defaults = ProjectSummarySettings()
     template = data.get("template", defaults.template)
@@ -274,7 +293,31 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 1000
         ),
+        target_roles=check_source_ids(
+            where, data, "target_roles", defaults.target_roles,
+        ),
+        evidence_roles=check_source_ids(
+            where, data, "evidence_roles", defaults.evidence_roles,
+        ),
+        related_evidence=check_source_ids(
+            where, data, "related_evidence", defaults.related_evidence,
+        ),
     )
+
+
+def source_policies(
+    settings: ProjectSummarySettings,
+) -> tuple[SourcePolicy, ...]:
+    """Declare the report policy for accepted vocabulary validation.
+
+    Parameters
+    ----------
+    settings: ProjectSummarySettings
+        Validated report tool settings.
+
+    """
+    return (reading_policy(settings.target_roles, settings.evidence_roles,
+                           settings.related_evidence),)
 
 
 def workspace_resources(
@@ -550,6 +593,8 @@ def _plan(
     documents: Sequence[ProjectDocument],
     settings: ProjectSummarySettings,
     left_out: int,
+    full_excerpts: Mapping[int, DocumentExcerpt],
+    quick_excerpts: Mapping[int, DocumentExcerpt],
 ) -> ToolPlan:
     """Return the plan of one project report.
 
@@ -563,6 +608,10 @@ def _plan(
         The settings, for the excerpt size.
     left_out: int
         Documents beyond ``max_documents``.
+    full_excerpts: Mapping[int, DocumentExcerpt]
+        Prepared full excerpts, by logical group.
+    quick_excerpts: Mapping[int, DocumentExcerpt]
+        Prepared smaller excerpts for the confirmation alternative.
 
     Returns
     -------
@@ -573,6 +622,10 @@ def _plan(
     """
 
     count = len(documents)
+    readable = sum(bool(excerpt.passages)
+                   for excerpt in full_excerpts.values())
+    quick_readable = sum(bool(excerpt.passages)
+                         for excerpt in quick_excerpts.values())
     writing = len(topics(template)) + sum(
         s.source == SECTION_SOURCE_KEY_DOCUMENTS for s in template.sections
     ) + (1 if template.headline_characters else 0)
@@ -580,16 +633,21 @@ def _plan(
         _config.SECTION_PROMPT_TOKENS + _config.GROUP_TOKENS // 2,
         _config.SECTION_REPLY_TOKENS,
     )
-    read = count * _seconds(
-        _config.MAP_PROMPT_TOKENS + settings.document_tokens,
+    read = sum(_seconds(
+        _config.MAP_PROMPT_TOKENS + estimate_tokens(excerpt.text),
         _config.MAP_REPLY_TOKENS,
-    )
-    quick = count * _seconds(
-        _config.MAP_PROMPT_TOKENS + _config.QUICK_DOCUMENT_TOKENS,
+    ) for excerpt in full_excerpts.values() if excerpt.passages)
+    quick = sum(_seconds(
+        _config.MAP_PROMPT_TOKENS + estimate_tokens(excerpt.text),
         _config.MAP_REPLY_TOKENS,
-    )
+    ) for excerpt in quick_excerpts.values() if excerpt.passages)
     cards = sum(document.card is not None for document in documents)
     scope = f"{count} documents of the project, {cards} with a card"
+    physical = {path.as_posix() for doc in documents for path in doc.paths}
+    if any(len(doc.paths) > 1 or doc.unavailable for doc in documents):
+        scope += f"; {len(physical)} distinct physical evidence files"
+    if readable != count:
+        scope += f"; {count - readable} without a fitting excerpt"
     if left_out:
         scope += f"; {left_out} more are left out (the limit is {count})"
     summary = f"Write a {template.title} from every document."
@@ -603,17 +661,19 @@ def _plan(
         summary=summary,
         scope=scope + ".",
         items=count,
-        batches=count + writing,
-        batches_to_run=count + writing,
-        estimated_seconds=read + write_seconds,
+        batches=readable + (writing if readable else 0),
+        batches_to_run=readable + (writing if readable else 0),
+        estimated_seconds=read + (write_seconds if readable else 0),
         quick_items=count,
-        quick_seconds=quick + write_seconds,
+        quick_seconds=quick + (write_seconds if quick_readable else 0),
         details=(
             f"Reads about {settings.document_tokens} tokens of each "
-            "document, then writes each section from all of them.",
+            "logical document, then writes each section from their notes. "
+            "Shared evidence may occur in multiple map prompts.",
         ),
         quick_label="Shorter reading",
-        quick_note="Each document's card and opening only",
+        quick_note=(f"Smaller aggregate excerpts; {quick_readable} "
+                    f"of {count} groups with fitting passages"),
     )
 
 
@@ -657,8 +717,10 @@ def _write_section(
     documents: Sequence[ProjectDocument],
     source_texts: Mapping[int, str],
     settings: ProjectSummarySettings,
-    context: ToolContext,
+    ask_model: Callable[[str, str, int | None], str],
     failures: list[str],
+    *, logical: bool, memberships: Mapping[int, set[int]],
+    read_memberships: Mapping[int, set[int]],
 ) -> str:
     """Write one section from all documents' notes, fixing its problems.
 
@@ -676,8 +738,14 @@ def _write_section(
         Original indexed source text, assembled once per report run.
     settings: ProjectSummarySettings
         The settings, for repair attempts.
-    context: ToolContext
-        Tool services, for model calls.
+    ask_model: Callable[[str, str, int | None], str]
+        Counted model call adapter.
+    logical: bool
+        Distinguish logical groups from physical evidence IDs.
+    memberships: Mapping[int, set[int]]
+        Physical evidence IDs and their declared logical memberships.
+    read_memberships: Mapping[int, set[int]]
+        Actual successful map inputs and their group memberships.
     failures: list[str]
         Problems left after the repairs, appended for the report's check
         line.
@@ -702,43 +770,61 @@ def _write_section(
 
     """
 
-    lines = [
-        (number, found.notes[section.name])
-        for number, found in sorted(notes.items())
-        if section.name in found.notes
-    ]
+    lines = []
+    for number, found in sorted(notes.items()):
+        if found.failure or section.name not in found.notes:
+            continue
+        note = found.notes[section.name]
+        if logical and not any(len(d.paths) > 1 for d in documents
+                               if d.number == number):
+            note += " " + physical_marker(found.note_citations[section.name])
+        lines.append((number, note))
     if section.all_documents:
-        # Every document read belongs here: one without a note for this
-        # section (a paper says nothing of "the collection's scope") is
-        # represented by its title and its other notes.
         titles_by_number = {d.number: d.title for d in documents}
         noted_numbers = {number for number, _ in lines}
         for number, found in sorted(notes.items()):
             if found.failure or number in noted_numbers:
                 continue
             other = " ".join(found.notes.values())[:_FALLBACK_NOTE]
-            lines.append((number, (
-                f"{titles_by_number.get(number, '')}. {other}".strip()
-            )))
+            if logical:
+                # A shared supplement alone is not an independent anchor.
+                # Do not attach a parent's title to a supplement citation.
+                if number not in read_memberships.get(number, set()):
+                    continue
+                other = f"{titles_by_number[number]} [{number}]. {other}"
+                lines.append((number, other.strip()))
+            else:
+                lines.append((number, (
+                    f"{titles_by_number.get(number, '')}. {other}".strip()
+                )))
         lines.sort()
     groups = note_groups(lines, _config.GROUP_TOKENS)
     if len(groups) > 1:
         condensed = [
-            strip_thinking(context.ask_model(
-                *condense_prompt(section, group), None
+            strip_thinking(ask_model(
+                *condense_prompt(section, group, logical=logical), None
             )).strip()
             for group in groups
         ]
         text = "\n".join(condensed)
     else:
-        text = "\n".join(f"[{n}] {note}" for n, note in lines)
-    content = _clean(context.ask_model(
-        *section_prompt(template, section, text, len(documents)), None
+        text = "\n".join(
+            f"G{n}: {note}" if logical else f"[{n}] {note}"
+            for n, note in lines
+        )
+    content = _clean(ask_model(
+        *section_prompt(template, section, text, len(documents),
+                        logical=logical), None
     ), section)
     cite = bool(lines) and not section.inline
-    noted = [number for number, _ in lines]
-    # Model-generated notes must never serve as independent evidence.
+    noted = ([number for number, found in sorted(notes.items())
+              if not found.failure] if logical and section.all_documents
+             else [number for number, _ in lines])
+    # Only actual successful excerpt passages may validate a claim.
     texts = source_texts
+    allowed = (len(documents) if not logical and
+               set(texts) == set(range(1, len(documents) + 1)) else texts)
+    group_memberships = memberships if logical else None
 
     def problem_of(text: str) -> str:
         """Return the section's first problem, or ``""``.
@@ -759,11 +845,11 @@ def _write_section(
         """
 
         return (
-            citation_problem(text, len(documents), cite)
-            or statement_citation_problem(text, len(documents))
-            or agreement_problem(text)
-            or (coverage_problem(text, noted) if section.all_documents
-                else "")
+            citation_problem(text, allowed, cite)
+            or statement_citation_problem(text, allowed)
+            or agreement_problem(text, group_memberships)
+            or (coverage_problem(text, noted, group_memberships)
+                if section.all_documents else "")
             or section_problem(section, text, _config.TEMPLATE_RULES)
             or numeric_support_problem(text, texts)
             or support_problem(text, texts, strict=True)
@@ -774,58 +860,111 @@ def _write_section(
         problem = problem_of(content)
         if not problem:
             break
-        content = _clean(context.ask_model(
+        content = _clean(ask_model(
             *fix_prompt(section, content, problem), None
         ), section) or content
-    content, _ = cite_document_names(content, len(documents))
-    content, removed = clean_citations(content, len(documents))
+    if not logical:
+        content, _ = cite_document_names(content, len(documents))
+    content, removed = clean_citations(content, allowed)
     if removed:
         failures.append(
             f"{section.name}: {removed} citation(s) of no document removed."
         )
     left = (
-        citation_problem(content, len(documents), cite)
-        or statement_citation_problem(content, len(documents))
-        or agreement_problem(content)
-        or (coverage_problem(content, noted) if section.all_documents
-            else "")
+        citation_problem(content, allowed, cite)
+        or statement_citation_problem(content, allowed)
+        or agreement_problem(content, group_memberships)
+        or (coverage_problem(content, noted, group_memberships)
+            if section.all_documents else "")
         or numeric_support_problem(content, texts)
         or support_problem(content, texts, strict=True)
     )
     if left:
         failures.append(f"{section.name}: {left}")
+        if logical:
+            return "(This section has unresolved source attribution.)"
     return content
 
 
 def _evidence_passage(
-    document: ProjectDocument, notes: DocumentNotes | None,
+    number: int, passages: Sequence[Chunk], notes: Sequence[DocumentNotes],
 ) -> Chunk:
-    """Select one original passage that supports a checked quote.
+    """Choose an actual supplied passage of one physical source.
+
+    Parameters
+    ----------
+    number: int
+        Physical citation ID, not a logical document number.
+    passages: Sequence[Chunk]
+        Successful original excerpt passages for this physical file.
+    notes: Sequence[DocumentNotes]
+        Checked mapping results from groups which read the file.
+
+    """
+    for found in notes:
+        if found.failure:
+            continue
+        for check in found.checks.values():
+            if check.answer not in (CHECK_YES, CHECK_NO):
+                continue
+            if number in check.quote_citations:
+                for passage in passages:
+                    if quote_found(check.quote, passage.text):
+                        return passage
+                # An ellipsis may join ordered passages of this one file.
+                first = re.split(r"\.\.\.|…", check.quote)[0]
+                for passage in passages:
+                    if first.strip() and quote_found(first, passage.text):
+                        return passage
+            if number in check.entry_citations:
+                for passage in passages:
+                    if quote_found(check.entry.rstrip("…"), passage.text):
+                        return passage
+            for value, cited in zip(check.cells, check.cell_citations):
+                if number in cited:
+                    for passage in passages:
+                        if quote_found(value, passage.text):
+                            return passage
+    return passages[0]
+
+
+def _member_coverage(
+    document: ProjectDocument, excerpt: DocumentExcerpt | None,
+    failed: bool,
+) -> list[dict[str, object]]:
+    """Report selected and successfully supplied passages per member.
 
     Parameters
     ----------
     document: ProjectDocument
-        One indexed document with source-order passages.
-    notes: DocumentNotes | None
-        The source-checked mapping result, if the model read it.
-
-    Returns
-    -------
-    Chunk
-        The earliest passage with a verified positive or negative
-        quotation, or the opening passage when none is available. The
-        citation still refers to the whole document, not this excerpt.
+        Logical target and its authorized physical evidence.
+    excerpt: DocumentExcerpt | None
+        Planned excerpt, or None if no reading could take place.
+    failed: bool
+        Whether the map failed, so planned input is not accepted as read.
 
     """
-
-    if notes is not None and not notes.failure:
-        for check in notes.checks.values():
-            if check.answer not in (CHECK_YES, CHECK_NO):
-                continue
-            for passage in document.passages:
-                if quote_found(check.quote, passage.text):
-                    return passage
-    return document.passages[0]
+    paths = tuple(dict.fromkeys((*document.paths, *(
+        item.path for item in document.unavailable
+    ))))
+    rows = []
+    for path in paths:
+        indexed = sum(c.path.as_posix() == path.as_posix()
+                      for c in document.passages)
+        selected = sum(c.path.as_posix() == path.as_posix()
+                       for c in excerpt.passages) if excerpt else 0
+        unavailable = [item.reason for item in document.unavailable
+                       if item.path.as_posix() == path.as_posix()]
+        read = 0 if failed else selected
+        rows.append({
+            "path": path.as_posix(), "anchor": path == document.path,
+            "indexed_passages": indexed, "selected_passages": selected,
+            "read_passages": read, "unavailable": unavailable,
+            "status": ("unavailable" if unavailable or not indexed else
+                       "failed" if failed and selected else
+                       "read" if read else "omitted"),
+        })
+    return rows
 
 
 def run(
@@ -848,9 +987,9 @@ def run(
     Returns
     -------
     ToolResult
-        The report, citing documents as ``[n]``, with an original source
-        passage as representative evidence per document and the saved
-        output location; or why the report could not be written.
+        The report, citing physical sources as ``[n]``, with an original
+        passage as representative evidence per successfully read file and
+        the saved output location; or why the report could not be written.
 
     """
 
@@ -878,11 +1017,9 @@ def run(
         return ToolResult("No template was chosen.", (), summary)
     summary["template"] = template.name
 
-    # Resolve the report format before accessing sources. The document
-    # inventory already excludes bibliography containers before planning.
-    documents = project_documents(
-        context.chunks, getattr(context, "card", None)
-    )
+    # Template validation must complete before any source service is used.
+    sources = require_source_services(context, source_policies(settings)[0])
+    documents = group_documents(sources, card_limit=settings.max_documents)
     if not documents:
         context.done("No documents", evidence_count=0)
         return ToolResult(
@@ -890,10 +1027,22 @@ def run(
             summary,
         )
     total_documents = len(documents)
+    indexed_documents = sum(any(c.path == doc.path for c in doc.passages)
+                            for doc in documents)
     omitted = documents[settings.max_documents:]
     left_out = len(omitted)
     documents = documents[:settings.max_documents]
-    plan = _plan(template, documents, settings, left_out)
+    citations = physical_citations(documents)
+    logical = any(len(doc.paths) > 1 or doc.unavailable for doc in documents)
+    words = query_words(template_texts(template))
+    full_excerpts = {doc.number: prepare_excerpt(
+        doc, words, settings.document_tokens, citations,
+    ) for doc in documents}
+    quick_excerpts = {doc.number: prepare_excerpt(
+        doc, words, _config.QUICK_DOCUMENT_TOKENS, citations,
+    ) for doc in documents}
+    plan = _plan(template, documents, settings, left_out,
+                 full_excerpts, quick_excerpts)
     choice, asked = confirm_plan(
         plan, settings.confirmation, settings.large_batches, context
     )
@@ -905,33 +1054,66 @@ def run(
             f"The {template.title} was not written (cancelled).", (),
             summary,
         )
-    tokens = (
-        _config.QUICK_DOCUMENT_TOKENS if choice == PLAN_CHOICE_QUICK
-        else settings.document_tokens
-    )
-
-    words = query_words(template_texts(template))
+    excerpts = (quick_excerpts if choice == PLAN_CHOICE_QUICK
+                else full_excerpts)
+    sources.validate()
     notes: dict[int, DocumentNotes] = {}
+    work = {"model_calls": 0, "map_calls": 0, "prompt_tokens": 0}
+
+    def ask(system: str, prompt: str, limit: int | None) -> str:
+        """Count actual prompt work, including repeated shared evidence.
+
+        Parameters
+        ----------
+        system: str
+            System instructions for the call.
+        prompt: str
+            User prompt actually sent to the model.
+        limit: int | None
+            Optional reply limit.
+
+        """
+        work["model_calls"] += 1
+        work["prompt_tokens"] += estimate_tokens(system + "\n" + prompt)
+        return context.ask_model(system, prompt, limit)
+
     for document in documents:
         context.progress(
             f"Reading document {document.number} of {len(documents)}"
         )
-        excerpt = document_excerpt(document, words, tokens)
+        excerpt = excerpts[document.number]
+        if not excerpt.passages:
+            notes[document.number] = DocumentNotes(
+                document.number, failure="No original passage fits the read",
+            )
+            continue
+        incomplete = any(row["status"] != "read" for row in
+                         _member_coverage(document, excerpt, False))
         try:
-            reply = context.ask_model(
-                *map_prompt(template, document, excerpt), None
-            )
-            source_passages = tuple(
-                chunk.text for chunk in document.passages
-            )
+            work["map_calls"] += 1
+            reply = ask(*map_prompt(template, document, excerpt.text), None)
+            if not strip_thinking(reply).strip():
+                raise ValueError("Empty map response")
             notes[document.number] = parse_notes(
-                reply, template, document.number, excerpt, source_passages
+                reply, template, document.number, excerpt.text,
+                tuple(c.text for c in excerpt.passages),
+                source_ids=tuple(citations[c.path.as_posix()]
+                                 for c in excerpt.passages),
+                grouped=len(document.paths) > 1,
+                incomplete_members=incomplete,
             )
-        except Exception as error:  # One document must not stop the rest.
+        except Exception as error:  # Cancellation is not a document failure.
             notes[document.number] = DocumentNotes(
                 document.number, failure=str(error) or type(error).__name__
             )
     failed = [n for n, found in notes.items() if found.failure]
+    member_coverage = {
+        doc.number: _member_coverage(doc, excerpts[doc.number],
+                                     doc.number in failed)
+        for doc in documents
+    }
+    incomplete_groups = [n for n, rows in member_coverage.items()
+                         if any(row["status"] != "read" for row in rows)]
     uncertain = [
         {"document": number, "section": section, "reason": check.why
          or "the evidence does not establish the condition"}
@@ -941,53 +1123,85 @@ def run(
     ]
     summary["failed"] = failed
     summary["uncertain_checks"] = uncertain
-
-    # Assemble source text once, not again for every section and repair.
-    source_texts = {
-        document.number: "\n".join(
-            chunk.text for chunk in document.passages
-        )
-        for document in documents
+    # Shared preparation is reused, but each map's actual input and cost
+    # are independent. Failed maps contribute no evidence or source IDs.
+    by_id: dict[int, dict[str, Chunk]] = defaultdict(dict)
+    memberships: dict[int, set[int]] = defaultdict(set)
+    for document in documents:
+        if document.number in failed:
+            continue
+        for passage in excerpts[document.number].passages:
+            n = citations[passage.path.as_posix()]
+            by_id[n][passage.identifier] = passage
+            memberships[n].add(document.number)
+    source_texts = {n: "\n".join(c.text for c in passages.values())
+                    for n, passages in by_id.items()}
+    representatives = {
+        n: _evidence_passage(n, tuple(passages.values()), tuple(
+            notes[group] for group in sorted(memberships[n])
+        )) for n, passages in by_id.items()
     }
+    # Membership for independence is declared, not inferred from which
+    # shared member happened to be read successfully in a particular map.
+    declared_memberships = defaultdict(set)
+    for doc in documents:
+        for path in doc.paths:
+            n = citations[path.as_posix()]
+            if n in by_id:
+                declared_memberships[n].add(doc.number)
+    # Incomplete single-file reports also need explicit group labels for
+    # missing IDs. Preserve the compact historical format for full reads.
+    report_logical = logical or bool(incomplete_groups)
     written: dict[str, str] = {}
-    failures: list[str] = []
+    failures = [f"G{n}: {issue}" for n, found in notes.items()
+                for issue in found.issues]
     for section in template.sections:
         context.progress(f"Writing {section.name}")
         try:
             if section.source == SECTION_SOURCE_NOTES:
+                if not source_texts:
+                    written[section.name] = "No original evidence was read."
+                    continue
                 written[section.name] = _write_section(
                     template, section, notes, documents, source_texts,
-                    settings, context,
-                    failures,
+                    settings, ask, failures, logical=logical,
+                    memberships=declared_memberships,
+                    read_memberships=memberships,
                 )
             elif section.source == SECTION_SOURCE_PER_DOCUMENT:
                 written[section.name] = per_document_markdown(
-                    section, documents, notes
+                    section, documents, notes, logical=report_logical
                 )
             elif section.source == SECTION_SOURCE_DOCUMENTS:
-                written[section.name] = documents_line(documents)
-            elif section.source == SECTION_SOURCE_KEY_DOCUMENTS:
-                lines = {
-                    n: " ".join(found.notes.values())
-                    for n, found in notes.items()
-                }
-                reply = context.ask_model(
-                    *key_documents_prompt(section, documents, lines), None
+                written[section.name] = documents_line(
+                    documents, logical=report_logical
                 )
+            elif section.source == SECTION_SOURCE_KEY_DOCUMENTS:
+                eligible = [doc for doc in documents
+                            if member_coverage[doc.number][0]["status"]
+                            == "read"]
+                lines = {n: " ".join(found.notes.values())
+                         for n, found in notes.items() if not found.failure}
+                if not eligible:
+                    written[section.name] = "No anchor was read."
+                    continue
+                reply = ask(*key_documents_prompt(
+                    section, eligible, lines, logical=report_logical,
+                ), None)
                 most = section.items[1] if section.items else 3
-                titles = {d.number: d.title for d in documents}
+                titles = {d.number: d.title for d in eligible}
                 written[section.name] = "\n".join(
                     f"- {titles[n]} [{n}]"
-                    for n in chosen_numbers(reply, len(documents), most)
+                    for n in chosen_numbers(reply, titles.keys(), most)
                 )
         except Exception as error:  # Reported; the other sections go on.
             failures.append(f"{section.name}: {error}")
             written[section.name] = "(This section could not be written.)"
 
     headline = template.title
-    if template.headline_characters:
+    if template.headline_characters and source_texts:
         try:
-            reply = context.ask_model(*headline_prompt(
+            reply = ask(*headline_prompt(
                 template,
                 [(name, text) for name, text in written.items()],
             ), None)
@@ -998,7 +1212,7 @@ def run(
             limit = template.headline_characters
             if len(line) > limit:
                 shorter = next((x.strip() for x in strip_thinking(
-                    context.ask_model(
+                    ask(
                         *headline_fix_prompt(template, line), None
                     )
                 ).splitlines() if x.strip()), "")
@@ -1020,12 +1234,14 @@ def run(
     problems = [*check.lengths, *failures]
     if failed:
         problems.append(
-            "Not read: " + ", ".join(f"[{n}]" for n in failed) + "."
+            "Not read: " + ", ".join(f"G{n}" for n in failed) + "."
         )
     if uncertain:
         shown = uncertain[:_UNCERTAIN_SHOWN]
         details = "; ".join(
-            f"[{item['document']}] {item['section']} ({item['reason']})"
+            (f"G{item['document']}" if report_logical
+             else f"[{item['document']}]")
+            + f" {item['section']} ({item['reason']})"
             for item in shown
         )
         remainder = len(uncertain) - len(shown)
@@ -1045,11 +1261,32 @@ def run(
             names += f", and {remaining} more (all paths in result metadata)"
         coverage = (
             "**Coverage**\n\n"
-            f"Partial report: {len(documents)} of {total_documents} indexed "
-            "documents were selected "
+            f"Partial report: {len(documents)} of {total_documents} "
+            + ("eligible logical documents" if logical or
+               indexed_documents != total_documents else "indexed documents")
+            + " were selected "
             f"(`max_documents={settings.max_documents}`). "
             f"The following {left_out} were not analyzed: {names}.\n\n"
         )
+    if incomplete_groups or logical:
+        if not coverage:
+            coverage = "**Coverage**\n\n"
+        coverage += (
+            f"{len(documents) - len(failed)} of {len(documents)} selected "
+            f"logical groups mapped; {len(representatives)} distinct "
+            "physical evidence files read. Unread material is not negative "
+            "evidence.\n\n"
+        )
+        for n, rows in member_coverage.items():
+            members = "; ".join(
+                f"`{row['path']}`: {row['status']} "
+                f"({row['read_passages']}/{row['indexed_passages']} passages)"
+                + (" " + ", ".join(row["unavailable"])
+                   if row["unavailable"] else "")
+                for row in rows
+            )
+            coverage += f"- G{n}: {members}\n"
+        coverage += "\n"
     # What the checks still found is kept with the report, for whoever
     # reads the file later.
     checked = (
@@ -1059,7 +1296,7 @@ def run(
     )
     valid = (
         check.valid and not failures and not failed and not omitted
-        and not uncertain
+        and not uncertain and not incomplete_groups
     )
     # The saved artifact must disclose its status without requiring the
     # reader to find the checks at the end or inspect result metadata.
@@ -1073,8 +1310,12 @@ def run(
         report = "\n\n".join(parts)
     final = (
         f"{report}\n\n---\n\n"
-        f"{checked}{coverage}{documents_list(documents)}\n"
+        f"{checked}{coverage}" + documents_list(
+            documents, sources=representatives, logical=report_logical,
+            memberships=memberships,
+        ) + "\n"
     )
+    sources.validate()
     saved = save_output_file(
         context.project_root, f"{template.name}_project_report.md", final
     )
@@ -1083,24 +1324,44 @@ def run(
         "valid": valid,
         "status": "complete" if valid else "partial",
         "coverage": {
-            "indexed": total_documents,
+            "indexed": indexed_documents,
             "selected": len(documents),
             "read": len(documents) - len(failed),
             "omitted": [doc.path.as_posix() for doc in omitted],
             "failed": failed,
         },
+        "eligible_documents": total_documents,
+        "member_coverage": [{"group": doc.number,
+                             "anchor": doc.path.as_posix(),
+                             "members": member_coverage[doc.number]}
+                            for doc in documents],
+        "incomplete_groups": incomplete_groups,
+        "physical_sources": {
+            str(n): passage.path.as_posix()
+            for n, passage in sorted(representatives.items())
+        },
+        "physical_locations": {str(n): {
+            "path": passage.path.as_posix(),
+            "start_line": passage.start_line, "end_line": passage.end_line,
+            "section": passage.section, "cell": passage.cell,
+        } for n, passage in sorted(representatives.items())},
+        "work": {**work,
+                 "mapped_passages": sum(len(excerpts[n].passages)
+                                        for n in notes if n not in failed),
+                 "unique_physical_passages": sum(
+                     len(p) for p in by_id.values()
+                 )},
         "estimated_tokens": estimate_tokens(final),
     })
     note = f"\n\n*Saved to `{saved.as_posix()}`.*"
     evidence_items: list[dict[str, object]] = []
-    for document in documents:
-        passage = _evidence_passage(document, notes.get(document.number))
+    for number, passage in sorted(representatives.items()):
         evidence_items.append({
-            "citation": document.number,
-            "path": document.path,
+            "citation": number,
+            "path": passage.path,
             "start_line": passage.start_line,
             "end_line": passage.end_line,
-            "symbol": passage.symbol,
+            "symbol": passage.symbol or passage.section,
             "text": passage.text,
             "cell": passage.cell,
         })

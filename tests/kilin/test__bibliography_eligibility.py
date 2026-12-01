@@ -203,6 +203,7 @@ class TestBibliographyEligibility(unittest.TestCase):
                     context.project_root = Path(temporary.name)
                     folder = context.project_root / "templates/project_summary"
                     folder.mkdir(parents=True)
+                    bind_sources(context)
                     shutil.copyfile(
                         project_summary.SHIPPED_TEMPLATES_DIR
                         / "project_overview.md",

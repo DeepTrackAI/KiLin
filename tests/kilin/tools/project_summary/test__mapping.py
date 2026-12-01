@@ -334,6 +334,28 @@ class TestEvidenceValidation(unittest.TestCase):
         )
         self.assertEqual(quoted.checks["Datasets"].answer, CHECK_YES)
 
+    def test_group_quote_cannot_splice_different_physical_files(self):
+        source = ("We trained a U-Net", "on the public BBBC dataset.")
+        notes = parse_notes(
+            "NOTE 1: Model and dataset [1, 2].\n"
+            "CHECK A: YES\nQUOTE A: trained a U-Net ... BBBC dataset\n"
+            "ENTRY A: U-Net\nCHECK B: UNCLEAR",
+            TEMPLATE, 1, "\n\n".join(source), source,
+            source_ids=(1, 2), grouped=True,
+        )
+        self.assertEqual(notes.checks["Models"].answer, CHECK_UNCLEAR)
+        self.assertEqual(notes.note_citations["Main Themes"], (1, 2))
+
+    def test_group_map_note_requires_read_physical_ids(self):
+        for note in ("Uncited fact.", "Fact [1] [99].", "Fact [1] [bad]."):
+            with self.subTest(note=note):
+                notes = parse_notes(
+                    f"NOTE 1: {note}", TEMPLATE, 1, EXCERPT, (EXCERPT,),
+                    source_ids=(1,), grouped=True,
+                )
+                self.assertEqual(notes.notes, {})
+                self.assertTrue(notes.issues)
+
     def test_negative_requires_explicit_relevant_source_evidence(self) -> None:
         explicit = "We did not train any deep-learning model."
         report = parse_notes(

@@ -12,8 +12,8 @@ Key Features
 
 - **Every document**
 
-    Documents are the project's indexed sources, numbered in path order;
-    the number is the report's citation of the document.
+    Logical documents are independent anchors with authorized members.
+    Physical evidence IDs are allocated independently of row numbers.
 
 - **Focused excerpts**
 
@@ -26,7 +26,11 @@ Module Structure
 
 - ``ProjectDocument``
 
-    One document: its number, path, title, passages and card.
+    A logical anchor and its original evidence members.
+
+- ``DocumentExcerpt``, ``group_documents``, ``physical_citations``
+
+    Bound logical inventory, physical IDs and actual excerpt membership.
 
 - ``project_documents``
 
@@ -34,7 +38,8 @@ Module Structure
 
 - ``document_excerpt``
 
-    The text read from one document.
+    The text read from one physical document; ``prepare_excerpt`` also
+    retains the actual original passages of a logical group.
 
 Examples
 --------
@@ -55,10 +60,16 @@ from typing import Final
 
 from kilin.source_eligibility import document_candidate
 from kilin.chunking import Chunk
+from kilin.source_views import UnavailableMember
+from kilin.tools import ToolSourceServices
 from kilin.retrievals.document_reading import estimate_tokens
 
 __all__ = [
     "ProjectDocument",
+    "DocumentExcerpt",
+    "group_documents",
+    "physical_citations",
+    "prepare_excerpt",
     "document_excerpt",
     "project_documents",
     "query_words",
@@ -89,7 +100,7 @@ class ProjectDocument:
     Attributes
     ----------
     number: int
-        Its number in the report, from 1, as cited (``[3]``).
+        Its logical group number, from 1. Not a physical citation ID.
     path: pathlib.Path
         Its source path, as indexed.
     title: str
@@ -97,7 +108,11 @@ class ProjectDocument:
     passages: tuple[Chunk, ...]
         Its indexed passages, in order.
     card: Mapping[str, str] | None
-        Its source card's fields, or None without a card.
+        Its anchor card fields, or None without a card.
+    members: tuple[Path, ...]
+        Authorized evidence paths, anchor first.
+    unavailable: tuple[UnavailableMember, ...]
+        Unavailable evidence members, without granting access.
 
     """
 
@@ -106,6 +121,13 @@ class ProjectDocument:
     title: str
     passages: tuple[Chunk, ...]
     card: Mapping[str, str] | None = None
+    members: tuple[Path, ...] = ()
+    unavailable: tuple[UnavailableMember, ...] = ()
+
+    @property
+    def paths(self) -> tuple[Path, ...]:
+        """Return the group's physical evidence identities."""
+        return self.members or (self.path,)
 
 
 def _passage_order(chunk: Chunk) -> tuple[int, int, int]:
@@ -176,6 +198,95 @@ def project_documents(
     return documents
 
 
+def group_documents(
+    services: ToolSourceServices, *, card_limit: int,
+) -> list[ProjectDocument]:
+    """Enumerate independent anchors using a bound project-wide view.
+
+    Parameters
+    ----------
+    services: ToolSourceServices
+        Document-purpose source services; no unrestricted rank or inventory
+        callback is used.
+    card_limit: int
+        Read cards only for the anchors inside the report limit.
+
+    Returns
+    -------
+    list[ProjectDocument]
+        Logical documents in deterministic anchor order. Unindexed anchors
+        and unavailable related members remain visible for coverage.
+
+    """
+    by_path: dict[str, list[Chunk]] = defaultdict(list)
+    for chunk in services.chunks:
+        by_path[chunk.path.as_posix()].append(chunk)
+    ordered = {
+        path: tuple(sorted(chunks, key=_passage_order))
+        for path, chunks in by_path.items()
+    }
+    targets = {path.as_posix() for path in services.view.targets}
+    groups = sorted(services.view.groups, key=lambda group: (
+        group.anchor.as_posix().casefold(), group.anchor.as_posix(),
+    ))
+    documents = []
+    for group in groups:
+        anchor = group.anchor
+        if anchor.as_posix() not in targets:
+            continue
+        paths = (anchor, *sorted(
+            (path for path in group.evidence if path != anchor),
+            key=Path.as_posix,
+        ))
+        fields = (services.card(anchor)
+                  if len(documents) < card_limit
+                  and anchor in services.view.candidates else None)
+        title = (fields or {}).get("title", "").strip() or anchor.name
+        passages = tuple(chunk for path in paths for chunk in
+                         ordered.get(path.as_posix(), ()))
+        documents.append(ProjectDocument(
+            len(documents) + 1, anchor, title, passages, fields or None,
+            paths, tuple(item for item in group.unavailable
+                         if item.reason != "raw_unavailable"),
+        ))
+    return documents
+
+
+def physical_citations(
+    documents: Sequence[ProjectDocument],
+) -> dict[str, int]:
+    """Allocate stable physical IDs, independently of logical row IDs.
+
+    Parameters
+    ----------
+    documents: Sequence[ProjectDocument]
+        Selected logical groups. Shared members receive one ID. Anchor
+        identities precede supporting paths to retain single-file numbering.
+
+    """
+    paths = dict.fromkeys(doc.path.as_posix() for doc in documents)
+    for document in documents:
+        paths.update(dict.fromkeys(path.as_posix() for path in document.paths))
+    return {path: number for number, path in enumerate(paths, 1)}
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentExcerpt:
+    """A bounded group excerpt and the original passages it actually holds.
+
+    Attributes
+    ----------
+    text: str
+        Model input, including explicitly labelled physical sources.
+    passages: tuple[Chunk, ...]
+        Only original passages supplied to the model, in source order.
+
+    """
+
+    text: str
+    passages: tuple[Chunk, ...]
+
+
 def query_words(texts: Sequence[str]) -> set[str]:
     """Return the words a template asks about, for choosing passages.
 
@@ -200,9 +311,10 @@ def query_words(texts: Sequence[str]) -> set[str]:
     }
 
 
-def document_excerpt(
-    document: ProjectDocument, words: set[str], tokens: int
-) -> str:
+def prepare_excerpt(
+    document: ProjectDocument, words: set[str], tokens: int,
+    citations: Mapping[str, int] | None = None,
+) -> DocumentExcerpt:
     """Return the text read from one document.
 
     Parameters
@@ -212,21 +324,24 @@ def document_excerpt(
     words: set[str]
         What the template asks about (``query_words``).
     tokens: int
-        Most tokens of the excerpt.
+        Approximate aggregate excerpt budget.
+    citations: Mapping[str, int] | None
+        Physical source IDs for labelled group excerpts.
 
     Returns
     -------
-    str
+    DocumentExcerpt
         The card's fields ("Aim: ..."), then the opening passages, then
         the passages sharing most of ``words``, in document order, within
-        ``tokens``; passages are separated by blank lines. The first
-        passage is always read; another that does not fit is left out, not
-        cut.
+        ``tokens``; passages are separated by blank lines. For a physical
+        document, the first passage is always read. Grouped excerpts skip
+        every passage that does not fit. Passages are never cut.
 
     """
 
     parts: list[str] = []
     used = 0
+    grouped = citations is not None and len(document.paths) > 1
     if document.card:
         lines = [
             f"{field.capitalize()}: {document.card[field].strip()}"
@@ -235,8 +350,9 @@ def document_excerpt(
         ]
         if lines:
             card_text = "From the document's card:\n" + "\n".join(lines)
-            parts.append(card_text)
-            used += estimate_tokens(card_text)
+            if not grouped or estimate_tokens(card_text) < tokens:
+                parts.append(card_text)
+                used += estimate_tokens(card_text)
 
     def score(chunk: Chunk) -> int:
         """Return how many of the asked-about words a passage holds.
@@ -255,19 +371,54 @@ def document_excerpt(
 
         return len(words & {w.casefold() for w in _WORD.findall(chunk.text)})
 
-    opening = list(document.passages[:_OPENING_PASSAGES])
-    rest = sorted(
-        document.passages[_OPENING_PASSAGES:], key=score, reverse=True
-    )
+    if grouped:
+        # Offer one opening from each physical member before spending the
+        # remaining budget on further anchor or topical passages.
+        by_path: dict[str, list[Chunk]] = defaultdict(list)
+        for chunk in document.passages:
+            by_path[chunk.path.as_posix()].append(chunk)
+        opening = [chunks[0] for chunks in by_path.values() if chunks]
+        reserved = {id(chunk) for chunk in opening}
+        rest = sorted((chunk for chunk in document.passages
+                       if id(chunk) not in reserved), key=score, reverse=True)
+    else:
+        opening = list(document.passages[:_OPENING_PASSAGES])
+        rest = sorted(
+            document.passages[_OPENING_PASSAGES:], key=score, reverse=True
+        )
     chosen: list[Chunk] = []
     for chunk in [*opening, *(c for c in rest if score(c))]:
-        cost = estimate_tokens(chunk.text)
-        if used + cost > tokens and chosen:
-            continue  # The first passage is always read.
+        label = (f"Source [{citations[chunk.path.as_posix()]}] "
+                 f"{chunk.path.as_posix()}\n" if grouped else "")
+        cost = estimate_tokens(label + chunk.text)
+        if used + cost > tokens and (chosen or grouped):
+            continue
         chosen.append(chunk)
         used += cost
     order = {id(chunk): index for index, chunk in
              enumerate(document.passages)}
     chosen.sort(key=lambda chunk: order[id(chunk)])
-    parts.extend(chunk.text.strip() for chunk in chosen)
-    return "\n\n".join(part for part in parts if part)
+    for chunk in chosen:
+        label = (f"Source [{citations[chunk.path.as_posix()]}] "
+                 f"{chunk.path.as_posix()}\n" if grouped else "")
+        parts.append(label + chunk.text.strip())
+    return DocumentExcerpt("\n\n".join(part for part in parts if part),
+                           tuple(chosen))
+
+
+def document_excerpt(
+    document: ProjectDocument, words: set[str], tokens: int,
+) -> str:
+    """Return the legacy physical-document excerpt text.
+
+    Parameters
+    ----------
+    document: ProjectDocument
+        A physical document.
+    words: set[str]
+        Template topic words.
+    tokens: int
+        Approximate excerpt token budget.
+
+    """
+    return prepare_excerpt(document, words, tokens).text

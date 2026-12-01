@@ -11,6 +11,7 @@ by code, and full runs on a small project with a stub model.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import re
 import shutil
@@ -55,7 +56,7 @@ from kilin.tools.project_summary._reduce import (
     per_document_markdown,
 )
 from kilin.tools._shared.report_templates import TemplateSection
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 LAB = """---
 title: Lab Overview
@@ -158,7 +159,8 @@ class _Project(unittest.TestCase):
         self.folder.cleanup()
 
     def _run(self, question="write a lab overview of the project",
-             model=_model, confirm=None, choose=None, **settings):
+             model=_model, confirm=None, choose=None, links=(),
+             roles=None, selected=None, **settings):
         context = SimpleNamespace(
             project_root=self.root, chunks=self.chunks, progress=Mock(),
             done=Mock(), trace=SimpleNamespace(emit=Mock()),
@@ -167,6 +169,7 @@ class _Project(unittest.TestCase):
             card=lambda path: {"title": "Study A"} if path.name == "a.md"
             else None,
         )
+        bind_sources(context, links=links, roles=roles, selected=selected)
         values = {"confirmation": "never", **settings}
         result = run(ProjectSummarySettings(**values),
                      ToolRequest(question, question), context)
@@ -174,6 +177,78 @@ class _Project(unittest.TestCase):
 
 
 class TestRun(_Project):
+
+    def test_group_agreement_and_coverage_require_independent_members(self):
+        memberships = {1: {1}, 2: {2}, 3: {1, 2}, 4: {1}}
+        self.assertTrue(agreement_problem(
+            "The documents agree on the result [1, 4].", memberships,
+        ))
+        self.assertTrue(agreement_problem(
+            "The documents agree on the result [1, 3].", memberships,
+        ))
+        self.assertFalse(agreement_problem(
+            "The documents agree on the result [1, 2].", memberships,
+        ))
+        self.assertIn("G1, G2", coverage_problem(
+            "The supplement describes results [3].", (1, 2), memberships,
+        ))
+        self.assertFalse(coverage_problem(
+            "The papers report separate results [1, 2].", (1, 2),
+            memberships,
+        ))
+        self.assertTrue(citation_problem("Claim [2].", {1, 3}, True))
+        self.assertFalse(citation_problem("Claim [3].", {1, 3}, True))
+
+    def test_group_report_preserves_page_and_cell_coordinates(self):
+        template = (
+            "---\ntitle: Coordinate Report\nscope: project\n"
+            "max_words: 200\n---\n\n"
+            "## Measurements (per document, table)\n\n"
+            "When: the document describes memory measurements.\n"
+            "Do: | Measurement | Outcome |\n"
+        )
+        (self.templates / "lab_overview.md").write_text(template)
+        self.chunks = [
+            chunk("a", "We describe the experiment.", path="paper.md"),
+            replace(chunk("s", "Memory measurements were recorded.",
+                          path="methods.pdf", line=19),
+                    kind="pdf", section="Page 7"),
+            replace(chunk("n", "The outcome was a robust response.",
+                          path="results.ipynb", line=47),
+                    kind="notebook", cell=3),
+        ]
+        result, context = self._run(
+            model=lambda *args: (
+                "CHECK A: YES\nQUOTE A: Memory measurements were recorded."
+                "\nVALUE A1 Measurement: Memory measurements"
+                "\nVALUE A2 Outcome: robust response"
+            ),
+            links=(("methods.pdf", "paper.md", "supplement_to"),
+                   ("results.ipynb", "paper.md", "supplement_to")),
+            roles={"paper.md": "paper", "methods.pdf": "supplementary",
+                   "results.ipynb": "supplementary"},
+            target_roles=("paper",), related_evidence=("supplement_to",),
+        )
+        context.ask_model.assert_called_once()
+        self.assertTrue(result.summary["valid"], result.answer)
+        self.assertIn("Memory measurements [2] | robust response [3]",
+                      result.answer)
+        locations = result.summary["physical_locations"]
+        self.assertEqual(locations["2"]["section"], "Page 7")
+        self.assertEqual(locations["2"]["start_line"], 19)
+        self.assertEqual(locations["3"]["cell"], 3)
+        self.assertEqual(locations["3"]["start_line"], 47)
+        self.assertEqual(result.evidence[1]["symbol"], "Page 7")
+        self.assertEqual(result.evidence[2]["cell"], 3)
+
+    def test_unindexed_logical_anchor_makes_no_model_call(self):
+        self.chunks = []
+        result, context = self._run(selected=(Path("paper.md"),))
+        context.ask_model.assert_not_called()
+        self.assertEqual(result.summary["coverage"]["selected"], 1)
+        self.assertEqual(result.summary["coverage"]["read"], 0)
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertEqual(result.evidence, ())
 
     def test_report(self) -> None:
         result, context = self._run()
@@ -452,8 +527,9 @@ Compare the documents, with citations.
         self.assertEqual(result.summary["status"], "partial")
         self.assertEqual(result.summary["coverage"]["read"], 2)
         self.assertEqual(result.summary["coverage"]["failed"], [2])
-        self.assertIn("Not read: [2].", report)
-        self.assertIn("Not read: [2].", result.answer)
+        self.assertIn("Not read: G2.", report)
+        self.assertIn("Not read: G2.", result.answer)
+        self.assertNotIn(2, [item["citation"] for item in result.evidence])
         prompts = [c.args[1] for c in context.ask_model.call_args_list]
         self.assertEqual(sum("Condense" in p for p in prompts), 2)
 
@@ -856,6 +932,7 @@ class TestTemplates(_Project):
             done=Mock(), trace=SimpleNamespace(emit=Mock()),
             trace_turn_id="turn-1", choose=choose,
         )
+        bind_sources(context)
         result = run(
             ProjectSummarySettings(),
             ToolRequest("write a project report", "write a project report"),
@@ -975,6 +1052,8 @@ class TestReduce(unittest.TestCase):
                          "1 document, listed at the end of the report [1].")
         self.assertIn("[4] Doc 4 (`4.md`)", documents_list(documents))
         self.assertEqual(chosen_numbers("I pick 4 and 2", 4, 1), [4])
+        self.assertEqual(chosen_numbers("NUMBERS: 9, 2, 3", {2, 3}, 1),
+                         [2])
         for content, cite, problem in (
             ("Shown [1, 3] and [2-3].", True, ""),
             ("Shown [n1] and [n2].", True, "[n1], [n2]"),

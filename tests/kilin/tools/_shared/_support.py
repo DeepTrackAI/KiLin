@@ -134,7 +134,9 @@ def bind_sources(context, *, selected=None, links=(), roles=None):
         def read(path):
             return read_source_bytes(root, source, view, path)
 
+        card = getattr(context, "card", None)
         return ToolSourceServices(view, chunks, rank, retrieve,
-                                  lambda path: None, read, lambda: None)
+                                  card or (lambda path: None), read,
+                                  lambda: None)
 
     context.source_view = bind
