@@ -3,8 +3,23 @@
   "settings": {
     "max_tokens": {
       "title": "Maximum overview tokens",
-      "summary": "Limits the text budget used for the paper overview.",
-      "description": "Caps context included while collecting an overview of a paper."
+      "summary": "Limits the estimated evidence tokens across all members.",
+      "description": "One aggregate passage-text budget for the chosen anchor and its permitted evidence, not a separate budget per related file."
+    },
+    "target_roles": {
+      "title": "Target roles",
+      "summary": "Restricts eligible document anchors.",
+      "description": "Accepted role identifiers. Empty permits all eligible anchors."
+    },
+    "evidence_roles": {
+      "title": "Related evidence roles",
+      "summary": "Restricts supporting member roles.",
+      "description": "Accepted role identifiers. Empty permits any eligible related evidence role."
+    },
+    "related_evidence": {
+      "title": "Related evidence",
+      "summary": "Selects relationships for group reading.",
+      "description": "Accepted relation identifiers. Empty reads only the selected physical document."
     }
   }
 }

@@ -37,6 +37,7 @@ Examples
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from typing import Final
 
@@ -49,7 +50,9 @@ _OLE_SIGNATURE: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _WORD_SUFFIXES: Final[frozenset[str]] = frozenset({".doc", ".docx"})
 
 
-def read_word_metadata(file: Path) -> tuple[str | None, str | None]:
+def read_word_metadata(
+    file: Path, *, original: bytes | None = None,
+) -> tuple[str | None, str | None]:
     """Return a Word file's stored title and author, when readable.
 
     Parameters
@@ -57,6 +60,8 @@ def read_word_metadata(file: Path) -> tuple[str | None, str | None]:
     file: pathlib.Path
         Word file. The suffix must be ``.doc`` or ``.docx``; the content
         signature determines which metadata reader is used.
+    original: bytes | None, optional
+        Verified document content; when supplied, no path is opened.
 
     Returns
     -------
@@ -70,13 +75,17 @@ def read_word_metadata(file: Path) -> tuple[str | None, str | None]:
         return None, None
 
     try:
-        with file.open("rb") as handle:
-            signature = handle.read(len(_OLE_SIGNATURE))
+        if original is None:
+            with file.open("rb") as handle:
+                signature = handle.read(len(_OLE_SIGNATURE))
+        else:
+            signature = original[:len(_OLE_SIGNATURE)]
+        source = BytesIO(original) if original is not None else str(file)
 
         if signature == _OLE_SIGNATURE:
             import olefile
 
-            with olefile.OleFileIO(str(file)) as document:
+            with olefile.OleFileIO(source) as document:
                 metadata = document.get_metadata()
                 return (
                     _property(metadata.title),
@@ -85,7 +94,7 @@ def read_word_metadata(file: Path) -> tuple[str | None, str | None]:
 
         from docx import Document
 
-        properties = Document(str(file)).core_properties
+        properties = Document(source).core_properties
         return _property(properties.title), _property(properties.author)
     except Exception:  # pylint: disable=broad-exception-caught
         # Metadata is optional; a reader error cannot abort indexing.

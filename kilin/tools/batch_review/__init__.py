@@ -40,10 +40,12 @@ from .tool import (
     ReviewSettings,
     answer_prompt,
     parse_settings,
+    source_policies,
     run,
 )
 
 __all__ = [
+    "source_policies",
     "PLUGIN",
     "ReviewSettings",
     "answer_prompt",
@@ -57,6 +59,7 @@ PLUGIN = Tool(
     summary="Read one whole document in parts, taking notes with passage "
     "numbers, then answer from the notes.",
     parse_settings=parse_settings,
+    source_policies=source_policies,
     run=run,
     version="0.1.0",
     api_version=1,

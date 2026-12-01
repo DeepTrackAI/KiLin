@@ -1,6 +1,9 @@
 {
   "SETTINGS": {
-    "MAX_TOKENS": 6000
+    "MAX_TOKENS": 6000,
+    "TARGET_ROLES": [],
+    "EVIDENCE_ROLES": [],
+    "RELATED_EVIDENCE": []
   },
   "HEURISTICS": {
     "OPENING_PASSAGES": 2

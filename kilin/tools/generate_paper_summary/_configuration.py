@@ -43,6 +43,8 @@ Examples
 
 from __future__ import annotations
 
+from kilin.tools import check_source_ids
+
 from pathlib import Path
 import re
 from typing import Final
@@ -65,6 +67,10 @@ from kilin.tools._model_calls import (
 )
 
 __all__ = [
+    "DEFAULT_TARGET_ROLES",
+    "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_RELATED_EVIDENCE",
+
     "SECTION_REPLY_TOKENS",
     "NOTE_REPLY_TOKENS",
     "MODEL_CALLS",
@@ -108,6 +114,7 @@ _GROUPS = {
         "TEMPLATE", "PART_TOKENS",
         "REPAIR_ATTEMPTS", "MAX_MODEL_CALLS", "CONFIRMATION",
         "LARGE_BATCHES",
+        "TARGET_ROLES", "EVIDENCE_ROLES", "RELATED_EVIDENCE",
     },
     "PAPER": {
         "BEGINNING_PASSAGES", "BEGINNING_CHARACTERS",
@@ -254,4 +261,14 @@ MIN_TOTAL_WORDS: Final[int] = require_int(
 
 MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
     Path(__file__).with_name("defaults.json")
+)
+
+DEFAULT_TARGET_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    "generate_paper_summary.SETTINGS", _SETTINGS, "TARGET_ROLES"
+)
+DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    "generate_paper_summary.SETTINGS", _SETTINGS, "EVIDENCE_ROLES"
+)
+DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
+    "generate_paper_summary.SETTINGS", _SETTINGS, "RELATED_EVIDENCE"
 )

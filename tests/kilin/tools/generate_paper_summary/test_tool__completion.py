@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 
 from kilin._model_completion import IncompleteModelResponse
 from kilin.tools import ToolRequest
+from kilin.tools._shared.group_reading import GroupReading
 from kilin.tools.generate_paper_summary import tool
 from kilin.tools.generate_paper_summary._report_template import (
     ReportTemplate,
@@ -53,9 +54,9 @@ class TestReportCompletion(unittest.TestCase):
             tool, "choose_template", return_value=self.template
         ))
         self.stack.enter_context(patch.object(
-            tool, "choose_paper", return_value=(
-                Path("paper.md"), [chunk("1", "Supported observation.")],
-                "named", False,
+            tool, "_choose_paper", return_value=GroupReading(
+                Path("paper.md"), (chunk("1", "Supported observation."),),
+                (Path("paper.md"),), (), "named", False,
             ),
         ))
         self.stack.enter_context(patch.object(

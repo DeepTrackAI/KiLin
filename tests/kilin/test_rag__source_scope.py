@@ -213,6 +213,188 @@ class TestLiveSourceScope(unittest.TestCase):
                                  [self.si])
         context.rank.assert_not_called()
 
+    def reading_context(self):
+        from kilin._tool_sources import ToolSourceHost
+
+        host = ToolSourceHost(self.session, None)
+        return SimpleNamespace(
+            source_view=host.bind, project_root=self.project.root,
+            graph=self.session.indexes.code_graph, retrieval_count=4,
+            progress=Mock(), done=Mock(), trace=Mock(), trace_turn_id=None,
+            choose=None, confirm=None, model_id="fake", write_pdf=None,
+            ask_router=Mock(return_value="NONE"), ask_model=Mock(),
+            write=Mock(return_value="Measured response [2]."),
+            rank=Mock(side_effect=AssertionError("Unscoped rank")),
+        )
+
+    def test_group_reading_resolves_one_anchor_and_shared_members(self):
+        from kilin.tools._shared.group_reading import choose_group
+
+        self.edit(kilin.RelationEdit(self.si.as_posix(),
+                                     self.empty.as_posix(), "supplement_to"))
+        policy = SourcePolicy(target_roles=("primary",),
+                              related_evidence=("supplement_to",))
+        context = self.reading_context()
+        for name, expected in ((self.a, [self.a, self.si]),
+                               (self.empty, [self.si])):
+            with self.subTest(name=name):
+                reading = choose_group(
+                    ToolRequest(f"Read {name}", f"Read {name}"), context,
+                    policy, question="Which?", example="Read paper.md",
+                )
+                self.assertEqual(reading.anchor, name)
+                self.assertEqual([c.path for c in reading.chunks], expected)
+                self.assertEqual(reading.members, (name, self.si))
+                self.assertEqual(len(reading.parts(1000)), len(expected))
+                rows = reading.coverage(range(len(expected)))
+                self.assertEqual(rows[0]["complete"], name == self.a)
+                self.assertTrue(rows[1]["complete"])
+        context.ask_model.assert_not_called()
+        context.rank.assert_not_called()
+
+    def test_group_reading_reports_missing_and_unindexed_members(self):
+        from kilin.tools._shared.group_reading import choose_group
+
+        self.edit(kilin.RelationEdit(self.empty.as_posix(),
+                                     self.a.as_posix(), "attached_to"))
+        policy = SourcePolicy(
+            related_evidence=("attached_to", "supplement_to"),
+        )
+        request = ToolRequest("Read manuscript.md", "Read manuscript.md")
+        reading = choose_group(request, self.reading_context(), policy,
+                               question="Which?", example="Read paper.md")
+        row = next(row for row in reading.coverage(())
+                   if row["path"] == self.empty.as_posix())
+        self.assertIn("unindexed", row["unavailable"])
+        (self.project.source / self.empty).unlink()
+        del self.texts[self.empty]
+        self.edit()
+        self.refresh_state()
+        reading = choose_group(request, self.reading_context(), policy,
+                               question="Which?", example="Read paper.md")
+        row = next(row for row in reading.coverage(())
+                   if row["path"] == self.empty.as_posix())
+        self.assertIn("unselected", row["unavailable"])
+        self.assertNotIn(self.empty, reading.members)
+        self.assertFalse(row["complete"])
+
+    def test_group_reading_rejects_ambiguous_and_ineligible_targets(self):
+        from kilin.tools._shared.group_reading import choose_group
+
+        policy = SourcePolicy(target_roles=("primary",))
+        context = self.reading_context()
+        for question in ("Read manuscript.md and empty.md",
+                         "Read unrelated.md"):
+            with self.subTest(question=question):
+                result = choose_group(
+                    ToolRequest(question, question), context, policy,
+                    question="Which?", example="Read paper.md",
+                )
+                self.assertIsInstance(result, str)
+        self.session.embedding_session.embed_query.assert_not_called()
+        context.ask_model.assert_not_called()
+
+    def test_group_overview_preserves_original_evidence_order(self):
+        from kilin.tools.paper_overview import tool
+
+        context = self.reading_context()
+        result = tool.run(tool.OverviewSettings(
+            target_roles=("primary",), related_evidence=("supplement_to",),
+        ), ToolRequest("Summarize manuscript.md", "Summarize manuscript.md"),
+            context)
+        self.assertEqual([e["path"] for e in result.evidence],
+                         [self.a, self.si])
+        self.assertEqual([e["citation"] for e in result.evidence], [1, 2])
+        prompt = context.write.call_args.args[1]
+        self.assertLess(prompt.index("Source: manuscript.md"),
+                        prompt.index("Source: supplement.md"))
+        self.assertNotIn("private distractor", prompt)
+        self.assertNotIn("bibliography entry", prompt)
+        self.assertTrue(all(row["complete"] for row in
+                            result.summary["member_coverage"]))
+        context.rank.assert_not_called()
+
+    def test_group_overview_reports_unread_anchor(self):
+        from kilin.tools.paper_overview import tool
+
+        self.edit(kilin.RelationEdit(self.si.as_posix(),
+                                     self.empty.as_posix(), "supplement_to"))
+        context = self.reading_context()
+        context.write.return_value = "Supplement reports the response [1]."
+        result = tool.run(tool.OverviewSettings(
+            target_roles=("primary",), related_evidence=("supplement_to",),
+        ), ToolRequest("Summarize empty.md", "Summarize empty.md"), context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.si])
+        self.assertIn("empty.md (anchor): 0/0", result.answer)
+        self.assertFalse(result.summary["member_coverage"][0]["complete"])
+
+    def test_group_batch_review_uses_one_reading_call_limit(self):
+        from kilin.tools.batch_review import tool
+
+        context = self.reading_context()
+        context.ask_model.return_value = "- Experiment described [1]"
+        context.write.return_value = "Experiment described [1]."
+        result = tool.run(tool.ReviewSettings(
+            target_roles=("primary",), related_evidence=("supplement_to",),
+            max_model_calls=1, confirmation="never",
+        ), ToolRequest("Read manuscript.md", "Read manuscript.md"), context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.a])
+        context.ask_model.assert_called_once()
+        self.assertEqual(result.summary["plan"]["batches"], 2)
+        self.assertEqual(result.summary["plan"]["batches_to_run"], 1)
+        self.assertFalse(result.summary["reading_complete"])
+        self.assertIn("supplement.md (related source): 0/1", result.answer)
+
+    def test_group_batch_review_cancel_and_explicit_physical_lookup(self):
+        from kilin.tools.batch_review import tool
+
+        context = self.reading_context()
+        context.confirm = Mock(return_value="cancel")
+        result = tool.run(tool.ReviewSettings(confirmation="always"),
+                          ToolRequest("Read supplement.md",
+                                      "Read supplement.md"), context)
+        context.ask_model.assert_not_called()
+        context.write.assert_not_called()
+        self.assertEqual(result.evidence, ())
+        self.assertEqual(result.summary["document"], self.si.as_posix())
+        self.assertEqual(len(result.summary["member_coverage"]), 1)
+
+    def test_group_report_saves_partial_only_and_anchor_metadata(self):
+        from kilin.tools.generate_paper_summary import tool
+        from kilin.tools.generate_paper_summary._report_template import (
+            ReportTemplate, TemplateSection,
+        )
+
+        context = self.reading_context()
+        context.ask_model.side_effect = [
+            "- Experiment described [1]",
+            "The experiment is described in the manuscript [1].",
+        ]
+        template = ReportTemplate("test", "Test Report", "", (
+            TemplateSection("Summary", words=(3, 30)),
+        ))
+        with (
+            patch.object(tool, "choose_template", return_value=template),
+            patch.object(tool, "reference_entries", return_value=[]) as refs,
+            patch.object(tool, "_write_pdf") as pdf,
+        ):
+            result = tool.run(tool.SummarySettings(
+                target_roles=("primary",),
+                related_evidence=("supplement_to",),
+                max_model_calls=1, confirmation="never",
+            ), ToolRequest("Summarize manuscript.md",
+                           "Summarize manuscript.md"), context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.a])
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertFalse(result.summary["valid"])
+        self.assertFalse(result.summary["reading_complete"])
+        self.assertEqual([c.path for c in refs.call_args.args[0]], [self.a])
+        pdf.assert_not_called()
+        saved = self.project.root / result.summary["saved"]
+        self.assertTrue(saved.name.endswith("_summary_partial.md"))
+        self.assertIn("supplement.md (related source): 0/1",
+                      saved.read_text(encoding="utf-8"))
+
     def test_restrict_before_channels_and_source_limits(self):
         for strategy in ("hybrid", "source_first"):
             with self.subTest(strategy=strategy):

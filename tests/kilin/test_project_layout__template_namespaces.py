@@ -300,7 +300,7 @@ class TestTemplateNamespaces(unittest.TestCase):
                                       progress=Mock(), choose=None)
             question = f"write using `{path}` for study.pdf"
             with self.subTest(name=name), patch(
-                "kilin.tools.generate_paper_summary.tool.choose_paper",
+                "kilin.tools.generate_paper_summary.tool._choose_paper",
                 return_value="No paper selected",
             ) as choose:
                 result = run_paper_report(SummarySettings(template="choose"),

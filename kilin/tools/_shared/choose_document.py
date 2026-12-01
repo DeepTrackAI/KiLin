@@ -170,6 +170,7 @@ def choose_document(
     avoid: frozenset[Path] = frozenset(),
     paper_only: bool = False,
     services: ToolSourceServices | None = None,
+    allow_unindexed: bool = False,
 ) -> tuple[Path, str, bool] | str:
     """Choose one indexed source file for a request.
 
@@ -198,6 +199,8 @@ def choose_document(
     services: ToolSourceServices | None, optional
         Bound target view and ranking service. Defaults to None for
         existing physical-document consumers.
+    allow_unindexed: bool, optional
+        Include eligible anchors without indexed passages for group reading.
 
     Returns
     -------
@@ -212,10 +215,12 @@ def choose_document(
     sources = list(dict.fromkeys(chunk.path for chunk in chunks))
     if services is not None:
         names = {path.as_posix() for path in services.view.targets}
-        sources = [path for path in sources if path.as_posix() in names]
+        sources = (list(services.view.targets) if allow_unindexed else
+                   [path for path in sources if path.as_posix() in names])
         selected = services.view.operation.inventory.selected
         named = named_paths(request.question, list(selected))
-        if named and any(path not in sources for path in named):
+        allowed = {path.as_posix() for path in sources}
+        if named and any(path.as_posix() not in allowed for path in named):
             return "The named file is not an eligible indexed paper."
 
     explicit_lookup = bibliography_lookup(request.question)
@@ -287,25 +292,39 @@ def choose_document(
         options += [
             (path, "in this project")
             for path in sorted(
-                sources, key=lambda source: source.name.casefold()
+                sources, key=lambda source: (
+                    source.suffix.lower() not in prefer if allow_unindexed
+                    else False, source.as_posix().casefold()
+                    if allow_unindexed else source.name.casefold(),
+                )
             )
             if path not in listed
             and path not in avoid
-            and (not prefer or path.suffix.lower() in prefer)
+            and (allow_unindexed or not prefer
+                 or path.suffix.lower() in prefer)
         ]
 
     options = options[:_MAX_CHOICES]
-    names = ", ".join(path.name for path, _ in options)
+    names = ", ".join(
+        path.as_posix() if allow_unindexed else path.name
+        for path, _ in options
+    )
     if not options:
         return (
             f"I couldn't tell which file you mean. Name it, for example: "
             f"{example}."
         )
 
+    if allow_unindexed and len(hits) > 1 and context.choose is None:
+        return f"Name one document to read. Matching files: {names}."
+
     if context.choose is not None:
         index = ask_choice(
             question,
-            tuple(f"{path.name} ({why})" for path, why in options),
+            tuple(
+                f"{path.as_posix() if allow_unindexed else path.name} ({why})"
+                for path, why in options
+            ),
             context,
         )
         if index is None:

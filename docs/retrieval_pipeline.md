@@ -870,6 +870,18 @@ source-first retrieval only; hybrid, complete-document and raw ranking
 requests using them fail explicitly. Existing ungrouped retrieval retains
 physical-source quotas.
 
+The single-document tools `paper_overview`, `batch_review` and
+`generate_paper_summary` choose one eligible anchor through a bound source
+service and then resolve its explicitly permitted related evidence. This is
+separate from grouped search and ordinary complete-document retrieval.
+Their shared reading helper preserves original passage coordinates and orders
+members anchor first, then by relative path. The overview shares one passage
+text budget; multi-part tools share their reading-call limit across members.
+Coverage reports processed passages per member, including absent and
+unindexed members. A related passage never counts as a read anchor. Explicit
+physical lookup stays single-file; explicit saved-output inputs remain
+outside the indexed-source view and do not enter the manifest.
+
 New ordinary turns record `evidence_source_sha256` in saved parameters.
 Current reuse or related-turn merging retains only evidence in the active
 view with matching captured source hashes, exact indexed chunk text and
