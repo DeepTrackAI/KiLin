@@ -50,7 +50,7 @@ class TestLiveSourceScope(unittest.TestCase):
         self.texts = {
             self.a: "experiment description",
             self.b: "memory memory experiment private distractor",
-            self.si: "memory measurements",
+            self.si: "Memory measurements reveal a robust response.",
             self.bib: "memory bibliography entry",
             self.empty: "unextractable document",
         }
@@ -124,6 +124,94 @@ class TestLiveSourceScope(unittest.TestCase):
             "memory", EvidenceLimits(count, 1, count, 2000, "exhaustive"),
             strategy=strategy, view=view,
         ))
+
+    def test_tool_views_share_generation_and_query_embedding(self):
+        from kilin._tool_sources import ToolSourceHost
+
+        host = ToolSourceHost(self.session, None)
+        citing = host.bind(self.policy, SourceScope("restricted", (self.a,)))
+        candidates = host.bind(SourcePolicy(target_roles=("reference",)),
+                               SourceScope())
+        self.assertEqual({c.path for c in citing.chunks}, {self.a, self.si})
+        self.assertEqual({c.path for c in candidates.chunks}, {self.b})
+        self.assertEqual(citing.view.lookup, (self.bib,))
+        self.assertEqual(citing.read_bytes(self.bib),
+                         self.texts[self.bib].encode())
+        with self.assertRaises(SourceViewConflict):
+            citing.read_bytes(self.b)
+        with self.assertRaises(SourceViewConflict):
+            citing.card(self.si)
+        with self.assertRaises(ValueError):
+            host.bind(self.policy, SourceScope("restricted", (Path("X"),)))
+        self.assertEqual({r.chunk.path for r in citing.rank("memory")},
+                         {self.a, self.si})
+        self.assertEqual({r.chunk.path for r in candidates.rank("memory")},
+                         {self.b})
+        result = citing.retrieve(RetrievalRequest(
+            "memory", EvidenceLimits(2, 1, 2, 2000), view=citing.view,
+        ))
+        self.assertTrue(result.passages)
+        self.assertEqual(result.view, citing.view)
+        self.session.embedding_session.embed_query.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "bound source view"):
+            citing.retrieve(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 2000),
+                scope=(self.b,),
+            ))
+        empty = host.bind(self.policy, SourceScope("restricted"))
+        self.assertEqual(empty.rank("not embedded"), [])
+        self.session.embedding_session.embed_query.assert_called_once()
+
+    def test_tool_service_rejects_changed_generation_and_raw_bytes(self):
+        from kilin._tool_sources import ToolSourceHost
+
+        host = ToolSourceHost(self.session, None)
+        bound = host.bind(self.policy, SourceScope("restricted", (self.a,)))
+        (self.project.source / self.bib).write_text(
+            "changed", encoding="utf-8",
+        )
+        with self.assertRaises(SourceViewConflict):
+            bound.read_bytes(self.bib)
+        self.edit(kilin.RoleEdit(self.a.as_posix(), "background"))
+        with self.assertRaises(SourceViewConflict):
+            bound.rank("memory")
+        with self.assertRaises(SourceViewConflict):
+            host.bind(self.policy, SourceScope())
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_reference_suggestion_bound_evidence_and_physical_quote(self):
+        from kilin._tool_sources import ToolSourceHost
+        from kilin.tools.suggest_reference import tool
+
+        host = ToolSourceHost(self.session, None)
+        context = SimpleNamespace(
+            source_view=host.bind, progress=Mock(), done=Mock(),
+            trace=Mock(), trace_turn_id=None, confirm=None,
+            ask_router=Mock(return_value="NONE"),
+            ask_model=Mock(return_value="VERDICT: supported\n"
+                           "QUOTE: Memory measurements reveal a robust "
+                           "response.\nCOMMENT: Data."),
+            rank=Mock(side_effect=AssertionError("Unscoped rank")),
+        )
+        request = ToolRequest("Suggest a reference for: memory measurements "
+                              "are reported here", "memory measurements")
+        for strategy in ("hybrid", "source_first"):
+            with self.subTest(strategy=strategy):
+                context.ask_model.reset_mock()
+                result = tool.run(tool.SuggestReferenceSettings(
+                    files=1, candidate_roles=("primary",),
+                    related_evidence=("supplement_to",),
+                    confirmation="never", discovery_strategy=strategy,
+                ), request, context)
+                self.assertEqual(result.summary["papers_checked"], 1)
+                context.ask_model.assert_called_once()
+                prompt = context.ask_model.call_args.args[1]
+                self.assertIn("Related source: supplement.md", prompt)
+                self.assertNotIn("private distractor", prompt)
+                self.assertNotIn("bibliography entry", prompt)
+                self.assertEqual([item["path"] for item in result.evidence],
+                                 [self.si])
+        context.rank.assert_not_called()
 
     def test_restrict_before_channels_and_source_limits(self):
         for strategy in ("hybrid", "source_first"):

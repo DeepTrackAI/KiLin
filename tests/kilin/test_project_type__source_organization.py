@@ -126,6 +126,25 @@ class TestProjectTypeSourceOrganization(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "tool-backed"):
                 _parse_project_type("example", raw, bind_tools=False)
 
+    def test_tool_policies_validate_when_bound(self):
+        for key, values, message in (
+            ("candidate_roles", ["article"], None),
+            ("candidate_roles", ["unknown"], "unaccepted roles"),
+            ("related_evidence", ["unknown"], "unaccepted relations"),
+        ):
+            with self.subTest(key=key, values=values):
+                raw = _organized_type()
+                raw["intents"]["explain"] = {
+                    "description": "Find relevant publications",
+                    "tool": {"name": "suggest_reference", key: values},
+                }
+                _parse_project_type("example", raw, bind_tools=False)
+                if message is None:
+                    _parse_project_type("example", raw, bind_tools=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, message):
+                        _parse_project_type("example", raw, bind_tools=True)
+
     def test_grouped_retrieval_is_explicit_and_source_first_only(self):
         raw = _organized_type()
         retrieval = raw["intents"]["explain"]["retrieval"]

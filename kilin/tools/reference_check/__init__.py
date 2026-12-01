@@ -47,6 +47,7 @@ from .tool import (
     chat_answer,
     check_references,
     parse_settings,
+    source_policies,
     report_claims,
     report_markdown,
     run,
@@ -59,6 +60,7 @@ __all__ = [
     "chat_answer",
     "check_references",
     "parse_settings",
+    "source_policies",
     "report_claims",
     "report_markdown",
     "run",
@@ -73,6 +75,7 @@ PLUGIN = Tool(
     "missing works; save the report to outputs/.",
     parse_settings=parse_settings,
     run=run,
+    source_policies=source_policies,
     version="0.1.0",
     api_version=1,
 )

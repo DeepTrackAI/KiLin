@@ -27,6 +27,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
 | [`kilin/_latex_sources.py`](../kilin/_latex_sources.py) | Extract literal LaTeX bibliography names and resolve selected paths. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_source_access.py`](../kilin/_source_access.py) | Resolve authorized source files within a project workspace. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
+| [`kilin/_tool_sources.py`](../kilin/_tool_sources.py) | Bind tool source services to a captured generation. | [Plugin API](PLUGIN_API.md) | [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_source_discovery.py`](../kilin/_source_discovery.py) | Reconcile deterministic relationships under accepted project settings. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_source_manifest.py`](../kilin/_source_manifest.py) | Define the immutable semantic source-manifest format and its validator. | [Source manifest](source_manifest.md) | [Manifest tests](../tests/kilin/test_source_manifest.py) |
 | [`kilin/answer_timeline.py`](../kilin/answer_timeline.py) | Record lightweight, persistent timing for an answered conversation turn. | [Answering pipeline](answering_pipeline.md) | [Timeline tests](../tests/kilin/test_answer_timeline.py) |
@@ -272,7 +273,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 12 |
 | Model management | 8 |
 | Per-tool README | 59 |
-| Plugin API | 8 |
+| Plugin API | 9 |
 | Project workspaces | 6 |
 | Project-type schema | 1 |
 | Retrieval pipeline | 34 |
@@ -285,7 +286,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 237.**
+**Total production Python modules: 238.**
 
 ## Non-Python resources and UI assets
 

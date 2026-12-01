@@ -228,7 +228,9 @@ from kilin.source_organization import (
     DEFAULT_SOURCE_ORGANIZATION, SourceOrganization,
     parse_source_organization,
 )
-from kilin.tools._contract import ToolUse, reject_unknown
+from kilin.tools._contract import (
+    ToolUse, reject_unknown, _validate_tool_policies,
+)
 from kilin.tools._registry import parse_tool, registered_tools
 
 __all__ = [
@@ -1106,6 +1108,10 @@ def _parse_intent(
         tool = (
             parse_tool(where, data["tool"]) if bind_tools
             else _tool_reference(where, data["tool"])
+        )
+    if bind_tools and tool is not None:
+        _validate_tool_policies(
+            registered_tools()[tool.name], tool.settings, organization,
         )
     relation_fields = ("related_evidence", "related_lookup")
     if tool is not None and any(

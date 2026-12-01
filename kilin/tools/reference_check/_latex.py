@@ -176,10 +176,11 @@ class LatexReferences:
 
 def latex_references(
     passages: Sequence[Chunk],
-    file: Path | None,
+    file: Path | bytes | None,
     *,
     paper: Path | None = None,
-    bibliography_files: Mapping[Path, Path] | None = None,
+    bibliography_files: Mapping[Path, Path | bytes] | None = None,
+    selected_bibliographies: tuple[Path, ...] | None = None,
 ) -> LatexReferences:
     """Read a LaTeX paper's references from authorized source files.
 
@@ -187,16 +188,21 @@ def latex_references(
     ----------
     passages: Sequence[Chunk]
         The paper's indexed passages.
-    file: pathlib.Path | None
+    file: pathlib.Path | bytes | None
         The citing ``.tex`` file, already authorized by the tool; None
         when the complete source text is unavailable.
     paper: pathlib.Path | None, optional
         Relative source path for the citing paper. When omitted, use the
         path of the first passage. Defaults to ``None``.
-    bibliography_files: Mapping[pathlib.Path, pathlib.Path] | None, optional
+    bibliography_files: Mapping[pathlib.Path, Path | bytes] | None, optional
         Explicitly selected and validated bibliography paths, mapped from
         source-relative names to authorized workspace files. No other
         bibliography file is opened. Defaults to ``None`` (no companions).
+
+    selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
+        Full selected names for diagnostics only. When supplied, consume
+        only accepted linked companions in bibliography_files, including
+        manually linked databases. Defaults to None (literal resolution).
 
     Returns
     -------
@@ -209,6 +215,8 @@ def latex_references(
     ordered = sorted(passages, key=lambda chunk: chunk.start_line)
     path = paper or (ordered[0].path if ordered else Path("paper.tex"))
     available = bibliography_files or {}
+    linked = selected_bibliographies is not None
+    selected = (tuple(available) if not linked else selected_bibliographies)
     source_text = _read(file) if file is not None else ""
     ignored = _verbatim_lines(source_text, ordered)
     if source_text:
@@ -232,8 +240,13 @@ def latex_references(
 
     items, source = _bibitems(uncommented), "thebibliography"
     if not items:
-        bbl_path, _ = resolve_companion(path.stem + ".bbl", path, available)
-        if bbl_path is not None:
+        bbl_path, _ = resolve_companion(path.stem + ".bbl", path, selected)
+        if linked and bbl_path not in available:
+            # Only accepted links authorize compiled companions. A single
+            # manually linked alternative is unambiguous.
+            compiled = [p for p in available if p.suffix.lower() == ".bbl"]
+            bbl_path = compiled[0] if len(compiled) == 1 else None
+        if bbl_path is not None and bbl_path in available:
             items = _bibitems(_read(available[bbl_path]))
             source = bbl_path.as_posix()
     unavailable: tuple[str, ...] = ()
@@ -245,7 +258,7 @@ def latex_references(
         )
     else:
         database, source, unavailable = _bib_database(
-            uncommented, path, available
+            uncommented, path, available, selected_bibliographies
         )
         listed = [key for key in cited if key in database]
         keys = dict(enumerate(listed, 1))
@@ -265,13 +278,13 @@ def latex_references(
     )
 
 
-def _read(file: Path) -> str:
+def _read(file: Path | bytes) -> str:
     """Return a text file's content, or ``""`` when it cannot be read.
 
     Parameters
     ----------
-    file: pathlib.Path
-        The file.
+    file: pathlib.Path | bytes
+        The file or verified original bytes.
 
     Returns
     -------
@@ -280,6 +293,8 @@ def _read(file: Path) -> str:
 
     """
 
+    if isinstance(file, bytes):
+        return file.decode("utf-8", errors="replace")
     try:
         return file.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -343,7 +358,8 @@ def _bibitems(text: str) -> list[tuple[str, str]]:
 def _bib_database(
     text: str,
     paper: Path,
-    available: Mapping[Path, Path],
+    available: Mapping[Path, Path | bytes],
+    selected_bibliographies: tuple[Path, ...] | None = None,
 ) -> tuple[dict[str, dict[str, str]], str, tuple[str, ...]]:
     """Read only selected ``.bib`` files named by a LaTeX paper.
 
@@ -353,8 +369,10 @@ def _bib_database(
         The paper's LaTeX without comments, setup included.
     paper: pathlib.Path
         Source-relative path of the citing paper.
-    available: Mapping[pathlib.Path, pathlib.Path]
-        Selected bibliography files with validated workspace paths.
+    available: Mapping[pathlib.Path, pathlib.Path | bytes]
+        Selected bibliography files with validated workspace paths or bytes.
+    selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
+        Diagnostic-only names and opt-in to accepted manual links.
 
     Returns
     -------
@@ -367,14 +385,23 @@ def _bib_database(
     database: dict[str, dict[str, str]] = {}
     found = []
     unavailable = []
+    linked = selected_bibliographies is not None
+    selected = tuple(available) if not linked else selected_bibliographies
+    ordered = []
     for name in bibliography_names(text):
-        path, problem = resolve_companion(name, paper, available)
-        if path is None:
-            unavailable.append(problem)
+        path, problem = resolve_companion(name, paper, selected)
+        if path is None or path not in available:
+            unavailable.append(problem or f"{name} (not linked)")
             continue
+        if path not in ordered:
+            ordered.append(path)
+    if linked:
+        ordered.extend(p for p in sorted(available, key=Path.as_posix)
+                       if p not in ordered and p.suffix.lower() == ".bib")
+    for path in ordered:
         content = _read(available[path])
         if not content:
-            unavailable.append(name)
+            unavailable.append(path.as_posix())
             continue
         found.append(path.as_posix())
         for key, fields in parse_bib(content).items():

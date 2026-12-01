@@ -22,3 +22,9 @@ unindexed evidence. Source content is copied to the workspace output only.
 Create a Source notes project with small text files and ask `Save a source
 note`. If several candidates are eligible, choose a source. The chat cites the
 original excerpt; the output records the source path and line range.
+
+The tool uses `require_source_services` with an explicit physical lookup
+view and a restricted view for the chosen excerpt. It does not use the
+unscoped chunk or rank APIs. Missing scoped services fail explicitly;
+empty views offer no choices. The host validates the generation before
+publishing the note.

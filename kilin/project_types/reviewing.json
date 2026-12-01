@@ -180,6 +180,7 @@
       },
       "tool": {
         "name": "reference_check",
+        "related_lookup": ["bibliography_for"],
         "max_listed": 20,
         "verify": true,
         "online_lookup": false

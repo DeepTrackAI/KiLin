@@ -364,6 +364,7 @@ from kilin.sources.extensions.sources_json import (
     JSON_SOURCE_UNITS_FORMAT,
 )
 from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
+from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
     EarlierTurn,
     ToolContext,
@@ -5774,6 +5775,7 @@ class RAGSession:
         self: RAGSession,
         request: RetrievalRequest,
         trace_turn_id: str | None = None,
+        *, _query_vectors: dict[str, list[float]] | None = None,
     ) -> RetrievalResult:
         """Return bounded original chunks through the shared tool API.
 
@@ -5783,6 +5785,8 @@ class RAGSession:
             Tool-owned retrieval strategy, source scope, and hard limits.
         trace_turn_id: str | None, optional
             Active tool turn, used for retrieval trace events.
+        _query_vectors: dict[str, list[float]] | None, optional
+            Operation-local cache of formatted query embeddings.
 
         Returns
         -------
@@ -5876,6 +5880,8 @@ class RAGSession:
             card_kinds=request.card_kinds,
             include_bibliographies=request.include_bibliographies,
             scope_mode=request.scope_mode, view=view,
+            **({"_query_vectors": _query_vectors}
+               if _query_vectors is not None else {}),
         )
         chosen_sources = tuple(details.get("selected_sources", ()))
         if view is not None:
@@ -6052,6 +6058,7 @@ class RAGSession:
         """
 
         trace = getattr(self, "trace", NullTraceLogger())
+        source_host = ToolSourceHost(self, trace_turn_id)
         # The project may have changed the tool's settings in profile.ini.
         use = with_project_settings(Path(self.project.root), use)
         language_context = (
@@ -6252,6 +6259,7 @@ class RAGSession:
                 if item.intent != decision.intent
             ],
             fixed_suggestions=self._behavior_config().suggestions,
+            source_view=source_host.bind,
         )
 
         request = ToolRequest(
@@ -6287,6 +6295,7 @@ class RAGSession:
         ):
             try:
                 result = run_tool(use, request, context)
+                source_host.validate()
             except IncompleteModelResponse as error:
                 trace.emit(
                     "tool.generation.incomplete",
@@ -6757,6 +6766,7 @@ class RAGSession:
         *,
         semantic_results: Sequence[SemanticResult] | None = None,
         allowed: frozenset[Path] | None = None,
+        _query_vectors: dict[str, list[float]] | None = None,
     ) -> list[HybridResult]:
         """Rank every chunk for a text with the fused search channels.
 
@@ -6773,6 +6783,8 @@ class RAGSession:
 
         allowed: frozenset[pathlib.Path] | None, optional
             Exact physical membership, or None for unscoped ranking.
+        _query_vectors: dict[str, list[float]] | None, optional
+            Share formatted query embeddings across views of one operation.
 
         Returns
         -------
@@ -6791,13 +6803,26 @@ class RAGSession:
         everything = len(scoped.chunks)
         if not everything:
             return []
+        query_text = self._format_query(text)
+        vector = None
+        if semantic_results is None and _query_vectors is not None:
+            if query_text not in _query_vectors:
+                _query_vectors[query_text] = (
+                    self.embedding_session.embed_query(query_text)
+                    if trace_turn_id is None else
+                    self.embedding_session.embed_query(
+                        query_text, trace_turn_id=trace_turn_id,
+                    )
+                )
+            vector = _query_vectors[query_text]
         semantic = (
             semantic_search(
                 scoped.semantic,
-                self._format_query(text),
+                query_text,
                 self.embedding_session,
                 count=everything,
                 trace_turn_id=trace_turn_id,
+                **({"query_vector": vector} if vector is not None else {}),
             )
             if semantic_results is None
             else [item for item in semantic_results

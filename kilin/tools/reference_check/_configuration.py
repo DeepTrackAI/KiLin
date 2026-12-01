@@ -50,7 +50,7 @@ from kilin.tools._defaults import (
     require_string,
     require_words,
 )
-from kilin.tools import CONFIRMATION_CHOICES
+from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
 from kilin.tools._shared.references import ReferenceLayout
 from ._citations import CitationRules
 from ._matching import MatchRules
@@ -66,6 +66,13 @@ __all__ = [
     "CALL_SECONDS",
     "CITATION_RULES",
     "DEFAULT_CONFIRMATION",
+    "DEFAULT_TARGET_ROLES",
+    "DEFAULT_CANDIDATE_ROLES",
+    "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_LOOKUP_ROLES",
+    "DEFAULT_RELATED_EVIDENCE",
+    "DEFAULT_RELATED_LOOKUP",
+
     "DEFAULT_LARGE_BATCHES",
     "DEFAULT_MAX_LISTED",
     "DEFAULT_MAX_ONLINE",
@@ -92,6 +99,13 @@ _GROUPS = {
         "THINKING",
     },
     "SETTINGS": {
+        "TARGET_ROLES",
+        "CANDIDATE_ROLES",
+        "EVIDENCE_ROLES",
+        "LOOKUP_ROLES",
+        "RELATED_EVIDENCE",
+        "RELATED_LOOKUP",
+
         "MAX_LISTED", "VERIFY", "PASSAGES", "PASSAGE_TOKENS",
         "RETRY_PASSAGES", "FOCUS_CLAIMS", "MAX_CHECKED_CLAIMS",
         "QUICK_CLAIMS", "CONFIRMATION", "LARGE_BATCHES",
@@ -128,6 +142,26 @@ _MATCHING = require_section(_DEFAULTS, "MATCHING", _TOOL)
 _CITATIONS = require_section(_DEFAULTS, "CITATIONS", _TOOL)
 _ESTIMATES = require_section(_DEFAULTS, "ESTIMATES", _TOOL)
 _WHERE = f"{_TOOL}.SETTINGS"
+
+DEFAULT_TARGET_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "TARGET_ROLES"
+)
+DEFAULT_CANDIDATE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "CANDIDATE_ROLES"
+)
+DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "EVIDENCE_ROLES"
+)
+DEFAULT_LOOKUP_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "LOOKUP_ROLES"
+)
+DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "RELATED_EVIDENCE"
+)
+DEFAULT_RELATED_LOOKUP: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "RELATED_LOOKUP"
+)
+
 
 DEFAULT_MAX_LISTED: Final[int] = require_int(
     _SETTINGS, "MAX_LISTED", _WHERE, 1, 1000

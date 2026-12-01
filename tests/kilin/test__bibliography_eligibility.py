@@ -53,7 +53,7 @@ from kilin.tools._shared.choose_document import choose_document
 from kilin.tools.project_summary._documents import project_documents
 from kilin.tools.suggest_reference.tool import candidate_files
 from tests.kilin.test_rag__source_first import _session
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
 class TestBibliographyEligibility(unittest.TestCase):
@@ -193,6 +193,8 @@ class TestBibliographyEligibility(unittest.TestCase):
         ):
             with self.subTest(tool=tool.__name__):
                 context = self._context(only)
+                if tool in (suggest_reference, reference_check):
+                    bind_sources(context)
                 if tool is project_summary:
                     # The report format is resolved before sources are read.
                     temporary = TemporaryDirectory()
