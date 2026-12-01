@@ -9,6 +9,7 @@
     <script src="katex/katex.min.js" defer></script>
     <script src="plugin_panel.js" defer></script>
     <script src="version_panel.js" defer></script>
+    <script src="source_organization_panel.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -156,6 +157,10 @@
         <details open>
           <summary>Workspace</summary>
           <p id="workspace-location" class="hint">No project open</p>
+          <div id="source-org-workspace" class="source-org-entry hidden">
+            <button id="source-org-open" class="secondary" type="button" disabled>Organize sources…</button>
+            <p id="source-org-workspace-status" class="hint" role="status"></p>
+          </div>
           <div id="workspace-tree" class="file-tree"></div>
         </details>
       </aside>
@@ -313,6 +318,12 @@
             <label for="project-title" data-settings-key="interface.project_name">Project name</label>
             <!-- On the start screen the name is used for the next new project. -->
             <div class="folder-row"><input id="project-title" type="text" autocomplete="off"><button id="delete-project" type="button" class="secondary danger hidden">Delete project</button></div>
+            <div class="source-card-settings" aria-labelledby="source-org-settings-title">
+              <h4 id="source-org-settings-title">Source organization</h4>
+              <p class="hint">Manage the accepted role vocabulary, relationships and automatic discovery for this project, separately from indexing.</p>
+              <button id="source-org-settings-open" class="secondary" type="button" disabled>Source organization settings…</button>
+              <p id="source-org-settings-status" class="hint" role="status">Open a project to edit source organization.</p>
+            </div>
           </section>
           <section id="settings-indexing" class="settings-section" data-settings-tab="indexing">
             <div class="advanced-fields">
@@ -393,6 +404,77 @@
         <button id="cancel-model-download" class="secondary hidden" type="button">Stop download</button>
       </div>
     </section>
+    <dialog id="source-org-dialog" class="sync-dialog source-org-dialog" aria-labelledby="source-org-title">
+      <div class="source-org-heading">
+        <h2 id="source-org-title">Source organization</h2>
+        <button id="source-org-close" class="secondary" type="button">Close</button>
+      </div>
+      <p class="hint">Roles and relationships describe sources, not their physical location. Edits are saved only after an engine-validated preview and Apply.</p>
+      <p id="source-org-status" role="status" class="source-org-status"></p>
+      <div class="source-org-actions">
+        <button id="source-org-inspect" type="button" class="secondary">Refresh inspection</button>
+        <button id="source-org-initialize" type="button" class="secondary hidden">Initialize missing metadata</button>
+      </div>
+      <div id="source-org-body" class="hidden">
+        <details id="source-org-files-section" open>
+          <summary>Files and roles</summary>
+          <p id="source-org-identity" class="hint"></p>
+          <label for="source-org-filter">Filter source-relative paths</label>
+          <input id="source-org-filter" type="search" placeholder="Search paths…" autocomplete="off">
+          <label class="check-row"><input id="source-org-pending-only" type="checkbox"> Only pending role assignments</label>
+          <label for="source-org-files">Select files (use Shift or Ctrl/Command for multiple)</label>
+          <select id="source-org-files" size="7" multiple></select>
+          <p id="source-org-file-info" class="hint"></p>
+          <div class="source-org-actions">
+            <label for="source-org-role">Role</label><select id="source-org-role"></select>
+            <button id="source-org-stage-role" class="secondary" type="button">Stage role</button>
+            <button id="source-org-reset-role" class="secondary" type="button">Stage default</button>
+          </div>
+          <div class="source-org-actions">
+            <button id="source-org-restore-file" class="secondary" type="button">Stage restore retained assignment</button>
+            <button id="source-org-reset-file" class="secondary" type="button">Stage reset retained assignment</button>
+          </div>
+        </details>
+        <details id="source-org-links-section" open>
+          <summary>Relationships</summary>
+          <p class="hint">Select one source above. For a dependency, it is the dependent file and the target is its parent. Associations are symmetric.</p>
+          <div id="source-org-links"></div>
+          <label for="source-org-relation">Relationship type</label><select id="source-org-relation"></select>
+          <label for="source-org-target">Target source</label><select id="source-org-target"></select>
+          <button id="source-org-stage-link" class="secondary" type="button">Stage link</button>
+        </details>
+        <details id="source-org-settings-section">
+          <summary>Accepted organization settings</summary>
+          <p id="source-org-provenance" class="hint"></p>
+          <label class="check-row"><input id="source-org-adopt-type" type="checkbox"> Adopt currently installed project-type declarations</label>
+          <p class="hint">Otherwise edit the accepted project-local declaration below. Identifiers and mappings are validated by the core.</p>
+          <label for="source-org-roles">Role identifiers (one per line)</label><textarea id="source-org-roles" rows="4" spellcheck="false"></textarea>
+          <label for="source-org-default-role">Default role</label><input id="source-org-default-role" type="text" spellcheck="false">
+          <label for="source-org-relation-types">Relationship types (JSON object)</label><textarea id="source-org-relation-types" rows="5" spellcheck="false"></textarea>
+          <label for="source-org-rules">Automatic discovery rules (JSON array; modes propose or apply; remove a rule to disable it)</label><textarea id="source-org-rules" rows="5" spellcheck="false"></textarea>
+          <label for="source-org-role-mapping">Explicit role mappings (JSON object, if required)</label><textarea id="source-org-role-mapping" rows="2" spellcheck="false">{}</textarea>
+          <label for="source-org-relation-mapping">Explicit relation mappings (JSON object, if required)</label><textarea id="source-org-relation-mapping" rows="2" spellcheck="false">{}</textarea>
+          <label class="check-row"><input id="source-org-adopt-detectors" type="checkbox"> Adopt installed detector implementation versions</label>
+          <label class="check-row"><input id="source-org-rebind" type="checkbox"> Accept the configured source root (old identities become unresolved)</label>
+        </details>
+        <details id="source-org-draft-section" open>
+          <summary>Staged changes <span id="source-org-draft-count"></span></summary>
+          <ol id="source-org-draft" class="source-org-list"></ol>
+          <button id="source-org-discard" class="secondary" type="button">Discard draft</button>
+        </details>
+        <div id="source-org-preview-result" class="hidden">
+          <h3>Validated preview</h3>
+          <p id="source-org-preview-summary" class="hint"></p>
+          <pre id="source-org-diff" tabindex="0"></pre>
+          <div id="source-org-proposals"></div>
+        </div>
+        <div class="sync-actions source-org-footer">
+          <p id="source-org-footer-status" class="hint" role="status"></p>
+          <button id="source-org-preview" class="secondary" type="button">Preview / reconcile</button>
+          <button id="source-org-apply" class="primary" type="button" disabled>Apply preview</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="source-sync" class="sync-dialog" aria-labelledby="source-sync-title">
       <h2 id="source-sync-title">Original files changed</h2>
       <p id="source-sync-summary"></p>

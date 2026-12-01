@@ -112,8 +112,26 @@ source operations continue to refresh indexes; semantic reconciliation is
 reported independently, even if a subsequent index build fails.
 
 The [semantic source command protocol](gui_protocol.md#semantic-source-commands)
-is available independently of Qt. A browser editor and native bridge are
-separate integration work.
+is available independently of Qt. `ChatBridge.sourceOrganization()` forwards
+requests unchanged; `web/source_organization_panel.js` owns only the transient
+editor state. The Workspace action and Settings > General open the same modal.
+The editor lists source-relative identities and accepted roles, including
+pending and inactive assignments and retained versions. It stages ordered role,
+resolution and relationship edits, or explicit declaration changes, then
+renders the core's proposed differences before enabling Apply. Automatic
+proposals can be staged as manual links, and disconnected automatic edges
+remain suppressed unless explicitly restored. No physical tree mutation is
+performed by the editor.
+
+The panel correlates replies by project, request ID and operation. Reopening,
+engine recovery, physical lifecycle observations and draft changes invalidate
+local preview state. Errors after a possible commit require fresh inspection
+rather than an automatic retry. The Workspace tree's role labels are derived
+only when the source-root binding exactly matches `sources/`; context-menu
+editing does not alter nested paths, drag targets or physical file operations.
+Pending-role counts remain visible in the editor entry; a question with
+pending attached files is returned to the composer with its imported paths
+rather than sent automatically before the user reviews the roles.
 
 ## Workspace ownership and paths
 

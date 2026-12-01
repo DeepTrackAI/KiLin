@@ -396,6 +396,19 @@ metadata-only session refresh after committed semantic edits; physical source
 changes retain their normal indexing lifecycle. The command recording
 contract is described in [Trace architecture](trace_architecture.md).
 
+In the desktop GUI, **Organize sources** in Workspace (or the source
+organization entry in Settings > General) opens the same editor. Select
+one or more source-relative paths to stage role assignments or default
+resets, or select one to inspect and edit its relationships. Inactive records,
+retained versions and pending roles are visible but not automatically
+restored. Unresolved selected files can be restored or reset explicitly.
+The settings section edits the accepted declaration, explicit vocabulary
+mappings, installed defaults and detector adoption, or a deliberate root
+rebind. Every staged batch is previewed through the core before Apply;
+closing the editor without applying leaves the manifest unchanged.
+Missing metadata can be initialized after confirmation, while malformed
+metadata remains an inspection error. See the [GUI guide](../kilin/gui/README.md#source-organization).
+
 Organization is not authorization. A link may refer to a selected SVG or
 other file with no reader; it does not make the contents searchable or widen
 the authority of a raw source-reading tool. Rebinding and reconciliation
