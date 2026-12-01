@@ -141,6 +141,7 @@ paths and source paths remain subject to downstream core validation.
 | `regenerate_source_cards` | None | Confirmed user action regenerating derived cards without rescanning chunks or rebuilding ordinary retrieval indexes; send `source_cards_regenerated` with counts |
 | `save_answer_settings` | None at dispatcher | `settings` is forwarded (default `None`); the handler requires an object and an open project. Accepted updates are `temperature`, `thinking`, and `max_new_tokens`; other keys are ignored. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
 | `settings_info` | None | Fetch descriptive core and registered tool metadata without opening a project; returns `settings_info` or `settings_info_failed` |
+| `source_organization` | `request` | Inspect, preview, apply, initialize or reconcile accepted source organization; correlated `source_organization` reply; see [semantic source commands](#semantic-source-commands) |
 | `project_behavior` | None | Read project-wide, capability and intent editors, defaults, identity and revision |
 | `save_project_behavior` | `project`, `scope`, `intent_id`, `values`, `revision`, `request_id` | Save global, intent, capabilities, memory or intent_memory settings with project and revision checks; rebuild source indexes only for capabilities |
 | `conversation_feedback` | `project` | Read the active project's feedback revision and per-message ratings without changing its conversation files |
@@ -480,6 +481,69 @@ their separate Authorize lookup and Stay offline controls; rendering
 or focusing a prompt never authorizes it.
 
 This path is why the child must keep *one shared iterator* over stdin.
+
+## Semantic source commands
+
+The headless engine accepts an ordinary sequential `source_organization`
+action with a `request` object. This protocol is available to Python engine
+clients; the Qt bridge and browser editor do not yet expose it. All requests
+require the open project's absolute `project` path, positive integer
+`request_id`, and an `operation`. A stale project or closed/busy session
+cannot mutate another workspace. The response has event `source_organization`
+and echoes the operation, project and request ID.
+
+| Operation | Additional fields | Effect |
+| --- | --- | --- |
+| `inspect` | None | Read saved and current organization; no repair or write |
+| `preview` | `revision`, `sha256`; optional `edits`, `organization`, `adopt_type_defaults`, `role_mapping`, `relation_mapping`, `rebind`, `adopt_detector_versions` | Validate a batch against the displayed exact saved identity; no write |
+| `apply` | `preview_id` | Consume the current server-side preview and atomically apply it through the core |
+| `initialize` | None | Explicitly initialize missing metadata, never overwrite malformed metadata |
+| `reconcile` | None | Materialize defaults and reconcile selected paths/discovery under accepted settings |
+
+The preview's ordered edits are JSON objects with `kind`:
+`role` requires `path` and `role` (null resets to the accepted default);
+`relation` requires `source`, `target`, `relation` and `action` (`link`,
+`unlink` or `restore_suppression`); `resolve` requires `path` and boolean
+`restore`. All paths are source-relative; declarations and graph constraints
+are validated by the core. The `organization` object follows the existing
+[declaration schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
+After inspection, submit a preview with the returned revision and digest.
+An example element of its `edits` list is:
+
+```json
+{"kind": "role", "path": "manuscript.md", "role": "primary"}
+```
+
+A preview response includes `inspection`, `proposed_source_organization`,
+`discovery`, `changed`, and an opaque `preview_id`. Only the most recent
+successful preview is retained in the engine, bound to the current workspace;
+starting another valid preview, attempting an apply, another semantic
+mutation, closing/activating the project or refreshing sources invalidates
+it. Apply accepts only the identifier, never a client-supplied replacement
+manifest. The core revalidates exact bytes, inventory, root binding and
+proposal before committing. Conflicts require a new inspection and preview.
+
+`inspection` includes `revision`, `sha256`, canonical `source_organization`,
+`source_root`, `binding_matches`, `selected`, `active_files`, `current_files`,
+`active_relations`, `inactive_files`, `inactive_relations`, `pending`,
+`pending_roles` and `retained_versions`. Successful apply/initialize/reconcile
+replies retain the committed revision/digest/state at the top level, and
+include `changed`, `discovery` and the refreshed inspection. The metadata
+refresh uses no model generation or physical index rebuild. `error` denotes
+command or reconciliation failure; `error_type` and `conflict` identify
+rejected commands. `refresh_error` or `trace_error` after a successful mutation
+is not rollback; inspect again instead of resubmitting the mutation. A source
+root or physical inventory change still requires the normal source/index
+refresh before using the new physical sources.
+
+`opened` includes a `source_organization` object with `inspection` or an
+inspection error. Physical creation, imports, sync, removal and index refresh
+also emit `source_organization_lifecycle` events with `project`, `operation`,
+`inspection`, `changed`, `added_files`, `new_pending_roles`, `discovery`,
+`error` and `trace_error`. These describe the semantic outcome, not index
+completion. Refresh reconciliation is reported before physical indexing;
+a subsequent indexing failure does not undo the recorded semantic result.
+The new events are headless-only until the browser consumes them.
 
 ## Frontend event inventory
 

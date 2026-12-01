@@ -115,6 +115,26 @@ same identity and state fields on a changed manifest. Neither is the physical
 default-only additive lifecycle chains; explicit mutations and nontrivial
 semantic organization remain unsupported until command replay is available.
 
+The headless engine records explicit source-organization commands in the
+project trace as `gui.source_organization.<operation>.requested` and
+`.completed` or `.failed`, with a common `command_id`, the original JSON
+request and the resulting identity, proposal or error. Apply additionally
+retains the original `preview_request` and `preview_command_id`; the opaque
+preview ID is a live engine token, not a portable replay input. Rejected
+foreign-project or malformed envelopes never write to another project's
+trace. A completed mutation may include `refresh_error` or `trace_error`;
+these are independent post-publication diagnostics, not rollback markers.
+
+`gui.source_organization.observed` records opening and lifecycle outcomes,
+including the semantic revision, digest, canonical state, pending paths and
+any independent reconciliation error. The question-request span captures
+`source_organization_revision` and `source_organization_sha256` (or
+`source_organization_error`) at request start without rescanning source text.
+These are observations, not a guarantee that no external edit will occur
+while answering; tool source-operation records describe actual bound views.
+The existing physical index `source_manifest` field is unchanged. Command
+recording alone does not enable replay of explicit semantic edits.
+
 Grouped source-first operations retain the physical citation records. Their
 `retrieval.sources.ranked` diagnostics describe the selected anchors and
 member paths under `source_operation`, including semantic revision, manifest

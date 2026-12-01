@@ -224,6 +224,16 @@ class TestGUIProtocolCommands(unittest.TestCase):
                     getattr(worker, method).call_count, expected
                 )
 
+    def test_semantic_source_command_forwards_exact_request(self):
+        """Preserve the command envelope through the JSON-line dispatcher."""
+        request = {"operation": "apply", "request_id": 3,
+                   "project": "/project", "preview_id": "opaque"}
+        worker, events = self._run([json.dumps({
+            "action": "source_organization", "request": request,
+        })])
+        worker.source_organization.assert_called_once_with(request)
+        self.assertFalse(any(event["event"] == "error" for event in events))
+
     def test_obsolete_timeline_writer_is_not_an_engine_command(
         self,
     ) -> None:

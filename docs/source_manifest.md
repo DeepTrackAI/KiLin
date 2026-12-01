@@ -388,6 +388,14 @@ their complete revision/digest chain matches the physical creation inventory
 and saved state. It rejects explicit edits, nontrivial organization and other
 semantic histories until command replay is implemented.
 
+The [headless engine protocol](gui_protocol.md#semantic-source-commands)
+exposes these same operations with a correlated request and an opaque
+server-side preview. It records explicit command inputs and outcomes in the
+project trace, alongside semantic lifecycle observations. The adapter uses
+metadata-only session refresh after committed semantic edits; physical source
+changes retain their normal indexing lifecycle. The command recording
+contract is described in [Trace architecture](trace_architecture.md).
+
 Organization is not authorization. A link may refer to a selected SVG or
 other file with no reader; it does not make the contents searchable or widen
 the authority of a raw source-reading tool. Rebinding and reconciliation

@@ -166,6 +166,60 @@ class TestEngineRecording(unittest.TestCase):
                              for event in self.events), self.events)
         return session.turns[-1]
 
+    def test_semantic_commands_and_question_identity_are_recorded(self):
+        """Record exact preview inputs, durable outcome and question state."""
+        from kilin.source_manifest import read_source_manifest
+
+        engine = self.engine
+        snapshot = read_source_manifest(engine.session.project)
+        request = {
+            "project": str(self.workspace), "request_id": 1,
+            "operation": "preview", "revision": snapshot.manifest.revision,
+            "sha256": snapshot.sha256, "edits": [
+                {"kind": "role", "path": "source.txt", "role": "draft"},
+            ],
+        }
+        engine.source_organization(request)
+        preview = self.events[-1]
+        self.assertTrue(preview["changed"], preview)
+        apply = {"project": str(self.workspace), "request_id": 2,
+                 "operation": "apply", "preview_id": preview["preview_id"]}
+        engine.source_organization(apply)
+        committed = self.events[-1]
+        self.assertTrue(committed["changed"], committed)
+        engine.source_organization(apply | {"request_id": 3})
+        self.assertTrue(self.events[-1]["conflict"])
+        path = engine.conversation_store.state_path(
+            engine.active_conversation,
+        )
+        self._ask("Inspect the source")
+        engine.close()
+
+        prefix = "gui.source_organization."
+        proposed = self.project_details(prefix + "preview.completed")[0]
+        started = self.project_details(prefix + "apply.requested")[0]
+        done = self.project_details(prefix + "apply.completed")[0]
+        failed = self.project_details(prefix + "apply.failed")[0]
+        self.assertEqual(started["preview_request"], request)
+        self.assertEqual(started["preview_command_id"], proposed["command_id"])
+        self.assertEqual(started["command_id"], done["command_id"])
+        self.assertEqual(done["sha256"], committed["sha256"])
+        self.assertEqual(done["source_organization"],
+                         committed["source_organization"])
+        self.assertTrue(failed["conflict"])
+        observation = self.project_details(prefix + "observed")
+        self.assertTrue(any(item["reason"] == "create"
+                            for item in observation))
+        self.assertTrue(any(item["reason"] == "opened"
+                            for item in observation))
+        question = next(node["details"] for node in _nodes(path)
+                        if node["event"]["event_type"] ==
+                        "gui.question.request.started")
+        self.assertEqual(question["source_organization_revision"],
+                         committed["revision"])
+        self.assertEqual(question["source_organization_sha256"],
+                         committed["sha256"])
+
     def test_project_rename_records_both_sides_of_move(self):
         """Correlate successful rename events across released trace leases."""
         turn = self._ask("Keep this question")
