@@ -49,7 +49,14 @@ inventory used for index reuse; it is distinct from `sources.json` (managed
 imports and retained versions) and `source_snapshot.json` (single-source
 mirror bookkeeping). The project-root `source_manifest.json` holds accepted
 source organization, initialized before profile publication for new projects.
-Existing projects require explicit initialization; opening remains read-only.
+Existing projects missing the manifest require explicit initialization;
+opening remains read-only. Creation and explicit source operations reconcile
+accepted defaults and relationships once per completed batch. The optional
+`on_organization` observer reports new assignments, pending roles, retained
+versions, proposals and reconciliation errors without changing physical API
+return types. Use `refresh_source_manifest()` for manually arrived files.
+A changed source root must be explicitly rebound; an ordinary refresh cannot
+transfer old assignments to a different corpus.
 See [Accepted source organization](source_manifest.md) for the schema,
 editing API, reconciliation, and writer ownership.
 See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)

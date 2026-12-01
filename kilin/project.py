@@ -127,7 +127,8 @@ from math import isfinite
 from pathlib import Path
 import re
 import shutil
-from typing import Final, Iterator, cast
+from tempfile import NamedTemporaryFile
+from typing import Callable, Final, Iterator, TYPE_CHECKING, cast
 
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin._project_creation import (
@@ -180,6 +181,10 @@ from kilin.runtime import (
 )
 from kilin.trace_logging import NullTraceLogger, TraceSink
 from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
+
+if TYPE_CHECKING:
+    from kilin.source_manifest import SourceLifecycleResult
+
 
 __all__ = [
     "project_type_ids",
@@ -784,6 +789,8 @@ class QAProject:
 def initialize_project(
     directory: str | Path,
     type_id: ProjectTypeId,
+    *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Create one project in a nonexistent or empty directory.
 
@@ -795,6 +802,9 @@ def initialize_project(
     type_id: ProjectTypeId
         Registered project type. Every type gets the same ``sources/``
         subdirectory.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -824,7 +834,7 @@ def initialize_project(
 
     _require_project_type(type_id, "type_id")
     root = destination_path(directory)
-    return _initialize_profile(root, type_id)
+    return _initialize_profile(root, type_id, on_organization=on_organization)
 
 
 class _InitializationJournal:
@@ -985,6 +995,7 @@ def _preparing_project(
     *,
     settings: dict[str, object] | None = None,
     allocate: bool = False,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> Iterator[tuple[QAProject, _InitializationJournal]]:
     """Reserve a new project, initialize resources, and publish its profile.
 
@@ -1003,6 +1014,9 @@ def _preparing_project(
         Reserve a fresh numbered sibling if root already exists. Defaults
         to False, requiring root itself to be nonexistent or empty.
 
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
+
     Yields
     ------
     tuple[QAProject, _InitializationJournal]
@@ -1016,6 +1030,8 @@ def _preparing_project(
 
     """
 
+    if on_organization is not None and not callable(on_organization):
+        raise TypeError("on_organization must be callable or None.")
     text, profile, provenance = _prepared_profile(
         type_id, PROJECT_SOURCES_DIRECTORY, settings
     )
@@ -1050,7 +1066,7 @@ def _preparing_project(
             )
 
             journal.note(root / SOURCE_MANIFEST_FILE)
-            _initialize_during_creation(provisional)
+            organization = _initialize_during_creation(provisional)
             try:
                 atomic_create_text(profile_path, text)
             except FileExistsError as error:
@@ -1058,9 +1074,17 @@ def _preparing_project(
         except BaseException:
             journal.rollback()
             raise
+    # Call adapters only after profile publication and creation ownership.
+    if on_organization is not None:
+        from kilin.source_manifest import _report_lifecycle
+
+        _report_lifecycle(organization, on_organization)
 
 
-def _initialize_profile(root: Path, type_id: ProjectTypeId) -> QAProject:
+def _initialize_profile(
+    root: Path, type_id: ProjectTypeId, *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
+) -> QAProject:
     """Create a project profile after successful resource initialization.
 
     Parameters
@@ -1070,6 +1094,9 @@ def _initialize_profile(root: Path, type_id: ProjectTypeId) -> QAProject:
     type_id: ProjectTypeId
         Expected project type.
 
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
+
     Returns
     -------
     QAProject
@@ -1077,7 +1104,7 @@ def _initialize_profile(root: Path, type_id: ProjectTypeId) -> QAProject:
 
     """
 
-    with _preparing_project(root, type_id):
+    with _preparing_project(root, type_id, on_organization=on_organization):
         pass
     return open_project(root)
 
@@ -1086,6 +1113,8 @@ def prepare_project_workspace(
     source_directory: str | Path,
     type_id: ProjectTypeId,
     workspace_root: str | Path,
+    *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Create a fresh single-source mirror without reusing any workspace.
 
@@ -1098,6 +1127,9 @@ def prepare_project_workspace(
     workspace_root: str | pathlib.Path
         Parent for project_<source-name>, then -2, -3, and subsequent free
         names. Existing directories are skipped even for the same source.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -1137,14 +1169,16 @@ def prepare_project_workspace(
     safe_name = safe_name or "project"
     preferred = sandbox / f"project_{safe_name}"
     with _preparing_project(
-        preferred, type_id, allocate=True
+        preferred, type_id, allocate=True, on_organization=on_organization,
     ) as (project, journal):
         _synchronize_snapshot(project, source, sandbox, journal)
     return open_project(project.root)
 
 
 def synchronize_project_workspace(
-    source_directory: str | Path, project_directory: str | Path
+    source_directory: str | Path, project_directory: str | Path,
+    *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Deliberately synchronize a single-source mirror, not a new project.
 
@@ -1157,6 +1191,9 @@ def synchronize_project_workspace(
     project_directory: str | pathlib.Path
         Existing mirror workspace. Missing or invalid profiles are errors;
         this operation never creates or changes the project profile.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -1195,7 +1232,10 @@ def synchronize_project_workspace(
         None, str(source)
     ):
         raise ValueError("The source conflicts with saved mirror provenance.")
-    _synchronize_snapshot(project, source, project.root.parent, None)
+    from kilin.source_manifest import _reconcile_source_operation
+
+    with _reconcile_source_operation(project, callback=on_organization):
+        _synchronize_snapshot(project, source, project.root.parent, None)
     return open_project(project.root)
 
 
@@ -1288,7 +1328,17 @@ def _synchronize_snapshot(
             if journal is not None:
                 journal.note(target)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source_path, target)
+            # A failed copy must not leave a partial selected file behind.
+            with NamedTemporaryFile(
+                dir=target.parent, prefix=f".{target.name}.",
+                suffix=".tmp", delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
+            try:
+                shutil.copy2(source_path, temporary)
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
 
         _remove_empty_directories(snapshot)
 

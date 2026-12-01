@@ -294,6 +294,10 @@ from kilin.retrievals.source_cards import (
 )
 from kilin.retrievals.source_cards.indexing import reconcile_source_cards
 from kilin.source_card_policy import read_source_card_policy
+from kilin.source_manifest import (
+    SourceLifecycleResult, SourceManifestInspection,
+    inspect_source_manifest, refresh_source_manifest, _report_lifecycle,
+)
 from kilin.source_eligibility import (
     bibliography_lookup, document_candidate, paper_request,
 )
@@ -391,6 +395,7 @@ __all__ = [
     "ProgressCallback",
     "ProgressEvent",
     "RAGSession",
+    "SourceMetadataRefresh",
 ]
 
 AnswerPhase: TypeAlias = Literal[
@@ -986,6 +991,26 @@ class ConversationTurn:
     conversation_turn_uuid: str = field(default_factory=new_turn_uuid)
 
 
+@dataclass(frozen=True, slots=True)
+class SourceMetadataRefresh:
+    """Refreshable source metadata and non-generating question suggestions.
+
+    Attributes
+    ----------
+    inspection: SourceManifestInspection
+        Current accepted assignments, relationships and pending paths.
+    suggestions: tuple[Suggestion, ...]
+        Examples generated from existing indexed passages and saved words.
+    welcome_prompts: tuple[str, ...]
+        Welcome headings from the same saved suggestion pool.
+
+    """
+
+    inspection: SourceManifestInspection
+    suggestions: tuple[Suggestion, ...]
+    welcome_prompts: tuple[str, ...]
+
+
 class RAGSession:
     """A loaded project, reusable indexes, models, and conversation.
 
@@ -1049,7 +1074,9 @@ class RAGSession:
     close()
         Release both models while keeping indexes and logs on disk.
     refresh_sources(project)
-        Update the indexes after sources were added, changed, or removed.
+        Reconcile metadata and update physical retrieval indexes.
+    refresh_source_metadata()
+        Inspect current semantics and refresh suggestions without inference.
     use_chat_model(model_id)
         Switch the answering model while preserving conversation state.
     use_router_model(model_id)
@@ -3269,7 +3296,9 @@ class RAGSession:
                 errors[0].add_note(f"Additional cleanup failure: {error!r}")
             raise errors[0]
 
-    def refresh_sources(self: RAGSession, project: QAProject) -> None:
+    def refresh_sources(
+        self: RAGSession, project: QAProject,
+    ) -> SourceLifecycleResult:
         """Update the indexes after sources were added, changed, or removed.
 
         The loaded models and the conversation stay; only the indexes are
@@ -3281,6 +3310,11 @@ class RAGSession:
         project: QAProject
             The project reopened after its sources changed.
 
+        Returns
+        -------
+        SourceLifecycleResult
+            Semantic reconciliation outcome independent of indexing.
+
         Notes
         -----
         The new project replaces the old one before indexing starts, so a
@@ -3290,6 +3324,11 @@ class RAGSession:
         """
 
         self.project = project
+        organization = refresh_source_manifest(
+            project, trace=self._project_diagnostics(),
+        )
+        _report_lifecycle(organization, None)
+        self._suggestion_pool = None
         self._progress_last_trace_percent.clear()
         with self._project_embedding_diagnostics():
             with self._project_diagnostics().span(
@@ -3309,6 +3348,40 @@ class RAGSession:
         self.source_changes = source_changes
         self.source_cards = cards
         self.source_card_vectors = vectors
+        return organization
+
+    def refresh_source_metadata(self: RAGSession) -> SourceMetadataRefresh:
+        """Refresh accepted semantics and suggestions without indexing.
+
+        Returns
+        -------
+        SourceMetadataRefresh
+            Fresh inspection (including selected/current and pending paths)
+            and regenerated headings using only the saved word pool.
+
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+        ValueError, OSError
+            If the saved semantic metadata cannot be inspected.
+
+        Notes
+        -----
+        Intended after a committed role/link edit, not a physical source
+        change. Do not change the active profile, chunks, vectors, cards,
+        conversation or models. Role-aware retrieval views are a separate
+        boundary; suggestions retain the existing physical-file policy.
+
+        """
+        if self._closed:
+            raise RuntimeError("This RAG session is closed.")
+        inspection = inspect_source_manifest(self.project)
+        self._suggestion_pool = None
+        return SourceMetadataRefresh(
+            inspection, tuple(self.question_suggestions(generate=False)),
+            tuple(self.welcome_prompts(generate=False)),
+        )
 
     def regenerate_source_cards(self: RAGSession) -> None:
         """Regenerate selected cards without rebuilding ordinary indexes.

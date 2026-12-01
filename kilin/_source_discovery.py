@@ -234,7 +234,8 @@ def _reaches(outgoing: dict[str, set[str]], start: str, end: str) -> bool:
 
 def reconcile_discovery(
     project_root: Path, source_root: Path, max_file_bytes: int,
-    manifest: SourceManifest, selected: tuple[str, ...],
+    manifest: SourceManifest, selected: tuple[str, ...], *,
+    retained_versions: tuple[str, ...] = (),
 ) -> tuple[SourceManifest, SourceDiscovery]:
     """Apply accepted discovery rules to a manually edited proposal.
 
@@ -250,6 +251,8 @@ def reconcile_discovery(
         Candidate state after selection reconciliation and explicit edits.
     selected: tuple[str, ...]
         Complete authorized source inventory.
+    retained_versions: tuple[str, ...], optional
+        Selected historical copies, not automatic current-document targets.
 
     Returns
     -------
@@ -263,7 +266,10 @@ def reconcile_discovery(
     declaration = organization.declaration
     if not declaration.automatic_rules:
         return parse_manifest(manifest_data(manifest)), SourceDiscovery()
-    active = {role.path for role in active_roles(manifest, set(selected))}
+    retained = set(retained_versions)
+    all_active = {role.path for role in active_roles(manifest, set(selected))}
+    active = all_active - retained
+    current = tuple(path for path in selected if path not in retained)
     links = {item.key: item for item in manifest.relations}
     original = dict(links)
     suppressed = set(manifest.suppressed_automatic)
@@ -280,7 +286,7 @@ def reconcile_discovery(
             ))
             continue
         found, unavailable, problems = _latex_links(
-            project_root, source_root, active, selected, rule.id,
+            project_root, source_root, active, current, rule.id,
             rule.relation, max_file_bytes,
         )
         diagnostics.extend(problems)
@@ -300,7 +306,7 @@ def reconcile_discovery(
     dependency = {r.id for r in declaration.relation_types
                   if r.behavior == "dependency"}
     outgoing: dict[str, set[str]] = {}
-    for item in active_relations(base, active):
+    for item in active_relations(base, all_active):
         key = item.key
         if key.type in dependency:
             outgoing.setdefault(key.source, set()).add(key.target)

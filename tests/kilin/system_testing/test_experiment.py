@@ -187,6 +187,46 @@ class TestExperiment(unittest.TestCase):
         )[0].details["archived_path"]
         self.assertTrue(archived.is_file())
 
+    def test_lifecycle_digest_chain_cannot_be_ignored(self):
+        source = self.fixture.root / "added.txt"
+        source.write_text("Additional source", encoding="utf-8")
+        self.engine.add_project_sources([str(source)])
+        self.engine.close()
+        report = self.assertValid()
+        self.assertTrue(any(
+            event.event_type == "source_organization.reconciled"
+            for event in report.events
+        ))
+        path = self.root / "logs/traces/project.json"
+        self._change(path, "source_organization.reconciled", lambda node:
+                     node["details"].update(previous_sha256="0" * 64))
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_lifecycle_addition_requires_final_physical_checkpoint(self):
+        from kilin.source_manifest import refresh_source_manifest
+        from kilin.trace_logging import TraceConfig, _project_trace_logger
+
+        self.engine.close()
+        self.assertValid()
+        project = open_project(self.root)
+        extra = project.source / "transient.txt"
+        extra.write_text("Unindexed source", encoding="utf-8")
+        trace = _project_trace_logger(TraceConfig(enabled=True), self.root)
+        try:
+            result = refresh_source_manifest(project, trace=trace)
+            self.assertTrue(result.changed)
+            self.assertIsNone(result.trace_error)
+        finally:
+            trace.close()
+        # Physical history is unchanged, but its final semantic state is
+        # not reproducible by the existing physical replay commands.
+        extra.unlink()
+        report = self.assertInvalid("source.organization.unsupported")
+        self.assertTrue(any(
+            "no final physical index checkpoint" in issue.message
+            for issue in report.issues
+        ))
+
     def test_blank_reference(self):
         self.engine.close()
         root = self.fixture.root / "blank"

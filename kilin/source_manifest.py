@@ -6,7 +6,8 @@ creation; existing projects can initialize explicitly. Opening a project
 never creates or modifies metadata. Edits are previewed as a batch and
 revalidated against the current selected sources under exclusive ownership.
 No role or link confers authorization. Accepted discovery rules reconcile
-literal bibliography relationships during explicit previews.
+literal bibliography relationships during explicit previews and source
+lifecycle operations.
 
 Key Features
 ------------
@@ -22,6 +23,7 @@ Module Structure
 - ``initialize_source_manifest`` establishes accepted settings.
 - ``read_source_manifest`` and ``inspect_source_manifest`` do not write.
 - ``preview_source_manifest`` and ``apply_source_manifest`` edit one batch.
+- ``refresh_source_manifest`` reconciles an actual source-operation outcome.
 
 Examples
 --------
@@ -37,7 +39,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -46,6 +48,7 @@ import os
 from pathlib import Path
 import stat
 from typing import Iterator, Literal, TypeAlias
+import warnings
 
 from kilin._source_discovery import (
     DiscoveryDiagnostic, SourceDiscovery, detector_versions,
@@ -67,7 +70,7 @@ from kilin.project_layout import source_scan_exclusions
 from kilin.project_type import project_type, project_type_catalog
 from kilin.repository import scan_repository
 from kilin.source_organization import SourceOrganization, _identifier
-from kilin.trace_logging import TraceLogger
+from kilin.trace_logging import TraceSink
 
 __all__ = [
     "SOURCE_MANIFEST_FILE", "SOURCE_ORGANIZATION_FORMAT",
@@ -79,10 +82,12 @@ __all__ = [
     "DiscoveryDiagnostic", "SourceDiscovery",
     "initialize_source_manifest", "read_source_manifest",
     "inspect_source_manifest", "preview_source_manifest",
-    "apply_source_manifest",
+    "apply_source_manifest", "refresh_source_manifest",
+    "SourceLifecycleResult",
 ]
 
 _EVENT = "source_organization.committed"
+_LIFECYCLE_EVENT = "source_organization.reconciled"
 
 
 class SourceManifestConflict(RuntimeError):
@@ -128,6 +133,8 @@ class SourceManifestInspection:
         Retained records not active in the current selection.
     inactive_relations: tuple[SourceRelation, ...]
         Links not active in the current selection.
+    retained_versions: tuple[str, ...]
+        Selected historical copies, distinct from current source identities.
 
     """
 
@@ -139,11 +146,28 @@ class SourceManifestInspection:
     pending: tuple[str, ...]
     inactive_files: tuple[SourceRole, ...]
     inactive_relations: tuple[SourceRelation, ...]
+    retained_versions: tuple[str, ...] = ()
 
     @property
     def binding_matches(self) -> bool:
         """Return whether the accepted root is still the configured root."""
         return self.source_root == self.snapshot.manifest.source_root
+
+    @property
+    def current_files(self) -> tuple[SourceRole, ...]:
+        """Return active current assignments, excluding retained versions."""
+        retained = set(self.retained_versions)
+        return tuple(item for item in self.active_files
+                     if item.path not in retained)
+
+    @property
+    def pending_roles(self) -> tuple[str, ...]:
+        """Return current paths needing an explicit role or resolution."""
+        paths = set(self.pending) | {
+            item.path for item in self.current_files
+            if item.role == "unassigned"
+        }
+        return tuple(sorted(paths - set(self.retained_versions)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +300,37 @@ class SourceManifestResult:
     changed: bool
     trace_error: str | None = None
     discovery: SourceDiscovery = SourceDiscovery()
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLifecycleResult:
+    """Report the semantic outcome independently of physical source changes.
+
+    Attributes
+    ----------
+    inspection: SourceManifestInspection | None
+        Current resolved organization, when safe to inspect. A changed root
+        can be inspected but cannot be automatically rebound.
+    added_files: tuple[SourceRole, ...]
+        Newly persisted default assignments in this batch.
+    discovery: SourceDiscovery
+        Applied automatic changes, proposals and diagnostics.
+    changed: bool
+        Whether the semantic manifest was initialized or advanced.
+    error: str | None
+        Actionable reconciliation failure, without implying physical rollback.
+    trace_error: str | None
+        Post-commit trace failure, if any.
+
+    """
+
+    inspection: SourceManifestInspection | None = None
+    added_files: tuple[SourceRole, ...] = ()
+    discovery: SourceDiscovery = SourceDiscovery()
+    changed: bool = False
+    error: str | None = None
+    trace_error: str | None = None
+
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
@@ -466,6 +521,32 @@ def _selected(project: QAProject) -> tuple[str, ...]:
     return paths
 
 
+def _retained_versions(
+    project: QAProject, selected: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Identify selected historical snapshots from managed provenance.
+
+    Parameters
+    ----------
+    project: QAProject
+        Current or provisional project.
+    selected: tuple[str, ...]
+        Complete authorized selection, including historical copies.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Source-relative paths of selected retained versions.
+
+    """
+    from kilin.workspace import list_source_versions
+
+    names = {Path(item["version"]).relative_to("sources").as_posix()
+             for item in list_source_versions(project)}
+    return tuple(sorted(names.intersection(selected)))
+
+
+
 def _accepted(project: QAProject) -> AcceptedOrganization:
     """Capture today's installed type only during explicit acceptance.
 
@@ -496,7 +577,9 @@ def _accepted(project: QAProject) -> AcceptedOrganization:
     )
 
 
-def _initial_manifest(project: QAProject, *, revision: int) -> SourceManifest:
+def _initial_manifest(
+    project: QAProject, *, revision: int,
+) -> tuple[SourceManifest, SourceDiscovery, tuple[str, ...]]:
     """Materialize accepted defaults for a complete initial inventory.
 
     Parameters
@@ -508,17 +591,26 @@ def _initial_manifest(project: QAProject, *, revision: int) -> SourceManifest:
 
     Returns
     -------
-    SourceManifest
-        Complete initial semantic record.
+    tuple[SourceManifest, SourceDiscovery, tuple[str, ...]]
+        Initial semantic record, discovery outcome and selected paths.
 
     """
     accepted = _accepted(project)
+    selected = _selected(project)
     files = tuple(SourceRole(path, accepted.declaration.default_role,
-                             "default") for path in _selected(project))
-    return SourceManifest(revision, _binding(project), accepted, files)
+                             "default") for path in selected)
+    manifest = SourceManifest(revision, _binding(project), accepted, files)
+    manifest, discovery = reconcile_discovery(
+        project.root, project.source, project.profile.max_file_bytes,
+        manifest, selected, retained_versions=_retained_versions(
+            project, selected),
+    )
+    return manifest, discovery, selected
 
 
-def _initialize_during_creation(project: QAProject) -> None:
+def _initialize_during_creation(
+    project: QAProject,
+) -> SourceLifecycleResult:
     """Publish initial metadata while the exclusive creation claim is held.
 
     Parameters
@@ -526,10 +618,22 @@ def _initialize_during_creation(project: QAProject) -> None:
     project: QAProject
         Provisional project whose final source copies are already present.
 
+    Returns
+    -------
+    SourceLifecycleResult
+        Initial assignments and discovery, publishable after creation.
+
     """
-    manifest = _initial_manifest(project, revision=0)
-    atomic_create_text(project.root / SOURCE_MANIFEST_FILE,
-                       _serialize(manifest))
+    manifest, discovery, selected = _initial_manifest(project, revision=0)
+    text = _serialize(manifest)
+    atomic_create_text(project.root / SOURCE_MANIFEST_FILE, text)
+    snapshot = SourceManifestSnapshot(
+        manifest, sha256(text.encode("utf-8")).hexdigest(),
+    )
+    return SourceLifecycleResult(
+        _inspection(project, snapshot, selected), manifest.files,
+        discovery, changed=True,
+    )
 
 
 @contextmanager
@@ -563,8 +667,9 @@ def _write_owner(path: Path) -> Iterator[None]:
 
 def _notify(
     snapshot: SourceManifestSnapshot, before: SourceManifestSnapshot | None,
-    trace: TraceLogger | None,
-    discovery: SourceDiscovery = SourceDiscovery(),
+    trace: TraceSink | None,
+    discovery: SourceDiscovery = SourceDiscovery(), *,
+    event_type: str = _EVENT,
 ) -> SourceManifestResult:
     """Report committed state without treating a trace failure as rollback.
 
@@ -574,10 +679,12 @@ def _notify(
         Committed semantic state.
     before: SourceManifestSnapshot | None
         Previous state, or None for explicit initialization.
-    trace: TraceLogger | None
+    trace: TraceSink | None
         Optional caller-owned trace logger.
     discovery: SourceDiscovery, optional
         Automatic deltas and proposals for the completed preview.
+    event_type: str, optional
+        Distinguish explicit editing from lifecycle reconciliation.
 
     Returns
     -------
@@ -588,7 +695,7 @@ def _notify(
     error = None
     if trace is not None:
         try:
-            trace.emit(_EVENT, component="source_organization", data={
+            trace.emit(event_type, component="source_organization", data={
                 "previous_revision": (before.manifest.revision
                                       if before is not None else None),
                 "previous_sha256": before.sha256 if before else None,
@@ -606,7 +713,7 @@ def _notify(
 
 
 def initialize_source_manifest(
-    project: QAProject, *, trace: TraceLogger | None = None,
+    project: QAProject, *, trace: TraceSink | None = None,
 ) -> SourceManifestResult:
     """Explicitly initialize missing semantic metadata for an open project.
 
@@ -614,7 +721,7 @@ def initialize_source_manifest(
     ----------
     project: QAProject
         Existing workspace. Its saved profile is refreshed before selection.
-    trace: TraceLogger | None, optional
+    trace: TraceSink | None, optional
         Caller-owned trace logger for the committed semantic change.
 
     Returns
@@ -636,14 +743,14 @@ def initialize_source_manifest(
         if path.exists():
             return SourceManifestResult(_read_manifest_file(path), False)
         current = _current_project(project)
-        manifest = _initial_manifest(current, revision=1)
+        manifest, discovery, _ = _initial_manifest(current, revision=1)
         text = _serialize(manifest)
         atomic_create_text(path, text)
         snapshot = SourceManifestSnapshot(
             parse_manifest(manifest_data(manifest)),
             sha256(text.encode("utf-8")).hexdigest(),
         )
-        return _notify(snapshot, None, trace)
+        return _notify(snapshot, None, trace, discovery)
 
 
 def read_source_manifest(project: QAProject) -> SourceManifestSnapshot:
@@ -677,10 +784,39 @@ def _inspect(project: QAProject) -> SourceManifestInspection:
         Read-only resolved organization.
 
     """
-    snapshot = read_source_manifest(project)
+    return _inspection(project, read_source_manifest(project),
+                       _selected(project))
+
+
+def _inspection(
+    project: QAProject, snapshot: SourceManifestSnapshot,
+    selected: tuple[str, ...], *,
+    retained_versions: tuple[str, ...] | None = None,
+    source_root: SourceRoot | None = None,
+) -> SourceManifestInspection:
+    """Resolve one snapshot against an already validated selection.
+
+    Parameters
+    ----------
+    project: QAProject
+        Current or provisional project.
+    snapshot: SourceManifestSnapshot
+        Exact saved or newly committed semantic metadata.
+    selected: tuple[str, ...]
+        Authoritative selected paths.
+    retained_versions: tuple[str, ...] | None, optional
+        Previously inspected historical copies; None reads provenance.
+    source_root: SourceRoot | None, optional
+        Previously inspected binding; None resolves the configured source.
+
+    Returns
+    -------
+    SourceManifestInspection
+        Active, pending, inactive and historical source identities.
+
+    """
     manifest = snapshot.manifest
-    binding = _binding(project)
-    selected = _selected(project)
+    binding = _binding(project) if source_root is None else source_root
     available = set(selected) if binding == manifest.source_root else set()
     roles = active_roles(manifest, available)
     relations = active_relations(manifest, available)
@@ -691,6 +827,8 @@ def _inspect(project: QAProject) -> SourceManifestInspection:
         tuple(item for item in manifest.files if item not in active_file_set),
         tuple(item for item in manifest.relations
               if item not in active_relation_set),
+        (_retained_versions(project, selected) if retained_versions is None
+         else retained_versions),
     )
 
 
@@ -1003,7 +1141,7 @@ def _preview(
                      rebind=rebind)
     after, discovery = reconcile_discovery(
         current.root, current.source, current.profile.max_file_bytes,
-        after, before.selected,
+        after, before.selected, retained_versions=before.retained_versions,
     )
     # An implementation upgrade cannot certify retained active automatic
     # links whose referring document could not be inspected.
@@ -1079,7 +1217,7 @@ def preview_source_manifest(
 
 def apply_source_manifest(
     project: QAProject, preview: SourceManifestPreview, *,
-    trace: TraceLogger | None = None,
+    trace: TraceSink | None = None,
 ) -> SourceManifestResult:
     """Revalidate a preview under writer ownership and atomically publish it.
 
@@ -1090,7 +1228,7 @@ def apply_source_manifest(
     preview: SourceManifestPreview
         Previously inspected proposal; exact revision, bytes, root and
         selection must still agree with the live workspace.
-    trace: TraceLogger | None, optional
+    trace: TraceSink | None, optional
         Caller-owned trace logger. Notification happens after publication.
 
     Returns
@@ -1138,19 +1276,184 @@ def apply_source_manifest(
             raise SourceManifestConflict(
                 "Source preview changed; preview again."
             )
-        if not updated.changed:
-            return SourceManifestResult(before, False,
-                                        discovery=updated.discovery)
-        text = _serialize(updated.after)
-        # Detect exact-byte edits made by a noncooperating writer during
-        # validation. The lease coordinates KíLín writers, not hostile OS
-        # actors racing the final atomic replacement.
-        if _read_manifest_file(path) != before:
-            raise SourceManifestConflict(
-                "Source manifest changed; preview again."
+        return _commit_preview(path, updated, trace)
+
+
+def _commit_preview(
+    path: Path, preview: SourceManifestPreview, trace: TraceSink | None,
+    *, event_type: str = _EVENT,
+) -> SourceManifestResult:
+    """Publish a validated preview under the caller's writer lease.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Canonical manifest path.
+    preview: SourceManifestPreview
+        Proposal validated under the current writer lease.
+    trace: TraceSink | None
+        Caller-owned notification sink.
+    event_type: str, optional
+        Semantic edit or lifecycle reconciliation event.
+
+    Returns
+    -------
+    SourceManifestResult
+        Durable outcome, including any notification failure.
+
+    """
+    before = preview.before.snapshot
+    if not preview.changed:
+        return SourceManifestResult(before, False, discovery=preview.discovery)
+    text = _serialize(preview.after)
+    # Protect against exact-byte changes made by noncooperating writers.
+    if _read_manifest_file(path) != before:
+        raise SourceManifestConflict("Source manifest changed; preview again.")
+    atomic_write_text(path, text)
+    snapshot = SourceManifestSnapshot(
+        preview.after, sha256(text.encode("utf-8")).hexdigest(),
+    )
+    return _notify(snapshot, before, trace, preview.discovery,
+                   event_type=event_type)
+
+
+def refresh_source_manifest(
+    project: QAProject, *, trace: TraceSink | None = None,
+) -> SourceLifecycleResult:
+    """Reconcile selected sources under the saved organization settings.
+
+    Parameters
+    ----------
+    project: QAProject
+        Workspace after physical changes, or an explicit source refresh.
+    trace: TraceSink | None, optional
+        Caller-owned notification sink.
+
+    Returns
+    -------
+    SourceLifecycleResult
+        One batch outcome, or an actionable error when reconciliation is
+        unsafe. Missing metadata requires explicit initialization; changed
+        roots require explicit rebinding. No installed defaults are adopted.
+
+    Notes
+    -----
+    This operation never embeds sources, loads a model or edits source bytes.
+    A failed reconciliation never repairs malformed metadata or implies that
+    an earlier physical operation was rolled back.
+
+    """
+    inspected = None
+    try:
+        current = _current_project(project)
+        path = current.root / SOURCE_MANIFEST_FILE
+        # Do not create even a lock sidecar for missing semantic metadata.
+        _regular_entry(path)
+        with _write_owner(path):
+            current = _current_project(project)
+            inspected = _inspect(current)
+            preview = _preview(
+                current, (), organization=None, adopt_type_defaults=False,
+                role_mapping=(), relation_mapping=(), rebind=False,
+                before=inspected,
             )
-        atomic_write_text(path, text)
-        snapshot = SourceManifestSnapshot(
-            updated.after, sha256(text.encode("utf-8")).hexdigest(),
+            # Source operations do not share the semantic writer lease.
+            # A changed selection or profile must be reconciled afresh.
+            if preview.changed and _inspect(_current_project(current)) != (
+                inspected
+            ):
+                raise SourceManifestConflict(
+                    "Source selection changed; refresh again."
+                )
+            result = _commit_preview(
+                path, preview, trace, event_type=_LIFECYCLE_EVENT,
+            )
+            previous = {item.path for item in
+                        inspected.snapshot.manifest.files}
+            added = tuple(item for item in result.snapshot.manifest.files
+                          if item.path not in previous)
+            return SourceLifecycleResult(
+                _inspection(current, result.snapshot, inspected.selected,
+                            retained_versions=inspected.retained_versions,
+                            source_root=inspected.source_root),
+                added, result.discovery, result.changed,
+                trace_error=result.trace_error,
+            )
+    except (OSError, ValueError, SourceManifestConflict) as error:
+        message = f"{type(error).__name__}: {error}"
+        if isinstance(error, FileNotFoundError):
+            message += "; initialize missing source metadata explicitly."
+        return SourceLifecycleResult(inspection=inspected, error=message)
+
+
+def _report_lifecycle(
+    result: SourceLifecycleResult,
+    callback: Callable[[SourceLifecycleResult], None] | None,
+) -> None:
+    """Deliver a committed result after releasing writer ownership.
+
+    Parameters
+    ----------
+    result: SourceLifecycleResult
+        Outcome, including any semantic or notification failure.
+    callback: Callable[[SourceLifecycleResult], None] | None
+        Optional adapter observer. Without an observer, report failures as
+        warnings instead of silently treating physical success as complete.
+
+    """
+    if callback is not None:
+        try:
+            callback(result)
+        except Exception as error:
+            error.add_note("Source operations already completed; "
+                           "notification failure did not roll them back.")
+            raise
+    elif result.error or result.trace_error:
+        warnings.warn(
+            "Source organization refresh: "
+            f"{result.error or result.trace_error}",
+            RuntimeWarning, stacklevel=3,
         )
-        return _notify(snapshot, before, trace, updated.discovery)
+
+
+@contextmanager
+def _reconcile_source_operation(
+    project: QAProject, trace: TraceSink | None = None,
+    callback: Callable[[SourceLifecycleResult], None] | None = None,
+) -> Iterator[None]:
+    """Reconcile actual files after a possibly partial physical operation.
+
+    Parameters
+    ----------
+    project: QAProject
+        Project whose source inventory may change.
+    trace: TraceSink | None, optional
+        Caller-owned notification sink.
+    callback: Callable[[SourceLifecycleResult], None] | None, optional
+        Adapter observer, called after reconciliation and outside ownership.
+
+    Yields
+    ------
+    None
+        Physical operation, including its provenance updates.
+
+    """
+    if callback is not None and not callable(callback):
+        raise TypeError("on_organization must be callable or None.")
+    try:
+        yield
+    except BaseException as error:
+        # Neither a semantic nor an observer failure may hide the original
+        # copying/deletion error or claim that completed copies rolled back.
+        try:
+            result = refresh_source_manifest(project, trace=trace)
+            if result.error or result.trace_error:
+                error.add_note("Source organization refresh: "
+                               f"{result.error or result.trace_error}")
+            _report_lifecycle(result, callback)
+        except BaseException as failure:
+            error.add_note(f"Source organization refresh failed: {failure!r}")
+        raise
+    else:
+        _report_lifecycle(refresh_source_manifest(project, trace=trace),
+                          callback)

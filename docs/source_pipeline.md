@@ -247,15 +247,19 @@ projects; the active RAG pipeline passes its project's saved values.
 ## 5. Refreshing sources and avoiding unnecessary embeddings
 
 [Accepted source organization](source_manifest.md) uses the authoritative
-selected inventory for explicit role and relationship editing. These edits
-do not read source content, update physical fingerprints, or rebuild indexes.
-Automatic reconciliation after existing-project source updates is subsequent
-work; use an explicit empty-batch preview/apply for now.
+selected inventory for role and relationship editing and lifecycle
+reconciliation. Managed imports, synchronization and removals reconcile
+completed changes under the saved defaults, even after partial failures.
+`refresh_source_manifest()` reconciles manually arrived selected files and
+reports pending roles, retained versions and discovery proposals. Explicit
+semantic edits and `RAGSession.refresh_source_metadata()` do not update
+physical fingerprints, rebuild indexes or prepare source cards.
 
 The derived index source state (`indexes/index_source_state.json`) stores
 a repository manifest of selected file fingerprints for change comparison.
-After a source update, `RAGSession.refresh_sources(project)`
-connects the new inventory to extraction, chunking and index reuse. Changes
+After a source update, `RAGSession.refresh_sources(project)` first reconciles
+semantic metadata, returning its separate outcome, then connects the new
+inventory to extraction, chunking and index reuse. Changes
 to a reader's text or coordinates can change chunk identity even when the
 original file is unchanged, so reader changes need cache/evidence tests too.
 
