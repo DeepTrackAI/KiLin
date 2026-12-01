@@ -81,7 +81,7 @@ from external folders are explicit user operations; a name or relative
 path written inside an imported document never authorizes another import.
 The current index source state records selected relative paths. The
 project's configured source root determines where those names resolve,
-while a shared tool-side check rejects paths outside the workspace and
+while a shared core check rejects paths outside the workspace and
 symlinks. A selected file missing from its managed location is reported
 unavailable, not substituted from the workspace root or original folder.
 
@@ -90,7 +90,10 @@ they are copied, indexed, and searchable like `.tex`. A reference checker
 may use their bibliography metadata only if those files were selected.
 Selection from a folder uses the active project extension/profile policy;
 users can control that selection before import. No LaTeX declaration
-silently adds additional files. See [Security](security.md#workspace-source-access-policy)
+silently adds additional files. Explicit semantic reconciliation may link
+selected bibliography companions under accepted deterministic rules; it does
+not import or index any new file. See [deterministic discovery](source_manifest.md#deterministic-bibliography-discovery)
+and [Security](security.md#workspace-source-access-policy)
 for the limits of this application-level contract.
 
 ## Creation, opening, and explicit updates

@@ -52,7 +52,7 @@ RelationBehavior: TypeAlias = Literal["dependency", "association"]
 DiscoveryMode: TypeAlias = Literal["apply", "propose"]
 _ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 # This registry declares capabilities, not executable import paths. Detection
-# itself belongs to the later source-discovery service.
+# itself belongs to the separate source-discovery service.
 DISCOVERY_DETECTORS: Final[tuple[str, ...]] = ("latex_bibliography",)
 
 

@@ -107,10 +107,11 @@ The closed detector registry currently accepts only `latex_bibliography`.
 Its declared relation must exist and have `dependency` behavior. The rule
 may name a custom dependency relation. Each detector can occur at most once
 per vocabulary; duplicate rule IDs also fail validation. Rule mode `apply`
-will apply confidently identified selected relationships; `propose` will
-return them for user acceptance. Omit the rule to disable discovery.
+applies confidently identified selected relationships; `propose` returns
+them for user acceptance. Omit the rule to disable discovery.
 No rule accepts executable expressions, Python paths, or arbitrary imports.
-Actual selected-source discovery and manual precedence are subsequent work.
+Explicit manifest reconciliation executes the accepted rule and preserves
+manual links and suppressions. See [deterministic discovery](source_manifest.md#deterministic-bibliography-discovery).
 
 Example declaration (inside a complete project type):
 

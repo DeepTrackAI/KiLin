@@ -59,11 +59,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath, PureWindowsPath
-import posixpath
+from pathlib import Path
 import re
 from typing import Final
 
+from kilin._latex_sources import bibliography_names, resolve_companion
 from kilin.chunking import Chunk
 from kilin.tools._shared.latex_text import (
     LATEX_CITE,
@@ -92,9 +92,6 @@ _BIBLIOGRAPHY_BEGIN: Final[re.Pattern[str]] = re.compile(
 )
 _BIBLIOGRAPHY_END: Final[re.Pattern[str]] = re.compile(
     r"\\end\s*\{thebibliography\}"
-)
-_BIB_FILES: Final[re.Pattern[str]] = re.compile(
-    r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}"
 )
 _VERBATIM_BEGIN: Final[re.Pattern[str]] = re.compile(
     r"\\begin\s*\{(verbatim\*?|lstlisting|minted|comment|Verbatim)\}"
@@ -235,7 +232,7 @@ def latex_references(
 
     items, source = _bibitems(uncommented), "thebibliography"
     if not items:
-        bbl_path, _ = _companion(path.stem + ".bbl", path, available)
+        bbl_path, _ = resolve_companion(path.stem + ".bbl", path, available)
         if bbl_path is not None:
             items = _bibitems(_read(available[bbl_path]))
             source = bbl_path.as_posix()
@@ -343,63 +340,6 @@ def _bibitems(text: str) -> list[tuple[str, str]]:
     return items
 
 
-def _companion(
-    name: str,
-    paper: Path,
-    available: Mapping[Path, Path],
-) -> tuple[Path | None, str]:
-    """Find a selected companion, preferring the paper's own directory.
-
-    Parameters
-    ----------
-    name: str
-        A LaTeX bibliography argument or expected compiled bibliography.
-    paper: pathlib.Path
-        Source-relative path of the referring LaTeX document.
-    available: Mapping[pathlib.Path, pathlib.Path]
-        Selected bibliography files, validated by the calling tool.
-
-    Returns
-    -------
-    tuple[pathlib.Path | None, str]
-        Chosen source-relative path and an empty diagnostic, or ``None``
-        and an explanation. Duplicate basenames without a local match
-        remain ambiguous instead of selecting an unrelated bibliography.
-
-    """
-
-    raw = name.strip()
-    posix = PurePosixPath(raw)
-    windows = PureWindowsPath(raw)
-    if (
-        not raw or "\\" in raw or posix.is_absolute()
-        or windows.is_absolute() or windows.drive
-    ):
-        return None, f"{name} (invalid path)"
-    suffix = posix.suffix.lower()
-    if suffix not in {".bib", ".bbl"}:
-        posix = posix.with_name(posix.name + ".bib")
-    relative = PurePosixPath(posixpath.normpath(
-        (PurePosixPath(paper.parent.as_posix()) / posix).as_posix()
-    ))
-    if ".." in relative.parts or relative.is_absolute():
-        return None, f"{name} (outside sources)"
-    local = Path(relative.as_posix())
-    if local in available:
-        return local, ""
-    if len(posix.parts) != 1:
-        return None, name
-    matches = [
-        path for path in available
-        if path.name.casefold() == posix.name.casefold()
-    ]
-    if len(matches) == 1:
-        return matches[0], ""
-    if len(matches) > 1:
-        return None, f"{name} (ambiguous)"
-    return None, name
-
-
 def _bib_database(
     text: str,
     paper: Path,
@@ -427,19 +367,18 @@ def _bib_database(
     database: dict[str, dict[str, str]] = {}
     found = []
     unavailable = []
-    for match in _BIB_FILES.finditer(text):
-        for name in _keys(match.group(1)):
-            path, problem = _companion(name, paper, available)
-            if path is None:
-                unavailable.append(problem)
-                continue
-            content = _read(available[path])
-            if not content:
-                unavailable.append(name)
-                continue
-            found.append(path.as_posix())
-            for key, fields in parse_bib(content).items():
-                database.setdefault(key, fields)
+    for name in bibliography_names(text):
+        path, problem = resolve_companion(name, paper, available)
+        if path is None:
+            unavailable.append(problem)
+            continue
+        content = _read(available[path])
+        if not content:
+            unavailable.append(name)
+            continue
+        found.append(path.as_posix())
+        for key, fields in parse_bib(content).items():
+            database.setdefault(key, fields)
     return database, ", ".join(found), tuple(unavailable)
 
 

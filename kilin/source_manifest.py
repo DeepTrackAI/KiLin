@@ -5,12 +5,14 @@ imports and derived indexes. New projects establish revision zero inside
 creation; existing projects can initialize explicitly. Opening a project
 never creates or modifies metadata. Edits are previewed as a batch and
 revalidated against the current selected sources under exclusive ownership.
-No role or link confers authorization, extracts text, or runs discovery.
+No role or link confers authorization. Accepted discovery rules reconcile
+literal bibliography relationships during explicit previews.
 
 Key Features
 ------------
 - Immutable snapshots, accepted defaults, and explicit root rebinding.
 - Transactional role and relation edits, suppressions and orphan resolution.
+- Deterministic bibliography discovery under accepted detector identities.
 - Revision and exact-content conflict detection with atomic publication.
 
 Module Structure
@@ -45,6 +47,10 @@ from pathlib import Path
 import stat
 from typing import Iterator, Literal, TypeAlias
 
+from kilin._source_discovery import (
+    DiscoveryDiagnostic, SourceDiscovery, detector_versions,
+    reconcile_discovery,
+)
 from kilin._source_manifest import (
     SOURCE_MANIFEST_FILE, SOURCE_ORGANIZATION_FORMAT, AcceptedOrganization,
     OrganizationIdentity, RelationKey, SourceManifest, SourceRelation,
@@ -70,14 +76,12 @@ __all__ = [
     "SourceManifest", "SourceManifestSnapshot", "SourceManifestInspection",
     "SourceManifestPreview", "SourceManifestResult", "SourceManifestConflict",
     "RoleEdit", "RelationEdit", "ResolveSourceEdit", "SourceManifestEdit",
+    "DiscoveryDiagnostic", "SourceDiscovery",
     "initialize_source_manifest", "read_source_manifest",
     "inspect_source_manifest", "preview_source_manifest",
     "apply_source_manifest",
 ]
 
-# No detector implementation runs in this PR. Save that fact explicitly;
-# discovery will introduce an implementation identity before its first use.
-_DETECTOR_VERSION = "not-implemented"
 _EVENT = "source_organization.committed"
 
 
@@ -225,6 +229,10 @@ class SourceManifestPreview:
     rebind: bool
         Explicitly accept the current configured root, marking old paths
         unresolved before materializing new assignments.
+    adopt_detector_versions: bool
+        Explicitly accept installed detector implementations.
+    discovery: SourceDiscovery
+        Automatic deltas, proposals and diagnostics of this preview.
 
     """
 
@@ -237,6 +245,8 @@ class SourceManifestPreview:
     role_mapping: tuple[tuple[str, str], ...]
     relation_mapping: tuple[tuple[str, str], ...]
     rebind: bool
+    adopt_detector_versions: bool = False
+    discovery: SourceDiscovery = SourceDiscovery()
 
     @property
     def changed(self) -> bool:
@@ -257,12 +267,15 @@ class SourceManifestResult:
     trace_error: str | None
         Diagnostic if supplied tracing could not report the committed state.
         None when no trace was requested or the notification succeeded.
+    discovery: SourceDiscovery
+        Applied automatic deltas and nonpersistent proposals/diagnostics.
 
     """
 
     snapshot: SourceManifestSnapshot
     changed: bool
     trace_error: str | None = None
+    discovery: SourceDiscovery = SourceDiscovery()
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
@@ -479,28 +492,8 @@ def _accepted(project: QAProject) -> AcceptedOrganization:
         type_id, info.version, info.schema_version, info.origin, info.sha256,
     )
     return AcceptedOrganization(
-        identity, declaration, _detector_versions(declaration),
+        identity, declaration, detector_versions(declaration),
     )
-
-
-def _detector_versions(
-    declaration: SourceOrganization,
-) -> tuple[tuple[str, str], ...]:
-    """Describe implementation availability for the declared detectors.
-
-    Parameters
-    ----------
-    declaration: SourceOrganization
-        Accepted vocabulary and deterministic rules.
-
-    Returns
-    -------
-    tuple[tuple[str, str], ...]
-        Stable detector identities, not executable references.
-
-    """
-    return tuple(sorted((rule.detector, _DETECTOR_VERSION)
-                        for rule in declaration.automatic_rules))
 
 
 def _initial_manifest(project: QAProject, *, revision: int) -> SourceManifest:
@@ -571,6 +564,7 @@ def _write_owner(path: Path) -> Iterator[None]:
 def _notify(
     snapshot: SourceManifestSnapshot, before: SourceManifestSnapshot | None,
     trace: TraceLogger | None,
+    discovery: SourceDiscovery = SourceDiscovery(),
 ) -> SourceManifestResult:
     """Report committed state without treating a trace failure as rollback.
 
@@ -582,6 +576,8 @@ def _notify(
         Previous state, or None for explicit initialization.
     trace: TraceLogger | None
         Optional caller-owned trace logger.
+    discovery: SourceDiscovery, optional
+        Automatic deltas and proposals for the completed preview.
 
     Returns
     -------
@@ -606,7 +602,7 @@ def _notify(
                 error = "Trace logger is closed or incomplete."
         except Exception as failure:
             error = f"{type(failure).__name__}: {failure}"
-    return SourceManifestResult(snapshot, True, error)
+    return SourceManifestResult(snapshot, True, error, discovery)
 
 
 def initialize_source_manifest(
@@ -796,8 +792,8 @@ def _change_settings(
         remapped[key] = relation_key(
             key.source, key.target, kind, new, normalize=True,
         )
-    # Do not silently relabel automatically accepted relationships when
-    # their rule/implementation changes. PR05 will preview detector deltas.
+    # Changing a rule identity or relation still requires explicit
+    # resolution of its edges. Version-only adoption previews new deltas.
     old_rules = {r.id: r for r in old.automatic_rules}
     new_rules = {r.id: r for r in new.automatic_rules}
     for item in manifest.relations:
@@ -805,10 +801,7 @@ def _change_settings(
             continue
         rule = old_rules.get(item.rule)
         if (rule is None or rule != new_rules.get(item.rule)
-                or remapped[item.key] != item.key
-                or dict(manifest.organization.detector_versions).get(
-                    rule.detector) != dict(accepted.detector_versions).get(
-                        rule.detector)):
+                or remapped[item.key] != item.key):
             raise ValueError("Resolve existing automatic edges before "
                              "changing their detector or rule.")
     return replace(
@@ -921,12 +914,12 @@ def _propose(
                 raise ValueError(f"Unknown relation edit {edit.action!r}.")
         else:
             raise ValueError("Unknown source-manifest edit record.")
-    return parse_manifest(manifest_data(replace(
+    return replace(
         manifest, source_root=binding, files=tuple(files.values()),
         relations=tuple(links.values()),
         suppressed_automatic=tuple(suppressed),
         unresolved=tuple(unresolved.values()),
-    )))
+    )
 
 
 def _preview(
@@ -934,6 +927,7 @@ def _preview(
     organization: SourceOrganization | None, adopt_type_defaults: bool,
     role_mapping: tuple[tuple[str, str], ...],
     relation_mapping: tuple[tuple[str, str], ...], rebind: bool,
+    adopt_detector_versions: bool = False,
     before: SourceManifestInspection | None = None,
 ) -> SourceManifestPreview:
     """Build one deterministic proposal against a freshly resolved project.
@@ -954,6 +948,8 @@ def _preview(
         Explicit resolutions for used relations.
     rebind: bool
         Whether to explicitly accept a changed source root.
+    adopt_detector_versions: bool, optional
+        Explicitly accept installed detector identities.
     before: SourceManifestInspection | None, optional
         Already inspected inventory under the held writer lease.
 
@@ -963,7 +959,9 @@ def _preview(
         Reproducible proposal, not a write.
 
     """
-    if type(rebind) is not bool or type(adopt_type_defaults) is not bool:
+    if any(type(flag) is not bool for flag in (
+        rebind, adopt_type_defaults, adopt_detector_versions,
+    )):
         raise ValueError("Rebind and adoption flags must be booleans.")
     if organization is not None and (
         adopt_type_defaults or type(organization) is not SourceOrganization
@@ -980,11 +978,11 @@ def _preview(
     if adopt_type_defaults or organization is not None:
         accepted = _accepted(current) if adopt_type_defaults else replace(
             saved.organization, declaration=organization,
-            detector_versions=tuple(sorted(
-                (r.detector, dict(saved.organization.detector_versions).get(
-                    r.detector, _DETECTOR_VERSION))
-                for r in organization.automatic_rules
-            )),
+            detector_versions=tuple(
+                (name, dict(saved.organization.detector_versions).get(
+                    name, version))
+                for name, version in detector_versions(organization)
+            ),
         )
         manifest = _change_settings(manifest, accepted, role_mapping,
                                     relation_mapping)
@@ -995,14 +993,40 @@ def _preview(
                 or len(manifest.suppressed_automatic)
                 != len(set(manifest.suppressed_automatic))):
             raise ValueError("Relation mapping merges stored identities.")
+    if adopt_detector_versions:
+        accepted = manifest.organization
+        manifest = replace(manifest, organization=replace(
+            accepted, detector_versions=detector_versions(
+                accepted.declaration),
+        ))
     after = _propose(manifest, before.selected, before.source_root, edits,
                      rebind=rebind)
+    after, discovery = reconcile_discovery(
+        current.root, current.source, current.profile.max_file_bytes,
+        after, before.selected,
+    )
+    # An implementation upgrade cannot certify retained active automatic
+    # links whose referring document could not be inspected.
+    old_versions = dict(saved.organization.detector_versions)
+    changed_detectors = {
+        name for name, version in after.organization.detector_versions
+        if name in old_versions and old_versions[name] != version
+    }
+    changed_rules = {r.id for r in after.organization.declaration
+                     .automatic_rules if r.detector in changed_detectors}
+    unreadable = {(d.rule, d.target) for d in discovery.diagnostics
+                  if d.reason == "source_unavailable"}
+    if any(item.origin == "rule" and item.rule in changed_rules
+           and (item.rule, item.key.target) in unreadable
+           for item in active_relations(after, set(before.selected))):
+        raise ValueError("Cannot adopt detector with unreadable active links.")
     if after != saved:
         after = replace(after, revision=saved.revision + 1)
     _serialize(after)
     return SourceManifestPreview(
         current.root, before, after, edits, organization, adopt_type_defaults,
-        role_mapping, relation_mapping, rebind,
+        role_mapping, relation_mapping, rebind, adopt_detector_versions,
+        discovery,
     )
 
 
@@ -1012,7 +1036,7 @@ def preview_source_manifest(
     adopt_type_defaults: bool = False,
     role_mapping: Mapping[str, str] | None = None,
     relation_mapping: Mapping[str, str] | None = None,
-    rebind: bool = False,
+    rebind: bool = False, adopt_detector_versions: bool = False,
 ) -> SourceManifestPreview:
     """Preview an atomic batch, reconciliation or explicit settings change.
 
@@ -1022,11 +1046,11 @@ def preview_source_manifest(
         Opened workspace. The saved profile is refreshed before scanning.
     edits: Sequence[SourceManifestEdit], optional
         Explicit role, link, unlink, suppression or orphan resolution edits.
-        An empty sequence previews reconciliation only.
+        An empty sequence previews inventory and discovery reconciliation.
     organization: SourceOrganization | None, optional
         Explicit project-local vocabulary and discovery settings.
     adopt_type_defaults: bool, optional
-        Adopt current installed type defaults and captured identity.
+        Adopt current installed type defaults, identity and detectors.
     role_mapping: Mapping[str, str] | None, optional
         Explicit old-to-new roles when changing the accepted vocabulary.
     relation_mapping: Mapping[str, str] | None, optional
@@ -1034,6 +1058,9 @@ def preview_source_manifest(
         explicitly accept a changed behavior.
     rebind: bool, optional
         Permit a different configured root, retaining old records inactive.
+    adopt_detector_versions: bool, optional
+        Accept installed detector versions without changing the saved type
+        declarations. Automatic edge changes are included in the preview.
 
     Returns
     -------
@@ -1044,6 +1071,7 @@ def preview_source_manifest(
     return _preview(
         _current_project(project), tuple(edits), organization=organization,
         adopt_type_defaults=adopt_type_defaults, rebind=rebind,
+        adopt_detector_versions=adopt_detector_versions,
         role_mapping=_mapping(role_mapping),
         relation_mapping=_mapping(relation_mapping),
     )
@@ -1103,6 +1131,7 @@ def apply_source_manifest(
             adopt_type_defaults=preview.adopt_type_defaults,
             role_mapping=preview.role_mapping,
             relation_mapping=preview.relation_mapping, rebind=preview.rebind,
+            adopt_detector_versions=preview.adopt_detector_versions,
             before=inspected,
         )
         if updated != preview:
@@ -1110,7 +1139,8 @@ def apply_source_manifest(
                 "Source preview changed; preview again."
             )
         if not updated.changed:
-            return SourceManifestResult(before, False)
+            return SourceManifestResult(before, False,
+                                        discovery=updated.discovery)
         text = _serialize(updated.after)
         # Detect exact-byte edits made by a noncooperating writer during
         # validation. The lease coordinates KíLín writers, not hostile OS
@@ -1123,4 +1153,4 @@ def apply_source_manifest(
         snapshot = SourceManifestSnapshot(
             updated.after, sha256(text.encode("utf-8")).hexdigest(),
         )
-        return _notify(snapshot, before, trace)
+        return _notify(snapshot, before, trace, updated.discovery)

@@ -3,13 +3,12 @@
 The project-root `source_manifest.json` is the authoritative semantic record
 of why selected files belong to a project and how they are related. It is not
 an import inventory, a retrieval index, a scientific classification model, or
-permission to read a file. The core API works without Qt, source readers or
-model sessions.
+permission to read a file. The core API works without Qt or model sessions.
 
-This implementation establishes the manifest and its explicit Python editing
-operations. Automatic detection, reconciliation on existing-project source
-updates, retrieval views, tool-specific policies and GUI editing are subsequent
-work. Existing physical indexing and answering are unchanged by role edits.
+The explicit Python editing operations reconcile accepted deterministic
+relationships. Automatic integration with creation and source updates, retrieval
+views, tool-specific policies and GUI editing are subsequent work. Existing
+physical indexing and answering are unchanged by semantic edits.
 
 ## Ownership and initialization
 
@@ -43,7 +42,9 @@ SemVer, schema generation, definition origin and SHA-256 of its exact JSON
 bytes. The small saved vocabulary includes the default role, all relation
 behaviors, automatic rule declarations and detector identities. It does not
 snapshot the entire project type, tool registry or model configuration.
-`not-implemented` is the detector identity in this stage: no detector has run.
+The installed `latex_bibliography` detector has identity `1`. A different
+saved identity, including `not-implemented` from PR04, is not automatically
+reinterpreted. Explicit detector adoption previews the new behavior.
 
 ## Format and graph rules
 
@@ -77,7 +78,7 @@ fields. An illustrative complete manifest (the digest is illustrative):
     "automatic_rules": [
       {"id": "latex_bibliography", "detector": "latex_bibliography", "relation": "bibliography_for", "mode": "apply"}
     ],
-    "detector_versions": {"latex_bibliography": "not-implemented"}
+    "detector_versions": {"latex_bibliography": "1"}
   },
   "files": {
     "manuscript.tex": {"role": "primary", "origin": "user"},
@@ -176,7 +177,7 @@ writer ownership and returns the durable snapshot. The operation records are:
 | `RoleEdit(path)` | Clear the explicit assignment to the **accepted** default, origin `default`. |
 | `RelationEdit(source, target, relation)` | Add or pin one manual link between active selected paths. |
 | `RelationEdit(source, target, relation, "unlink")` | Disconnect a stored link and suppress automatic recreation of that exact edge. |
-| `RelationEdit(source, target, relation, "restore_suppression")` | Explicitly clear that suppression, without creating a link or running detection. |
+| `RelationEdit(source, target, relation, "restore_suppression")` | Explicitly clear that suppression; an accepted detector may recreate the edge in the same preview. |
 | `ResolveSourceEdit(path, restore=True)` | Explicitly restore a retained role and its eligible links. |
 | `ResolveSourceEdit(path)` | Reset an unresolved role to the accepted default; remove its old incident links but retain suppressions. |
 
@@ -190,7 +191,8 @@ default; accepted paths no longer selected are retained in `unresolved` with
 reason `removed`. Reappearing paths remain inactive until explicit restoration
 or reset. A dangling link with a formerly unassigned endpoint uses reason
 `missing_assignment` when that endpoint becomes selected. In-place content
-replacement at an active selected path retains its role and links. A
+replacement at an active selected path retains its role and manual links;
+rule-owned links are reconciled against the current declarations. A
 read-only inspection does not persist an observed removal: commit reconciliation
 when recording removal matters. Deletion and recreation between reconciliations
 cannot reliably be distinguished from ordinary replacement.
@@ -221,10 +223,76 @@ the preview fails until the user supplies explicit `role_mapping` or
 An identity relation mapping explicitly accepts a changed behavior under the
 same identifier. Existing role origins and suppressions are retained through
 mappings. Canonicalization must not merge existing links or suppressions;
-resolve collisions first. A change to an existing automatic edge's rule or
-detector identity is rejected until the edge is pinned or disconnected. Later
-discovery will provide detector-specific previews rather than silently adopting
-new behavior.
+resolve collisions first. A change to an existing automatic edge's rule declaration is rejected until
+the edge is pinned or disconnected. Detector implementation versions alone
+can be adopted explicitly without changing the accepted vocabulary.
+
+## Deterministic bibliography discovery
+
+An explicit manifest preview runs the accepted `latex_bibliography` rule,
+when the saved detector identity matches the installed implementation. It
+reads only active, selected `.tex` files within the workspace, using the same
+raw-read boundary as the reference tools. It neither opens bibliography
+entries nor runs LaTeX. It recognizes literal `\bibliography{...}` and
+`\addbibresource{...}` arguments at the top brace level, ignoring comments and verbatim examples.
+No macro expansion, input/include traversal or TeX conditional evaluation is
+performed. This is lexical discovery, not a TeX interpreter.
+
+An explicit name resolves relative to the referring document's directory;
+a unique bare basename can resolve elsewhere in the selected collection.
+An explicit relative path (including `./`) must match its normalized location
+inside the source root; absolute paths, traversal outside the source root,
+macro paths, remote URLs, unselected names and ambiguous basenames do not
+produce links. Selected inactive matches cannot be substituted by another
+file with the same basename. An implicit compiled companion must be a selected `.bbl`
+with the same stem in the same directory. Both the declared database and
+compiled companion can be linked. A shared bibliography can have several
+parents. No role is inferred, and no supplement or primary manuscript is
+guessed from its name. Missing or unreadable text is reported; an unreadable
+referring document does not cause accepted automatic links to be deleted.
+
+The saved rule's mode determines whether eligible edges are applied or
+returned as proposals. `preview.discovery` and `result.discovery` are
+immutable `SourceDiscovery` records with `added`, `removed`, `proposed`
+and `diagnostics` tuples. A diagnostic identifies the rule, target, reason
+and detail. Manual links outrank automatic edges, including when a candidate
+would close a dependency cycle. Unlinking an accepted edge suppresses exact
+automatic recreation even after reopening or adopting a new detector.
+Inactive endpoints remain excluded until explicitly resolved. Repeated
+unchanged reconciliation does not write or advance the revision. A
+`propose` rule returns candidates without persisting them; accept one via
+an explicit `RelationEdit`, which pins a user-owned link.
+
+For an existing PR04 manifest, or a future detector implementation change,
+preview adoption without changing the saved project-type declarations:
+
+```python
+preview = kilin.preview_source_manifest(
+    project, adopt_detector_versions=True,
+)
+print(preview.discovery.added, preview.discovery.removed)
+print(preview.discovery.proposed, preview.discovery.diagnostics)
+result = kilin.apply_source_manifest(project, preview)
+```
+
+A mismatched detector otherwise produces a diagnostic and does not alter
+its existing links. If adopting a new version would leave an active
+previously automatic link unverifiable because its referring source cannot
+be read, adoption fails rather than certifying that link under the new
+implementation. Explicit adoption of installed type defaults also adopts
+its detector identities. Revalidation repeats discovery before committing;
+changed semantic outcomes require a fresh preview. Source bytes are not
+stored in the semantic manifest.
+
+For example, selected `paper.tex` and `other.tex` can both declare
+`\bibliography{refs}` while `paper.bbl` is the compiled companion of
+`paper.tex`. The preview contains three independent dependency edges:
+`refs.bib -> paper.tex`, `refs.bib -> other.tex`, and `paper.bbl -> paper.tex`.
+`reference_check` independently chooses inline references, then compiled
+references, then the database. The semantic graph does not change that
+consumption precedence or authorize an import. Discovery runs only through
+explicit semantic preview/apply operations at this stage; automatic source
+lifecycle integration follows separately.
 
 ## Write safety, tracing and replay
 
@@ -232,7 +300,8 @@ A stable `.source_manifest.json.lock` sidecar uses the existing cross-process
 advisory ownership protocol. It is created on explicit editing/initialization,
 not on read, and remains on disk after releasing the lease. Do not remove a
 sidecar that could be in use. A competing writer or a stale revision,
-exact-content digest, root, or source selection raises `SourceManifestConflict`.
+exact-content digest, root, source selection, or changed discovery outcome
+raises `SourceManifestConflict`.
 Create a fresh preview rather than overwriting another editor's work. A no-op
 does not advance revision or rewrite the manifest. Atomic replacement preserves
 the previous file on a failed write; it is not a cross-file transaction or a
