@@ -270,6 +270,39 @@ def default_temperature(type_id: str) -> float:
     return _PROFILE_TEMPERATURE if temperature is None else temperature
 
 
+def set_router_model(project: object, model_id: str | None) -> str:
+    """Save the project's intent (router) model and return it.
+
+    Parameters
+    ----------
+    project: kilin.QAProject
+        Sandbox project to configure.
+    model_id: str | None
+        Hugging Face model ID or local folder, or None for the packaged
+        default. Writing the default too means a model saved by an earlier
+        run never carries over.
+
+    Returns
+    -------
+    str
+        The router model the project now uses.
+
+    """
+
+    import kilin
+    from kilin.model_settings import (
+        default_router_model,
+        read_router_model,
+        write_router_model,
+    )
+
+    backend = kilin.choose_backend(project.profile.backend)
+    write_router_model(
+        project.root, backend, model_id or default_router_model(backend)
+    )
+    return read_router_model(project.root, backend)
+
+
 def prepare_code_project(
     ref: str, excludes: Sequence[str], allow_download: bool = False
 ) -> tuple[object, dict[str, object]]:
@@ -560,6 +593,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="use the default intent instead of the router",
     )
     parser.add_argument(
+        "--router-model", default=None,
+        help="intent (router) model of the project, a Hugging Face ID such "
+             "as Qwen/Qwen3-8B-MLX-4bit (default: the packaged default)",
+    )
+    parser.add_argument(
         "--include-examples",
         action="store_true",
         help=(
@@ -599,6 +637,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.ref, excludes, allow_download=args.allow_download
     )
     results["indexed_revision"] = revision
+    results["router_model"] = set_router_model(project, args.router_model)
     project_root = project.root
     backend = kilin.choose_backend(project.profile.backend)
     results["models"] = {
