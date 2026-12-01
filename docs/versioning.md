@@ -194,6 +194,7 @@ for the trace format or the application version.
 | Operation recording | `kilin._trace_project.OPERATION_RECORDING_VERSION` |
 | Repository manifest | `kilin.repository._MANIFEST_VERSION` |
 | Managed source manifest | `kilin.workspace.SOURCE_MANIFEST_VERSION` |
+| [Semantic source organization](source_manifest.md) | `kilin.SOURCE_ORGANIZATION_FORMAT` (`kilin-source-manifest-v1`) |
 | Pending plugin operation | `kilin.plugins._management.PENDING_OPERATION_FORMAT_VERSION` |
 | Comparison report | `kilin.system_testing.comparison.COMPARISON_FORMAT_VERSION` |
 | Reference receipt | `kilin.system_testing.reference.REFERENCE_RECEIPT_FORMAT_VERSION` |

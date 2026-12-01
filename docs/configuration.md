@@ -120,7 +120,8 @@ and automatic discovery rules in `source_organization`. The
 [project-type schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations)
 defines the six bundled defaults and validates user types by the same rules.
 These declarations are not project assignments or a new index configuration.
-The current declaration layer does not write or read a semantic manifest.
+New projects capture these defaults in the [accepted source manifest](source_manifest.md).
+Project-local organization settings are edited through its preview/apply API.
 
 Ordinary intents have `retrieval.related_evidence` and
 `retrieval.related_lookup` arrays of declared relation IDs. The core behavior
@@ -131,8 +132,8 @@ editor payload; dedicated relationship controls come later. Tool-backed intents
 cannot set them. `include_related_evidence` still means earlier conversation
 evidence. No declaration changes current retrieval, indexing, or file access;
 source-view enforcement is subsequent work. The global editor cannot edit
-`source_organization`, and actual accepted vocabulary and graph state will
-belong to the semantic manifest, not `project_behavior.json` or `profile.ini`.
+`source_organization`; actual accepted vocabulary and graph state belong to
+the semantic manifest, not `project_behavior.json` or `profile.ini`.
 
 ### Source-first retrieval limits
 

@@ -288,7 +288,8 @@ class TestProjectInitialization(ProjectFixture):
                 self.assertEqual(
                     sorted(path.name for path in directory.iterdir()),
                     ["indexes", "logs", "memory", "outputs",
-                     "profile.ini", "sources", "templates"],
+                     "profile.ini", "source_manifest.json", "sources",
+                     "templates"],
                 )
 
     def test_every_creation_path_uses_sources(self) -> None:

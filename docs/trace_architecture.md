@@ -106,6 +106,12 @@ manifests can detect changed or removed indexed source content. Source-card
 regeneration is recorded separately. Question-related model switches and
 inference, evidence, and mandatory checkpoints remain in conversation traces.
 
+Explicit [semantic source-manifest mutations](source_manifest.md) emit
+`source_organization.committed` when tracing is supplied, with the previous
+and committed revision/digest and the state under `source_organization`.
+This is not the physical `source_manifest` field of index events. Replay
+validation rejects these mutations until semantic command replay is available.
+
 ### Configuration and lifecycle
 
 The GUI emits `gui.project.creation.settings` with the original request,

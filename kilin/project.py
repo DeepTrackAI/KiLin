@@ -1043,6 +1043,14 @@ def _preparing_project(
                 creation_provenance=provenance,
             )
             yield provisional, journal
+            # Accept the final copied source inventory inside this creation
+            # transaction, before publishing the profile to other readers.
+            from kilin.source_manifest import (
+                SOURCE_MANIFEST_FILE, _initialize_during_creation,
+            )
+
+            journal.note(root / SOURCE_MANIFEST_FILE)
+            _initialize_during_creation(provisional)
             try:
                 atomic_create_text(profile_path, text)
             except FileExistsError as error:

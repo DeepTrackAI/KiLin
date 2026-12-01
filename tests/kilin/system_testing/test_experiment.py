@@ -16,6 +16,9 @@ import unittest
 from unittest.mock import patch
 
 from kilin.project import open_project
+from kilin.source_manifest import (
+    RoleEdit, apply_source_manifest, preview_source_manifest,
+)
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.trace_logging import TraceLogger
 from tests.kilin.gui import test_engine__recording as recording_tests
@@ -112,6 +115,45 @@ class TestExperiment(unittest.TestCase):
         self.assertEqual(len(operations[0].matching("index.rebuilt")), 1)
         self.assertEqual(len(operations[-2].matching("index.reused")), 1)
         self.assertEqual(before, _snapshot(self.root))
+
+    def test_semantic_mutation_without_trace_blocks_replay(self):
+        self.fixture.test_complete_lifecycle_and_interactions()
+        self.assertValid()
+        project = open_project(self.root)
+        preview = preview_source_manifest(project)
+        # An explicit role assignment advances the semantic revision even
+        # when the role text equals the accepted default.
+        role = preview.after.files[0]
+        result = apply_source_manifest(project, preview_source_manifest(
+            project, (RoleEdit(role.path, role.role),)))
+        self.assertTrue(result.changed)
+        before = _snapshot(self.root)
+        self.assertInvalid("source.organization.unsupported")
+        self.assertEqual(before, _snapshot(self.root))
+
+    def test_semantic_mutation_event_cannot_be_ignored(self):
+        self.fixture.test_complete_lifecycle_and_interactions()
+        self.assertValid()
+        # Use the actual producer and an active project-scoped logger.
+        # Restoring the file afterwards must not conceal the recorded edit.
+        from kilin.source_manifest import SOURCE_MANIFEST_FILE
+        from kilin.trace_logging import TraceConfig, _project_trace_logger
+
+        project = open_project(self.root)
+        path = project.root / SOURCE_MANIFEST_FILE
+        initial = path.read_bytes()
+        role = preview_source_manifest(project).after.files[0]
+        trace = _project_trace_logger(TraceConfig(enabled=True), self.root)
+        try:
+            result = apply_source_manifest(project, preview_source_manifest(
+                project, (RoleEdit(role.path, role.role),)), trace=trace)
+            self.assertIsNone(result.trace_error)
+        finally:
+            trace.close()
+        path.write_bytes(initial)
+        report = self.assertInvalid("source.organization.unsupported")
+        self.assertTrue(any(event.event_type == "source_organization.committed"
+                            for event in report.events))
 
     def test_additive_source_batches_and_active_archive(self):
         folder = self.fixture.root / "folder"

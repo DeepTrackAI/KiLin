@@ -59,6 +59,12 @@ contract for future source-reading changes. Existing profiles that point
 to source directories outside their workspace must import those files
 before this helper can read them.
 
+A [semantic source role or link](source_manifest.md) does not change the
+selected-source authority or broaden a tool's access to external files. Its
+metadata is validated independently of live availability; unavailable endpoints
+stay inactive. Manifest edits coordinate cooperating writers with a stable
+sidecar and exact-content conflict checks, not an operating-system sandbox.
+
 These are **application-level rules**, not an OS-enforced sandbox or a
 claim of complete repository-wide filesystem isolation. Existing reads
 outside this tool are not exhaustively audited by this change. The helper
@@ -68,7 +74,8 @@ still require a stronger boundary for adversarial multi-user operation.
 ## Sensitive data paths
 
 The original sources, copied `sources/` tree, `sources.json` provenance,
-`source_snapshot.json` manifest, `indexes/` vectors and cached exact text,
+`source_snapshot.json` mirror inventory, `source_manifest.json` roles, links
+and source-root identity, `indexes/` vectors and cached exact text,
 `logs/traces/conversation_*.json`, archived/deleted conversations,
 `outputs/`, `templates/`, user preferences and model caches can each expose
 private information. Embeddings are **derived from** sensitive text and
