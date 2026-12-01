@@ -1,5 +1,5 @@
 {
-  "description": "Questions about the KíLín code base for the paper's code example. Each question names code entities (except the location questions) and lists the functions a complete answer must draw on (gold), identified by file and symbol rather than line numbers, so the set stays valid while line numbers change. Facts are for grading answers by hand. The 35 questions in set 'development' were written in successive rounds (field 'round': development, held_out_1, held_out_2, held_out_3, evaluation); each round's results led to retrieval, routing, or prompt changes, so all of them are development questions. The ten questions in set 'evaluation' (round 'evaluation_2') were written after the last change (more fused results for source-code intents), in parts of the code base no earlier question covers, mostly as location questions, and were not run before the evaluation.",
+  "description": "Questions about the KíLín code base for the paper's code example. Each question names code entities (except the location questions) and lists the functions a complete answer must draw on (gold), identified by file and symbol rather than line numbers, so the set stays valid while line numbers change. Facts are for grading answers by hand. The 35 questions in set 'development' were written in successive rounds (field 'round': development, held_out_1, held_out_2, held_out_3, evaluation); each round's results led to retrieval, routing, or prompt changes, so all of them are development questions. The ten questions in set 'evaluation' (round 'evaluation_2') were written after the last change (more fused results for source-code intents), in parts of the code base no earlier question covers, mostly as location questions, and were not run before the evaluation. Gold sets and facts were brought up to date with the code on 1 December 2026 (commit f88197142): new callers were added to the dependency questions, facts were corrected where the code had changed, and strip_thinking_callers was narrowed to answering.py, because strip_thinking had gained sixteen callers elsewhere. The wording of the evaluation questions was not changed.",
   "questions": [
     {
       "id": "routing",
@@ -26,7 +26,8 @@
         "Otherwise the router model is called through side_reply with a router prompt.",
         "The reply is parsed by _parse_route into a RouteDecision.",
         "If the router call fails or its reply is unusable, the project type's default intent is used.",
-        "Related earlier turns proposed by the router are kept only if the question refers back or shares a distinctive term."
+        "Related earlier turns proposed by the router are kept only if the question refers back or shares a distinctive term.",
+        "Wording can overrule the router: a question that matches an intent's cue patterns gets that intent, and a router choice that the wording rules out (an intent's required words missing, or a follow-up tool for a question naming a new file) is routed once more without it."
       ]
     },
     {
@@ -85,7 +86,7 @@
       "kind": "dependency",
       "set": "development",
       "round": "development",
-      "question": "Explain which functions call strip_thinking, and why each of them needs to remove the model's reasoning.",
+      "question": "Explain which functions in answering.py call strip_thinking, and why each of them needs to remove the model's reasoning.",
       "gold": [
         {
           "path": "kilin/answering.py",
@@ -98,12 +99,17 @@
         {
           "path": "kilin/answering.py",
           "symbol": "history_messages"
+        },
+        {
+          "path": "kilin/answering.py",
+          "symbol": "_answer_sentences"
         }
       ],
       "facts": [
-        "turn_representation removes reasoning (and citations) from an earlier answer to build the compact representation shown to the router.",
-        "side_reply returns the reply of an auxiliary model call, such as the router's, without reasoning.",
-        "history_messages removes reasoning from earlier answers before they are included as conversation history."
+        "turn_representation removes reasoning from an earlier answer to build the compact representation shown to the router: the cited sources and a summary (a model-written one, or the answer's first sentence).",
+        "_answer_sentences removes reasoning and citations from an answer and splits off its first sentence, for turn summaries.",
+        "side_reply returns the reply of an auxiliary model call, such as the router's, without reasoning unless asked to keep it.",
+        "history_messages removes reasoning from earlier answers before they are included as conversation history, and leaves out incomplete or empty answers."
       ]
     },
     {
@@ -124,11 +130,16 @@
         {
           "path": "kilin/retrievals/strategies/retrieval_hybrid.py",
           "symbol": "hybrid_search"
+        },
+        {
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._source_passages"
         }
       ],
       "facts": [
-        "_retrieve fuses the semantic, lexical and code-graph rankings for the configured retrieval count to select the evidence for an answer.",
+        "_retrieve fuses the semantic, lexical and code-graph rankings of all candidates, moves tests (and, for source-code intents, documentation) down, and keeps the top results as evidence for an answer.",
         "_rank_everything ranks every chunk with the same fused channels, for uses that need a complete ranking, such as tools.",
+        "_source_passages, used by source-first retrieval (literature projects), ranks every passage with the fused channels to choose original passages from the selected sources.",
         "hybrid_search combines the rankings by reciprocal-rank fusion."
       ]
     },
@@ -151,7 +162,7 @@
       "facts": [
         "_invalid_citations returns the citation numbers in the answer that do not match any supplied evidence.",
         "RAGSession.ask records them in the turn parameters as invalid_citations.",
-        "The answer is neither modified nor regenerated.",
+        "Only the citation formatting is normalized; the answer is not otherwise changed and is not regenerated.",
         "The check is syntactic: it does not verify that the cited evidence supports the claim."
       ]
     },
@@ -321,12 +332,17 @@
         {
           "path": "kilin/tools/_shared/choose_document.py",
           "symbol": "choose_document"
+        },
+        {
+          "path": "kilin/tools/reference_check/tool.py",
+          "symbol": "_choose_list"
         }
       ],
       "facts": [
         "offer_export asks whether to save a long list as a Markdown file in outputs/ or to show only the first items in the chat.",
         "choose_document asks the user which of several candidate files the question refers to.",
-        "If the user cancels the document choice, the tool stops and says which files matched."
+        "If the user cancels the document choice, the tool stops and says which files matched.",
+        "reference_check's _choose_list asks which reference list to check when a paper has several and the question names none; cancelling stops the check."
       ]
     },
     {
@@ -350,7 +366,7 @@
         }
       ],
       "facts": [
-        "The file is rewritten after each recorded event; progress updates rewrite it at most every half second.",
+        "The file is rewritten after each recorded event; progress updates and answer-activity events rewrite it at most every half second.",
         "It is also rewritten when the conversation data is updated.",
         "A new temporary file replaces the target in one step, while the exclusive lock on the companion file is held.",
         "Repeated writes replace this run's part of the file without duplicating it or overwriting earlier runs.",
@@ -452,7 +468,7 @@
       "facts": [
         "With the plain query format in the project profile, the question is embedded unchanged.",
         "Otherwise the text has two lines, 'Instruct: <instruction>' and 'Query: <question>', the format used by Qwen3 embedding models.",
-        "The instruction is the project type's retrieval instruction, so it depends on the project type.",
+        "The instruction is the project type's retrieval instruction (or the project's own, when its behavior settings override it), so it depends on the project type.",
         "The instruction must be a single nonempty line; surrounding whitespace is removed from both parts.",
         "Documents are embedded without this instruction."
       ]
@@ -474,7 +490,7 @@
         }
       ],
       "facts": [
-        "The file is not deleted: ConversationStore.archive moves it into a deleted folder under logs/traces, so it can be recovered.",
+        "The file is not deleted: ConversationStore.archive moves it into a hidden .deleted folder under logs/traces, so it can be recovered; its lock companion file stays in place.",
         "If a file with the same name is already there, the moved file gets a _2, _3, ... suffix.",
         "The conversation's write lock is held while the file is moved, and the conversation is removed from the store's list.",
         "If it was the last conversation, a new empty one is created; if it was the active one, the most recently updated remaining conversation becomes active.",
@@ -571,10 +587,15 @@
         {
           "path": "kilin/tools/suggest_reference/tool.py",
           "symbol": "run"
+        },
+        {
+          "path": "kilin/tools/reference_check/tool.py",
+          "symbol": "_second_look"
         }
       ],
       "facts": [
-        "The reference_check tool's _verify calls it for each citing claim, with the citing sentence (citation marks removed) and what the reference is cited for, over the cited file's passages; verify_claim then has the model judge whether they support the claim.",
+        "The reference_check tool's _verify calls it for each citing claim, with the citing sentence (citation marks removed, and the preceding sentence added when the sentence refers back to it), what the reference is cited for, and the focus proposed for co-cited works, over the cited file's passages; verify_claim then has the model judge whether they support the claim.",
+        "_second_look calls it again for a claim judged not supported or with no matching passage, skipping the passages already read, and a better verdict from these passages replaces the first.",
         "The suggest_reference tool's run calls it for each candidate paper with the user's statement; judge_support then has the model judge whether that paper supports the statement.",
         "claim_passages fuses the rankings of its texts by reciprocal rank, keeps at most count passages within a token budget (the best one is always kept), and returns them in reading order."
       ]
@@ -624,9 +645,9 @@
         }
       ],
       "facts": [
-        "With branch_from, the parent's saved resumable state is copied, except its metadata fields, while holding the parent's write lock; old trace operations are not copied.",
-        "The branch records its parent conversation and the parent's checkpoint identifier.",
-        "It is named '<parent name> branch N' with the first N not already used; a new independent conversation is named 'Conversation N'.",
+        "With branch_from, the parent's saved resumable state is copied, except its metadata fields, while holding the parent's write lock; old trace operations are not copied, and turn_count can keep only the parent's first turns (then the parent's checkpoint is not copied).",
+        "The branch records its parent conversation, the parent's checkpoint identifier, and the number of turns kept.",
+        "A branch is named 'Branch: <name>', then 'Branch 2: <name>' and so on, after the original conversation even for a branch of a branch, cut to 80 characters; a new independent conversation is named 'Conversation N'.",
         "A new file path is chosen, locked, and checked; if it already exists, FileExistsError is raised instead of overwriting.",
         "The new conversation is registered and becomes the active one."
       ]
@@ -921,11 +942,11 @@
         }
       ],
       "facts": [
-        "MATLAB relations come from regular expressions over the text, not from a parser; the code is never run.",
+        "MATLAB relations come from regular expressions over the text, with comments and strings skipped, not from a parser; the code is never run.",
         "A classdef makes the class the parent of the file's functions and records inheritance from its base class.",
-        "Each function's body runs until the next function declaration; every name followed by an opening parenthesis in it is recorded as a call, except control words such as if, for, while, and switch.",
+        "Each function's body runs until the next function declaration; every name followed by an opening parenthesis in it is recorded as a call (by its last name for a call through an object), except control words such as if, for, while, and switch; py.module.function(...) is recorded as a call into Python.",
         "Names are resolved against known entities with the shared name resolution, as for Python.",
-        "Python files are parsed into syntax trees instead; MATLAB matches can miss or misread comments, strings, and nested constructs."
+        "Python files are parsed into syntax trees instead; MATLAB matches can miss or misread multiline declarations and nested definitions."
       ]
     },
     {
@@ -1027,7 +1048,7 @@
       ],
       "facts": [
         "pdfminer.six reads each line's characters with their size and position; digits, commas, and dashes smaller than a set share of the line's median letter size and raised above its baseline form a superscript run.",
-        "Each run is stored with the text printed just before it, as a signature.",
+        "Each run is stored with the text printed just before it as a signature, or, for a run printed first on its line, with the text printed after it.",
         "A number found in a sentence counts as a superscript citation only when the PDF confirms a matching raised run there.",
         "Superscripts in author lists, affiliations, and equations are skipped; a written-out 'Ref. 50' needs no confirmation.",
         "If the PDF cannot be read this way, no superscript is confirmed."
@@ -1058,7 +1079,8 @@
         "Otherwise the model sees the claim and the cited passages and replies with a verdict, a quote, and a comment.",
         "An unrecognized verdict becomes 'unclear', with the reply as comment.",
         "The quote is kept only if it is found in a passage word for word, or for most of its words in order; otherwise it is dropped and the comment says so.",
-        "'contradicted' without a confirmed quote becomes 'not supported'."
+        "'contradicted' without a confirmed quote becomes 'not supported'.",
+        "Each verdict gets an evidence status: exact or approximate when the quote is found, rejected when it is not, not required for not supported, no matching passage, or unclear, and missing otherwise."
       ]
     },
     {
@@ -1129,7 +1151,7 @@
         }
       ],
       "facts": [
-        "default_workspace_path suggests <first source name>-<8-character hash of its path> inside a parent folder, without creating or reserving it.",
+        "default_workspace_path suggests <first source name>-<8-character hash of its path> inside a parent folder, or new-project when there are no sources, without creating or reserving it.",
         "The GUI's _workspace_path uses it when the user has not chosen a workspace folder; a chosen folder is used as given.",
         "prepare_sources_workspace uses it when given a parent folder instead of a workspace folder.",
         "Creation reserves the folder exclusively and may pick a numbered sibling if the suggested folder is taken."
