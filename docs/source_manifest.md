@@ -403,3 +403,8 @@ use the current scanner, not the stored graph, to establish live selection.
 Locks coordinate cooperating KíLín writers; they do not prevent external
 programs from bypassing them, nor guarantee race-free protection against
 hostile filesystem or profile changes. See [Security](security.md).
+
+Semantic recording validation and replay are described in
+[system testing](system_testing.md#semantic-source-organization). Replay
+re-executes accepted editor commands instead of installing the final manifest
+before earlier questions.

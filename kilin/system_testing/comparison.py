@@ -47,6 +47,7 @@ from ._first_divergence import first_divergence, operation_divergence
 from ._inspection import note_inspection, relocation_event_differences
 from ._plugin_provenance import compare_plugins, plugin_observations
 from .replay import _configuration_differences
+from ._semantic_replay import compare_semantics, semantic_observations
 from .reference import inspect_receipt
 from .replay_management import (
     execution_provenance, reference_execution_match,
@@ -251,6 +252,8 @@ def _workspace(recording: Recording, report: ValidationReport) -> dict:
             op.kind for op in report.operations).items())),
         "environments": list(environments.values()), "models": models,
         "plugin_provenance": plugin_observations(report.events),
+        "source_organization": [item for op in report.operations
+                                for item in semantic_observations(op)],
         # A title generation occurs outside the outer question span. Retain
         # this diagnostic overhead without inventing a user operation.
         "outside_commands": {
@@ -584,6 +587,7 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
                                     _configuration_differences(
                                         (original,), (replayed,))],
            "plugin_provenance": compare_plugins(original, replayed),
+           "source_organization": compare_semantics(original, replayed),
            "source_manifests": {"original": _source_manifest(original),
                                 "replayed": _source_manifest(replayed)},
            "stages": stage_metrics(original, replayed),

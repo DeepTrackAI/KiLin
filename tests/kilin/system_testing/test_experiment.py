@@ -18,6 +18,7 @@ from unittest.mock import patch
 from kilin.project import open_project
 from kilin.source_manifest import (
     RoleEdit, apply_source_manifest, preview_source_manifest,
+    read_source_manifest,
 )
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.trace_logging import TraceLogger
@@ -115,6 +116,58 @@ class TestExperiment(unittest.TestCase):
         self.assertEqual(len(operations[0].matching("index.rebuilt")), 1)
         self.assertEqual(len(operations[-2].matching("index.reused")), 1)
         self.assertEqual(before, _snapshot(self.root))
+
+    def _record_semantic_edit(self):
+        snapshot = read_source_manifest(self.engine.session.project)
+        request = {"project": str(self.root), "request_id": 1,
+                   "operation": "preview",
+                   "revision": snapshot.manifest.revision,
+                   "sha256": snapshot.sha256, "edits": [
+                       {"kind": "role", "path": "source.txt", "role": "draft"},
+                   ]}
+        self.engine.source_organization(request)
+        preview = self.fixture.events[-1]
+        self.assertTrue(preview["changed"], preview)
+        self.engine.source_organization({
+            "project": str(self.root), "request_id": 2,
+            "operation": "apply", "preview_id": preview["preview_id"],
+        })
+        self.assertTrue(self.fixture.events[-1]["changed"])
+        self.fixture._ask("After semantic edit")
+        self.engine.close()
+        return self.assertValid()
+
+    def test_explicit_semantic_edit_cannot_be_ignored(self):
+        self._record_semantic_edit()
+        path = self.root / "logs/traces/project.json"
+        # Modify all copies of the request while keeping the proposed,
+        # committed and final manifests and their exact digests unchanged.
+        for operation in ("preview", "apply"):
+            for terminal in ("requested", "completed"):
+                key = ("request" if operation == "preview" else
+                       "preview_request")
+                self._change(path, f"gui.source_organization.{operation}."
+                             f"{terminal}", lambda node: node["details"][key][
+                                 "edits"][0].update(role="reference"))
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_semantic_preview_linkage_cannot_be_reused(self):
+        self._record_semantic_edit()
+        path = self.root / "logs/traces/project.json"
+        for terminal in ("requested", "completed"):
+            self._change(path, f"gui.source_organization.apply.{terminal}",
+                         lambda node: node["details"].update(
+                             preview_command_id="different-command"))
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_stale_question_semantics_block_validation(self):
+        report = self._record_semantic_edit()
+        ask = next(op for op in report.operations if op.kind == "ask")
+        path = self.root / ask.events[0].path
+        self._change(path, "gui.question.request.started",
+                     lambda node: node["details"].update(
+                         source_organization_revision=0))
+        self.assertInvalid("source.organization.unsupported")
 
     def test_semantic_mutation_without_trace_blocks_replay(self):
         self.fixture.test_complete_lifecycle_and_interactions()

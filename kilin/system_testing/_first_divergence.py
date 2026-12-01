@@ -156,6 +156,11 @@ def operation_divergence(row, original, replayed):
                 (item["replayed"] or {}).get("sequence"),
                 f"{item['kind']}: {item['name']}")
 
+    for item in row.get("source_organization", []):
+        observe(item["equal"], "source_organization", item["event_type"],
+                (item["original"] or {}).get("sequence"),
+                (item["replayed"] or {}).get("sequence"), item["occurrence"])
+
     for item in row.get("context", []):
         stage = item["event_type"]
         fields = ["identity_equal", "fingerprints_equal",

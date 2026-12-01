@@ -12,16 +12,18 @@ copying the saved original state.
 
 from contextlib import chdir
 from copy import deepcopy
+from dataclasses import replace
 import re
 import unittest
 from unittest.mock import patch
 
-from kilin import project, rag
+from kilin import project, rag, source_manifest
 from kilin.answering import RouteDecision
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.project_type import RETRIEVAL_MODE_NONE
 from kilin.system_testing import Experiment, InvalidRecordingError, ReplayError
 from kilin.system_testing._replay_sources import SourceReplay
+from kilin.source_manifest import read_source_manifest
 from kilin.tools import ToolResult, ToolUse
 from kilin.tools._shared.planning import (
     CONFIRMATION_ALWAYS, ToolPlan, ask_choice, confirm_plan,
@@ -96,6 +98,170 @@ class TestReplay(unittest.TestCase):
                     return real_ask(session, question, **options)
 
         return patch.object(rag.RAGSession, "ask", ask)
+
+    def _semantic(self, operation, **fields):
+        request = {"project": str(self.engine.session.project.root),
+                   "request_id": len(self.fixture.events) + 1,
+                   "operation": operation, **fields}
+        if operation == "preview":
+            snapshot = read_source_manifest(self.engine.session.project)
+            request.update(revision=snapshot.manifest.revision,
+                           sha256=snapshot.sha256)
+        self.engine.source_organization(request)
+        result = self.fixture.events[-1]
+        self.assertEqual(result["event"], "source_organization")
+        self.assertFalse(result.get("error"), result)
+        return result
+
+    def test_semantic_replay_uses_each_historical_state(self):
+        self.fixture._ask("Before edits")
+        preview = self._semantic("preview", edits=[
+            {"kind": "role", "path": "source.txt", "role": "draft"},
+        ])
+        self._semantic("inspect")
+        self._semantic("apply", preview_id=preview["preview_id"])
+        self.fixture._ask("After edits")
+        source = self.fixture.root / "support.txt"
+        source.write_text("Supporting evidence", encoding="utf-8")
+        self.engine.add_project_sources([str(source)])
+        preview = self._semantic("preview", edits=[
+            {"kind": "role", "path": "support.txt", "role": "supporting"},
+            {"kind": "relation", "source": "support.txt",
+             "target": "source.txt", "relation": "attached_to",
+             "action": "link"},
+        ])
+        self._semantic("apply", preview_id=preview["preview_id"])
+        self.fixture._ask("With support")
+        self.engine.close()
+        self.engine.resume_project(str(self.experiment.workspace))
+        self._semantic("initialize")
+        self._semantic("reconcile")
+        preview = self._semantic("preview")
+        self.assertFalse(preview["changed"])
+        self._semantic("apply", preview_id=preview["preview_id"])
+        self.fixture._ask("After reopen")
+        self.engine.close()
+        report = self.original.assertValid()
+        original = experiment_tests._snapshot(self.experiment.workspace)
+        with self._model():
+            replay = self.experiment.replay(self.target)
+        self.assertTrue(replay.validation.valid, replay.validation.issues)
+        self.assertEqual(replay.operation_count, len(report.operations))
+        asks = [op for op in replay.validation.operations if op.kind == "ask"]
+        self.assertEqual([op.request["source_organization_revision"]
+                          for op in asks], [0, 1, 3, 3])
+        first = [op.request["source_organization_sha256"]
+                 for op in report.operations if op.kind == "ask"]
+        self.assertEqual(first, [op.request["source_organization_sha256"]
+                                 for op in asks])
+        self.assertEqual(self.seen, [
+            ("Before edits", ["source.txt"]),
+            ("After edits", ["source.txt"]),
+            ("With support", ["source.txt", "support.txt"]),
+            ("After reopen", ["source.txt", "support.txt"]),
+        ])
+        self.assertEqual(original, experiment_tests._snapshot(
+            self.experiment.workspace))
+        self.assertEqual((self.experiment.workspace / "source_manifest.json"
+                          ).read_bytes(),
+                         (self.target / "source_manifest.json").read_bytes())
+        compare = self.experiment.compare(self.target)
+        self.assertTrue(compare.complete, compare.data["alignment"])
+        observations = [pair for op in compare.data["operations"]
+                        for pair in op["source_organization"]]
+        self.assertTrue(observations)
+        self.assertTrue(all(pair["equal"] is True for pair in observations))
+        old_tokens = [op.events[-1].details["preview_id"]
+                      for op in report.operations
+                      if op.request.get("operation") == "preview"]
+        new_tokens = [op.events[-1].details["preview_id"]
+                      for op in replay.validation.operations
+                      if op.request.get("operation") == "preview"]
+        self.assertTrue(old_tokens)
+        self.assertFalse(set(old_tokens) & set(new_tokens))
+
+    def test_automatic_discovery_and_suppression_replay(self):
+        tex = self.fixture.root / "paper.tex"
+        tex.write_text(r"\bibliography{refs}", encoding="utf-8")
+        bib = self.fixture.root / "refs.bib"
+        bib.write_text("@article{a, title={A}}", encoding="utf-8")
+        self.engine.add_project_sources([str(tex), str(bib)])
+        self._semantic("reconcile")
+        original = read_source_manifest(self.engine.session.project)
+        self.assertEqual(len(original.manifest.relations), 1)
+        for action in ("unlink", "restore_suppression"):
+            preview = self._semantic("preview", edits=[{
+                "kind": "relation", "source": "refs.bib",
+                "target": "paper.tex", "relation": "bibliography_for",
+                "action": action,
+            }])
+            self.assertTrue(preview["changed"])
+            self._semantic("apply", preview_id=preview["preview_id"])
+            self.fixture._ask(action)
+        self.engine.close()
+        report = self.original.assertValid()
+        with self._model():
+            replay = self.experiment.replay(self.target)
+        self.assertTrue(replay.validation.valid, replay.validation.issues)
+        self.assertEqual(replay.operation_count, len(report.operations))
+        self.assertEqual((self.target / "source_manifest.json").read_bytes(),
+                         (self.experiment.workspace / "source_manifest.json"
+                          ).read_bytes())
+
+    def test_changed_inherited_semantics_replay_explicit_edit(self):
+        preview = self._semantic("preview", edits=[
+            {"kind": "role", "path": "source.txt", "role": "draft"},
+        ])
+        self._semantic("apply", preview_id=preview["preview_id"])
+        self.fixture._ask("After edit")
+        self.engine.close()
+        accepted = source_manifest._accepted
+
+        def current_defaults(project):
+            result = accepted(project)
+            return replace(result, declaration=replace(
+                result.declaration, default_role="reference"))
+
+        with patch.object(source_manifest, "_accepted",
+                          side_effect=current_defaults), self._model():
+            replay = self.experiment.replay(self.target)
+        self.assertTrue(replay.validation.valid, replay.validation.issues)
+        final = read_source_manifest(project.open_project(self.target))
+        self.assertEqual(final.manifest.files[0].role, "draft")
+        self.assertEqual(final.manifest.organization.declaration.default_role,
+                         "reference")
+        self.assertTrue(any(d.field.startswith("source_organization.")
+                            for d in replay.differences))
+        compare = self.experiment.compare(self.target)
+        self.assertTrue(compare.complete, compare.data["alignment"])
+        self.assertTrue(any(pair["equal"] is False
+                            for op in compare.data["operations"]
+                            for pair in op["source_organization"]))
+        self.assertIn("Semantic source organization", compare.markdown())
+
+    def test_incompatible_explicit_semantic_edit_stops_replay(self):
+        preview = self._semantic("preview", edits=[
+            {"kind": "role", "path": "source.txt", "role": "draft"},
+        ])
+        self._semantic("apply", preview_id=preview["preview_id"])
+        self.engine.close()
+        accepted = source_manifest._accepted
+
+        def current_defaults(project):
+            result = accepted(project)
+            roles = tuple(r for r in result.declaration.roles if r != "draft")
+            return replace(result, declaration=replace(
+                result.declaration, roles=roles))
+
+        with (patch.object(source_manifest, "_accepted",
+                           side_effect=current_defaults), self._model(),
+              self.assertRaises(ReplayError) as caught):
+            self.experiment.replay(self.target)
+        self.assertEqual(caught.exception.completed_operations, 1)
+        self.assertIn("Undeclared role", str(caught.exception))
+        self.assertTrue(self.target.is_dir())
+        final = read_source_manifest(project.open_project(self.target))
+        self.assertEqual(final.manifest.revision, 0)
 
     def test_complete_replay_with_reordered_options(self):
         self.fixture.test_complete_lifecycle_and_interactions()
