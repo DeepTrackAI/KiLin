@@ -9,12 +9,12 @@
     "document_tokens": {
       "title": "Text read per document",
       "summary": "Sets how much of each document is read.",
-      "description": "The approximate number of tokens read from each document: its card, its opening and the passages closest to what the template asks for. More reads more of each document and takes longer."
+      "description": "Approximate aggregate excerpt token budget per logical group, including the anchor card, opening passages and permitted related evidence."
     },
     "max_documents": {
       "title": "Most documents",
       "summary": "Caps the number of documents one report reads.",
-      "description": "Documents beyond this number, in path order, are left out and the report says so."
+      "description": "Caps independent logical anchors in path order, not physical member files."
     },
     "repair_attempts": {
       "title": "Section repairs",
@@ -30,6 +30,21 @@
       "title": "Large-report limit",
       "summary": "Sets how many model calls make a report large.",
       "description": "A report above this number of model calls (one per document and one per section) asks for confirmation when confirmation is when_large."
+    },
+    "target_roles": {
+      "title": "Target roles",
+      "summary": "Restricts eligible document anchors.",
+      "description": "Accepted role identifiers. Empty permits all eligible anchors."
+    },
+    "evidence_roles": {
+      "title": "Related evidence roles",
+      "summary": "Restricts supporting member roles.",
+      "description": "Accepted role identifiers. Empty permits any eligible related evidence role."
+    },
+    "related_evidence": {
+      "title": "Related evidence",
+      "summary": "Selects relationships for group reading.",
+      "description": "Accepted relation identifiers. Empty reads only each anchor; enabled members share its aggregate reading budget."
     }
   }
 }

@@ -882,6 +882,17 @@ unindexed members. A related passage never counts as a read anchor. Explicit
 physical lookup stays single-file; explicit saved-output inputs remain
 outside the indexed-source view and do not enter the manifest.
 
+The project-wide `project_summary` uses the same accepted source policies.
+It enumerates independent anchors before applying `max_documents`. A
+logical group receives one bounded map excerpt, including permitted
+related evidence; no search or embedding is needed for this enumeration.
+Physical citation IDs are distinct from logical report rows. A shared
+attachment can contribute to multiple map prompts without becoming a
+separate row or duplicating its physical citation. Failed and omitted
+reads supply no evidence. Actual model calls and estimated prompt costs
+include repeated shared excerpts, while final physical source identities
+are deduplicated. See the [project-summary guide](../kilin/tools/project_summary/README.md).
+
 New ordinary turns record `evidence_source_sha256` in saved parameters.
 Current reuse or related-turn merging retains only evidence in the active
 view with matching captured source hashes, exact indexed chunk text and

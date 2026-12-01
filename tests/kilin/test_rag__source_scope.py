@@ -395,6 +395,206 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertIn("supplement.md (related source): 0/1",
                       saved.read_text(encoding="utf-8"))
 
+    def project_report_context(self, template=None):
+        from kilin.tools.project_summary import tool
+
+        context = self.reading_context()
+        folder = self.project.root / "templates/project_summary"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "test_report.md").write_text(template or (
+            "---\ntitle: Test Report\nscope: project\nmax_words: 200\n"
+            "---\n\n**Documents:** {documents}\n\n"
+            "## Measurements (per document, table)\n\n"
+            "When: the document describes memory measurements.\n"
+            "Do: | Measurement | Outcome |\n"
+        ), encoding="utf-8")
+        settings = tool.ProjectSummarySettings(
+            template="test_report", target_roles=("primary",),
+            related_evidence=("supplement_to",), confirmation="never",
+        )
+        request = ToolRequest("Write test_report", "Write test_report")
+        return tool, settings, request, context
+
+    def project_report_two_anchors(self):
+        self.edit(
+            kilin.RoleEdit(self.b.as_posix(), "primary"),
+            kilin.RoleEdit(self.empty.as_posix(), "reference"),
+            kilin.RelationEdit(self.si.as_posix(), self.b.as_posix(),
+                               "supplement_to"),
+            kilin.RelationEdit(self.bib.as_posix(), self.b.as_posix(),
+                               "bibliography_for"),
+        )
+        self.session.chunks = [
+            replace(c, start_line=47, end_line=47) if c.path == self.si
+            else c for c in self.session.chunks
+        ]
+
+    def test_project_report_shared_member_has_one_physical_citation(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = (
+            "CHECK A: YES\nQUOTE A: Memory measurements reveal a robust "
+            "response.\nVALUE A1 Measurement: Memory measurements\n"
+            "VALUE A2 Outcome: robust response"
+        )
+        result = tool.run(settings, request, context)
+        self.assertEqual(result.summary["coverage"]["selected"], 2)
+        self.assertEqual(result.summary["coverage"]["read"], 2)
+        self.assertEqual(result.summary["work"]["map_calls"], 2)
+        self.assertEqual(result.summary["work"]["model_calls"], 2)
+        self.assertEqual([e["path"] for e in result.evidence],
+                         [self.a, self.b, self.si])
+        self.assertEqual(result.evidence[2]["start_line"], 47)
+        self.assertEqual(result.summary["physical_sources"]["3"],
+                         self.si.as_posix())
+        self.assertIn("2 of 2 documents.", result.answer)
+        self.assertIn("| manuscript.md (G1) [3] | Memory measurements [3]",
+                      result.answer)
+        self.assertIn("| unrelated.md (G2) [3] | Memory measurements [3]",
+                      result.answer)
+        self.assertEqual(result.answer.count("[3] `supplement.md`"), 1)
+        self.assertNotIn("refs.bib", result.answer)
+        for call in context.ask_model.call_args_list:
+            self.assertIn("Source [3] supplement.md", call.args[1])
+            self.assertNotIn("bibliography entry", call.args[1])
+        self.assertTrue(result.summary["valid"], result.answer)
+        context.rank.assert_not_called()
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_project_report_caps_logical_anchors_before_maps(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = "CHECK A: UNCLEAR\nQUOTE A: NONE"
+        result = tool.run(replace(settings, max_documents=1), request,
+                          context)
+        context.ask_model.assert_called_once()
+        self.assertEqual(result.summary["coverage"]["omitted"],
+                         [self.b.as_posix()])
+        self.assertEqual([e["path"] for e in result.evidence],
+                         [self.a, self.si])
+        self.assertIn("1 of 2 eligible logical documents", result.answer)
+        self.assertFalse(result.summary["valid"])
+        self.assertNotIn("private distractor",
+                         context.ask_model.call_args.args[1])
+
+    def test_project_report_omitted_member_is_not_negative_evidence(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.confirm = Mock(return_value="quick")
+        context.ask_model.return_value = "CHECK A: NO\nQUOTE A: none"
+        with patch.object(tool._config, "QUICK_DOCUMENT_TOKENS", 20):
+            result = tool.run(replace(settings, max_documents=1,
+                                      confirmation="always"), request,
+                              context)
+        rows = result.summary["member_coverage"][0]["members"]
+        self.assertEqual([row["status"] for row in rows],
+                         ["read", "omitted"])
+        self.assertEqual([e["path"] for e in result.evidence], [self.a])
+        self.assertIn("not all group members read", result.answer)
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_unindexed_related_member_is_disclosed(self):
+        self.project_report_two_anchors()
+        self.edit(kilin.RoleEdit(self.empty.as_posix(), "supplementary"),
+                  kilin.RelationEdit(self.empty.as_posix(),
+                                     self.a.as_posix(), "supplement_to"))
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = "CHECK A: UNCLEAR\nQUOTE A: NONE"
+        result = tool.run(settings, request, context)
+        rows = result.summary["member_coverage"][0]["members"]
+        missing = next(row for row in rows if row["path"] == "empty.md")
+        self.assertEqual(missing["status"], "unavailable")
+        self.assertIn("unindexed", missing["unavailable"])
+        self.assertIn(1, result.summary["incomplete_groups"])
+        self.assertNotIn(self.empty, [e["path"] for e in result.evidence])
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_failed_map_does_not_claim_shared_read(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.side_effect = [
+            "CHECK A: UNCLEAR\nQUOTE A: NONE", RuntimeError("map failed"),
+        ]
+        result = tool.run(settings, request, context)
+        self.assertEqual(result.summary["failed"], [2])
+        self.assertEqual([e["citation"] for e in result.evidence], [1, 3])
+        rows = result.summary["member_coverage"][1]["members"]
+        self.assertEqual([row["status"] for row in rows],
+                         ["failed", "failed"])
+        self.assertIn("Not read: G2.", result.answer)
+        self.assertIn("`unrelated.md` (not read), `supplement.md` (not read)",
+                      result.answer)
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_unread_anchor_not_substituted_by_supplement(self):
+        self.edit(kilin.RoleEdit(self.a.as_posix(), "reference"),
+                  kilin.RelationEdit(self.si.as_posix(),
+                                     self.empty.as_posix(), "supplement_to"))
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = (
+            "CHECK A: YES\nQUOTE A: Memory measurements reveal a robust "
+            "response.\nENTRY A: Memory measurements | robust response"
+        )
+        result = tool.run(settings, request, context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.si])
+        self.assertEqual([e["citation"] for e in result.evidence], [2])
+        self.assertIn("`empty.md` (not read)", result.answer)
+        self.assertNotIn("[1]", result.answer)
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_repair_uses_physical_not_parent_text(self):
+        self.edit(kilin.RoleEdit(self.empty.as_posix(), "reference"))
+        template = (
+            "---\ntitle: Test Report\nscope: project\nmax_words: 200\n"
+            "---\n\n## Findings (3-40 words)\n\nReport findings.\n"
+        )
+        for repair in (0, 1):
+            with self.subTest(repair=repair):
+                tool, settings, request, context = (
+                    self.project_report_context(template)
+                )
+                context.ask_model.side_effect = [
+                    "NOTE 1: Memory measurements reveal a robust "
+                    "response [2].",
+                    "Memory measurements reveal a robust response [1].",
+                    "Memory measurements reveal a robust response [2].",
+                ]
+                result = tool.run(replace(settings, repair_attempts=repair),
+                                  request, context)
+                self.assertEqual(result.summary["valid"], bool(repair),
+                                 result.answer)
+                if repair:
+                    self.assertIn("robust response [2].", result.answer)
+                else:
+                    self.assertIn("unresolved source attribution",
+                                  result.answer)
+                self.assertNotIn("robust response [1].", result.answer)
+
+    def test_project_report_generation_cancel_publishes_nothing(self):
+        from kilin.tools import GenerationCancelled
+
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.side_effect = [
+            "CHECK A: UNCLEAR\nQUOTE A: NONE", GenerationCancelled(),
+        ]
+        with self.assertRaises(GenerationCancelled):
+            tool.run(settings, request, context)
+        self.assertFalse(list((self.project.root / "outputs").glob("*.md")))
+
+    def test_project_report_rejects_stale_view_before_publication(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+
+        def change(*args):
+            self.edit(kilin.RoleEdit(self.b.as_posix(), "background"))
+            return "CHECK A: UNCLEAR\nQUOTE A: NONE"
+
+        context.ask_model.side_effect = change
+        with self.assertRaises(SourceViewConflict):
+            tool.run(settings, request, context)
+        self.assertFalse(list((self.project.root / "outputs").glob("*.md")))
+
     def test_restrict_before_channels_and_source_limits(self):
         for strategy in ("hybrid", "source_first"):
             with self.subTest(strategy=strategy):
