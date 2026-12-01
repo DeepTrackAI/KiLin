@@ -19,8 +19,9 @@ and trace):
 Each request is asked in a new conversation; the same requests typed in
 the app on the same folders give the same answers.
 
-Every project generates at temperature 0, so a rerun gives the same
-answers. Confirmation prompts are answered "continue": every claim is
+Every project generates at the default temperature of the literature
+type, as in the app, so a rerun can give slightly different verdicts.
+Confirmation prompts are answered "continue": every claim is
 checked. The workspaces are kept under ``sandbox/reference_example/`` with
 fixed names, so they can be opened in the desktop app afterwards and the
 saved conversations used for the figures.
@@ -82,6 +83,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from _si_article_.code_analysis.paper_numbers import (  # noqa: E402
+    default_temperature,
     describe_environment,
     routed_intent,
     show_progress,
@@ -92,8 +94,8 @@ ANNOTATIONS_FILE = ANALYSIS_DIRECTORY / "reference_annotations.json"
 OUTPUT_DIRECTORY = ANALYSIS_DIRECTORY / "results"
 WORKSPACE_DIRECTORY = REPOSITORY_ROOT / "sandbox" / "reference_example"
 
-# Every run generates at temperature 0, so reruns give the same answers.
-TEMPERATURE = 0.0
+# Every run generates at the literature type's default temperature.
+TEMPERATURE = default_temperature("literature")
 
 # Verdicts that flag a citation as a problem.
 FLAGGED = ("not supported", "contradicted")
@@ -359,7 +361,8 @@ def open_project(source: Path, allow_download: bool) -> object:
     -------
     kilin.QAProject
         The workspace ``sandbox/reference_example/project_<source name>``,
-        set to generate at temperature 0.
+        set to the literature type's default temperature (also in a
+        workspace saved with another value).
 
     """
 
@@ -447,7 +450,6 @@ def ask(session: object, question: str) -> dict[str, object]:
     started = perf_counter()
     answer = session.ask(
         question,
-        generation_settings={"temperature": TEMPERATURE},
         confirm_callback=lambda plan: "continue",
         choice_callback=choose,
     )

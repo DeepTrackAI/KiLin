@@ -247,8 +247,27 @@ def export_revision(
     return {"ref": ref, "commit": commit, "excluded": list(excludes)}
 
 
-# Every run generates at temperature 0, so reruns give the same answers.
-TEMPERATURE = 0.0
+def default_temperature(type_id: str) -> float:
+    """Return the temperature a new project of this type starts with.
+
+    Parameters
+    ----------
+    type_id: str
+        Project type ID, such as ``code`` or ``literature``.
+
+    Returns
+    -------
+    float
+        The type's own temperature, or the packaged default when the type
+        does not set one.
+
+    """
+
+    from kilin.project import _PROFILE_TEMPERATURE
+    from kilin.project_type import load_project_types
+
+    temperature = load_project_types()[type_id].generation_temperature
+    return _PROFILE_TEMPERATURE if temperature is None else temperature
 
 
 def prepare_code_project(
@@ -269,8 +288,9 @@ def prepare_code_project(
     Returns
     -------
     tuple[kilin.QAProject, dict[str, object]]
-        The sandbox project, set to generate at temperature 0
-        (``TEMPERATURE``), and the description of the indexed revision.
+        The sandbox project, set to the code type's default temperature
+        (also in a workspace saved with another value), and the description
+        of the indexed revision.
 
     Notes
     -----
@@ -318,7 +338,10 @@ def prepare_code_project(
 
     project = configure_project(
         project.root,
-        {"temperature": TEMPERATURE, "allow_download": allow_download},
+        {
+            "temperature": default_temperature("code"),
+            "allow_download": allow_download,
+        },
     )
     return project, revision
 
@@ -567,7 +590,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ["git", "-C", str(REPOSITORY_ROOT), "rev-parse", "HEAD"]
         ),
         "use_router": not args.no_router,
-        "temperature": TEMPERATURE,
+        "temperature": default_temperature("code"),
     }
 
     # 1. Export the pinned revision outside the repository and mirror it.
