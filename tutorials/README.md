@@ -50,7 +50,7 @@ resuming a project preserves its existing setting.
 - [130 · Source cards](./130_source_cards.ipynb): Inspect scientific-paper cards, provenance, independent persistence, and four-channel source-first retrieval without loading a model.
 - [140 · Project chat](./140_project_chat.ipynb): Prepare or resume a project and ask questions with citations and saved history.
 - [150 · Execution traces](./150_logging_trace.ipynb): Inspect the recorded inputs, outputs, retrieval steps, and timings of a session.
-- [160 · Project types](./160_project_types.ipynb): Author and validate a JSON user project type, and inspect intent routing.
+- [160 · Project types](./160_project_types.ipynb): Author and validate a JSON user project type, inspect intent routing, and exercise accepted source roles, relationships and scoped views without a model.
 - [170 · Conversation memory](./170_conversation_memory.ipynb): Explore project-local indexing, Save/Like/Dislike, exclusion, branch origins, and verified historical recall using a model-free example.
 - [180 · Custom tools](./180_create_custom_tool.ipynb): Explore a paper-summary tool and test a user tool package with the public plugin API.
 - [190 · Research-assistant capstone](./190_end_to_end_research_assistant.ipynb): Create a literature project from bundled example notes, evaluate offline retrieval and citations, and optionally run a complete RAG session.
@@ -68,6 +68,7 @@ resuming a project preserves its existing setting.
 | Combine evidence and examine retrieval guarantees | [110](./110_hybrid_ranking.ipynb), [120](./120_context_expansion.ipynb) | Embedding |
 | Inspect source-card indexing and source-first retrieval | [130](./130_source_cards.ipynb) | No |
 | Use the complete project-question-answering workflow | [140](./140_project_chat.ipynb), [150](./150_logging_trace.ipynb) | Chat and embedding |
+| Organize manuscripts, supplements and bibliographies | [160, source organization exercise](./160_project_types.ipynb) | No |
 | Configure project behavior and conversation memory | [160](./160_project_types.ipynb), [170](./170_conversation_memory.ipynb) | No for the memory exercise (deterministic stand-in vectors) |
 | Design tools for research workflows | [180](./180_create_custom_tool.ipynb) | No for the main example; real-model section optional |
 | Apply and verify the complete research workflow | [190](./190_end_to_end_research_assistant.ipynb) | No for the core checks; chat and embedding models optional |
@@ -94,6 +95,11 @@ Tutorials 150 and 180 use literature PDFs:
   small PDFs provided in `tests/fixtures/pdfs/`. They tell you which file was
   selected. If neither location exists, the notebook raises an informative
   `FileNotFoundError` instead of silently choosing unrelated documents.
+
+Tutorial 160 creates a new uniquely named demonstration workspace
+under `sandbox/` for the source organization exercise. Its fictional files
+are generated locally; no model is loaded by this exercise. You can reopen
+the resulting project in the GUI to inspect the accepted roles and links.
 
 Tutorial 170 uses fictional saved conversation turns and a deterministic
 stand-in embedding model; it does not download weights or call an LLM.

@@ -42,6 +42,7 @@ presentation state). Their lifetimes and owners must not be conflated.
 | API and entry points | `kilin/__init__.py` is the curated public facade; `cli.py` is the optional GUI launcher; `gui/__main__.py` launches the GUI directly. |
 | Project lifecycle | `project.py` validates `profile.ini`, creates/opens workspaces; `project_layout.py` plans shared folders and tool resources. |
 | Workspace contents | `workspace.py` imports cumulative sources; `project_files.py` edits outputs/templates; `workspace_resources.py` validates packaged resource declarations. |
+| Accepted source organization | `source_manifest.py` owns revisioned semantic roles and links; `source_organization.py` validates vocabulary; `source_views.py` resolves operation-specific membership against the selected physical generation. |
 | Selection and text | `repository.py` enforces scan policy and manifests; `sources/` supplies readers and provenance-bearing source units; `chunking.py` creates bounded chunks. |
 | Retrieval | `retrievals/` builds semantic, lexical, graph and optional source-card indexes, persists validated records, fuses rankings and identifies named-document context. |
 | Answering | `rag.py` coordinates an operation; `answering.py` routes intents and selects history; `chat.py` generates text; `embeddings.py` produces query/document vectors. |
@@ -81,8 +82,11 @@ creation and later source import.
    inspects source changes, builds or reuses ordinary and configured
    source-card indexes, then constructs model sessions.
 4. **Answer.** Project-type intents determine routing, history policy,
-   retrieval mode and optional tool. Evidence and its provenance accompany
-   the model or tool answer; successful turns are checkpointed.
+   retrieval mode and optional tool. Source-aware operations resolve the
+   accepted semantic graph and physical selection under the effective policy.
+   Logical grouping does not change physical evidence coordinates. Evidence
+   and its provenance accompany the model or tool answer; successful turns
+   are checkpointed.
 5. **Resume.** Conversation selection and metadata are managed separately
    from loading an answer model. A session can change conversations without
    rebuilding indexes or models (subject to any encountered errors).
@@ -103,8 +107,12 @@ sandbox**. Core folders include `profile.ini`, `indexes/`, `logs/`,
 `outputs/`, and `templates/`. All new projects use `sources/`; saved
 profiles retain their recorded source path. Cumulative imports use
 `sources.json` and single-origin mirrors use `source_snapshot.json` for
-provenance. [Project workspaces](project_workspaces.md) owns the differences
-between their update operations. Imports do not modify source originals.
+provenance. The root `source_manifest.json` separately owns accepted roles,
+links, suppressions and organization settings; `indexes/index_source_state.json`
+records derived physical identities. Semantic edits need no index rebuild.
+[Project workspaces](project_workspaces.md) owns the differences between their
+update operations, and [Accepted source organization](source_manifest.md)
+owns the semantic contract. Imports do not modify source originals.
 
 A saved project's `profile.ini` takes precedence over new-project defaults.
 The desktop's immutable `gui/defaults.json` is combined with per-user

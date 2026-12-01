@@ -21,7 +21,7 @@ replace one another. The supported environment is defined in
 | Understand the system | [Architecture](architecture.md) | [Module map](module_map.md), then the owning subsystem and source |
 | Explain an answer | [Answering](answering_pipeline.md) | [Retrieval](retrieval_pipeline.md), [Traces](trace_recording.md) |
 | Import/update local data | [Accepted source organization](source_manifest.md) | Accepted file roles, relations, settings, source-root binding, reconciliation and conflict-safe editing. |
-| [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
+| Understand source selection and extraction | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
 | Add a type, reader or tool | [Extension interfaces](extension_interfaces.md) | [Configuration](configuration.md), [tool services](tool_packages.md) |
 | Change desktop behavior | [GUI architecture](gui_architecture.md) | [Protocol](gui_protocol.md), [conversation ownership](conversation_ownership.md) |
 | Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [macOS builds](release.md), [Performance](performance.md), [Security](security.md) |
@@ -37,6 +37,7 @@ responsibility, not authority over the source implementation.
 | --- | --- |
 | [Architecture](architecture.md) | Overall component boundaries, core/GUI dependency direction and state lifetimes. |
 | [Project workspaces](project_workspaces.md) | Creation, source-directory convention, resources, explicit updates and filesystem failure residue. |
+| [Accepted source organization](source_manifest.md) | Accepted graph, role and relation declarations, lifecycle, explicit initialization, preview/apply and revision ownership. |
 | [Source pipeline](source_pipeline.md) | Selection versus reading, source coordinates, extraction and chunk identity. |
 | [Retrieval pipeline](retrieval_pipeline.md) | Ranking/fusion, context expansion, persisted index identity and empty/incremental indexes. |
 | [Answering pipeline](answering_pipeline.md) | Routing/history, answer production, completion/recovery, partial results and turn commitment. |
