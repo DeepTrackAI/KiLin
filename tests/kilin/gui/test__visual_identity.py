@@ -159,7 +159,7 @@ class TestVisualIdentity(unittest.TestCase):
         full = _png_header(_ICONS / "kilin-qilin.png")
         for name in ("kilin-qilin-head.png",
                      "kilin-qilin-head-dark.png"):
-            width, height, color_type = _png_header(_ICONS / name)
+            width, height, color_type = _png_header(_BRAND / name)
             self.assertLess(width, full[0])
             self.assertLess(height, full[1])
             self.assertGreater(width, height)
@@ -260,8 +260,7 @@ class TestVisualIdentity(unittest.TestCase):
         for name in ("kilin-mosaic-accent.svg",
                      "kilin-wordmark-light.svg",
                      "kilin-wordmark-dark.svg",
-                     "kilin-qilin-head.png",
-                     "kilin-qilin-head-dark.png"):
+                     "kilin-qilin.png", "kilin-qilin-dark.png"):
             self.assertTrue((_ICONS / name).is_file())
         project = (_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('"icons/*.svg",', project)
@@ -270,6 +269,13 @@ class TestVisualIdentity(unittest.TestCase):
         for name in ("kilin-mascot-master.png", "kilin-head-master.png",
                      "README.md"):
             self.assertTrue((_BRAND / name).is_file())
+        # Cropped variants belong to the source artwork, not the package.
+        for name in ("kilin-qilin-head.png", "kilin-qilin-head-dark.png"):
+            self.assertTrue((_BRAND / name).is_file())
+            self.assertFalse((_ICONS / name).exists())
+            for path in _WEB.glob("*"):
+                if path.suffix in {".css", ".html", ".js"}:
+                    self.assertNotIn(name, path.read_text(encoding="utf-8"))
         for name in ("10-lockup-horizontal-light.svg",
                      "11-lockup-horizontal-dark.svg",
                      "12-lockup-stacked-light.svg",
