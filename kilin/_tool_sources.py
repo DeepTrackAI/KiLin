@@ -8,7 +8,7 @@ paths that could be reopened after their content changed.
 
 Key Features
 ------------
-- Lazy operation capture for scoped tools, with no cost for legacy tools.
+- Lazy operation capture only for tools requesting scoped services.
 - Exact membership and generation validation for every bound service.
 - Independent policy views and shared query vectors within one tool run.
 

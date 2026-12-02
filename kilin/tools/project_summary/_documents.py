@@ -36,10 +36,10 @@ Module Structure
 
     The project's documents, optionally limited to some paths.
 
-- ``document_excerpt``
+- ``prepare_excerpt``
 
-    The text read from one physical document; ``prepare_excerpt`` also
-    retains the actual original passages of a logical group.
+    Bounded excerpt text and its original physical passages, for both
+    individual documents and logical groups.
 
 Examples
 --------
@@ -70,7 +70,6 @@ __all__ = [
     "group_documents",
     "physical_citations",
     "prepare_excerpt",
-    "document_excerpt",
     "project_documents",
     "query_words",
 ]
@@ -404,21 +403,3 @@ def prepare_excerpt(
         parts.append(label + chunk.text.strip())
     return DocumentExcerpt("\n\n".join(part for part in parts if part),
                            tuple(chosen))
-
-
-def document_excerpt(
-    document: ProjectDocument, words: set[str], tokens: int,
-) -> str:
-    """Return the legacy physical-document excerpt text.
-
-    Parameters
-    ----------
-    document: ProjectDocument
-        A physical document.
-    words: set[str]
-        Template topic words.
-    tokens: int
-        Approximate excerpt token budget.
-
-    """
-    return prepare_excerpt(document, words, tokens).text

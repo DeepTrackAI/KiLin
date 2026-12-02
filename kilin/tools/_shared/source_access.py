@@ -60,8 +60,8 @@ def selected_paths(context: ToolContext) -> frozenset[Path]:
     Parameters
     ----------
     context: ToolContext
-        Tool services and selected source inventory. Legacy mock contexts
-        without ``source_files`` use their indexed paths.
+        Tool services with the required ``source_files`` inventory callback.
+        Scoped consumers use bound source services instead.
 
     Returns
     -------
@@ -69,12 +69,19 @@ def selected_paths(context: ToolContext) -> frozenset[Path]:
         Names authorized for the current project. An available but empty
         inventory remains empty and is not replaced by stale index data.
 
+    Raises
+    ------
+    RuntimeError
+        If the host does not provide a callable source inventory.
+
     """
 
     inventory = getattr(context, "source_files", None)
-    if callable(inventory):
-        return frozenset(inventory())
-    return frozenset(chunk.path for chunk in context.chunks)
+    if not callable(inventory):
+        raise RuntimeError(
+            "Source inventory requires ToolContext.source_files."
+        )
+    return frozenset(inventory())
 
 
 def optional_source_bytes(
