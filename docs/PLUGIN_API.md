@@ -402,12 +402,10 @@ Explicit directory validation remains strict.
 Python paths. `parse_tool(where, data)` resolves a configured ID and validates
 settings; `run_tool(use, request, context)` dispatches a validated `ToolUse`.
 
-The older `TOOL_CHOICES`, `TOOL_REGISTRY`, and `PROJECT_TYPE_IDS` exports still
-resolve on access for existing callers. The legacy registry dictionary remains
-mutable for compatibility; do not mutate it from plugins. Use the explicit
-read-only accessor for new code. Likewise, importing a legacy tool-specific
-convenience export loads the corresponding executable package. Do not rely on
-those exports or private modules when implementing independent plugins.
+Use the explicit catalog accessors rather than mutable registry dictionaries
+or import-time snapshots. Tool-specific settings, constants and helpers belong
+to their owning tool packages, not the shared authoring facade. Independent
+plugins should use the documented shared interfaces, not private modules.
 
 ## User storage, discovery and validation
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from types import ModuleType
 import unittest
 
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import registered_tools
 
 
 def assert_registry_entry(
@@ -39,7 +39,7 @@ def assert_registry_entry(
 
     """
 
-    entry = TOOL_REGISTRY[name]
+    entry = registered_tools()[name]
     case.assertIs(entry.parse_settings, tool.parse_settings)
     case.assertIs(entry.run, tool.run)
     case.assertIsNone(entry.workspace_resources)

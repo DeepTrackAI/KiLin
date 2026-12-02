@@ -13,9 +13,8 @@ defines their requests and results. Other shared operations reside in
 modules, and templates. Every registered executable tool is a package.
 
 This package exposes the public tool API and planning vocabulary without
-constructing the registry. Catalog queries and legacy convenience exports
-load their definitions on demand. The plugin API version is independent
-of the application version.
+constructing the registry. Catalog queries load definitions on demand.
+The plugin API version is independent of the application version.
 
 Key Features
 ------------
@@ -151,13 +150,9 @@ Module Structure
 
 - ``TOOL_BATCH_CLASSIFY``, ``TOOL_BATCH_REVIEW``,
   ``TOOL_GENERATE_PAPER_SUMMARY``, ``TOOL_PROJECT_INVENTORY``,
-  ``TOOL_SCAN_AND_LIST``, ``TOOL_CHOICES``, and ``ToolName``
+  ``TOOL_SCAN_AND_LIST`` and ``ToolName``
 
     Registered tool names (from ``_registry``).
-
-- ``TOOL_REGISTRY``
-
-    Map from each tool name to its registered tool.
 
 - ``Tool`` and ``ToolUse``
 
@@ -167,38 +162,10 @@ Module Structure
 
     Validate an intent's ``tool`` object, and run it.
 
-- ``CANDIDATES_MENTIONS``, ``CANDIDATE_CHOICES``, and ``CandidateSource``
-
-    How ``batch_classify`` collects the items it labels.
-
-- ``ClassifySettings``
-
-    Settings of ``batch_classify`` in a project type.
-
-- ``UNCLEAR`` and ``Label``
-
-    The always-offered category, and the category given to one mention.
-
-- ``MAX_TERMS``
-
-    Most terms ``scan_and_list`` scans for in one question.
-
-- ``ScanSettings``
-
-    Settings of ``scan_and_list`` in a project type.
-
-- ``Mention`` and ``MentionScan``
-
-    One occurrence of a term, and all mentions found.
-
-- ``scan_mentions``
-
-    Find every occurrence of the terms in the indexed text.
-
 Examples
 --------
->>> from kilin.tools import TOOL_REGISTRY, TOOL_SCAN_AND_LIST
->>> print(TOOL_REGISTRY[TOOL_SCAN_AND_LIST].summary)
+>>> from kilin.tools import registered_tools, TOOL_SCAN_AND_LIST
+>>> print(registered_tools()[TOOL_SCAN_AND_LIST].summary)
 List and count every exact mention of the question's terms.
 
 """
@@ -284,7 +251,6 @@ from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY,
     TOOL_PROJECT_INVENTORY,
     TOOL_SCAN_AND_LIST,
-    _tool_registry,
     parse_tool,
     registered_tools,
     run_tool,
@@ -338,34 +304,22 @@ __all__ = [
     "save_output_file",
     "reject_unknown",
     "tool_choices",
-    "CANDIDATES_MENTIONS",
-    "CANDIDATE_CHOICES",
     "CONFIRMATION_ALWAYS",
     "CONFIRMATION_CHOICES",
     "CONFIRMATION_NEVER",
     "CONFIRMATION_WHEN_LARGE",
-    "MAX_TERMS",
     "PLAN_CHOICE_CANCEL",
     "PLAN_CHOICE_CHOICES",
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
     "TOOL_BATCH_CLASSIFY",
     "TOOL_BATCH_REVIEW",
-    "TOOL_CHOICES",
     "TOOL_GENERATE_PAPER_SUMMARY",
     "TOOL_PROJECT_INVENTORY",
-    "TOOL_REGISTRY",
     "TOOL_SCAN_AND_LIST",
-    "UNCLEAR",
-    "CandidateSource",
-    "ClassifySettings",
     "ConfirmationPolicy",
     "EarlierTurn",
-    "Label",
-    "Mention",
-    "MentionScan",
     "PlanChoice",
-    "ScanSettings",
     "Tool",
     "ToolContext",
     "ToolSourceServices",
@@ -380,24 +334,11 @@ __all__ = [
     "needs_confirmation",
     "parse_tool",
     "run_tool",
-    "scan_mentions",
 ]
 
 
-# Preserve convenience imports without importing either tool during API import.
-_LEGACY_TOOL_EXPORTS = {
-    "batch_classify": (
-        "CANDIDATE_CHOICES", "CANDIDATES_MENTIONS", "UNCLEAR",
-        "CandidateSource", "ClassifySettings", "Label",
-    ),
-    "scan_and_list": (
-        "MAX_TERMS", "Mention", "MentionScan", "ScanSettings", "scan_mentions",
-    ),
-}
-
-
 def __getattr__(name: str) -> object:
-    """Resolve catalog and executable-tool exports only on demand.
+    """Resolve shared public helpers only on demand.
 
     Parameters
     ----------
@@ -422,11 +363,4 @@ def __getattr__(name: str) -> object:
         return getattr(
             import_module("kilin.tools._shared.outputs"), name
         )
-    if name == "TOOL_REGISTRY":
-        return _tool_registry()
-    if name == "TOOL_CHOICES":
-        return tool_choices()
-    for module, names in _LEGACY_TOOL_EXPORTS.items():
-        if name in names:
-            return getattr(import_module(f"kilin.tools.{module}"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -43,12 +43,12 @@ class TestProjectTypeContract(unittest.TestCase):
         for owner in (kilin, project):
             self.assertIs(owner.ProjectTypeId, str)
             for name in (
-                "ProjectTypeId", "PROJECT_TYPE_IDS",
+                "ProjectTypeId", "project_type_ids",
             ):
                 self.assertIn(name, owner.__all__)
             for old in (
                 "ProjectKind", "PROJECT_KIND_CODE", "PROJECT_KIND_CHOICES",
-                "PROJECT_KIND_LITERATURE",
+                "PROJECT_KIND_LITERATURE", "PROJECT_TYPE_IDS",
             ):
                 self.assertFalse(hasattr(owner, old))
                 self.assertNotIn(old, owner.__all__)
@@ -64,10 +64,14 @@ class TestProjectTypeContract(unittest.TestCase):
                     for name in owner.__all__
                 )
             )
-        self.assertEqual(kilin.PROJECT_TYPE_IDS, tuple(load_project_types()))
+        current = tuple(load_project_types())
+        self.assertTrue(current)
+        self.assertEqual(kilin.project_type_ids(), current)
+        self.assertEqual(project.project_type_ids(), current)
+        self.assertFalse(hasattr(project, "_check_built_in_kinds"))
         self.assertIn("id", {field.name for field in fields(ProjectType)})
         self.assertNotIn("kind", {field.name for field in fields(ProjectType)})
-        profile = project.default_project_profile(kilin.PROJECT_TYPE_IDS[0])
+        profile = project.default_project_profile(current[0])
         self.assertIn("type_id", asdict(profile))
         self.assertNotIn("kind", asdict(profile))
         self.assertFalse(hasattr(profile, "kind"))
@@ -148,7 +152,7 @@ from kilin.project import configure_project
 from kilin.rag import RAGSession
 from kilin.runtime import BACKEND_TORCH
 
-assert kilin.PROJECT_TYPE_IDS == ("alpha", "zeta")
+assert kilin.project_type_ids() == ("alpha", "zeta")
 assert not any(
     name.startswith("PROJECT_TYPE_ID_") for name in vars(kilin)
 )
@@ -210,7 +214,7 @@ assert [item["type_id"] for item in settings["project_types"]] == [
 ]
 assert all("kind" not in item for item in settings["project_types"])
 engine.close()
-print(json.dumps({"type_ids": kilin.PROJECT_TYPE_IDS, "ok": True}))
+print(json.dumps({"type_ids": kilin.project_type_ids(), "ok": True}))
 '''
             result = subprocess.run(
                 [sys.executable, "-c", script], cwd=root,

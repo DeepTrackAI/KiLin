@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from kilin.tools._contract import EarlierTurn, ToolRequest
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import registered_tools
 from kilin.tools.find_passages import tool as passages
 from kilin.tools.generate_paper_summary import tool as summary
 from kilin.tools.paper_overview import tool as overview
@@ -42,7 +42,7 @@ class TestProductionBudgets(unittest.TestCase):
                 for value in (None, 128, 8192):
                     with self.subTest(tool=name, key=key, value=value):
                         with self.assertRaises(ValueError):
-                            TOOL_REGISTRY[name].parse_settings(
+                            registered_tools()[name].parse_settings(
                                 {key: value}, "custom"
                             )
 

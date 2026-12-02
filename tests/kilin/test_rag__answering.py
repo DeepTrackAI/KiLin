@@ -27,8 +27,7 @@ from kilin.project_type import (
     project_type,
 )
 from kilin.retrievals import DocumentSelection
-from kilin.tools import ToolResult, ToolUse
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
 from tests.kilin.retrievals._support import chunk, ranked
 
@@ -1369,9 +1368,8 @@ class TestRAGRoutingAndTools(unittest.TestCase):
             session._earlier_turns = Mock(return_value=())
             trace = MagicMock()
             session.trace = trace
-            settings = TOOL_REGISTRY["project_inventory"].parse_settings(
-                {}, "test"
-            )
+            descriptor = registered_tools()["project_inventory"]
+            settings = descriptor.parse_settings({}, "test")
             use = ToolUse("project_inventory", settings)
             result = ToolResult("result", (), {"ok": True})
             with patch.object(rag, "run_tool", return_value=result) as runner:
@@ -1387,9 +1385,9 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         )
         self.assertEqual(identity["name"], "project_inventory")
         self.assertEqual(identity["origin"], "distribution")
-        self.assertEqual(identity["version"], TOOL_REGISTRY[use.name].version)
-        self.assertEqual(identity["api_version"],
-                         TOOL_REGISTRY[use.name].api_version)
+        descriptor = registered_tools()[use.name]
+        self.assertEqual(identity["version"], descriptor.version)
+        self.assertEqual(identity["api_version"], descriptor.api_version)
         self.assertRegex(identity["sha256"], r"^[0-9a-f]{64}$")
         trace.span.assert_any_call(
             "tool.run",

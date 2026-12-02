@@ -22,7 +22,7 @@ from unittest.mock import Mock, patch
 from kilin.chunking import Chunk
 from kilin.project_type import project_type
 from kilin.tools._contract import ToolRequest
-from kilin.tools._registry import TOOL_GENERATE_PAPER_SUMMARY, TOOL_REGISTRY
+from kilin.tools import TOOL_GENERATE_PAPER_SUMMARY, registered_tools
 from kilin.tools._shared.references import ReferenceLayout
 from kilin.tools.generate_paper_summary import (
     REFERENCE_LAYOUT,
@@ -64,7 +64,7 @@ class TestGeneratePaperSummary(unittest.TestCase):
 
         """
 
-        tool = TOOL_REGISTRY[TOOL_GENERATE_PAPER_SUMMARY]
+        tool = registered_tools()[TOOL_GENERATE_PAPER_SUMMARY]
         self.assertIs(tool.parse_settings, parse_settings)
         self.assertIs(tool.run, run)
         self.assertIs(tool.workspace_resources, workspace_resources)

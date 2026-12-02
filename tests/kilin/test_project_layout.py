@@ -40,7 +40,8 @@ from kilin.tools.generate_paper_summary import (
     workspace_resources,
     SHIPPED_TEMPLATES_DIR,
 )
-from kilin.tools._registry import TOOL_REGISTRY, ToolUse
+from kilin.tools import ToolUse, registered_tools
+from kilin.tools import _registry
 from kilin.tools.project_summary import (
     SHIPPED_TEMPLATES_DIR as PROJECT_TEMPLATES_DIR,
 )
@@ -102,7 +103,7 @@ class TestProjectLayout(unittest.TestCase):
         """
 
         tool = replace(
-            TOOL_REGISTRY["generate_paper_summary"],
+            registered_tools()["generate_paper_summary"],
             workspace_resources=lambda _: resources,
         )
         definition = SimpleNamespace(
@@ -115,9 +116,9 @@ class TestProjectLayout(unittest.TestCase):
         with patch(
             "kilin.project_layout.project_type", return_value=definition
         ):
-            with patch.dict(
-                TOOL_REGISTRY, {"generate_paper_summary": tool}
-            ):
+            entries = dict(registered_tools())
+            entries["generate_paper_summary"] = tool
+            with patch.object(_registry, "_registry", entries):
                 return plan_project_layout("synthetic")
 
     def test_code_project_has_empty_templates_directory(self) -> None:

@@ -147,11 +147,11 @@ numbered-sibling allocation. The final name is reserved exclusively;
 import kilin
 
 first = kilin.prepare_sources_workspace(
-    ["/path/to/source"], kilin.PROJECT_TYPE_IDS[0],
+    ["/path/to/source"], kilin.project_type_ids()[0],
     workspace_root="/path/to/projects",
 )
 second = kilin.prepare_sources_workspace(
-    ["/path/to/source"], kilin.PROJECT_TYPE_IDS[0],
+    ["/path/to/source"], kilin.project_type_ids()[0],
     workspace_root="/path/to/projects",
 )
 assert first.root != second.root
@@ -162,12 +162,12 @@ Both contain no placeholder sources or dummy indexes:
 
 ```python
 project = kilin.prepare_sources_workspace(
-    [], kilin.PROJECT_TYPE_IDS[0],
+    [], kilin.project_type_ids()[0],
     workspace_root="/path/to/projects",
 )
 # For an explicitly chosen name, use the third positional argument instead:
 # project = kilin.prepare_sources_workspace(
-#     [], kilin.PROJECT_TYPE_IDS[0], "/path/to/new_workspace"
+#     [], kilin.project_type_ids()[0], "/path/to/new_workspace"
 # )
 project = kilin.add_project_sources(
     project.root, ["/path/to/notes.txt"]
