@@ -40,11 +40,9 @@ semantics.
 
 GUI appearance and view-only actions are not replay inputs. Older recordings
 or direct core-only sessions that do not contain the required command and
-creation metadata are not complete reference experiments. No migration of traces or
-inference of missing commands is attempted. A narrow exception for earlier
-recordings is an already-recorded internal reopening that can be identified
-as a successful sibling-directory rename from independent path and lifecycle
-metadata. Such identification is reported as a validation warning.
+creation metadata are not complete reference experiments. No migration of
+traces or inference of missing commands is attempted. Regenerate references
+that lack the current recording protocol.
 
 ## Inspecting a recording
 
@@ -94,12 +92,11 @@ supported detached-writer case is an active conversation archived by a
 recorded successful deletion. A project rename is validated using matching
 request/completion markers around a successful close and internal reopening,
 corroborated by recorded directory paths and the restored conversation.
-For older traces without either marker, only independently corroborated
-sibling moves are accepted. Incomplete markers, same-directory internal
-reopens, mismatched active conversations, failed renames, and persistent
-configuration mutations remain blocking issues. Recorded absolute paths
-are compared lexically in their original platform's path syntax, never
-opened on the inspection machine.
+Missing or incomplete rename markers, same-directory internal reopens,
+mismatched active conversations, failed renames, and persistent configuration
+mutations are blocking issues. Recorded absolute paths are compared
+lexically in their original platform's path syntax, never opened on the
+inspection machine.
 
 The source checks use recorded copy outcomes and historical indexing
 manifests. The final managed source inventory and content hashes must agree
@@ -180,19 +177,21 @@ automatically replaces or deletes a workspace.
 
 ### Semantic source organization
 
-Recordings with the headless semantic command protocol retain creation and
-lifecycle observations, correlated inspect/preview/apply/initialize/reconcile
-commands, explicit edits, accepted revision/digest and question-start
-semantic identity. Validation verifies their chronological chain, validates
+Complete recordings require creation and lifecycle observations, accepted
+revision/digest and question-start semantic identity. Executed semantic
+commands (inspect, preview, apply, initialize and reconcile) require
+correlated requests and outcomes, including explicit edits. Validation
+verifies their chronological chain, validates
 explicit edits with the core's pure transformations, checks recorded automatic
 relationship deltas against the proposal and requires the final saved
 [semantic source organization](source_manifest.md) to match its recorded state.
 Physical indexing manifests remain separate. A direct core mutation without a
 correlated replayable command, missing or externally replaced metadata,
 incomplete preview linkage, stale question identity, or unrecorded mutation
-blocks validation. Older recordings without the command protocol retain the
-previous default-only additive validation rules; nontrivial older semantic
-histories cannot be reconstructed safely.
+blocks validation. Recordings without the current semantic command protocol
+are rejected, even for empty workspaces or unchanged default roles. A saved
+manifest or core reconciliation history alone cannot establish a replayable
+semantic history.
 
 Replay executes semantic commands through the ordinary headless engine. It
 rebinds preview requests to the actual replay revision and digest and uses the

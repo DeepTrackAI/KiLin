@@ -8,7 +8,7 @@ Key Features
 
 Module Structure
 ----------------
-- ``validate_semantic_history`` checks PR14 producer records.
+- ``validate_semantic_history`` checks the current recording protocol.
 - ``semantic_observations`` and ``compare_semantics`` describe differences.
 - ``semantic_request`` isolates portable explicit command inputs.
 
@@ -297,7 +297,7 @@ def _validate_transition(before: SourceManifest, after: SourceManifest,
 def validate_semantic_history(recording: Recording,
                               operations: tuple[TimelineOperation, ...]
                               ) -> None:
-    """Verify PR14 semantic commands, lifecycle and question checkpoints.
+    """Verify semantic commands, lifecycle and question checkpoints.
 
     Parameters
     ----------
@@ -308,6 +308,7 @@ def validate_semantic_history(recording: Recording,
 
     Notes
     -----
+    The complete semantic history is required for every recording.
     Physical source history is validated separately. Missing, externally
     replaced or unrecorded semantic states are not reconstructed from the
     final file. The supported physical history remains additive.
@@ -438,7 +439,9 @@ def validate_semantic_history(recording: Recording,
                         pending = None
                 elif kind in ("index.check.completed", "index.empty"):
                     indexed = set(_manifest_files(data["source_manifest"]))
-                    _require(state is not None and selected == indexed,
+                    _require(state is not None,
+                             "Missing initial semantic creation state.")
+                    _require(selected == indexed,
                              "Semantic state has no matching physical index "
                              "checkpoint.")
             _require(lifecycle_before is None,

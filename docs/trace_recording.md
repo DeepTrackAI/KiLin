@@ -272,7 +272,9 @@ include the same `rename_id`, `source_directory`, `destination_directory`,
 and `conversation_id`. Paths are historical provenance. Neither a span nor
 an owned trace file is held across the filesystem move. Failed renames do not
 emit a successful completion, even if the old workspace is reopened during
-recovery. A no-op rename emits neither marker.
+recovery. A no-op rename emits neither marker. System-test validation requires
+both matching markers for every successful internal reopening; independent
+path observations alone cannot substitute for a recorded rename command.
 
 Shared trace publication uses atomic UTF-8 replacement. Transient Windows
 access-denied or sharing/lock violations during replacement receive a bounded
