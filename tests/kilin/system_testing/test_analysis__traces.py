@@ -17,6 +17,7 @@ from kilin.system_testing import analysis
 from kilin.system_testing.traces import read_recording
 from tests.kilin import test_trace_logging__configuration as configurations
 from tests.kilin import test_trace_logging__sources as sources
+from tests.kilin.system_testing._trace_support import _trace_events
 from tests.kilin.system_testing.test__batch_diagnostics import report
 
 
@@ -74,7 +75,7 @@ class TestLocalTraceInspection(unittest.TestCase):
                     "metadata": event.metadata, "details": event.details,
                     "exact_content": event.exact_content,
                 })
-        raw = list(analysis._trace_events(self.fixture._raw()))
+        raw = list(_trace_events(self.fixture._raw()))
         self.assertTrue(any(sources.REFERENCE in node.get("details", {})
                             for node in raw))
         self.assertEqual(before, {p: p.read_bytes()
@@ -173,7 +174,7 @@ class TestLocalTraceInspection(unittest.TestCase):
         other, _, _ = self._model("conversation_b.json")
         path = self.root / other
         payload = json.loads(path.read_text("utf-8"))
-        node = next(node for node in analysis._trace_events(payload)
+        node = next(node for node in _trace_events(payload)
                     if node["event"]["event_type"] == "llm.call.input")
         node["event"]["sequence"] = row["input_sequence"]
         path.write_text(json.dumps(payload), encoding="utf-8")

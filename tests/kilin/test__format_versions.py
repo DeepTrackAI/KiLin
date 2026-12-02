@@ -23,6 +23,7 @@ from kilin.system_testing import analysis, comparison, reference
 from kilin.system_testing import replay_management, traces
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 from kilin.workspace import _write_records
+from tests.kilin.system_testing._trace_support import _trace_events
 
 
 _INVALID_VERSIONS = (True, False, 1.0, "1", None, 0, 2)
@@ -120,8 +121,8 @@ class TestFormatVersions(unittest.TestCase):
                                  ["trace.format"])
                 self.assertEqual(recording.events, [])
                 with self.assertRaisesRegex(ValueError, "trace format"):
-                    list(analysis._trace_events(payload))
-        self.assertEqual(list(analysis._trace_events({
+                    list(_trace_events(payload))
+        self.assertEqual(list(_trace_events({
             "trace_format_version": TRACE_FORMAT_VERSION,
             "sequence_scope": "project", "sessions": {},
         })), [])
