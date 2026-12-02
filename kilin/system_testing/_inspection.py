@@ -149,9 +149,8 @@ def relocation_event_differences(data: dict, before: ValidationReport,
         move = row.get("relocation")
         if not move or move["physical_rename_replayed"]:
             continue
-        if move["original"]["provenance"] == "recorded":
-            expected["gui.project.rename.requested"] -= 1
-            expected["gui.project.rename.completed"] -= 1
+        expected["gui.project.rename.requested"] -= 1
+        expected["gui.project.rename.completed"] -= 1
         a, b = before.operations[i], after.operations[i]
         # A successful opening may be followed by a source check outside
         # its command span. Only an explicitly empty diagnostic qualifies.

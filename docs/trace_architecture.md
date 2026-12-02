@@ -127,9 +127,9 @@ Explicit [semantic source-manifest mutations](source_manifest.md) emit
 and committed revision/digest and the state under `source_organization`.
 Lifecycle reconciliation emits `source_organization.reconciled` with the
 same identity and state fields on a changed manifest. Neither is the physical
-`source_manifest` field of index events. Replay validates complete semantic
-command and lifecycle chains when the engine recording protocol is present;
-older histories retain default-only additive validation. See
+`source_manifest` field of index events. Replay requires complete semantic
+command and lifecycle chains, including creation and opening observations,
+regardless of whether any roles or relationships were edited. See
 [semantic replay](system_testing.md#semantic-source-organization).
 
 The headless engine records explicit source-organization commands in the
