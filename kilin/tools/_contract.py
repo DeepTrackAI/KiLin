@@ -610,12 +610,14 @@ class Tool:
         Runs the tool with validated settings.
     follows_up: bool
         True when the tool works on an earlier answer, so a question
-        routed to it always relates to an earlier turn.
+        routed to it always relates to an earlier turn. Automatic routing
+        omits the tool's intents when no eligible earlier turn exists.
     follows_up_when: Callable[[str], bool] | None
         For a tool that works on an earlier answer only for some
         questions: True for those questions, which then relate to an
-        earlier turn like ``follows_up``. They are not ruled out for
-        naming a file.
+        earlier turn like ``follows_up`` when one exists. Conditional
+        follow-ups remain available without earlier turns and are not
+        ruled out for naming a file.
     routing: Callable[[object, Path, tuple[object, ...]], ToolRouting | None]
         Optional ``routing(settings, project_root, others)``: cues and a
         router description from the project's own files, added to the

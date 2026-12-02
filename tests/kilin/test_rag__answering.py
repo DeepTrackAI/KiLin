@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
-from kilin import rag
+from kilin import answering, rag
 from kilin.answering import RouteDecision
 from kilin.plugins import list_tools
 from kilin.project_type import (
@@ -1155,6 +1155,47 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         self.assertFalse(session._route(
             "Followup", config, False, "turn", report
         ).standalone)
+
+    def test_first_code_question_rejects_followup_tool(self) -> None:
+        """The RAG routing boundary uses the eligible fallback and trace."""
+        with TemporaryDirectory() as root:
+            session = _session(Path(root))
+            config = project_type("code")
+            session._router_chat = Mock(return_value=sentinel.router)
+            session.trace = MagicMock()
+            session.trace.include_content = True
+            reply = '{"intent": "source_context", "standalone": true}'
+            report = Mock()
+            with patch.object(answering, "side_reply",
+                              return_value=reply) as router:
+                decision = session._route(
+                    "Where does KíLín decide which earlier turns to use?",
+                    config, True, "turn", report,
+                )
+            self.assertEqual(decision.intent, "code_explanation")
+            self.assertEqual(decision.related_turn_ids, ())
+            self.assertEqual(router.call_count, 2)
+            event = next(
+                call for call in session.trace.emit.call_args_list
+                if call.args[0] == "intent.classification.decided"
+            )
+            self.assertEqual(
+                event.kwargs["data"]["resolved"]["retrieval_mode"],
+                RETRIEVAL_MODE_SEARCH,
+            )
+            self.assertIn("no eligible earlier turn",
+                          event.kwargs["data"]["fallback"])
+
+    def test_routing_off_preserves_explicit_default(self) -> None:
+        """The hard exclusions apply only to automatic routing."""
+        session = _session()
+        config = replace(project_type("code"),
+                         default_intent="conversation_followup")
+        session._router_chat = Mock()
+        decision = session._route("Question", config, False, "turn", Mock())
+        self.assertEqual(decision.intent, config.default_intent)
+        self.assertEqual(decision.fallback, "routing off")
+        session._router_chat.assert_not_called()
 
     def test_writing_without_router_uses_grounded_default(self) -> None:
         """Use evidence-based writing when intent routing is disabled.
