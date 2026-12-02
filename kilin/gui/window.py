@@ -233,10 +233,8 @@ class ChatBridge(QObject):
         Forward a correlated semantic source command to the engine.
     renameProject(name)
         Ask the backend to rename the active project directory.
-    findSavedProject(type_id, workspace)
-        Refresh Resume for the selected project type and workspace.
     listSavedProjects(workspace)
-        List all valid saved projects without loading their models.
+        List recognized saved projects without loading their models.
     resumeProject(directory)
         Open a saved project without changing its source snapshot.
     resumeProjectConversation(directory, conversation_id)
@@ -1466,36 +1464,15 @@ class ChatBridge(QObject):
 
         QGuiApplication.clipboard().setText(text)
 
-    @Slot(str, str)
-    def findSavedProject(self, type_id: str, workspace: str) -> None:
-        """Refresh Resume for the selected project type and workspace.
-
-        Parameters
-        ----------
-        type_id: str
-            Project category string forwarded to the backend engine.
-        workspace: str
-            Workspace path string, possibly empty when the engine should
-            discover or allocate a default.
-
-        """
-
-        self.commandRequested.emit(
-            {
-                "action": "saved_project",
-                "type_id": type_id,
-                "workspace": workspace,
-            }
-        )
-
     @Slot(str)
     def listSavedProjects(self, workspace: str) -> None:
-        """List all valid saved projects without loading their models.
+        """List recognized saved projects without loading their models.
 
         Parameters
         ----------
         workspace: str
-            Workspace containing saved projects.
+            Explicit workspace path, or an empty string to discover saved
+            projects in the engine workspace root.
 
         """
 

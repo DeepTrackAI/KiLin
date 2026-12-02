@@ -92,8 +92,8 @@ supported without diagnostic events.
 
 ## Project-type identifiers
 
-Project selection uses `type_id` in `startup`, `projects`, `saved_project`,
-`opened` and `settings.project_types` entries. The cross-layer identifier
+Project selection uses `type_id` in `projects`, `opened` and
+`settings.project_types` entries. The cross-layer identifier
 schema is owned by [Configuration](configuration.md#canonical-identifiers-and-schemas). The
 `open` command accepts `sources: []` with an empty `workspace`: the core
 allocates an available `new-project` name. An explicit `workspace` retains
@@ -119,15 +119,13 @@ paths and source paths remain subject to downstream core validation.
 
 | Action | Required fields | Optional fields / current meaning |
 | --- | --- | --- |
-| `startup` | None | Find a recent saved project (engine event currently has no browser handler) |
 | `readiness` | None | Check selected backend and model availability |
 | `install_required_models` | None | Download missing required models |
 | `use_installed_models` | None | Substitute available models where supported |
 | `settings` | `type_id`, `workspace` | Read project profile or new-project defaults |
 | `apply_models` | `settings` | Apply model and search-depth choices |
 | `download_model` | `model_id` | Download selected catalog model |
-| `saved_project` | `type_id`, `workspace` | Find a matching saved project (event currently has no browser handler) |
-| `saved_projects` | `workspace` | List saved projects for Resume |
+| `saved_projects` | `workspace` | List recognized projects, including unavailable types, newest first; an explicit workspace checks that folder only |
 | `resume` | `project` | Optional `conversation_id` selects that exact saved conversation; without it, the most recently updated conversation is selected |
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
@@ -622,8 +620,6 @@ and the maximum answer-token setting. The frontend displays it
 unchanged; for older turns without that field it reconstructs the
 line from available saved parameters.
 
-The engine also emits `startup` and `saved_project`, but the current
-`web/app.js` `onEvent()` implementation has no branches for these names.
 Deleting a conversation moves its JSON into `logs/traces/.deleted/`; the
 hidden `.conversation_*.json.lock` sidecar stays at its original path.
 `conversation_delete_started` is sent before the archive operation, so an

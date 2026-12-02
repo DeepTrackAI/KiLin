@@ -235,10 +235,15 @@ class TestProjectTypeCatalog(unittest.TestCase):
         self.assertIn("not installed", rows[1]["unavailable_reason"])
         self.assertTrue(rows[2]["available"])
         self.assertIsNone(rows[2]["unavailable_reason"])
-        engine.startup()
-        self.assertEqual(events[-1]["type_id"], "good")
-        engine.find_saved_project("removed", "")
-        self.assertIsNone(events[-1]["project"])
+        for name in ("good", "removed", "needs-tools"):
+            with self.subTest(explicit_workspace=name):
+                engine.list_saved_projects(str(self.workspaces / name))
+                self.assertEqual(events[-1], {
+                    "event": "projects",
+                    "projects": [
+                        row for row in rows if row["type_id"] == name
+                    ],
+                })
         previous = object()
         engine.session = previous
         for name in ("removed", "needs-tools"):

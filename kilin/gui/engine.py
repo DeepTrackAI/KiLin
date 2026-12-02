@@ -345,8 +345,6 @@ class ChatEngine:
 
     **Startup and model configuration.**
 
-    startup()
-        Suggest the most recently used valid sandbox project.
     readiness()
         Report runtime packages and the preferred models' availability.
     use_installed_models()
@@ -365,9 +363,7 @@ class ChatEngine:
     **Project discovery and sources.**
 
     list_saved_projects(workspace)
-        Report valid projects of all registered types, newest first.
-    find_saved_project(type_id, workspace)
-        Refresh Resume for the selected type and workspace folder.
+        Report recognized projects, including unavailable types, newest first.
     resume_project(directory, conversation_id=None)
         Reopen a saved project and optionally restore its exact chat.
     preview(sources, extensions, max_file_bytes, workspace)
@@ -784,16 +780,6 @@ class ChatEngine:
             **event_fields,
         )
 
-    def startup(self) -> None:
-        """Suggest the most recently used valid sandbox project."""
-
-        project = self._find_saved_project(None, "")
-        if project is not None:
-            folder, type_id = project
-            self._send("startup", project=str(folder), type_id=type_id)
-        else:
-            self._send("startup", project=None)
-
     def readiness(self) -> None:
         """Report runtime packages and the preferred models' availability.
 
@@ -1105,7 +1091,8 @@ class ChatEngine:
         Parameters
         ----------
         workspace: str
-            Workspace containing saved projects.
+            Explicit workspace path, or an empty string to discover saved
+            projects in the engine workspace root.
 
         """
 
@@ -1127,87 +1114,27 @@ class ChatEngine:
             })
         self._send("projects", projects=projects)
 
-    def find_saved_project(self, type_id: str, workspace: str) -> None:
-        """Refresh Resume for the selected type and workspace folder.
-
-        A chosen workspace is checked directly. Without one, the most recent
-        valid sandbox project of the selected type is suggested.
-
-        Parameters
-        ----------
-        type_id: str
-            Requested registered project-type identifier. Discovery helpers
-            also accept None to search all registered types.
-        workspace: str
-            Explicit workspace path string. An empty string requests discovery
-            or default allocation under the engine workspace root.
-
-        """
-
-        project = self._find_saved_project(type_id or None, workspace)
-        self._send(
-            "saved_project",
-            project=str(project[0]) if project is not None else None,
-            type_id=type_id,
-            workspace=workspace,
-        )
-
-    def _find_saved_project(
-        self, type_id: str | None, workspace: str
-    ) -> tuple[Path, str] | None:
-        """Find a current project, ignoring deleted or incomplete folders.
-
-        Parameters
-        ----------
-        type_id: str | None
-            Requested registered project-type identifier. Discovery helpers
-            also accept None to search all registered types.
-        workspace: str
-            Explicit workspace path string. An empty string requests discovery
-            or default allocation under the engine workspace root.
-
-        Returns
-        -------
-        tuple[pathlib.Path, str] | None
-            Pair (workspace_path, project_type_id) for the most recently used
-            valid candidate, or None.
-
-        Notes
-        -----
-        Discovery inspects profile/source existence and profile/conversation
-        modification times without loading a model. Invalid candidate profiles
-        are skipped; the whole project schema is checked later when opening.
-
-        """
-
-        available = set(project_type_ids())
-        projects = [
-            item for item in self._saved_projects(workspace, type_id)
-            if item[2] in available
-        ]
-        if not projects:
-            return None
-        _, folder, saved_type_id = max(
-            projects, key=lambda item: (item[0], str(item[1]))
-        )
-        return folder, saved_type_id
-
     def _saved_projects(
-        self, workspace: str, type_id: str | None = None
+        self, workspace: str
     ) -> list[tuple[float, Path, str]]:
         """Recognize saved projects independently of type availability.
 
         Parameters
         ----------
         workspace: str
-            Workspace containing saved projects.
-        type_id: str | None, optional
-            Project-type identifier to filter by. Defaults to ``None``.
+            Explicit workspace path, or an empty string to discover saved
+            projects in the engine workspace root.
 
         Returns
         -------
         list[tuple[float, Path, str]]
             Recognized saved projects ordered from newest to oldest.
+
+        Notes
+        -----
+        Discovery checks profiles, source layouts and modification times of
+        profiles and conversations without loading a model. Invalid candidate
+        profiles are skipped; the full project schema is checked when opening.
 
         """
 
@@ -1234,8 +1161,6 @@ class ChatEngine:
                 saved_type_id = parser.get("project", "type_id")
                 source_text = parser.get("project", "source")
                 if not _ID_PATTERN.fullmatch(saved_type_id):
-                    continue
-                if type_id is not None and saved_type_id != type_id:
                     continue
                 if source_text != PROJECT_SOURCES_DIRECTORY:
                     continue
@@ -6044,18 +5969,12 @@ def main() -> None:
                         engine.apply_model_settings(command["settings"])
                     elif action == "download_model":
                         engine.download(command["model_id"])
-                    elif action == "startup":
-                        engine.startup()
                     elif action == "readiness":
                         engine.readiness()
                     elif action == "install_required_models":
                         engine.install_required_models()
                     elif action == "use_installed_models":
                         engine.use_installed_models()
-                    elif action == "saved_project":
-                        engine.find_saved_project(
-                            command["type_id"], command["workspace"]
-                        )
                     elif action == "saved_projects":
                         engine.list_saved_projects(command["workspace"])
                     elif action == "resume":

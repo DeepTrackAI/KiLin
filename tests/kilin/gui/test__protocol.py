@@ -70,7 +70,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
         """Map existing command names to the corresponding engine calls."""
 
         samples = [
-            ({"action": "startup"}, "startup"),
             ({"action": "readiness"}, "readiness"),
             (
                 {"action": "install_required_models"},
@@ -111,14 +110,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
             (
                 {"action": "saved_projects", "workspace": "/parent"},
                 "list_saved_projects",
-            ),
-            (
-                {
-                    "action": "saved_project",
-                    "type_id": "code",
-                    "workspace": "/parent",
-                },
-                "find_saved_project",
             ),
             (
                 {
@@ -223,6 +214,23 @@ class TestGUIProtocolCommands(unittest.TestCase):
                 self.assertEqual(
                     getattr(worker, method).call_count, expected
                 )
+
+    def test_retired_discovery_commands_are_rejected(self) -> None:
+        """Reject retired commands and keep the catalog available."""
+
+        worker, events = self._run([
+            json.dumps({"action": "startup"}),
+            json.dumps({"action": "saved_project", "type_id": "code",
+                        "workspace": "/parent"}),
+            json.dumps({"action": "saved_projects", "workspace": ""}),
+        ])
+        self.assertEqual(events, [
+            {"event": "error", "message": "Unknown command."},
+            {"event": "error", "message": "Unknown command."},
+        ])
+        worker.list_saved_projects.assert_called_once_with("")
+        worker.startup.assert_not_called()
+        worker.find_saved_project.assert_not_called()
 
     def test_semantic_source_command_forwards_exact_request(self):
         """Preserve the command envelope through the JSON-line dispatcher."""
@@ -939,6 +947,17 @@ class TestGUIProtocolBridge(unittest.TestCase):
                 "conversation_id": "conv-123",
             },
         ])
+
+    def test_saved_project_catalog_is_the_only_discovery_slot(self):
+        """Forward the canonical catalog command, not a type-filtered one."""
+
+        self.bridge.listSavedProjects("")
+        self.bridge.listSavedProjects("/parent/project")
+        self.assertEqual(self.commands, [
+            {"action": "saved_projects", "workspace": ""},
+            {"action": "saved_projects", "workspace": "/parent/project"},
+        ])
+        self.assertFalse(hasattr(self.bridge, "findSavedProject"))
 
     def test_invalid_open_sources_emit_local_error(self) -> None:
         """Reject non-list sources before they enter the child process."""
