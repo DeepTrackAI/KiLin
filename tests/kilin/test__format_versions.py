@@ -149,12 +149,13 @@ class TestFormatVersions(unittest.TestCase):
 
     def test_managed_source_manifest_round_trip_and_strict_versions(self):
         path = self.root / "sources.json"
+        self.assertEqual(SOURCE_MANIFEST_VERSION, 2)
         _write_records(path, [])
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {
             "version": SOURCE_MANIFEST_VERSION, "sources": [],
         })
         self.assertEqual(_read_records(path), [])
-        for invalid in (*_INVALID_VERSIONS, "missing"):
+        for invalid in (True, False, 2.0, "2", None, 0, 1, 3, "missing"):
             with self.subTest(version=invalid):
                 data = {"version": invalid, "sources": []}
                 if invalid == "missing":

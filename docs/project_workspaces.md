@@ -181,12 +181,55 @@ Creation installs the normal profile, directories, and selected resources.
 `sources.json` is written when sources are first imported. For each
 copied file it records the copy's size and modification time at import
 (`stamps`), so a later change to the original or to the copy can be told
-apart; manifests written before stamps existed remain valid. Later imports
+apart. Later imports
 respect the saved profile and never modify it implicitly. Existing source
 folders are copied into a new destination rather than adopted in place.
 Root-as-source, external-source, and other noncanonical profiles are rejected
 without changing their files or source layout. Model loading is a separate
 session operation.
+
+### Managed import ownership format
+
+`sources.json` uses integer generation **2**, declared by
+`kilin.workspace.SOURCE_MANIFEST_VERSION`. Its top-level object contains
+exactly `version` and `sources`; `sources` is a list of records with these
+fields:
+
+| Field | Requirement | Meaning |
+| --- | --- | --- |
+| `original` | Required nonempty string | Recorded path selected for import. The original need not still exist. |
+| `name` | Required safe, unique entry name | Destination inside `sources/`; `.kilin_versions` is reserved. |
+| `kind` | Required `"file"` or `"folder"` | Source identity captured at import, never inferred from current disk contents. |
+| `files` | Required list | Unique normalized relative filenames currently tracked. An empty inventory is valid. |
+| `stamps` | Required mapping | Known import-time `size` and `mtime_ns`, both nonnegative integers, for tracked files only. |
+| `versions` | Optional list | Retained versions with their original relative filename, archive path, and SHA-256 digest. |
+
+Each source has one destination and each destination has one owner. File
+records may track only their original basename. Inventories reject traversal,
+duplicate paths, and file/directory conflicts. Retained versions must stay
+inside their owner's `.kilin_versions/<name>/` namespace. Unexpected fields
+are rejected at both the manifest and record levels.
+
+Source names, selected filenames, and version paths use the same canonical
+path rules as semantic source manifests. Ambiguous case or Unicode spellings,
+including directory prefixes, are rejected across effective managed paths.
+Names with control characters, colons, trailing spaces or dots, and other
+noncanonical components are rejected. Imports and synchronization validate
+selected destinations against recorded ownership and existing local names
+before starting batch diagnostics or copying files. Selecting a valid subset
+of a folder is allowed; excluded originals do not gain workspace ownership.
+
+Empty or partial `stamps` mappings are valid after a copy succeeded but its
+metadata could not be recorded. Such files have an unknown comparison
+baseline: preserving or inspecting a local copy does not invent a stamp.
+Only copying the file establishes a new baseline. Missing originals, missing
+workspace copies, and retained versions without an active copy remain valid
+ownership states.
+
+Generation 1 and incomplete records are rejected before ownership-dependent
+operations change files. They are not upgraded, repaired by filesystem
+inference, or converted automatically. This format is independent of the
+physical repository snapshot and semantic `source_manifest.json` formats.
 
 ### Callers updating existing projects
 
@@ -407,9 +450,10 @@ is a fast heuristic, not proof of identical contents. Previously tracked
 paths that vanish are `deleted`, including files renamed or moved to another
 path. Files at the new path may independently be reported as `added`; KíLín
 does not infer a relocation or transfer tracking identity between paths.
-Files without stamps, missing workspace copies, and symlinks are skipped.
-Older pre-release manifests without copy stamps remain readable, but
-their existing snapshots do not automatically acquire change tracking.
+Files without a known stamp, missing workspace copies, and symlinks are
+skipped. A valid partial `stamps` mapping differs from an absent required
+mapping: only the partial mapping is accepted. Reimporting while preserving
+local copies retains unknown stamps until an explicit copy succeeds.
 An original directory that is unavailable may look deleted, so a caller
 should confirm bulk deletions. Unreadable source paths raise errors rather
 than silently triggering deletion. Independently edited workspace copies

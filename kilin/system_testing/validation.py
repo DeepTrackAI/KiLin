@@ -469,12 +469,12 @@ class _SourceHistory:
             origins = {}
             for record in records:
                 source, name = record["original"], record["name"]
-                kind = record.get("kind")
+                kind = record["kind"]
                 destination = f"sources/{name}"
                 origins[source] = (destination, kind)
                 _require(not record.get("versions"),
                          "Reference contains replaced source versions.")
-                for relative in record.get("files", []):
+                for relative in record["files"]:
                     path = destination if kind == "file" else (
                         f"{destination}/{relative}")
                     observed[path] = (source, kind, relative)

@@ -17,7 +17,6 @@ provenance, and filesystem safety.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -151,10 +150,13 @@ class WorkspaceFixture(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        self.assertEqual(payload["version"], 1)
+        self.assertEqual(payload["version"], workspace.SOURCE_MANIFEST_VERSION)
         return payload["sources"]
 
-    def _write_records(self, records: object, version: object = 1) -> None:
+    def _write_records(
+        self, records: object,
+        version: object = workspace.SOURCE_MANIFEST_VERSION,
+    ) -> None:
         """Replace fixture provenance with an explicit payload.
 
         Parameters
@@ -162,7 +164,7 @@ class WorkspaceFixture(unittest.TestCase):
         records: object
             Candidate source-record collection.
         version: object, optional
-            Format version to write. Defaults to 1.
+            Format version to write. Defaults to the current generation.
 
         """
 
@@ -170,6 +172,23 @@ class WorkspaceFixture(unittest.TestCase):
             json.dumps({"version": version, "sources": records}) + "\n",
             encoding="utf-8",
         )
+
+    def _tree_bytes(self) -> dict[str, bytes | None]:
+        """Capture source and workspace contents around rejected operations.
+
+        Returns
+        -------
+        dict[str, bytes | None]
+            Relative file contents and directory entries in the fixture.
+
+        """
+
+        return {
+            path.relative_to(self.root).as_posix(): (
+                path.read_bytes() if path.is_file() else None
+            )
+            for path in self.root.rglob("*")
+        }
 
 
 class TestWorkspaceInitialization(WorkspaceFixture):
@@ -1545,9 +1564,10 @@ class TestWorkspaceProvenance(WorkspaceFixture):
             "{broken",
             "[]",
             "{}",
-            '{"version": 2, "sources": []}',
-            '{"version": 1, "sources": null}',
-            '{"version": 1, "sources": {}}',
+            '{"version": 1, "sources": []}',
+            '{"version": 3, "sources": []}',
+            '{"version": 2, "sources": null}',
+            '{"version": 2, "sources": {}}',
         )
         for raw in invalid:
             with self.subTest(payload=raw):
@@ -1579,10 +1599,14 @@ class TestWorkspaceProvenance(WorkspaceFixture):
 
         original = self._file("code.py")
         self._prepare([original])
-        for name in ("", ".", "..", "../outside", "sub/file.py"):
+        valid = self._records()[0]
+        for name in (
+            "", ".", "..", "../outside", "sub/file.py", "a\0b",
+            ".kilin_versions",
+        ):
             with self.subTest(name=name):
                 self._write_records(
-                    [{"original": str(original), "name": name}]
+                    [{**valid, "name": name}]
                 )
                 with self.assertRaisesRegex(ValueError, "source name"):
                     self._prepare([])
@@ -1620,7 +1644,8 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         self.assertFalse((self.destination / "sources.json.tmp").exists())
         raw = (self.destination / "sources.json").read_text(encoding="utf-8")
         self.assertTrue(raw.endswith("\n"))
-        self.assertEqual(json.loads(raw)["version"], 1)
+        self.assertEqual(json.loads(raw)["version"],
+                         workspace.SOURCE_MANIFEST_VERSION)
 
     def test_failed_manifest_replacement_cleans_temporary_file(
         self,
@@ -1678,9 +1703,10 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         first = self._file("one/code.py", "first = 1\n")
         second = self._file("two/code.py", "second = 2\n")
         self._prepare([first])
+        valid = self._records()[0]
         self._write_records([
-            {"original": str(first), "name": "code.py"},
-            {"original": str(second), "name": "code.py"},
+            valid,
+            {**valid, "original": str(second)},
         ])
         with self.assertRaisesRegex(ValueError, "duplicate|conflict"):
             self._prepare([second])
@@ -1690,9 +1716,10 @@ class TestWorkspaceProvenance(WorkspaceFixture):
 
         original = self._file("code.py")
         self._prepare([original])
+        valid = self._records()[0]
         self._write_records([
-            {"original": str(original), "name": "code.py"},
-            {"original": str(original), "name": "duplicate.py"},
+            valid,
+            {**valid, "name": "duplicate.py"},
         ])
         with self.assertRaisesRegex(ValueError, "Duplicate|conflict"):
             self._prepare([])
@@ -1702,6 +1729,7 @@ class TestWorkspaceProvenance(WorkspaceFixture):
 
         original = self._file("code.py")
         self._prepare([original])
+        valid = self._records()[0]
         invalid = (
             "code.py",
             None,
@@ -1717,29 +1745,29 @@ class TestWorkspaceProvenance(WorkspaceFixture):
             ["./code.py"],
             ["folder\\code.py"],
             ["code.py", "code.py"],
+            ["code.py\0"],
+            ["other.py"],
         )
         for inventory in invalid:
             with self.subTest(inventory=inventory):
                 self._write_records([
-                    {
-                        "original": str(original),
-                        "name": "code.py",
-                        "files": inventory,
-                    }
+                    {**valid, "files": inventory}
                 ])
                 with self.assertRaisesRegex(ValueError, "inventory"):
                     self._prepare([])
 
-    def test_legacy_record_without_inventory_is_accepted(self) -> None:
-        """Old ownership records lacking files remain readable."""
+    def test_legacy_record_without_inventory_is_rejected(self) -> None:
+        """Incomplete ownership records never acquire inferred fields."""
 
         original = self._file("code.py")
         self._prepare([original])
         self._write_records([
             {"original": str(original), "name": "code.py"}
         ])
-        self._prepare([])
-        self.assertNotIn("files", self._records()[0])
+        before = self._tree_bytes()
+        with self.assertRaises(ValueError):
+            self._prepare([])
+        self.assertEqual(self._tree_bytes(), before)
 
     def test_inventory_removes_locally_deleted_retained_files(
         self,
@@ -1800,7 +1828,7 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         original = self._file("code.py")
         self._prepare([original])
         self._write_records([
-            {"original": str(original), "name": "C:code.py"}
+            {**self._records()[0], "name": "C:code.py"}
         ])
         with self.assertRaisesRegex(ValueError, "source name"):
             self._prepare([])
@@ -1811,7 +1839,7 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         original = self._file("code.py")
         self._prepare([original])
         self._write_records([
-            {"original": " ", "name": "code.py"}
+            {**self._records()[0], "original": " "}
         ])
         with self.assertRaisesRegex(ValueError, "source entry"):
             self._prepare([])
@@ -1824,7 +1852,7 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         original = self._file("code.py")
         self._prepare([original])
         self._write_records([
-            {"original": str(original), "name": "folder\\code.py"}
+            {**self._records()[0], "name": "folder\\code.py"}
         ])
         with self.assertRaisesRegex(ValueError, "source name"):
             self._prepare([])
@@ -1893,15 +1921,16 @@ class TestWorkspaceTracing(WorkspaceFixture):
         trace.settings_changed.assert_called_once()
 
     def test_trace_events_are_not_emitted_for_failed_copies(self) -> None:
-        """Failed imports should not emit copied or completed events."""
+        """Invalid selections are rejected before batch diagnostics begin."""
 
         trace = MagicMock()
         with self.assertRaisesRegex(ValueError, "empty or exceeds"):
             self._prepare([self._file("empty.png", "")], trace=trace)
         self.assertEqual(
             [call.args[0] for call in trace.emit.call_args_list],
-            ["workspace.prepare.started"],
+            [],
         )
+        trace.new_id.assert_not_called()
 
 
     def test_owned_creation_trace_and_selected_folder_inventory(self):
