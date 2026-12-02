@@ -127,6 +127,49 @@ class TestEngineSavedProjects(unittest.TestCase):
             engine.find_saved_project("literature", str(custom))
             self.assertIsNone(events[-1]["project"])
 
+    def test_retired_source_layouts_are_not_advertised_as_projects(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            outside = root / "outside"
+            outside.mkdir()
+            sandbox = root / "sandbox"
+            for index, value in enumerate((
+                ".", "documents", "repository", "./sources", "sources/",
+                str(outside),
+            )):
+                folder = sandbox / str(index)
+                (folder / "sources").mkdir(parents=True)
+                (folder / "documents").mkdir()
+                (folder / "repository").mkdir()
+                (folder / "profile.ini").write_text(
+                    f"[project]\ntype_id = code\nsource = {value}\n",
+                    encoding="utf-8",
+                )
+            linked = sandbox / "linked"
+            linked.mkdir()
+            with self.subTest(linked_sources=True):
+                try:
+                    (linked / "sources").symlink_to(
+                        outside, target_is_directory=True,
+                    )
+                except (OSError, NotImplementedError):
+                    self.skipTest("Symbolic links are unavailable")
+            (linked / "profile.ini").write_text(
+                "[project]\ntype_id = code\nsource = sources\n",
+                encoding="utf-8",
+            )
+            before = {p: p.read_bytes() for p in root.rglob("*")
+                      if p.is_file()}
+            events = []
+            engine = ChatEngine(sandbox, events.append)
+            engine.list_saved_projects("")
+            self.assertEqual(events[-1], {"event": "projects", "projects": []})
+            engine.find_saved_project("code", "")
+            self.assertIsNone(events[-1]["project"])
+            self.assertEqual(before, {p: p.read_bytes()
+                                      for p in root.rglob("*")
+                                      if p.is_file()})
+
     def test_empty_sandbox_starts_without_workspace(self) -> None:
         """An empty sandbox does not show an empty workspace sidebar."""
 

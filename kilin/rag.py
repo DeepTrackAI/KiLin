@@ -153,7 +153,7 @@ from functools import partial
 from hashlib import sha256
 import json
 from math import isfinite
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import platform
 import re
 import sys
@@ -229,7 +229,9 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
-from kilin.project_layout import source_scan_exclusions
+from kilin.project_layout import (
+    source_scan_exclusions, validate_project_sources,
+)
 from kilin.question_suggestions import (
     Suggestion,
     SuggestionWords,
@@ -237,7 +239,7 @@ from kilin.question_suggestions import (
     suggestion_words,
     welcome_prompts,
 )
-from kilin.workspace import include_explicit_imports
+from kilin.workspace import _source_records, include_explicit_imports
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
     Intent,
@@ -279,9 +281,6 @@ from kilin.source_views import (
     SourceView,
     SourceViewConflict, capture_source_inventory, resolve_source_view,
     validate_source_view,
-)
-from kilin.retrievals.strategies.retrieval_semantic import (
-    _validate_semantic_embeddings,
 )
 from kilin.retrievals.source_coverage import (
     asks_for_all_sources,
@@ -1275,6 +1274,7 @@ class RAGSession:
         self._progress_last_emit: dict[str, float] = {}
         self._progress_last_trace_percent: dict[str, float] = {}
         self.project = open_project(project_directory)
+        _source_records(self.project.root, allow_mirror=True)
         self.conversation_path = self._resolve_conversation_path(
             conversation_path
         )
@@ -3448,7 +3448,8 @@ class RAGSession:
         Parameters
         ----------
         project: QAProject
-            The project reopened after its sources changed.
+            The project after its sources changed. The saved profile is
+            reopened and the captured source directory validated first.
         on_organization: Callable or None, optional
             Observe the semantic outcome before indexing starts, including
             when subsequent indexing fails. Defaults to None.
@@ -3468,6 +3469,11 @@ class RAGSession:
 
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
+        # Reject stale or fabricated layouts before changing the session,
+        # publishing semantic state, or opening an indexing trace.
+        validate_project_sources(project.root, project.source)
+        project = open_project(project.root)
+        _source_records(project.root, allow_mirror=True)
         self.project = project
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
@@ -3547,6 +3553,8 @@ class RAGSession:
         ------
         RuntimeError
             If the session is closed or source cards are disabled.
+        ValueError, OSError
+            If the current source layout or ownership cannot be validated.
 
         Notes
         -----
@@ -3558,6 +3566,9 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        validate_project_sources(self.project.root, self.project.source)
+        current = open_project(self.project.root)
+        _source_records(current.root, allow_mirror=True)
         policy = read_source_card_policy(
             self.project.root, self._behavior_config()
         )
@@ -3583,6 +3594,8 @@ class RAGSession:
         ------
         RuntimeError
             If the session is closed.
+        ValueError, OSError
+            If the current source layout or ownership cannot be validated.
 
         Notes
         -----
@@ -3593,6 +3606,9 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        validate_project_sources(self.project.root, self.project.source)
+        current = open_project(self.project.root)
+        _source_records(current.root, allow_mirror=True)
         with self._project_embedding_diagnostics():
             cards, vectors = self._prepare_source_cards(
                 self.chunks, self.indexes, self.embedding_session,
@@ -4846,10 +4862,10 @@ class RAGSession:
             If the loaded index and current source binding disagree.
 
         """
+        validate_project_sources(self.project.root, self.project.source)
         inspection = inspect_source_manifest(self.project)
         binding = inspection.source_root
-        source = (self.project.root / binding.path if binding.base == "project"
-                  else Path(binding.path)).resolve()
+        source = (self.project.root / binding.path).resolve()
         if source != getattr(self, "_prepared_source_root",
                              self.project.source.resolve()):
             raise SourceViewConflict("Source root changed; refresh sources.")

@@ -49,9 +49,9 @@ The `memory/` folder is created for every new project but feedback JSON is
 created **only on an explicit update**. Feedback is not saved inside
 conversation checkpoints, trace events, ordinary source files, or derived
 indexes. `open_project()` does not create or migrate memory files.
-When the configured source directory is the project root, the managed
-`memory/` folder is excluded from source scans. A registered tool cannot
-install a resource into this reserved folder.
+Project source scans are rooted in `sources/`, so the managed `memory/`
+folder is outside the source inventory. A registered tool cannot install a
+resource into this reserved folder.
 
 The `FeedbackStore` API lives in
 `kilin.conversation_memory.feedback`. It accepts a workspace root and

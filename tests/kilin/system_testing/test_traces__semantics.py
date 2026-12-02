@@ -239,6 +239,33 @@ class TestSemanticSnapshotInspection(unittest.TestCase):
         self.assertEqual(report.events[:len(self.report.events)],
                          self.report.events)
 
+    def test_retired_rebind_request_blocks_replay_without_changes(self):
+        payload = json.loads(self.path.read_text("utf-8"))
+        changed = 0
+
+        def add_retired_option(value):
+            nonlocal changed
+            if isinstance(value, dict):
+                if value.get("operation") == "preview":
+                    value["rebind"] = False
+                    changed += 1
+                for item in value.values():
+                    add_retired_option(item)
+            elif isinstance(value, list):
+                for item in value:
+                    add_retired_option(item)
+
+        add_retired_option(payload)
+        self.assertGreater(changed, 0)
+        self.path.write_text(json.dumps(payload), "utf-8")
+        before = test_experiment._snapshot(self.workspace)
+        report = self.fixture.experiment.validate()
+        self.assertFalse(report.valid)
+        with self.assertRaises(InvalidRecordingError):
+            self.fixture.experiment.replay(self.fixture.target)
+        self.assertFalse(self.fixture.target.exists())
+        self.assertEqual(before, test_experiment._snapshot(self.workspace))
+
     def test_corrupt_reference_blocks_replay_and_creates_no_destination(self):
         payload = json.loads(self.path.read_text("utf-8"))
         for node in writer.semantic_nodes(payload):

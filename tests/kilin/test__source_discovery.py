@@ -301,11 +301,15 @@ class TestSourceDiscovery(unittest.TestCase):
         parser.set("project", "source", str(external))
         with profile.open("w", encoding="utf-8") as stream:
             parser.write(stream)
-        result = self.apply(rebind=True)
-        self.assertEqual(self.keys(), set())
-        self.assertEqual(result.discovery.diagnostics[0].reason,
-                         "source_unavailable")
-        self.assertEqual(result.discovery.diagnostics[0].target, "other.tex")
+        before = {p: p.read_bytes() for p in self.root.rglob("*")
+                  if p.is_file()}
+        with patch("kilin._source_discovery.selected_source_file",
+                   side_effect=AssertionError("Unexpected source read")):
+            with self.assertRaisesRegex(ValueError, "sources"):
+                self.apply()
+        self.assertEqual(before, {p: p.read_bytes()
+                                  for p in self.root.rglob("*")
+                                  if p.is_file()})
 
     def test_disabled_rules_do_not_read_latex(self):
         declaration = read_source_manifest(self.project).manifest.organization

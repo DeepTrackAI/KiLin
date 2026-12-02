@@ -18,7 +18,7 @@ Examples
 --------
 >>> from kilin.source_manifest import SOURCE_ORGANIZATION_FORMAT
 >>> SOURCE_ORGANIZATION_FORMAT
-'kilin-source-manifest-v1'
+'kilin-source-manifest-v2'
 
 """
 
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import asdict, dataclass
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import PureWindowsPath
 import re
 from typing import Final
 import unicodedata
@@ -38,7 +38,7 @@ from kilin.source_organization import (
 
 __all__ = []
 
-SOURCE_ORGANIZATION_FORMAT: Final[str] = "kilin-source-manifest-v1"
+SOURCE_ORGANIZATION_FORMAT: Final[str] = "kilin-source-manifest-v2"
 SOURCE_MANIFEST_FILE: Final[str] = "source_manifest.json"
 _MAX_BYTES: Final[int] = 16 * 1024 * 1024
 _MAX_FILES: Final[int] = 10_000
@@ -49,14 +49,14 @@ _MAX_REVISION: Final[int] = 2**63 - 1
 
 @dataclass(frozen=True, slots=True)
 class SourceRoot:
-    """Bind accepted file identities to a project-relative or external root.
+    """Bind accepted file identities to the canonical project sources.
 
     Attributes
     ----------
     base: str
-        ``project`` or ``absolute``.
+        ``project``; other source-root bases are unsupported.
     path: str
-        Canonical POSIX spelling; ``.`` denotes the project root.
+        ``sources``; identities remain relative when the workspace moves.
 
     """
 
@@ -178,7 +178,7 @@ class UnresolvedSource:
     path: str
         Path whose prior assignment is retained.
     reason: str
-        ``removed``, ``root_rebound`` or ``missing_assignment``.
+        ``removed`` or ``missing_assignment``.
 
     """
 
@@ -348,27 +348,13 @@ def root_binding(value: object) -> SourceRoot:
     Returns
     -------
     SourceRoot
-        Validated portable binding.
+        Validated binding to the project's ``sources`` directory.
 
     """
     raw = _exact(value, "base path", "source_root")
-    path = _text(raw["path"], "source_root.path")
-    if raw["base"] == "project":
-        if path != ".":
-            canonical_path(path)
-    elif raw["base"] == "absolute":
-        posix = PurePosixPath(path)
-        windows = PureWindowsPath(path)
-        if "\\" in path or not (
-            posix.is_absolute() and posix.as_posix() == path
-            and ".." not in posix.parts
-            or windows.is_absolute() and windows.as_posix() == path
-            and ".." not in windows.parts
-        ):
-            raise ValueError("Noncanonical absolute source root.")
-    else:
-        raise ValueError("Invalid source_root.base.")
-    return SourceRoot(raw["base"], path)
+    if raw["base"] != "project" or raw["path"] != "sources":
+        raise ValueError("Source root must be the project sources directory.")
+    return SourceRoot("project", "sources")
 
 
 def _identity(value: object) -> OrganizationIdentity:
@@ -622,7 +608,7 @@ def parse_manifest(value: object) -> SourceManifest:
         row = _exact(value, "path reason", "unresolved source")
         path = canonical_path(row["path"])
         if row["reason"] not in (
-            "removed", "root_rebound", "missing_assignment"
+            "removed", "missing_assignment"
         ):
             raise ValueError("Invalid unresolved reason.")
         unresolved.append(UnresolvedSource(path, row["reason"]))

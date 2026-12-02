@@ -37,6 +37,7 @@ from tests.kilin.retrievals._support import (
 from tests.kilin._rag_support import (
     _search_patches,
     _session,
+    _source_project,
     _turn,
 )
 
@@ -421,8 +422,9 @@ class TestRAGSourcePreparation(unittest.TestCase):
         """Create isolated state and arrange test-specific fixtures."""
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.session = _session(self.root)
+        self.session.project = _source_project(self.root)
         self.session.project.source.mkdir()
         self.session.project.indexes.mkdir()
         self.first = self.session.project.source / "a.py"
@@ -542,7 +544,12 @@ class TestRAGSourcePreparation(unittest.TestCase):
             "example&lt;/button&gt;</pre>",
             encoding="utf-8",
         )
-        self.session.project.profile.extensions = (".py", ".html")
+        self.session.project = replace(
+            self.session.project,
+            profile=replace(
+                self.session.project.profile, extensions=(".py", ".html")
+            ),
+        )
         with patch.object(rag, "project_type") as lookup:
             lookup.return_value.code_graph = "auto"
             chunks, code_graph = self.session._prepare_source(
@@ -565,7 +572,12 @@ class TestRAGSourcePreparation(unittest.TestCase):
             '<html><head><script src="app.js"></script></head></html>',
             encoding="utf-8",
         )
-        self.session.project.profile.extensions = (".html",)
+        self.session.project = replace(
+            self.session.project,
+            profile=replace(
+                self.session.project.profile, extensions=(".html",)
+            ),
+        )
         with patch.object(rag, "project_type") as lookup:
             lookup.return_value.code_graph = "auto"
             chunks, code_graph = self.session._prepare_source(
@@ -581,7 +593,12 @@ class TestRAGSourcePreparation(unittest.TestCase):
 
         page = self.session.project.source / "page.html"
         page.write_text("<h1>Notes</h1>", encoding="utf-8")
-        self.session.project.profile.extensions = (".py", ".html")
+        self.session.project = replace(
+            self.session.project,
+            profile=replace(
+                self.session.project.profile, extensions=(".py", ".html")
+            ),
+        )
         report = self._report(["a.py", "page.html"])
         self.session._prepare_source(self.embedding, report=report)
         with patch.object(
@@ -759,7 +776,9 @@ class TestRAGIndexMetadataRecovery(unittest.TestCase):
         """Create isolated state and arrange test-specific fixtures."""
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.session = _session(Path(temporary.name))
+        root = Path(temporary.name).resolve()
+        self.session = _session(root)
+        self.session.project = _source_project(root)
         self.session.project.indexes.mkdir()
         self.session.project.source.mkdir()
         self.embedding = FakeEmbeddings()

@@ -13,11 +13,11 @@ the tests. Each new embedding adapter represents a freshly loaded model.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -27,6 +27,7 @@ from kilin.retrievals import model_identity
 from kilin.retrievals.model_identity import embedding_model_identity
 from kilin.retrievals.persistence import load_indexes
 from kilin.trace_logging import NullTraceLogger
+from tests.kilin._rag_support import _source_project
 from tests.kilin.retrievals._support import FakeEmbeddings, chunk
 
 # Code passages are embedded with their file path in front.
@@ -43,7 +44,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
 
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(temporary.name).resolve()
         environment = patch.dict(
             os.environ, {"XDG_CACHE_HOME": str(root / "xdg")},
         )
@@ -102,13 +103,10 @@ class TestRAGIndexProvenance(unittest.TestCase):
         """
 
         session = object.__new__(RAGSession)
-        session.project = SimpleNamespace(
-            root=self.index_directory.parent,
-            source=self.source,
-            indexes=self.index_directory,
-            profile=SimpleNamespace(
-                extensions=(".py",), max_file_bytes=100000,
-            ),
+        project = _source_project(self.index_directory.parent)
+        session.project = replace(
+            project,
+            profile=replace(project.profile, max_file_bytes=100000),
         )
         session.trace = NullTraceLogger()
         session._emit_progress = Mock()
@@ -509,15 +507,20 @@ class TestRAGIndexProvenance(unittest.TestCase):
 
         coordinator = self._coordinator()
         coordinator.backend = "torch"
-        coordinator.project.profile = SimpleNamespace(
-            type_id="code",
-            extensions=(".py",),
-            max_file_bytes=100000,
-            target_tokens=500,
-            max_tokens=700,
-            overlap_tokens=80,
-            query_format="plain",
-            embedding_model=lambda backend: str(self.models),
+        coordinator.project = replace(
+            coordinator.project,
+            profile=replace(
+                coordinator.project.profile,
+                type_id="code",
+                extensions=(".py",),
+                max_file_bytes=100000,
+                target_tokens=500,
+                max_tokens=700,
+                overlap_tokens=80,
+                query_format="plain",
+                embedding_mlx=str(self.models),
+                embedding_torch=str(self.models),
+            ),
         )
         metadata = RAGSession._index_metadata(coordinator)
         self.assertNotIn("format_version", metadata)

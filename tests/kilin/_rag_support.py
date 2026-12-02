@@ -11,12 +11,13 @@ These helpers intentionally avoid model downloads and disk writes.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import DEFAULT, MagicMock, patch, sentinel
 from kilin import rag
 from kilin.answering import RouteDecision
+from kilin.project import QAProject, default_project_profile
 from kilin.project_type import (
     HISTORY_POLICY_RECENT,
     Intent,
@@ -49,6 +50,42 @@ def _profile() -> SimpleNamespace:
         overlap_tokens=20,
         embedding_model=lambda backend: "embedding-model",
         chat_model=lambda backend: "chat-model",
+    )
+
+
+def _source_project(root: Path) -> QAProject:
+    """Build a canonical project for tests that access real source files.
+
+    Parameters
+    ----------
+    root: Path
+        Temporary project directory whose subdirectories the caller creates.
+
+    Returns
+    -------
+    QAProject
+        Current project and profile types with the isolated RAG settings.
+
+    """
+
+    settings = vars(_profile()).copy()
+    embedding_model = settings.pop("embedding_model")
+    chat_model = settings.pop("chat_model")
+    profile = replace(
+        default_project_profile("code"),
+        **settings,
+        embedding_mlx=embedding_model("mlx"),
+        embedding_torch=embedding_model("torch"),
+        chat_mlx=chat_model("mlx"),
+        chat_torch=chat_model("torch"),
+    )
+    directory = root.resolve()
+    return QAProject(
+        root=directory,
+        source=directory / "sources",
+        indexes=directory / "indexes",
+        logs=directory / "logs",
+        profile=profile,
     )
 
 

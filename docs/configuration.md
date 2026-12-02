@@ -123,10 +123,10 @@ These declarations are not project assignments or a new index configuration.
 New projects capture these defaults in the [accepted source manifest](source_manifest.md).
 Project-local organization settings are edited through its preview/apply API.
 Imports and refreshes use the accepted settings, not newly installed defaults.
-Changing `profile.ini` to point to a different source root requires an
-explicit semantic rebind. A moved workspace with a project-relative source
-root keeps its binding. Missing/corrupt manifests and detector mismatches are
-reported rather than implicitly repaired or adopted.
+Every project uses its real `sources/` directory. Alternative configured
+roots and source-root rebinding are unsupported. Moving the whole current
+workspace preserves its relative semantic binding. Missing/corrupt manifests
+and detector mismatches are reported rather than implicitly repaired or adopted.
 
 Ordinary intents have `retrieval.related_evidence` and
 `retrieval.related_lookup` arrays of declared relation IDs. The core behavior
@@ -572,15 +572,17 @@ The current representations are:
 Former Python project-kind names and old profile/protocol/metadata keys
 have no compatibility aliases or migration readers. Workspaces using that
 previous profile schema must be recreated; old index or trace metadata
-must not be assumed to match this schema. This restriction is distinct from
-opening a current-schema profile with an older source-folder name. The
-unrelated `kind` fields on source entities and chunks retain their meaning.
+must not be assumed to match this schema. Alternative source-folder names
+are also rejected; current profiles must select the real `sources/`
+directory. The unrelated `kind` fields on source entities and chunks retain
+their meaning.
 
-### New-project source convention
+### Project source convention
 
 Source-folder ownership is fixed by the core, not a project-type setting.
 See the [source-directory convention](project_workspaces.md#source-directory-convention)
-for new projects and the handling of previously saved source paths.
+for the required layout in both core and GUI. Unsupported earlier layouts
+are preserved without automatic conversion.
 
 ## GUI defaults and writable preferences
 

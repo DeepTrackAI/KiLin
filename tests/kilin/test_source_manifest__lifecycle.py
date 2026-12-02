@@ -310,7 +310,7 @@ class TestSourceLifecycle(unittest.TestCase):
                          "old.md")
         self.assertFalse((project.source / "c.md").exists())
 
-    def test_changed_source_root_requires_rebinding(self):
+    def test_changed_source_root_is_rejected_without_rebinding(self):
         project = self.create(self.file("a.md"))
         self.edit(project, kilin.RoleEdit("a.md", "primary"))
         external = self.file("external/a.md").parent
@@ -323,16 +323,19 @@ class TestSourceLifecycle(unittest.TestCase):
         before = (project.root / SOURCE_MANIFEST_FILE).read_bytes()
         result = kilin.refresh_source_manifest(project)
         self.assertIsNotNone(result.error)
-        self.assertFalse(result.inspection.binding_matches)
+        self.assertIsNone(result.inspection)
         self.assertEqual(before,
                          (project.root / SOURCE_MANIFEST_FILE).read_bytes())
-        with self.assertRaisesRegex(ValueError, "source changed"):
+        with self.assertRaisesRegex(ValueError, "sources"):
             kilin.remove_workspace_sources(project, ["sources/a.md"])
-        with self.assertRaisesRegex(ValueError, "source changed"):
+        with self.assertRaisesRegex(ValueError, "sources"):
             kilin.sync_project_sources(project)
-        reopened = kilin.open_project(project.root)
-        self.edit(reopened, rebind=True)
-        self.assertEqual(self.inspect(reopened).pending_roles, ("a.md",))
+        with self.assertRaisesRegex(ValueError, "sources"):
+            kilin.open_project(project.root)
+        with self.assertRaises(TypeError):
+            self.edit(project, rebind=True)
+        self.assertEqual(before,
+                         (project.root / SOURCE_MANIFEST_FILE).read_bytes())
         self.assertIsNone(selected_source_file(
             project.root, external, Path("a.md"), {Path("a.md")},
         ))

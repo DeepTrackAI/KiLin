@@ -114,7 +114,9 @@ class ToolSourceHost:
             self.validate()
         inspection, inventory = self._state
         if not inspection.binding_matches:
-            raise SourceViewConflict("Source root changed; rebind first.")
+            raise SourceViewConflict(
+                "Source root does not match the project sources directory."
+            )
         # Resolve before caching: native Path equality must not authorize
         # differently spelled operands on Windows.
         view = resolve_source_view(inspection, inventory, policy, scope)
