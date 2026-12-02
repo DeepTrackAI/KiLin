@@ -160,15 +160,11 @@ assert.equal(attachedAsk, null);
 assert.deepEqual(calls.map(([name]) => name), ["askQuestion"]);
 assert.equal(error.hidden, true);
 
-// Splitting saved questions, also from older chats.
+// Splitting saved questions uses only the current attachment grammar.
 assert.deepEqual(splitAttached("Plain?"), { question: "Plain?", files: [] });
 assert.deepEqual(splitAttached(text).files,
   ["sources/CITATION.cff", "sources/old.pdf", "sources/data/"]);
-assert.deepEqual(
-  splitAttached("Old?\n\nAttached paths to consider:\n- /Users/me/a.pdf"),
-  { question: "Old?", files: ["/Users/me/a.pdf"] });
-
-// Chips: sources/ files are buttons that reveal; old paths only a name.
+// Chips: managed sources are buttons that reveal their workspace entries.
 const bubble = element("div");
 fillQuestion(bubble, `${text}`);
 assert.equal(bubble.children[0], "What does it cite?");
@@ -179,12 +175,33 @@ assert.deepEqual(chips.map((chip) => chip.textContent),
 assert.ok(chips.every((chip) => chip.tag === "button"));
 chips[0].listeners.click();
 assert.deepEqual(revealed, ["sources/CITATION.cff"]);
-const old = element("div");
-fillQuestion(old, "Old?\n\nAttached paths to consider:\n- /Users/me/a.pdf");
-const [chip] = old.children[1].children;
-assert.equal(chip.tag, "span");
-assert.equal(chip.textContent, "a.pdf");
-assert.equal(chip.title, "/Users/me/a.pdf");
+// A valid path is retained exactly and its name is set as text.
+const special = "sources/nested/<tag> & file.pdf";
+const escaped = element("div");
+fillQuestion(escaped, `Q?\n\nAttached files:\n- ${special}\n`);
+const [chip] = escaped.children[1].children;
+assert.equal(chip.tag, "button");
+assert.equal(chip.textContent, "<tag> & file.pdf");
+chip.listeners.click();
+assert.deepEqual(revealed, ["sources/CITATION.cff", special]);
+
+// Historical and malformed lists remain entirely literal, not actions.
+for (const literal of [
+  "Old?\n\nAttached paths to consider:\n- /Users/me/<a>.pdf",
+  "Old?\n\nAttached paths to consider:\n- sources/a.pdf",
+  "Q?\n\nAttached files:\n- /Users/me/a.pdf",
+  "Q?\n\nAttached files:\n- sources/../a.pdf",
+  "Q?\n\nAttached files:\n- sources/..\\a.pdf",
+  "Q?\n\nAttached files:\n- sources//a.pdf",
+  "Q?\n\nAttached files:\n- sources/",
+  "Q?\n\nAttached files:\n- sources/a.pdf\n- /outside/b.pdf",
+]) {
+  assert.deepEqual(splitAttached(literal), { question: literal, files: [] });
+  const plain = element("div");
+  fillQuestion(plain, literal);
+  assert.deepEqual(plain.children, [literal]);
+}
+assert.deepEqual(revealed, ["sources/CITATION.cff", special]);
 console.log("attachments passed");
 """
         result = run_node(script)
