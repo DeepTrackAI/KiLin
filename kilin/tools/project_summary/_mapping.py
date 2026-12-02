@@ -263,7 +263,7 @@ def map_prompt(
     document: ProjectDocument
         The document.
     excerpt: str
-        What is read from it (``document_excerpt``).
+        Text read from it (``prepare_excerpt(...).text``).
 
     Returns
     -------

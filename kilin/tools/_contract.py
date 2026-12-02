@@ -383,6 +383,7 @@ class ToolContext:
     source_files: Callable[[], dict[pathlib.Path, int]]
         Every selected source file (as in the source manifest) with its
         size in bytes. This is intentionally the full physical inventory.
+        Required callback; returns an empty mapping without selected files.
     ask_router: Callable[[str, str, int], str]
         Asks the router model ``(system, prompt, max_new_tokens)`` with
         thinking off and greedy decoding; the conversation is untouched.
@@ -435,7 +436,7 @@ class ToolContext:
     source_root: pathlib.Path | None, optional
         Saved project source directory. The selected-source reader rejects
         this path when it is outside the project workspace. Defaults to
-        ``None`` for legacy test contexts.
+        ``None`` when no source directory is supplied.
     model_attempt_count: Callable[[], int] | None, optional
         Cumulative number of internal answering-model generation attempts,
         including incomplete attempts and bounded recovery, for this tool

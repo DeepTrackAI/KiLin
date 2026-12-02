@@ -20,7 +20,7 @@ from kilin.tools._shared.report_templates import (
     parse_template,
 )
 from kilin.tools.project_summary._documents import (
-    document_excerpt,
+    prepare_excerpt,
     project_documents,
     query_words,
 )
@@ -109,9 +109,10 @@ class TestDocuments(unittest.TestCase):
             [item.text for item in document.passages],
             [item.text for item in passages],
         )
-        excerpt = document_excerpt(document, {"opening"}, 1000)
-        self.assertLess(excerpt.index("Cell one end"),
-                        excerpt.index("Cell two opening"))
+        excerpt = prepare_excerpt(document, {"opening"}, 1000)
+        self.assertLess(excerpt.text.index("Cell one end"),
+                        excerpt.text.index("Cell two opening"))
+        self.assertEqual(excerpt.passages, tuple(passages))
 
     def test_pdf_pages_are_ordered_before_page_local_lines(self) -> None:
         first = Chunk("p1", Path("paper.pdf"), "Page one conclusion", 40,
@@ -120,27 +121,30 @@ class TestDocuments(unittest.TestCase):
                        1, "pdf", None, "Page 2")
         document = project_documents([first, second], None)[0]
         self.assertEqual(document.passages, (first, second))
-        excerpt = document_excerpt(document, set(), 1000)
-        self.assertLess(excerpt.index("Page one conclusion"),
-                        excerpt.index("Page two opening"))
+        excerpt = prepare_excerpt(document, set(), 1000)
+        self.assertLess(excerpt.text.index("Page one conclusion"),
+                        excerpt.text.index("Page two opening"))
+        self.assertEqual(excerpt.passages, (first, second))
 
     def test_excerpt(self) -> None:
         def card(path):
             return {"title": "Study B", "aim": "Segment nuclei."}
         document = project_documents(self.chunks, card)[1]
         words = query_words(["Datasets", "the public dataset used"])
-        excerpt = document_excerpt(document, words, 1000)
-        self.assertTrue(excerpt.startswith(
+        excerpt = prepare_excerpt(document, words, 1000)
+        self.assertTrue(excerpt.text.startswith(
             "From the document's card:\nTitle: Study B\nAim: Segment "
             "nuclei."
         ))
-        self.assertIn("Title B. Abstract.", excerpt)
-        self.assertIn("the public BBBC dataset", excerpt)
-        self.assertNotIn("Acknowledgements", excerpt)
+        self.assertIn("Title B. Abstract.", excerpt.text)
+        self.assertIn("the public BBBC dataset", excerpt.text)
+        self.assertNotIn("Acknowledgements", excerpt.text)
+        self.assertEqual(excerpt.passages, document.passages[:3])
         # The opening comes first even when the budget is small.
-        small = document_excerpt(document, words, 20)
-        self.assertIn("Title B. Abstract.", small)
-        self.assertNotIn("Datasets: we used", small)
+        small = prepare_excerpt(document, words, 20)
+        self.assertIn("Title B. Abstract.", small.text)
+        self.assertNotIn("Datasets: we used", small.text)
+        self.assertEqual(small.passages, document.passages[:1])
 
 
 class TestMapping(unittest.TestCase):
