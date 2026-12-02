@@ -20,11 +20,8 @@ from kilin import _trace_project
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
-    CONFIGURATION_REFERENCE,
-    configuration_bytes,
     configuration_content_bytes,
     configuration_content_reference,
-    configuration_reference,
 )
 from kilin.system_testing.traces import read_recording
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
@@ -121,9 +118,10 @@ class TestConfigurationRecording(unittest.TestCase):
         ):
             self.assertEqual(rows[full]["details"], expected)
             self.assertEqual(rows[reference]["details"],
-                             configuration_reference(
+                             configuration_content_reference(
                                  rows[full]["event"]["sequence"],
-                                 configuration_bytes(expected),
+                                 configuration_content_bytes(expected),
+                                 expected["behavior"]["project"],
                              ))
         self.assertNotEqual(rows[0]["event"]["trace_id"],
                             rows[1]["event"]["trace_id"])
@@ -136,7 +134,8 @@ class TestConfigurationRecording(unittest.TestCase):
         reordered = dict(reversed(list(self.config.items())))
         reordered["profile"] = {"thinking": False, "temperature": 0.0}
         self._emit(logger, reordered)
-        self.assertIn(CONFIGURATION_REFERENCE, self._nodes()[-1]["details"])
+        self.assertIn(CONFIGURATION_CONTENT_REFERENCE,
+                      self._nodes()[-1]["details"])
         for value in (1.0, True, 1):
             changed = _configuration(self.root, value)
             self._emit(logger, changed)
@@ -185,14 +184,11 @@ class TestConfigurationRecording(unittest.TestCase):
         first = rows[0]
         encoded = configuration_content_bytes(expected[0])
         self.assertEqual(first["details"], expected[0])
-        for row, data in zip(rows[1:-1], expected[1:-1]):
+        for row, data in zip(rows[1:], expected[1:]):
             self.assertEqual(row["details"], configuration_content_reference(
                 first["event"]["sequence"], encoded,
                 data["behavior"]["project"],
             ))
-        self.assertEqual(rows[-1]["details"], configuration_reference(
-            first["event"]["sequence"], configuration_bytes(expected[0]),
-        ))
         recording = read_recording(self.root)
         self.assertFalse(recording.issues, recording.issues)
         observations = [event for event in recording.events
@@ -255,6 +251,14 @@ class TestConfigurationRecording(unittest.TestCase):
         minimal["behavior"]["project"] = "a"
         self._emit(logger, minimal)
         minimal["behavior"]["project"] = "b"
+        self._emit(logger, minimal)
+        self.assertEqual(self._nodes()[-1]["details"], minimal)
+
+    def test_small_unchanged_payload_remains_full(self):
+        logger = self._logger()
+        minimal = {key: {} for key in self.config}
+        minimal["behavior"]["project"] = "a"
+        self._emit(logger, minimal)
         self._emit(logger, minimal)
         self.assertEqual(self._nodes()[-1]["details"], minimal)
 
@@ -403,11 +407,14 @@ class TestConfigurationRecording(unittest.TestCase):
                                            expected[trace_id][position])
             positions[trace_id] += 1
             sequence = event["sequence"]
-            encoded = configuration_bytes(configuration)
+            encoded = configuration_content_bytes(configuration)
             if latest is not None and latest[1] == encoded:
-                self.assertEqual(row["details"], configuration_reference(
-                    latest[0], encoded
-                ))
+                self.assertEqual(
+                    row["details"], configuration_content_reference(
+                        latest[0], encoded,
+                        configuration["behavior"]["project"]
+                    )
+                )
             else:
                 self.assertEqual(row["details"], configuration)
                 latest = (sequence, encoded)
@@ -503,7 +510,7 @@ print(logger.trace_id)
                 next_logger = self._logger()
                 self._emit(next_logger)
                 next_logger.close()
-                self.assertIn(CONFIGURATION_REFERENCE,
+                self.assertIn(CONFIGURATION_CONTENT_REFERENCE,
                               self._nodes()[-1]["details"])
 
     def test_disabled_trace_performs_no_configuration_io(self):

@@ -190,10 +190,8 @@ class TestTraceLoggerEvents(unittest.TestCase):
             [1, 3],
         )
         self.assertEqual(runtime["01_custom_ready"]["event"]["sequence"], 2)
-        self.assertEqual(
-            trace_events["01_trace_started"]["details"]["mode"],
-            "forensic",
-        )
+        self.assertNotIn("mode",
+                         trace_events["01_trace_started"]["details"])
 
     def test_event_validation_precedes_mutation(self) -> None:
         """Reject blank names without consuming sequence numbers."""
@@ -497,7 +495,7 @@ class TestTraceSpans(unittest.TestCase):
 
 
 class TestTraceArtifacts(unittest.TestCase):
-    """Check inline content, conversion, and controlled legacy resolution."""
+    """Check inline content, conversion, and unsupported file payloads."""
 
     def setUp(self) -> None:
         """Initialize full diagnostic tracing in a disposable directory."""
@@ -589,35 +587,32 @@ class TestTraceArtifacts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.logger.artifact("...", 12)
 
-    def test_legacy_artifact_stays_inside_output_directory(self) -> None:
-        """Reject traversal and accept readable old local artifact files."""
+    def test_path_only_artifacts_are_not_read(self) -> None:
+        """Ignore path-only payloads without consulting the filesystem."""
         (self.root / "payload.json").write_text(
             '[1, 2]', encoding="utf-8"
         )
         outside = self.root.parent / "outside.json"
-        with patch.object(
-            self.logger, "_artifact_content",
-            wraps=self.logger._artifact_content,
-        ) as content:
-            self.assertEqual(content({
-                "path": "payload.json", "format": "json"
-            }), [1, 2])
-            self.assertIsNone(content({
-                "path": "../outside.json", "format": "json"
-            }))
-            self.assertIsNone(content({
-                "path": str(outside), "format": "json"
-            }))
-            self.assertIsNone(content({"path": "missing.json"}))
-            self.assertEqual(content({
+        with patch.object(Path, "read_text") as read:
+            for reference in (
+                {"path": "payload.json", "format": "json"},
+                {"path": "../outside.json", "format": "json"},
+                {"path": str(outside), "format": "json"},
+                {"path": "missing.json"},
+            ):
+                with self.subTest(reference=reference):
+                    self.assertIsNone(self.logger._artifact_content(
+                        reference
+                    ))
+            self.assertEqual(self.logger._artifact_content({
                 "inline_content": "preferred", "path": "missing.json"
             }), "preferred")
+            read.assert_not_called()
 
-
-    def test_legacy_symlink_artifact_cannot_escape_trace_directory(
+    def test_linked_artifact_is_not_read(
         self,
     ) -> None:
-        """Reject an in-directory link pointing outside the trace tree."""
+        """Do not load content through a path to a symbolic link."""
         with TemporaryDirectory() as other_directory:
             outside = Path(other_directory) / "secret.json"
             outside.write_text('["private"]', encoding="utf-8")
@@ -631,23 +626,41 @@ class TestTraceArtifacts(unittest.TestCase):
             }))
 
 
+    def test_file_reference_is_not_projected_as_exact_content(self) -> None:
+        """Keep unsupported payloads without inventing exact artifacts."""
+        artifact = self.root / "prompt.txt"
+        artifact.write_text("unrecorded prompt", encoding="utf-8")
+        reference = {"path": artifact.name, "format": "text"}
+        with patch.object(Path, "read_text") as read:
+            self.logger.emit(
+                TRACE_EVENT_LLM_CALL_INPUT, component="chat",
+                data={"rendered_prompt_artifact": reference},
+            )
+            read.assert_not_called()
+        operations = _operations(_payload(self.path), "runtime")
+        inputs = operations["01_llm_call_input"]
+        self.assertNotIn("exact_content", inputs)
+        self.assertEqual(inputs["details"]["rendered_prompt_artifact"],
+                         reference)
+        self.assertEqual(artifact.read_text(encoding="utf-8"),
+                         "unrecorded prompt")
+
     def test_artifact_is_unavailable_after_logger_closes(self) -> None:
         """Avoid producing untracked content after the trace is closed."""
         self.assertIsNotNone(self.logger.artifact("before", "content"))
         self.logger.close()
         self.assertIsNone(self.logger.artifact("after", "content"))
 
-    def test_legacy_text_and_invalid_json_artifacts(self) -> None:
-        """Read legacy text files while ignoring malformed JSON assets."""
+    def test_file_artifact_types_are_ignored(self) -> None:
+        """Ignore file artifacts regardless of content or declared format."""
         (self.root / "output.txt").write_text(
             "legacy text", encoding="utf-8"
         )
         (self.root / "broken.json").write_text(
             "not json", encoding="utf-8"
         )
-        self.assertEqual(
-            self.logger._artifact_content({"path": "output.txt"}),
-            "legacy text",
+        self.assertIsNone(
+            self.logger._artifact_content({"path": "output.txt"})
         )
         self.assertIsNone(self.logger._artifact_content({
             "path": "broken.json", "format": "json"
@@ -740,16 +753,16 @@ class TestTracePersistence(unittest.TestCase):
         )
         self.assertEqual(payload["event_count"], 3)
 
-    def test_legacy_standard_trace_remains_readable_and_complete(
+    def test_reopen_preserves_prior_metadata_without_emitting_mode(
         self,
     ) -> None:
-        """Retain legacy mode metadata without filtering later events."""
+        """Keep prior event metadata without emitting obsolete modes."""
         first = self._open()
         first.emit("custom.earlier", component="test")
         first.close()
         prior = _payload(self.path)
-        legacy_start = _operations(prior, "trace")["01_trace_started"]
-        legacy_start["details"]["mode"] = "standard"
+        earlier_start = _operations(prior, "trace")["01_trace_started"]
+        earlier_start["details"]["mode"] = "standard"
         self.path.write_text(json.dumps(prior), encoding="utf-8")
 
         later = self._open()
@@ -761,10 +774,14 @@ class TestTracePersistence(unittest.TestCase):
         later.close()
         updated = _payload(self.path)
         self.assertEqual(
-            _operations(updated, "trace")["01_trace_started"]["details"]
-            ["mode"],
-            "standard",
+            _operations(updated, "trace")["01_trace_started"], earlier_start
         )
+        starts = [node for session in updated["sessions"].values()
+                  for node in session.get("operations", {}).values()
+                  if (node["event"]["event_type"] == "trace.started"
+                      and node["event"]["trace_id"] == later.trace_id)]
+        self.assertEqual(len(starts), 1)
+        self.assertNotIn("mode", starts[0]["details"])
         self.assertIn("custom_earlier", self.path.read_text(encoding="utf-8"))
         self.assertIn(
             "llm_call_output_tokens", self.path.read_text(encoding="utf-8")

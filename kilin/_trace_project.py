@@ -67,11 +67,8 @@ from kilin._trace_json import trace_json_dumps
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
-    CONFIGURATION_REFERENCE,
-    configuration_bytes,
     configuration_content_bytes,
     configuration_content_reference,
-    configuration_reference,
 )
 from kilin._trace_snapshots import (
     SEMANTIC_SNAPSHOT_EVENTS, SEMANTIC_SNAPSHOT_REFERENCE,
@@ -420,9 +417,9 @@ def compact_project_configuration(
     -------
     dict
         Original full configuration or a direct reference to the latest
-        equal full configuration. When only the path differs, share all other
-        content while preserving the exact current path inline. Ineligible or
-        ambiguous history is not used for compaction.
+        configuration with identical path-independent content. Keep the
+        exact current path inline whether or not it has changed. Ineligible
+        or ambiguous history is not used for compaction.
 
     Notes
     -----
@@ -459,22 +456,20 @@ def compact_project_configuration(
                     or "turn_id" in event):
                 return configuration
             seen.add(number)
-            if (CONFIGURATION_REFERENCE in details
-                    or CONFIGURATION_CONTENT_REFERENCE in details):
+            if CONFIGURATION_CONTENT_REFERENCE in details:
                 continue
             if latest is None or number > latest[0]:
                 latest = (number, details)
     if latest is not None:
         try:
-            encoded = configuration_bytes(configuration)
-            if encoded == configuration_bytes(latest[1]):
-                return configuration_reference(latest[0], encoded)
             content = configuration_content_bytes(configuration)
             if content == configuration_content_bytes(latest[1]):
                 compact = configuration_content_reference(
                     latest[0], content, configuration["behavior"]["project"]
                 )
-                if len(snapshot_bytes(compact)) < len(encoded):
+                if len(snapshot_bytes(compact)) < len(
+                    snapshot_bytes(configuration)
+                ):
                     return compact
         except (ValueError, TypeError, RecursionError):
             # Keep full evidence rather than guessing when a configuration

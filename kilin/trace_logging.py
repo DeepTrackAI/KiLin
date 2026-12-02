@@ -564,8 +564,6 @@ class TraceLogger:
                 "trace.started",
                 component="trace",
                 data={
-                    # Historical fixed marker, not a configurable setting.
-                    "mode": "forensic",
                     "scope": self.scope,
                     "output_path": str(self.output_path),
                     "include_embedding_vectors": (
@@ -1421,45 +1419,28 @@ class TraceLogger:
         return readable
 
     def _artifact_content(self, reference: object) -> object:
-        """Resolve an inline or supported legacy file artifact.
+        """Return exact inline content without reading artifact files.
 
         Parameters
         ----------
         reference: object
-            Inline artifact reference, or a legacy artifact-file reference
-            constrained to the output directory.
+            Inline artifact payload produced by ``artifact()``.
 
         Returns
         -------
         object
-            Artifact content, or None for an unsupported, missing, unreadable,
-            or invalid legacy reference.
+            Inline content, or None when no inline content is available.
 
         Notes
         -----
-        Inline content takes precedence. Legacy paths must resolve inside the
-        trace output directory. This is a compatibility read, not arbitrary
-        remote artifact retrieval.
+        Path-only payloads are not exact artifacts in the current format.
+        Never consult the filesystem to reconstruct historical content.
 
         """
 
         if not isinstance(reference, Mapping):
             return None
-        if "inline_content" in reference:
-            return reference["inline_content"]
-        relative = reference.get("path")
-        if not isinstance(relative, str):
-            return None
-        try:
-            root = self.output_path.parent.resolve()
-            path = (root / relative).resolve(strict=True)
-            if not path.is_relative_to(root) or not path.is_file():
-                return None
-            if reference.get("format") == "json":
-                return json.loads(path.read_text(encoding="utf-8"))
-            return path.read_text(encoding="utf-8")
-        except (OSError, ValueError, json.JSONDecodeError):
-            return None
+        return reference.get("inline_content")
 
     def _handle_io_failure(self, error: OSError) -> None:
         """Apply the configured policy after trace storage fails.

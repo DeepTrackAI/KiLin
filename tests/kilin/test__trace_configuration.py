@@ -10,11 +10,11 @@ import unittest
 
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
-    configuration_bytes,
     configuration_content_bytes,
     configuration_content_reference,
     resolve_configuration_reference,
 )
+from kilin._trace_snapshots import snapshot_bytes
 from tests.kilin.test_trace_logging__configuration import _configuration
 
 
@@ -32,8 +32,8 @@ class TestConfigurationContent(unittest.TestCase):
         moved = deepcopy(original)
         moved["behavior"]["project"] = "../KíLín new"
         self.assertEqual(encoded, configuration_content_bytes(moved))
-        self.assertNotEqual(configuration_bytes(original),
-                            configuration_bytes(moved))
+        self.assertNotEqual(snapshot_bytes(original),
+                            snapshot_bytes(moved))
         moved["extra"]["project"] = "changed"
         self.assertNotEqual(encoded, configuration_content_bytes(moved))
         self.assertEqual(original, before)
@@ -52,14 +52,24 @@ class TestConfigurationContent(unittest.TestCase):
                                                          (2, full))
                 expected = deepcopy(full)
                 expected["behavior"]["project"] = project
-                self.assertEqual(configuration_bytes(result),
-                                 configuration_bytes(expected))
+                self.assertEqual(snapshot_bytes(result),
+                                 snapshot_bytes(expected))
                 self.assertIsNot(result["behavior"], full["behavior"])
                 if isinstance(project, dict):
                     self.assertIsNot(reference["project"], project)
                     self.assertIsNot(result["behavior"]["project"],
                                      reference["project"])
         self.assertEqual(full, before)
+
+    def test_obsolete_reference_cannot_be_resolved(self):
+        full = _configuration("original")
+        reference = {"configuration_reference": {
+            "sequence": 1, "sha256": "0" * 64,
+        }}
+        with self.assertRaises(ValueError):
+            resolve_configuration_reference(reference, 2, (1, full))
+        with self.assertRaises(ValueError):
+            configuration_content_bytes(reference)
 
     def test_missing_or_incomplete_content_is_rejected(self):
         full = _configuration("original")
@@ -77,10 +87,6 @@ class TestConfigurationContent(unittest.TestCase):
             with self.subTest(data=data):
                 with self.assertRaises(ValueError):
                     configuration_content_bytes(data)
-        for data in (compact, mixed):
-            with self.subTest(data=data):
-                with self.assertRaises(ValueError):
-                    configuration_bytes(data)
         self.assertEqual(set(compact),
                          {CONFIGURATION_CONTENT_REFERENCE, "project"})
 
