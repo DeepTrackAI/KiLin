@@ -148,8 +148,8 @@ could appear compatible. The descriptor has the following fields:
 | `api_version` | Required integer generation of the host API implemented by the descriptor. |
 | `parse_settings(data, where)` | Validate a configuration mapping; return a settings dataclass or raise `ValueError` with the field/location. |
 | `run(settings, request, context)` | Execute with validated settings and return `ToolResult`. |
-| `follows_up` | Whether the tool always operates on an earlier answer; defaults to false. |
-| `follows_up_when(question)` | Optional predicate for conditional follow-up behavior. |
+| `follows_up` | Whether the tool always operates on an earlier answer; defaults to false. Automatic routing excludes its intents when no eligible earlier turn exists in the active conversation. |
+| `follows_up_when(question)` | Optional predicate for conditional follow-up behavior. Without `follows_up=True`, the tool remains available for first questions. |
 | `routing(settings, project_root, others)` | Optional project-specific `ToolRouting` or `None`; `others` contains settings of other intents using the tool. |
 | `source_policies(settings)` | Optional pure tuple of `SourcePolicy` declarations; identifiers are validated at configuration boundaries. |
 | `workspace_resources(settings)` | Optional tuple of `WorkspaceResource` declarations for new workspaces. |

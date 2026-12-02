@@ -12,9 +12,11 @@ the core resolves and copies them, not the GUI.
 Each distributed or user tool exposes a ``PLUGIN`` descriptor with
 its own settings parser and runner (see ``kilin.tools._contract``).
 Discovery binds the descriptor to the package actually loaded. A tool
-marked ``follows_up`` works on an earlier answer, so routing relates a
-question sent to it to an earlier turn even when the router named none;
-one with ``follows_up_when`` does so only for the questions it accepts.
+marked ``follows_up`` works on an earlier answer, so routing excludes its
+intents when no eligible turn exists, and otherwise relates the question
+to an earlier turn even when the router named none. A tool with only
+``follows_up_when`` remains available for first questions and relates to
+an earlier turn, if available, for the questions its predicate accepts.
 
 Key Features
 ------------

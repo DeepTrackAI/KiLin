@@ -34,7 +34,9 @@ Key Features
 - **Router decision**
 
     ``route_question`` asks the router model for one line of JSON and
-    validates it; anything unusable falls back to the default intent.
+    validates it. Intents requiring an earlier turn are unavailable when
+    no eligible turn exists. Unusable replies fall back to an allowed
+    intent.
 
 - **Related-turn checks**
 
@@ -981,7 +983,14 @@ def route_question(
     -------
     RouteDecision
         Validated decision. Errors and unusable replies fall back to the
-        project type's default intent with no related turns.
+        project type's default intent with no related turns when allowed,
+        otherwise to an eligible ordinary alternative.
+
+    Raises
+    ------
+    ValueError
+        No intent is available for the current history, or routing needs a
+        fallback but no suitable ordinary alternative exists.
 
     Notes
     -----
@@ -997,29 +1006,21 @@ def route_question(
     question points back (``refers_back``) or shares a distinctive term
     with the turn's question, sources, or summary. Turns whose intent
     neither reads history nor retrieves (small talk) are not listed to the
-    router and are never related. A question left with no related turns
-    is standalone. An intent whose cue the question matches replaces the
-    router's choice ("give me an overview of the Smith paper"). Otherwise,
-    when the wording rules out the router's choice, the router is asked
-    once more without the ruled-out intents, and the default intent is
-    used when that fails: an intent with ``requires`` patterns needs one
+    router and are never related. With no non-skipped earlier turn,
+    intents with ``reuse`` retrieval or an unconditional ``follows_up``
+    tool are unavailable to every routing path. Conditional follow-up
+    tools can still act on a new question. A matching cue for an eligible
+    intent replaces the router's choice ("give me an overview of the Smith
+    paper"). Otherwise, when the router chooses an unavailable intent or
+    the wording rules out its choice, the router is asked once more
+    without the excluded intents, with an allowed ordinary fallback when
+    that fails. An intent with ``requires`` patterns needs one
     of them to match, and a tool that works on an earlier answer
     (``follows_up``) is not meant when the question names a file and says
     nothing of earlier answers ("In Figure 1G of smith20.pdf, what does
     79.7 represent?").
 
     """
-
-    # Obvious messages such as greetings skip the router model.
-    message = re.sub(r"[\s!?.,]+$", "", question.strip())
-    for intent_id, intent in project.intents.items():
-        for pattern in intent.shortcuts:
-            if pattern.fullmatch(message):
-                return RouteDecision(
-                    intent=intent_id,
-                    standalone=True,
-                    shortcut=pattern.pattern,
-                )
 
     representations = [
         (
@@ -1032,18 +1033,36 @@ def route_question(
         )
         for index, turn in enumerate(turns, 1)
     ]
+    # History prerequisites are independent of wording and must apply
+    # even to shortcuts and saved routes that bypass model classification.
+    unavailable = _history_exclusions(project, representations)
+
+    # Obvious messages such as greetings skip the router model.
+    message = re.sub(r"[\s!?.,]+$", "", question.strip())
+    for intent_id, intent in project.intents.items():
+        if intent_id in unavailable:
+            continue
+        for pattern in intent.shortcuts:
+            if pattern.fullmatch(message):
+                return RouteDecision(
+                    intent=intent_id,
+                    standalone=True,
+                    shortcut=pattern.pattern,
+                )
+
     # A question asked again is not routed by rule: the router reads that
     # it repeats an earlier turn, with that turn's intent, and decides.
     repeated = _repeated_turn(turns, question, excluded_turn_ids)
     if repeated == len(turns) and choose is not None:
         chosen = _repeat_choice(
-            chat, project, representations, question, turns, choose
+            chat, project, representations, question, turns, choose,
+            unavailable,
         )
         if chosen is not None:
             return chosen
     pointing = refers_back(question)
     system, prompt = _router_prompt(
-        project, representations, question,
+        project, representations, question, frozenset(unavailable),
         note=_repeat_note(turns, repeated) if repeated else "",
     )
 
@@ -1056,8 +1075,16 @@ def route_question(
             report_intent_override(project, question, ())
             if qualified_references(question) else None
         )
+        fallback_intent = (
+            explicit if explicit is not None and explicit not in unavailable
+            else project.default_intent
+        )
+        if fallback_intent in unavailable:
+            fallback_intent = _alternative_intent(
+                project, question, unavailable
+            )
         return RouteDecision(
-            intent=explicit or project.default_intent,
+            intent=fallback_intent,
             standalone=not any(
                 not item["skip"] for item in representations
             ),
@@ -1085,7 +1112,7 @@ def route_question(
 
     intent = project.intents.get(decision.intent)
     fallback = decision.fallback
-    cued = _cued_intent(project, question)
+    cued = _cued_intent(project, question, frozenset(unavailable))
     if cued is not None and cued != decision.intent:
         # Clear wording decides the intent; the router judged the history.
         fallback = (
@@ -1095,10 +1122,10 @@ def route_question(
         decision = RouteDecision(**{**_fields(decision), "intent": cued})
         intent = project.intents[cued]
     elif intent is not None and cued is None:
-        excluded = _unmeant_intents(project, question)
+        excluded = {**_unmeant_intents(project, question), **unavailable}
         if decision.intent in excluded:
-            # The wording rules out the router's choice: ask once more
-            # without it, and use the default intent when that fails.
+            # Retry once without the unavailable or unmeant intents;
+            # an invalid retry must not restore an excluded default.
             replaced = decision.intent
             retry = _reroute(
                 chat, project, representations, question, len(turns),
@@ -1256,6 +1283,7 @@ def _repeat_choice(
     question: str,
     turns: list[object],
     choose: Callable[[str, tuple[str, ...]], int | None],
+    unavailable: Mapping[str, str],
 ) -> RouteDecision | None:
     """Ask the user how to answer a question asked twice in a row.
 
@@ -1277,6 +1305,8 @@ def _repeat_choice(
         Earlier conversation turns; the last one asked the same question.
     choose: Callable[[str, tuple[str, ...]], int | None]
         Asks the user to pick one option.
+    unavailable: Mapping[str, str]
+        Intents whose history prerequisites are not met.
 
     Returns
     -------
@@ -1284,8 +1314,8 @@ def _repeat_choice(
         The last turn's saved route for "Same way again", or the router's
         choice for "Try another way", without the last intent and without
         intents that reuse earlier passages (``reuse`` retrieval). None when
-        the user cancels or the last turn's saved route is unusable; the
-        router then decides.
+        the user cancels or the last turn's saved route is unusable or
+        unavailable; the router then decides.
 
     """
 
@@ -1299,6 +1329,7 @@ def _repeat_choice(
     if (
         not isinstance(intent, str)
         or intent not in project.intents
+        or intent in unavailable
         or type(standalone) is not bool
         or not isinstance(related, list)
         or not all(type(item) is int and 0 < item < number for item in related)
@@ -1328,6 +1359,7 @@ def _repeat_choice(
         if setting.retrieval_mode == RETRIEVAL_MODE_REUSE
     }
     excluded[intent] = "the user asked for another way"
+    excluded.update(unavailable)
     retry = _reroute(
         chat, project, representations, question, number, excluded
     )
@@ -1389,8 +1421,50 @@ def another_way_guidance(number: int) -> str:
     )
 
 
-def _cued_intent(project: ProjectType, question: str) -> str | None:
-    """Prefer explicit report references, otherwise the first matching cue.
+def _history_exclusions(
+    project: ProjectType, representations: list[dict[str, object]],
+) -> dict[str, str]:
+    """Exclude intents that require a missing eligible earlier turn.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type with its intents.
+    representations: list[dict[str, object]]
+        Earlier turns, with small talk and rejected turns marked ``skip``.
+
+    Returns
+    -------
+    dict[str, str]
+        Unavailable intent IDs and their exclusion reasons. Empty when
+        at least one earlier turn can be used.
+
+    Notes
+    -----
+    Only unconditional follow-up tools require history for every request.
+    A conditional ``follows_up_when`` tool may operate on a new source
+    without an earlier turn. Individual tools still validate the actual
+    evidence or results they need.
+
+    """
+
+    if any(not item["skip"] for item in representations):
+        return {}
+    tools = registered_tools()
+    return {
+        key: "there is no eligible earlier turn"
+        for key, intent in project.intents.items()
+        if intent.retrieval_mode == RETRIEVAL_MODE_REUSE
+        or (intent.tool is not None and tools[intent.tool.name].follows_up)
+    }
+
+
+def _cued_intent(
+    project: ProjectType,
+    question: str,
+    exclude: frozenset[str] = frozenset(),
+) -> str | None:
+    """Prefer eligible report references, otherwise the first matching cue.
 
     Parameters
     ----------
@@ -1398,20 +1472,27 @@ def _cued_intent(project: ProjectType, question: str) -> str | None:
         Current project type with its intents.
     question: str
         The new question.
+    exclude: frozenset[str], optional
+        Intent IDs whose history prerequisites are not met. Defaults to
+        none when only checking the wording rules.
 
     Returns
     -------
     str | None
-        The intent ID, in the project type's order; None without a match.
+        The eligible intent ID, in the project type's order; None without
+        an eligible match.
 
     """
 
     matched = tuple(
         intent_id for intent_id, intent in project.intents.items()
-        if any(pattern.search(question) for pattern in intent.cues)
+        if intent_id not in exclude
+        and any(pattern.search(question) for pattern in intent.cues)
     )
     explicit = report_intent_override(project, question, matched)
-    return explicit or (matched[0] if matched else None)
+    if explicit is not None and explicit not in exclude:
+        return explicit
+    return matched[0] if matched else None
 
 
 def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
@@ -1461,6 +1542,48 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
     return excluded
 
 
+def _alternative_intent(
+    project: ProjectType, question: str, excluded: Mapping[str, str],
+) -> str:
+    """Select an ordinary fallback without reinstating excluded intents.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Available intents and configured default.
+    question: str
+        Current question, used to check wording constraints.
+    excluded: Mapping[str, str]
+        Intent IDs that must not be selected.
+
+    Returns
+    -------
+    str
+        The first suitable ordinary, non-reuse intent, preferring the
+        configured default.
+
+    Raises
+    ------
+    ValueError
+        No suitable ordinary fallback exists.
+
+    """
+
+    excluded_by_words = _unmeant_intents(project, question)
+    fallback = next(
+        (
+            key for key in (project.default_intent, *project.intents)
+            if key not in excluded and key not in excluded_by_words
+            and project.intents[key].tool is None
+            and project.intents[key].retrieval_mode != RETRIEVAL_MODE_REUSE
+        ),
+        None,
+    )
+    if fallback is None:
+        raise ValueError("No suitable alternative intent is available.")
+    return fallback
+
+
 def _reroute(
     chat: _Chat,
     project: ProjectType,
@@ -1475,7 +1598,8 @@ def _reroute(
     fails or ignores the allowed intent list. A deterministic fallback
     prefers the configured default when allowed, otherwise a non-tool,
     non-reuse intent not contradicted by the wording. If there is no
-    suitable alternative, the request fails explicitly.
+    suitable fallback and the model cannot select an allowed intent, the
+    request fails explicitly.
 
     Parameters
     ----------
@@ -1504,23 +1628,8 @@ def _reroute(
 
     """
 
-    available = tuple(
-        key for key in project.intents if key not in excluded
-    )
-    if not available:
+    if not any(key not in excluded for key in project.intents):
         raise ValueError("No alternative intent is available.")
-    excluded_by_words = _unmeant_intents(project, question)
-    fallback = next(
-        (
-            key for key in (project.default_intent, *available)
-            if key in available and key not in excluded_by_words
-            and project.intents[key].tool is None
-            and project.intents[key].retrieval_mode != RETRIEVAL_MODE_REUSE
-        ),
-        None,
-    )
-    if fallback is None:
-        raise ValueError("No suitable alternative intent is available.")
     system, prompt = _router_prompt(
         project, representations, question, frozenset(excluded)
     )
@@ -1531,13 +1640,13 @@ def _reroute(
         decision = _parse_route(raw, project, turn_count)
     except Exception:
         return RouteDecision(
-            intent=fallback,
+            intent=_alternative_intent(project, question, excluded),
             standalone=not refers_back(question),
             fallback="router failed; used an allowed alternative",
         )
     if decision.fallback is not None or decision.intent in excluded:
         return RouteDecision(
-            intent=fallback,
+            intent=_alternative_intent(project, question, excluded),
             standalone=not refers_back(question),
             raw=decision.raw,
             fallback="router did not select an allowed intent",
