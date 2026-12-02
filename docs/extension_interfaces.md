@@ -26,27 +26,22 @@ stages installation, updates and removal until the next eligible runtime.
 
 ## Creating a project type
 
-Packaged JSON files serve as examples. A new type is a
-`<type_id>.json` resource with validated `display_name`, `description`,
-`extensions`, `max_file_bytes`, `retrieval_instruction`, `system_prompt`,
-optional `answer_guidance`, `capabilities`, history settings, optional
-`generation` defaults, a valid `default_intent`, an `intents` object and
-optional empty-chat prompts. The loader derives the type ID from the
-filename and rejects duplicate JSON keys. Every definition must declare an
-independent SemVer `version` and integer `schema_version` (currently `1`).
-Neither is inferred from the KíLín release or tool API. Missing declarations
-are errors. Required history and conversation-memory fields,
-all accepted intent fields, and a complete example are listed in the
-[project-type JSON schema](PROJECT_TYPE_SCHEMA.md). For installing a user
-type without editing KíLín itself, see [plugin authoring](PLUGIN_AUTHORING.md).
+Packaged JSON files serve as examples. A project type is a
+`<type_id>.json` resource describing source selection, prompts, history,
+conversation memory and intents. The loader derives the type ID from the
+filename and rejects duplicate JSON keys. Each definition declares an
+independent SemVer `version` and integer `schema_version`, neither inferred
+from the KíLín release or tool API. The history exclusion policy and
+conversation-memory object are required even when memory is disabled.
+`default_intent` is optional and defaults to the first declared intent.
+The optional `capabilities` object defaults to automatic code-graph
+selection, no document headers and disabled source cards. Source cards
+and document headers are independent indexing capabilities.
 
-`capabilities` accepts `code_graph` (`true`, `false` or `"auto"`) and
-`document_headers` (`true` or `false`, default `false`). With
-`document_headers`, document passages are indexed with title, author,
-section and page headers. The separate `capabilities.source_cards`
-policy controls whether eligible scientific papers receive card
-summaries and stored vectors; it is not implied by `document_headers`.
-See [Retrieval pipeline](retrieval_pipeline.md).
+The [project-type JSON schema](PROJECT_TYPE_SCHEMA.md) is the authoritative
+reference for required fields, accepted values, defaults and examples.
+See [Retrieval pipeline](retrieval_pipeline.md) for indexing behavior and
+[plugin authoring](PLUGIN_AUTHORING.md) for installing user types.
 
 Optional `source_organization` declares a type's source roles, default role,
 relationship behaviors, and closed-registry deterministic discovery rules.
@@ -61,7 +56,7 @@ previews; ordinary retrieval and scoped tool services resolve one-hop
 relationships against these accepted settings.
 
 The runtime catalog captures the raw JSON and validated definition once per
-process, in filename order. Structural validation precedes resolution of
+process, in discovery order. Structural validation precedes resolution of
 required tools and validation of their settings. A malformed definition or
 unavailable required tool makes only that type unavailable. A missing or
 empty catalog does not prevent saved-workspace inspection. There is no
@@ -110,7 +105,7 @@ The `projects` event adds `available` (boolean) and `unavailable_reason`
 An obsolete new-project selection similarly returns the available list and
 an error, allowing the GUI to request fresh defaults for a valid selection.
 Reinstall or correct the definition or its required tools and restart to
-restore availability; saved workspaces require no migration.
+restore availability without modifying the saved workspace.
 
 A project type does not name the source folder: every project uses
 `sources/`. See
@@ -167,30 +162,42 @@ entire pipeline supports its source formats or domain reasoning.
 ## Metadata contract for configurable settings
 
 Shared setting explanations belong to `kilin/settings_info.json`. Each
-existing bundled tool provides `settings_info.json` with one record per
+bundled tool provides `settings_info.json` with one record per
 normalized `SETTINGS` key from its `defaults.json`. Records have only
 `title`, `summary` and `description` and are served through KíLín's
 core `get_settings_info()` interface without importing the GUI. Values,
 validity and precedence remain owned by the existing settings parsers.
-The new metadata resource must be included in the tool package-data table
+The metadata resource must be included in the tool package-data table
 and verified in wheel tests. A minimal plugin may omit help metadata. See
 [configuration metadata](configuration.md#settings-information-explanations-not-configuration).
 
 ## Source access by built-in tools
 
 Source readers operate on the validated selection produced by the
-repository scanner/importer. Built-in tools that subsequently open source
-files must apply the same authorization, including when an indexed file
-names another file. `tools/_shared/source_access.py` provides a reusable
-selected-source resolver: it checks the active inventory, saved source
-root, workspace containment and symlinks, returning no path when an item
-is unavailable. It does not silently search other project folders.
+repository scanner/importer. Tools must preserve that authorization even
+when an indexed file names another file. For a scoped operation, request
+`ToolSourceServices` through `require_source_services(context, policy, scope)`.
+The host resolves a `SourceView` from the accepted source organization and
+physical inventory under the requested `SourcePolicy` and `SourceScope`,
+binding all views for the tool run to one captured source/index generation.
+Use its scoped `rank()` and `retrieve()` services for evidence, its
+`read_bytes()` service for authorized raw content, and `validate()` before
+publishing derived output. Lookup-only members are not ranking evidence.
+Raw reads preserve workspace containment and verify the captured content
+digest. Missing scoped services, unauthorized reads and stale views are
+errors, not permission to fall back to unrestricted ranking or file access.
 
-The LaTeX reference checker uses that helper for both `.tex` and selected
-`.bib`/`.bbl` files. For same-named bibliographies in several directories,
-it prefers the referring `.tex` file's directory and rejects ambiguous
-fallbacks. Consult the [security policy](security.md#workspace-source-access-policy)
-for explicit import exceptions and the limits of these checks.
+For example, `reference_check` obtains bibliography candidates from
+`citing.view.lookup` and reads selected `.bib` and `.bbl` companions through
+`optional_source_bytes(citing, path)`, which delegates to the bound
+`read_bytes()` service when raw content is available. Missing or ambiguous
+companions must not resolve to unrelated files. The full physical inventory
+and its services remain available for tools intentionally operating on that
+inventory, not as substitutes for scoped access.
+
+See the [source-view services](PLUGIN_API.md#source-view-services) for
+API details and the [security policy](security.md#workspace-source-access-policy)
+for workspace containment and the limits of these checks.
 
 ## Source reader/extractor contract
 
@@ -256,11 +263,10 @@ versions, verifies generic provenance, then delegates to the kind's own
 schema checks. Kind registration must be explicit in source code; project
 JSON must not contain executable import paths.
 
-The kind registry, provenance records, card/vector index, generation
-adapter and automatic indexing coordinator are operational. The packaged
-literature intents use `source_first`, which searches source-card
-vectors as one of its four ranking channels. A new project type can
-select trusted registered card kinds without loading arbitrary modules. See [Retrieval pipeline](retrieval_pipeline.md#generic-source-card-contracts).
+The packaged literature retrieval intents use `source_first`, which
+searches source-card vectors as one of its ranking channels. Project types
+can select trusted registered card kinds without loading arbitrary modules.
+See [Retrieval pipeline](retrieval_pipeline.md#generic-source-card-contracts).
 
 The `scientific_paper` kind keeps a consistent research-oriented schema,
 including bibliographic metadata and cited aims, methods, data, findings,
@@ -268,14 +274,10 @@ and limitations. Its candidate check does not classify a PDF as a paper.
 The generation response confirms or rejects the kind in the same inference
 call that writes the card. Only supplied chunk IDs may support statements.
 
-The design permits other registered kinds as requirements emerge: grant
-proposals could emphasize objectives and work packages; patents, claims and
-applications; technical manuals, procedures; presentations, main topics;
-policy decisions, rationale and scope. These are **extension possibilities**,
-not implemented kinds or implicit eligibility rules. Each future kind owns
-its own validation, fields and instructions while reusing the same generic
-card representation, indexing and persistence. See
-[Scientific-paper cards](retrieval_pipeline.md#scientific-paper-cards).
+Additional kinds require explicit implementation and registration, with
+kind-specific fields, instructions and validation under the generic card
+contract. See [Scientific-paper cards](retrieval_pipeline.md#scientific-paper-cards)
+for the implemented kind.
 
 ## Implementing a built-in tool
 
@@ -288,8 +290,11 @@ the package, configuration and resource files. The
 [public plugin API](PLUGIN_API.md) specifies the `Tool` descriptor exported
 as `PLUGIN` by each package. It declares its identity, versions, parser,
 runner, optional `follows_up` or `follows_up_when` behavior, optional
-`routing` callback and optional `workspace_resources` callback. The loader
-binds resources to the actual imported package. `routing(settings, project_root, others)`
+`routing`, `workspace_resources` and `source_policies` callbacks. The
+`source_policies(settings)` callback declares the tool's source policies for
+validation at configuration boundaries; it does not authorize runtime
+source access. The loader binds resources to the actual imported package.
+`routing(settings, project_root, others)`
 returns a `ToolRouting` (cues and router description) built from the
 project's own files, which `with_project_routing` adds to the intent before
 each question is routed (`generate_paper_summary` describes the project's
@@ -327,8 +332,12 @@ project root; all indexed chunks; the code graph; a ranking callback;
 retrieval count; source-file and unsearchable-file queries; controlled router
 and answering-model calls; streaming output; progress/done callbacks;
 confirmation; trace and turn ID; optional PDF writer; and optional document
-choice callback. These are **capabilities supplied by the caller**, not
-license to bypass project file ownership.
+choice callback. It can also supply bounded `retrieve(request)` and
+`source_view(policy, scope)` services; use the latter for generation-bound
+scoped access as described above. These are **capabilities supplied by the
+caller**, not license to bypass project file ownership. The
+[public plugin API](PLUGIN_API.md#execution-context-and-data-records) is the
+authoritative field-level reference.
 
 `ToolResult` has four fields:
 
@@ -437,7 +446,7 @@ an index file format.
 - Confirm resource destinations cannot traverse outside the project or
   overwrite edited user files.
 - Preserve `kilin` imports without Qt and test the headless path.
-- Test both project creation and reopened profiles; no unintended migration.
+- Test both project creation and reopening; preserve saved user state.
 - Update tool README, local module docstrings and the module map.
 
 Use [tool dependency checks](../tests/kilin/tools/test__architecture.py),
