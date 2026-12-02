@@ -50,8 +50,10 @@ import shutil
 from tempfile import NamedTemporaryFile
 from typing import Sequence
 
-from kilin.project import QAProject
-from kilin.project_layout import CORE_PROJECT_FOLDERS
+from kilin.project import QAProject, _read_project
+from kilin.project_layout import (
+    CORE_PROJECT_FOLDERS, validate_project_sources,
+)
 from kilin.workspace_resources import (
     OUTPUTS_FOLDER,
     PROJECT_SOURCES_DIRECTORY,
@@ -535,26 +537,51 @@ def list_project_files(project: QAProject) -> list[str]:
         Workspace-relative paths. Directory entries end with ``/``, so
         empty folders remain visible. Inventory is capped at 10,000 entries.
 
+    Raises
+    ------
+    ValueError
+        If the saved profile or captured source directory is invalid.
+    OSError
+        If the project profile or canonical sources directory is absent.
+
+    Notes
+    -----
+    Listing revalidates the current layout without loading project types or
+    models, creating missing folders, or changing files. Linked directories,
+    including junctions, are pruned before their contents are enumerated.
+
     """
 
     root = _project_root(project)
+    validate_project_sources(root, project.source)
+    _read_project(root, require_registered_type=False)
     names = set(CORE_PROJECT_FOLDERS)
     names.add(PROJECT_SOURCES_DIRECTORY)
-    if project.source.is_relative_to(root) and project.source != root:
-        names.add(project.source.relative_to(root).parts[0])
     found = ["profile.ini"]
     for name in sorted(names):
         directory = root / name
-        if not directory.is_dir() or directory.is_symlink():
+        if (not directory.is_dir() or directory.is_symlink()
+                or directory.is_junction()):
             continue
         found.append(f"{name}/")
-        for entry in directory.rglob("*"):
-            if entry.is_symlink():
-                continue
-            if entry.is_dir():
-                found.append(entry.relative_to(root).as_posix() + "/")
-            elif entry.is_file():
-                found.append(entry.relative_to(root).as_posix())
+        for current, folders, files in directory.walk(top_down=True):
+            # Prune before descent: filtering a yielded junction alone does
+            # not stop recursive globbing from enumerating its target.
+            folders[:] = sorted(
+                name for name in folders
+                if not (current / name).is_symlink()
+                and not (current / name).is_junction()
+            )
+            for name in (*folders, *sorted(files)):
+                entry = current / name
+                if entry.is_symlink() or entry.is_junction():
+                    continue
+                if entry.is_dir():
+                    found.append(entry.relative_to(root).as_posix() + "/")
+                elif entry.is_file():
+                    found.append(entry.relative_to(root).as_posix())
+                if len(found) >= _INVENTORY_LIMIT:
+                    break
             if len(found) >= _INVENTORY_LIMIT:
                 break
     return sorted(set(found))[:_INVENTORY_LIMIT]

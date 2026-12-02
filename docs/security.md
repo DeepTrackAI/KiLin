@@ -163,7 +163,8 @@ for safe draft testing and confidentiality when using a frontier LLM.
 Resolved [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
 never grant access outside the selected inventory. The verified raw-byte
 service additionally retains workspace containment and checks captured
-content digests. External source roots remain unavailable for raw reads.
+content digests. Project sources must be the real `sources/` directory;
+alternate roots, symbolic links, and junctions are rejected for raw reads.
 These checks are best effort, not race-free or protection from malicious
 trusted Python. Ordinary retrieval and bounded tool `retrieve()` validate
 and enforce the resolved view before ranking, including code-graph traversal

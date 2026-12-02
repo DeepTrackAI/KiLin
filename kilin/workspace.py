@@ -148,6 +148,7 @@ from kilin.project import (
     _preparing_project,
     open_project,
 )
+from kilin.project_layout import validate_project_sources
 from kilin.repository import scan_repository
 from kilin.source_manifest import (
     SourceLifecycleResult, _reconcile_source_operation,
@@ -531,8 +532,6 @@ def preview_project_sources(
     """
 
     root = _managed_root(project)
-    if root is None:
-        raise ValueError("Only managed sources/ snapshots can be imported.")
     if not isinstance(source_paths, (list, tuple)):
         raise ValueError("Choose source files or folders.")
     records = _read_records(root / "sources.json")
@@ -1554,14 +1553,8 @@ def remove_workspace_sources(
     if current.source != project.source:
         raise ValueError("Project source changed; reopen before removal.")
     project = current
-    root = project.root.resolve(strict=True)
+    root = _managed_root(project)
     managed = root / PROJECT_SOURCES_DIRECTORY
-    if (
-        managed.is_symlink()
-        or not managed.is_dir()
-        or project.source.resolve(strict=True) != managed
-    ):
-        raise ValueError("Only managed sources/ snapshots can be removed.")
     if not isinstance(paths, (list, tuple)) or not paths:
         raise ValueError("Choose source files or folders to delete.")
 
@@ -1722,8 +1715,6 @@ def find_source_changes(project: QAProject) -> SourceChanges:
 
     root = _managed_root(project)
     changes = _empty_changes()
-    if root is None:
-        return changes
     records = _read_records(root / "sources.json")
     for _record, group, _source, copy, _relative in _differences(
         project, root, records
@@ -1757,8 +1748,6 @@ def list_source_versions(project: QAProject) -> list[SourceVersion]:
     """
 
     root = _managed_root(project)
-    if root is None:
-        return []
     versions: list[SourceVersion] = []
     managed = root / PROJECT_SOURCES_DIRECTORY
     for record in _read_records(root / "sources.json"):
@@ -1842,10 +1831,6 @@ def sync_project_sources(
     project = current
     root = _managed_root(project)
     done = _empty_changes()
-    if root is None:
-        if decisions:
-            raise ValueError("Only managed sources can be synchronized.")
-        return done
     manifest = root / "sources.json"
     records = _read_records(manifest)
     pending = _differences(project, root, records)
@@ -2200,31 +2185,34 @@ def _same_contents(source: Path, copy: Path) -> bool:
     return _hash_file(source) == _hash_file(copy)
 
 
-def _managed_root(project: QAProject) -> Path | None:
-    """Return the project root when its sources are a managed folder.
+def _managed_root(project: QAProject) -> Path:
+    """Return the project root after validating its canonical source tree.
 
     Parameters
     ----------
     project: QAProject
-        Opened project.
+        Opened project, including a provisional project during creation.
 
     Returns
     -------
-    pathlib.Path | None
-        Resolved project root, or None for external or linked sources.
+    pathlib.Path
+        Resolved project root with an ordinary real ``sources`` directory.
+
+    Raises
+    ------
+    TypeError
+        If the input is not a project.
+    ValueError
+        If sources are noncanonical or linked.
+    OSError
+        If the project or sources directory is absent or not a directory.
 
     """
 
     if not isinstance(project, QAProject):
         raise TypeError("Expected an opened QAProject.")
     root = project.root.resolve(strict=True)
-    managed = root / PROJECT_SOURCES_DIRECTORY
-    if (
-        managed.is_symlink()
-        or not managed.is_dir()
-        or project.source.resolve(strict=True) != managed
-    ):
-        return None
+    validate_project_sources(root, project.source)
     return root
 
 
@@ -2425,12 +2413,9 @@ def include_explicit_imports(
 
     """
 
-    root = project.root.resolve(strict=True)
+    root = _managed_root(project)
     managed = root / PROJECT_SOURCES_DIRECTORY
-    if (
-        project.source.resolve(strict=True) != managed
-        or not (root / "sources.json").is_file()
-    ):
+    if not (root / "sources.json").is_file():
         return report
     records = _read_records(root / "sources.json")
     rows = report.get("entries")

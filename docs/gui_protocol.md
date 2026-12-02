@@ -496,7 +496,7 @@ and echoes the operation, project and request ID.
 | Operation | Additional fields | Effect |
 | --- | --- | --- |
 | `inspect` | None | Read saved and current organization; no repair or write |
-| `preview` | `revision`, `sha256`; optional `edits`, `organization`, `adopt_type_defaults`, `role_mapping`, `relation_mapping`, `rebind`, `adopt_detector_versions` | Validate a batch against the displayed exact saved identity; no write |
+| `preview` | `revision`, `sha256`; optional `edits`, `organization`, `adopt_type_defaults`, `role_mapping`, `relation_mapping`, `adopt_detector_versions` | Validate a batch against the displayed exact saved identity; no write |
 | `apply` | `preview_id` | Consume the current server-side preview and atomically apply it through the core |
 | `initialize` | None | Explicitly initialize missing metadata, never overwrite malformed metadata |
 | `reconcile` | None | Materialize defaults and reconcile selected paths/discovery under accepted settings |

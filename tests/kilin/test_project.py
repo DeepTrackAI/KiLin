@@ -14,7 +14,7 @@ avoiding assumptions about mutable prompts and intent names.
 from __future__ import annotations
 
 from configparser import ConfigParser
-from dataclasses import FrozenInstanceError, asdict
+from dataclasses import FrozenInstanceError, asdict, replace
 import json
 from pathlib import Path
 import shutil
@@ -69,7 +69,7 @@ class ProjectFixture(unittest.TestCase):
         name: str = "configured",
         *,
         type_id: str = "code",
-        source: str = ".",
+        source: str = "sources",
     ) -> Path:
         """Write a profile using the production template and JSON defaults.
 
@@ -80,7 +80,7 @@ class ProjectFixture(unittest.TestCase):
         type_id: str, optional
             Existing built-in project type. Defaults to ``code``.
         source: str, optional
-            Relative or absolute source path. Defaults to the project root.
+            Source setting to write. Defaults to the canonical ``sources``.
 
         Returns
         -------
@@ -92,11 +92,11 @@ class ProjectFixture(unittest.TestCase):
         directory = self._folder(name)
         definition = project_type(type_id)
         text = project._default_profile_text(
-            type_id, source, ", ".join(definition.extensions)
+            type_id, ", ".join(definition.extensions)
         )
-        (directory / "profile.ini").write_text(
-            text, encoding="utf-8"
-        )
+        text = text.replace("source = sources", f"source = {source}")
+        (directory / "profile.ini").write_text(text, encoding="utf-8")
+        (directory / "sources").mkdir()
         return directory
 
     def _edit(
@@ -310,30 +310,34 @@ class TestProjectInitialization(ProjectFixture):
                         result.source, result.root / PROJECT_SOURCES_DIRECTORY
                     )
 
-    def test_existing_source_folders_open_without_being_moved(
-        self,
-    ) -> None:
-        """Older documents/ or repository/ projects stay as they are."""
+    def test_existing_source_folders_require_canonical_layout(self) -> None:
+        """Reject retired source folders without moving any user data."""
 
-        for type_id, folder in (
-            ("literature", "documents"),
-            ("code", "repository"),
-            ("code", "sources"),
-        ):
-            with self.subTest(type_id=type_id, folder=folder):
-                directory = self._profile(
-                    f"saved-{type_id}-{folder}", type_id=type_id,
-                    source=folder,
-                )
+        for folder in ("documents", "repository", "original-name", "sources"):
+            with self.subTest(folder=folder):
+                directory = self._profile(f"saved-{folder}", source=folder)
                 paper = self._write(directory / folder, "a.md", "text")
-                opened = project.open_project(directory)
-                self.assertEqual(opened.source, directory / folder)
-                self.assertEqual(opened.profile.source, folder)
-                # Opening never renames, moves, or adds a source folder.
+                before = {
+                    p.relative_to(directory): p.read_bytes()
+                    for p in directory.rglob("*") if p.is_file()
+                }
+                entries = sorted(str(p) for p in directory.rglob("*"))
+                if folder == "sources":
+                    opened = project.open_project(directory)
+                    self.assertEqual(opened.source, directory / "sources")
+                    self.assertEqual(opened.profile.source, "sources")
+                else:
+                    with self.assertRaisesRegex(ValueError, "project.source"):
+                        project.open_project(directory)
                 self.assertEqual(paper.read_text(encoding="utf-8"), "text")
                 self.assertEqual(
-                    sorted(path.name for path in directory.iterdir()),
-                    sorted([folder, "profile.ini"]),
+                    before, {
+                        p.relative_to(directory): p.read_bytes()
+                        for p in directory.rglob("*") if p.is_file()
+                    },
+                )
+                self.assertEqual(
+                    entries, sorted(str(p) for p in directory.rglob("*"))
                 )
 
     def test_initialize_is_idempotent_and_preserves_existing_profile(
@@ -383,21 +387,58 @@ class TestProjectInitialization(ProjectFixture):
         directory = self._folder("missingprofile")
         with self.assertRaisesRegex(FileNotFoundError, "profile"):
             project.open_project(directory)
-        directory = self._profile("missingsource", source="missing")
+        directory = self._profile("missingsource")
+        (directory / "sources").rmdir()
         with self.assertRaises(FileNotFoundError):
             project.open_project(directory)
-        directory = self._profile("file-as-source", source="some.txt")
-        self._write(directory, "some.txt", "data")
+        directory = self._profile("file-as-source")
+        (directory / "sources").rmdir()
+        self._write(directory, "sources", "data")
         with self.assertRaises(NotADirectoryError):
             project.open_project(directory)
 
-    def test_open_accepts_absolute_source_outside_project(self) -> None:
-        """Resolve absolute source paths without replacing source content."""
+    def test_open_rejects_noncanonical_source_spellings(self) -> None:
+        """A different path spelling cannot redirect the project source."""
 
         source = self._folder("external")
-        directory = self._profile("absolute", source=str(source))
-        self.assertEqual(project.open_project(directory).source, source)
-        self.assertFalse((source / "profile.ini").exists())
+        external_file = self._write(source, "a.py", "external = True")
+        for index, value in enumerate((
+            ".", "./sources", "sources/", "sources/../sources",
+            "Sources", "sources\\", str(source), "C:\\sources",
+        )):
+            with self.subTest(source=value):
+                directory = self._profile(f"invalid-{index}", source=value)
+                profile = directory / "profile.ini"
+                before = profile.read_bytes()
+                with self.assertRaisesRegex(ValueError, "project.source"):
+                    project.open_project(directory)
+                self.assertEqual(profile.read_bytes(), before)
+                self.assertEqual(external_file.read_text(), "external = True")
+                self.assertFalse((source / "profile.ini").exists())
+
+    def test_source_links_are_rejected_without_writes(self) -> None:
+        """Resolve neither a symlink nor a junction as project sources."""
+
+        external = self._folder("outside")
+        sentinel = self._write(external, "keep.py", "untouched")
+        directory = self._profile("linked")
+        canonical = directory / "sources"
+        canonical.rmdir()
+        try:
+            canonical.symlink_to(external, target_is_directory=True)
+        except (NotImplementedError, OSError):
+            self.skipTest("Symbolic links are unavailable")
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            project.open_project(directory)
+        self.assertTrue(canonical.is_symlink())
+        self.assertEqual(sentinel.read_text(), "untouched")
+        canonical.unlink()
+        canonical.mkdir()
+        with patch.object(Path, "is_junction", return_value=True):
+            with self.assertRaisesRegex(ValueError, "must not be a link"):
+                project.open_project(directory)
+        self.assertEqual(list(canonical.iterdir()), [])
+
 
 
 class TestProjectProfileValidation(ProjectFixture):
@@ -413,8 +454,15 @@ class TestProjectProfileValidation(ProjectFixture):
                 default = project.default_project_profile(type_id)
                 self.assertEqual(
                     asdict(parsed.profile),
-                    {**asdict(default), "source": "."},
+                    asdict(default),
                 )
+
+    def test_direct_profile_cannot_select_another_source(self) -> None:
+        """Direct core callers obey the same fixed source-name contract."""
+
+        default = project.default_project_profile("code")
+        with self.assertRaisesRegex(ValueError, "project.source"):
+            replace(default, source="repository")
 
     def test_missing_required_sections_and_options(self) -> None:
         """Identify missing INI keys using section-qualified errors."""
@@ -977,25 +1025,27 @@ class TestProjectWorkspace(ProjectFixture):
         self.assertEqual((original.root / "profile.ini").read_bytes(),
                          before)
 
-    def test_older_mirror_keeps_its_source_folder(self) -> None:
-        """A mirror copied into the original's name syncs in place."""
+    def test_older_mirror_source_folder_is_rejected(self) -> None:
+        """Retired named mirrors are neither moved nor synchronized."""
 
         first = self._prepare()
         older = first.root / self.source.name
         first.source.rename(older)
         self._edit(first.root, "project", "source", self.source.name)
         self._write(self.source, "pkg/extra" + self.suffix, "new\n")
+        before = {
+            p.relative_to(first.root): p.read_bytes()
+            for p in first.root.rglob("*") if p.is_file()
+        }
+        with self.assertRaisesRegex(ValueError, "project.source"):
+            self._prepare()
+        self.assertFalse((first.root / "sources").exists())
+        self.assertEqual(before, {
+            p.relative_to(first.root): p.read_bytes()
+            for p in first.root.rglob("*") if p.is_file()
+        })
+        self.assertFalse((older / "pkg" / f"extra{self.suffix}").exists())
 
-        result = self._prepare()
-
-        self.assertEqual(result.source, older)
-        self.assertFalse((result.root / "sources").exists())
-        self.assertEqual(
-            (older / "pkg" / f"extra{self.suffix}").read_text(
-                encoding="utf-8"
-            ),
-            "new\n",
-        )
 
     def test_workspace_rejects_tampered_profile_source(self) -> None:
         """Reject profile sources that no longer point to the owned copy."""
@@ -1074,7 +1124,7 @@ class TestProjectWorkspace(ProjectFixture):
             first.source.symlink_to(outside, target_is_directory=True)
         except (NotImplementedError, OSError):
             self.skipTest("Creating directory symlinks is unavailable")
-        with self.assertRaisesRegex(ValueError, "symbolic link"):
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
             self._prepare()
         self.assertEqual(list(outside.iterdir()), [])
 

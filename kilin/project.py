@@ -117,7 +117,6 @@ Access submodule-only configuration helpers through their actual namespace:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from configparser import ConfigParser
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -128,7 +127,7 @@ from pathlib import Path
 import re
 import shutil
 from tempfile import NamedTemporaryFile
-from typing import Callable, Final, Iterator, TYPE_CHECKING, cast
+from typing import Callable, Final, Iterator, Literal, TYPE_CHECKING, cast
 
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin._project_creation import (
@@ -160,6 +159,7 @@ from kilin.project_layout import (
     ensure_project_folders,
     install_project_resources,
     plan_project_layout,
+    validate_project_sources,
 )
 from kilin.query_formats import (
     QUERY_FORMAT_CHOICES,
@@ -299,7 +299,6 @@ _EDITABLE_SETTINGS = {
 
 def _default_profile_text(
     type_id: ProjectTypeId,
-    source: str,
     extensions: str,
 ) -> str:
     """Format the built-in profile with shared core defaults.
@@ -308,8 +307,6 @@ def _default_profile_text(
     ----------
     type_id: ProjectTypeId
         Project category written to the profile.
-    source: str
-        Source path written to the profile.
     extensions: str
         Comma-separated source extensions written to the profile.
 
@@ -334,7 +331,7 @@ def _default_profile_text(
     )
     return _DEFAULT_PROFILE.format(
         type_id=type_id,
-        source=source,
+        source=PROJECT_SOURCES_DIRECTORY,
         extensions=extensions,
         max_file_bytes=definition.max_file_bytes,
         allow_download=str(_PROFILE_ALLOW_DOWNLOAD).lower(),
@@ -422,7 +419,7 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
     extensions = ", ".join(load_project_types()[type_id].extensions)
     parser = ConfigParser()
     parser.read_string(
-        _default_profile_text(type_id, PROJECT_SOURCES_DIRECTORY, extensions)
+        _default_profile_text(type_id, extensions)
     )
     return _read_profile(parser)
 
@@ -523,8 +520,8 @@ class ProjectProfile:
     ----------
     type_id: ProjectTypeId
         Registered project-type identifier.
-    source: str
-        Source folder, relative to the project or absolute.
+    source: "sources"
+        Canonical project source directory; no other value is supported.
     extensions: tuple[str, ...]
         File extensions included during scanning.
     max_file_bytes: int
@@ -567,8 +564,8 @@ class ProjectProfile:
     ----------
     type_id: ProjectTypeId
         Registered project-type identifier.
-    source: str
-        Source folder, relative to the project or absolute.
+    source: "sources"
+        Canonical project source directory; no other value is supported.
     extensions: tuple[str, ...]
         File extensions included during scanning.
     max_file_bytes: int
@@ -617,14 +614,15 @@ class ProjectProfile:
     Notes
     -----
     Values normally come from the validated INI reader. Direct dataclass
-    construction is not validated. Model accessors return the configured MLX
+    construction validates the source layout name. Other settings are
+    validated by the INI reader. Model accessors return the configured MLX
     value only for backend="mlx" and the PyTorch value otherwise. Changes
     require constructing a new profile; the dataclass fields are frozen.
 
     """
 
     type_id: ProjectTypeId
-    source: str
+    source: Literal["sources"]
     extensions: tuple[str, ...]
     max_file_bytes: int
     backend: Backend
@@ -642,6 +640,19 @@ class ProjectProfile:
     temperature: float
     max_new_tokens: int | None
     block_unrequested_cjk: bool = _PROFILE_BLOCK_UNREQUESTED_CJK
+
+    def __post_init__(self) -> None:
+        """Reject noncanonical source names in directly constructed profiles.
+
+        Raises
+        ------
+        ValueError
+            If the source directory name is not exactly ``sources``.
+
+        """
+
+        if self.source != PROJECT_SOURCES_DIRECTORY:
+            raise ValueError("project.source must be exactly 'sources'.")
 
     def chat_model(self, backend: SelectedBackend) -> str:
         """Return the chat model configured for one selected backend.
@@ -918,7 +929,6 @@ def _creation_provenance(
 
 def _prepared_profile(
     type_id: ProjectTypeId,
-    source: str,
     settings: dict[str, object] | None,
 ) -> tuple[str, ProjectProfile, ProjectCreationProvenance]:
     """Validate and render the complete profile before filesystem writes.
@@ -927,8 +937,6 @@ def _prepared_profile(
     ----------
     type_id: ProjectTypeId
         Validated project-type identifier.
-    source: str
-        Initial source folder recorded in the profile.
     settings: dict[str, object] | None
         Optional overrides accepted by ``configure_project``.
 
@@ -940,7 +948,7 @@ def _prepared_profile(
     """
 
     extensions = ", ".join(load_project_types()[type_id].extensions)
-    text = _default_profile_text(type_id, source, extensions)
+    text = _default_profile_text(type_id, extensions)
     parser = ConfigParser()
     parser.read_string(text)
     if settings:
@@ -1007,7 +1015,7 @@ def _preparing_project(
     if on_organization is not None and not callable(on_organization):
         raise TypeError("on_organization must be callable or None.")
     text, profile, provenance = _prepared_profile(
-        type_id, PROJECT_SOURCES_DIRECTORY, settings
+        type_id, settings
     )
     layout = plan_project_layout(type_id)
     with claim_workspace(root, allocate=allocate) as actual_root:
@@ -1185,8 +1193,7 @@ def synchronize_project_workspace(
     -----
     Unlike cumulative add_project_sources, this explicit operation may replace
     local snapshot edits and remove copies deleted from the original. The
-    copy is the project's saved source folder: ``sources/`` for new mirrors,
-    the original's name for older ones, which are never renamed. Existing
+    copy is the project's canonical ``sources/`` folder. Existing
     resource templates are not restored. Synchronization is not atomic across
     all files; a failure may leave earlier snapshot changes in place.
 
@@ -1235,25 +1242,7 @@ def _synchronize_snapshot(
     """
 
     root = project.root
-    # New mirrors copy into sources/; mirrors created before that convention
-    # keep the original's name and are never renamed. No other folder is
-    # accepted, because a rebuild replaces the whole copy.
-    snapshot = next(
-        (
-            path
-            for path in (root / PROJECT_SOURCES_DIRECTORY, root / source.name)
-            if path.resolve() == project.source
-        ),
-        None,
-    )
-    if snapshot is None:
-        raise ValueError(
-            "Managed workspace project.source must be "
-            f"{PROJECT_SOURCES_DIRECTORY}/ or, for an older mirror, "
-            f"{source.name}/."
-        )
-    if snapshot.is_symlink():
-        raise ValueError("Managed source copy must not be a symbolic link.")
+    snapshot = validate_project_sources(root, project.source)
     excludes: tuple[str, ...] = ()
     if sandbox.is_relative_to(source):
         excludes = (sandbox.relative_to(source).as_posix(),)
@@ -1398,8 +1387,9 @@ def open_project(directory: str | Path) -> QAProject:
 
     Notes
     -----
-    The root and configured source must already be directories and profile.ini
-    must exist. A profile may name an absolute source outside the project. The
+    The project and its real ``sources`` directory must already exist, and
+    ``project.source`` must be exactly ``sources``. Alternative roots and
+    linked sources are rejected without moving or changing files. The
     function validates any existing managed folders, rejecting links and
     nondirectories, but never creates missing folders or restores templates.
     It loads no models. A pending creation marker is an error, not permission
@@ -1421,7 +1411,7 @@ def _read_project(
         Existing workspace containing a saved profile.
     require_registered_type: bool
         Require the current runtime's available project type. False is
-        reserved for historical recording inspection; it still validates
+        reserved for read-only project inspection; it still validates
         the identifier syntax, settings and filesystem layout, but must
         not initialize the current plugin catalogs.
 
@@ -1450,12 +1440,7 @@ def _read_project(
         parser, require_registered_type=require_registered_type,
     )
     provenance = _read_creation_provenance(parser)
-    source = Path(profile.source).expanduser()
-    if not source.is_absolute():
-        source = root / source
-    source = source.resolve(strict=True)
-    if not source.is_dir():
-        raise NotADirectoryError(f"Choose a source folder: {source}")
+    source = validate_project_sources(root)
 
     for name in CORE_PROJECT_FOLDERS:
         folder = root / name
@@ -1643,6 +1628,10 @@ def _read_profile(
 
     """
 
+    source = _required(parser, "project", "source")
+    if source != PROJECT_SOURCES_DIRECTORY:
+        raise ValueError("project.source must be exactly 'sources'.")
+
     type_id_value = _required(parser, "project", "type_id")
     if require_registered_type:
         _require_project_type(type_id_value, "project.type_id")
@@ -1706,7 +1695,7 @@ def _read_profile(
 
     return ProjectProfile(
         type_id=type_id,
-        source=_required(parser, "project", "source"),
+        source=cast('Literal["sources"]', source),
         extensions=extensions,
         max_file_bytes=_positive_integer(
             parser,

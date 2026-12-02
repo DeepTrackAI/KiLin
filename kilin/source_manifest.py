@@ -11,7 +11,7 @@ lifecycle operations.
 
 Key Features
 ------------
-- Immutable snapshots, accepted defaults, and explicit root rebinding.
+- Immutable snapshots bound to the canonical project sources directory.
 - Transactional role and relation edits, suppressions and orphan resolution.
 - Deterministic bibliography discovery under accepted detector identities.
 - Revision and exact-content conflict detection with atomic publication.
@@ -66,7 +66,9 @@ from kilin.conversation_ownership import (
     ConversationFileLock, ConversationLockedError,
 )
 from kilin.project import QAProject, _read_project
-from kilin.project_layout import source_scan_exclusions
+from kilin.project_layout import (
+    source_scan_exclusions, validate_project_sources,
+)
 from kilin.project_type import project_type, project_type_catalog
 from kilin.repository import scan_repository
 from kilin.source_organization import SourceOrganization, _identifier
@@ -120,7 +122,7 @@ class SourceManifestInspection:
     snapshot: SourceManifestSnapshot
         Saved state and exact-content identity.
     source_root: SourceRoot
-        Current profile's resolved source-root binding.
+        Validated canonical source-root binding.
     selected: tuple[str, ...]
         Authoritative scanner and managed-import selection.
     active_files: tuple[SourceRole, ...]
@@ -250,9 +252,6 @@ class SourceManifestPreview:
         Explicitly adopt the current installed type's declarations.
     role_mapping, relation_mapping: tuple[tuple[str, str], ...]
         Explicit resolutions for previously used vocabulary identifiers.
-    rebind: bool
-        Explicitly accept the current configured root, marking old paths
-        unresolved before materializing new assignments.
     adopt_detector_versions: bool
         Explicitly accept installed detector implementations.
     discovery: SourceDiscovery
@@ -268,7 +267,6 @@ class SourceManifestPreview:
     adopt_type_defaults: bool
     role_mapping: tuple[tuple[str, str], ...]
     relation_mapping: tuple[tuple[str, str], ...]
-    rebind: bool
     adopt_detector_versions: bool = False
     discovery: SourceDiscovery = SourceDiscovery()
 
@@ -309,8 +307,8 @@ class SourceLifecycleResult:
     Attributes
     ----------
     inspection: SourceManifestInspection | None
-        Current resolved organization, when safe to inspect. A changed root
-        can be inspected but cannot be automatically rebound.
+        Current resolved organization, when its canonical source binding can
+        be validated. Unsupported bindings are rejected without rebinding.
     added_files: tuple[SourceRole, ...]
         Newly persisted default assignments in this batch.
     discovery: SourceDiscovery
@@ -456,7 +454,7 @@ def _current_project(project: QAProject) -> QAProject:
 
 
 def _binding(project: QAProject) -> SourceRoot:
-    """Bind file identities to the resolved configured source directory.
+    """Bind file identities after validating the canonical source directory.
 
     Parameters
     ----------
@@ -466,13 +464,11 @@ def _binding(project: QAProject) -> SourceRoot:
     Returns
     -------
     SourceRoot
-        Relative identity when contained in the workspace; otherwise absolute.
+        Project-relative identity that survives moving the whole workspace.
 
     """
-    root, source = project.root.resolve(), project.source.resolve()
-    if source.is_relative_to(root):
-        return SourceRoot("project", source.relative_to(root).as_posix())
-    return SourceRoot("absolute", source.as_posix())
+    validate_project_sources(project.root, project.source)
+    return SourceRoot("project", "sources")
 
 
 def _selected(project: QAProject) -> tuple[str, ...]:
@@ -953,7 +949,7 @@ def _change_settings(
 
 def _propose(
     manifest: SourceManifest, selected: tuple[str, ...], binding: SourceRoot,
-    edits: tuple[SourceManifestEdit, ...], *, rebind: bool,
+    edits: tuple[SourceManifestEdit, ...],
 ) -> SourceManifest:
     """Reconcile selection and apply explicit edits as one proposed state.
 
@@ -967,8 +963,6 @@ def _propose(
         Current configured root identity.
     edits: tuple[SourceManifestEdit, ...]
         Ordered explicit edits; validation of graph cycles occurs at the end.
-    rebind: bool
-        Permit a changed root only with deliberate invalidation of old roles.
 
     Returns
     -------
@@ -983,11 +977,9 @@ def _propose(
     unresolved = {r.path: r for r in manifest.unresolved}
     available = set(selected)
     if binding != manifest.source_root:
-        if not rebind:
-            raise SourceManifestConflict(
-                "Source root changed; preview an explicit rebind first."
-            )
-        unresolved = {p: UnresolvedSource(p, "root_rebound") for p in files}
+        raise SourceManifestConflict(
+            "Source root does not match the project sources directory."
+        )
     for path in files.keys() - available:
         unresolved.setdefault(path, UnresolvedSource(path, "removed"))
     # A structurally inspectable orphan edge must not become active merely
@@ -1053,7 +1045,7 @@ def _propose(
         else:
             raise ValueError("Unknown source-manifest edit record.")
     return replace(
-        manifest, source_root=binding, files=tuple(files.values()),
+        manifest, files=tuple(files.values()),
         relations=tuple(links.values()),
         suppressed_automatic=tuple(suppressed),
         unresolved=tuple(unresolved.values()),
@@ -1064,7 +1056,7 @@ def _preview(
     current: QAProject, edits: tuple[SourceManifestEdit, ...], *,
     organization: SourceOrganization | None, adopt_type_defaults: bool,
     role_mapping: tuple[tuple[str, str], ...],
-    relation_mapping: tuple[tuple[str, str], ...], rebind: bool,
+    relation_mapping: tuple[tuple[str, str], ...],
     adopt_detector_versions: bool = False,
     before: SourceManifestInspection | None = None,
 ) -> SourceManifestPreview:
@@ -1084,8 +1076,6 @@ def _preview(
         Explicit resolutions for used roles.
     relation_mapping: tuple[tuple[str, str], ...]
         Explicit resolutions for used relations.
-    rebind: bool
-        Whether to explicitly accept a changed source root.
     adopt_detector_versions: bool, optional
         Explicitly accept installed detector identities.
     before: SourceManifestInspection | None, optional
@@ -1098,9 +1088,9 @@ def _preview(
 
     """
     if any(type(flag) is not bool for flag in (
-        rebind, adopt_type_defaults, adopt_detector_versions,
+        adopt_type_defaults, adopt_detector_versions,
     )):
-        raise ValueError("Rebind and adoption flags must be booleans.")
+        raise ValueError("Adoption flags must be booleans.")
     if organization is not None and (
         adopt_type_defaults or type(organization) is not SourceOrganization
     ):
@@ -1137,8 +1127,7 @@ def _preview(
             accepted, detector_versions=detector_versions(
                 accepted.declaration),
         ))
-    after = _propose(manifest, before.selected, before.source_root, edits,
-                     rebind=rebind)
+    after = _propose(manifest, before.selected, before.source_root, edits)
     after, discovery = reconcile_discovery(
         current.root, current.source, current.profile.max_file_bytes,
         after, before.selected, retained_versions=before.retained_versions,
@@ -1163,7 +1152,7 @@ def _preview(
     _serialize(after)
     return SourceManifestPreview(
         current.root, before, after, edits, organization, adopt_type_defaults,
-        role_mapping, relation_mapping, rebind, adopt_detector_versions,
+        role_mapping, relation_mapping, adopt_detector_versions,
         discovery,
     )
 
@@ -1174,7 +1163,7 @@ def preview_source_manifest(
     adopt_type_defaults: bool = False,
     role_mapping: Mapping[str, str] | None = None,
     relation_mapping: Mapping[str, str] | None = None,
-    rebind: bool = False, adopt_detector_versions: bool = False,
+    adopt_detector_versions: bool = False,
 ) -> SourceManifestPreview:
     """Preview an atomic batch, reconciliation or explicit settings change.
 
@@ -1194,8 +1183,6 @@ def preview_source_manifest(
     relation_mapping: Mapping[str, str] | None, optional
         Explicit old-to-new relation IDs. Include an identity mapping to
         explicitly accept a changed behavior.
-    rebind: bool, optional
-        Permit a different configured root, retaining old records inactive.
     adopt_detector_versions: bool, optional
         Accept installed detector versions without changing the saved type
         declarations. Automatic edge changes are included in the preview.
@@ -1208,7 +1195,7 @@ def preview_source_manifest(
     """
     return _preview(
         _current_project(project), tuple(edits), organization=organization,
-        adopt_type_defaults=adopt_type_defaults, rebind=rebind,
+        adopt_type_defaults=adopt_type_defaults,
         adopt_detector_versions=adopt_detector_versions,
         role_mapping=_mapping(role_mapping),
         relation_mapping=_mapping(relation_mapping),
@@ -1268,7 +1255,7 @@ def apply_source_manifest(
             current, preview.edits, organization=preview.organization,
             adopt_type_defaults=preview.adopt_type_defaults,
             role_mapping=preview.role_mapping,
-            relation_mapping=preview.relation_mapping, rebind=preview.rebind,
+            relation_mapping=preview.relation_mapping,
             adopt_detector_versions=preview.adopt_detector_versions,
             before=inspected,
         )
@@ -1333,8 +1320,8 @@ def refresh_source_manifest(
     -------
     SourceLifecycleResult
         One batch outcome, or an actionable error when reconciliation is
-        unsafe. Missing metadata requires explicit initialization; changed
-        roots require explicit rebinding. No installed defaults are adopted.
+        unsafe. Missing metadata requires explicit initialization; source
+        roots outside ``sources`` are rejected. No defaults are adopted.
 
     Notes
     -----
@@ -1354,7 +1341,7 @@ def refresh_source_manifest(
             inspected = _inspect(current)
             preview = _preview(
                 current, (), organization=None, adopt_type_defaults=False,
-                role_mapping=(), relation_mapping=(), rebind=False,
+                role_mapping=(), relation_mapping=(),
                 before=inspected,
             )
             # Source operations do not share the semantic writer lease.

@@ -77,7 +77,7 @@ class SourceOrganizationPanel {
   /** List fields that participate in a prospective settings change. */
   settingsFields() {
     return ["roles", "default-role", "relation-types", "rules", "role-mapping",
-      "relation-mapping", "adopt-type", "adopt-detectors", "rebind"];
+      "relation-mapping", "adopt-type", "adopt-detectors"];
   }
 
   /** Read only the saved, canonical state supplied by the engine. */
@@ -369,7 +369,7 @@ class SourceOrganizationPanel {
     this.element("relation-types").value = JSON.stringify(org?.relation_types || {}, null, 2);
     this.element("rules").value = JSON.stringify(org?.automatic_rules || [], null, 2);
     for (const id of ["role-mapping", "relation-mapping"]) this.element(id).value = "{}";
-    for (const id of ["adopt-type", "adopt-detectors", "rebind"]) this.element(id).checked = false;
+    for (const id of ["adopt-type", "adopt-detectors"]) this.element(id).checked = false;
     this.savedSettings = this.settingsFingerprint();
   }
 
@@ -458,7 +458,6 @@ class SourceOrganizationPanel {
       if (!mapping || typeof mapping !== "object" || Array.isArray(mapping)) throw new Error("Mappings must be JSON objects.");
       if (Object.keys(mapping).length) fields[key] = mapping;
     }
-    if (this.element("rebind").checked) fields.rebind = true;
     if (this.element("adopt-detectors").checked) fields.adopt_detector_versions = true;
     return fields;
   }
@@ -744,7 +743,7 @@ class SourceOrganizationPanel {
     if (manifest && this.dialog.open) {
       const org = manifest.organization;
       const root = this.inspection.source_root;
-      this.element("identity").textContent = `Revision ${this.inspection.revision}; source root ${root.base}: ${root.path}. ${this.inspection.binding_matches ? "Binding matches." : "Binding differs; preview explicit rebind in settings."}`;
+      this.element("identity").textContent = `Revision ${this.inspection.revision}; source root ${root.base}: ${root.path}. ${this.inspection.binding_matches ? "Binding matches." : "Source root is invalid; inspect the project sources directory."}`;
       this.element("provenance").textContent = `Accepted default: ${org.default_role}. Type provenance: ${org.derived_from.project_type} ${org.derived_from.project_type_version}. Detector versions: ${JSON.stringify(org.detector_versions)}.`;
       this.options("role", [["", "Choose role…"], ...org.roles.map((role) => [role, role])]);
       this.options("relation", Object.entries(org.relation_types).map(([id, spec]) => [id, `${id} (${spec.behavior})`]));
@@ -873,7 +872,7 @@ class SourceOrganizationPanel {
     const pending = this.inspection?.pending_roles?.length || 0;
     const summary = !openProject ? "Open a project to edit source organization."
       : !usable ? "Source organization unavailable; inspect before editing."
-        : !binding ? "Source root changed; explicit rebind is required."
+        : !binding ? "Source root is invalid; inspect the project sources directory."
           : `${this.inspection.selected.length} selected files · ${pending} pending roles`;
     this.element("workspace").classList.toggle("hidden", !openProject);
     this.element("workspace-status").textContent = [summary, this.lifecycleNotice,
@@ -915,7 +914,7 @@ class SourceOrganizationPanel {
     this.element("stage-link").disabled = !editable || !binding || paths.length !== 1
       || !this.canEditRole(paths[0]) || !this.element("relation").value
       || !this.canEditRole(this.element("target").value);
-    this.element("preview").disabled = !editable || (!binding && !this.element("rebind").checked)
+    this.element("preview").disabled = !editable || !binding
       || !Number.isSafeInteger(this.inspection?.revision);
     this.element("apply").disabled = !editable || !this.preview?.changed || !this.preview.preview_id;
     for (const button of this.dialog.querySelectorAll(".source-org-edit-action")) {

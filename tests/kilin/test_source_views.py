@@ -427,14 +427,14 @@ class TestSourceViews(unittest.TestCase):
         )
         inspected = replace(self.inspection, snapshot=snapshot,
                             source_root=external)
-        view = resolve_source_view(inspected, self.inventory,
-                                   SourcePolicy(purpose="raw"), self.scope)
-        self.assertIn(UnavailableMember(self.a, "raw_unavailable"),
-                      view.unavailable)
+        with self.assertRaisesRegex(ValueError, "project sources"):
+            resolve_source_view(inspected, self.inventory,
+                                SourcePolicy(purpose="raw"), self.scope)
+        view = self.view()
         with patch.object(Path, "read_bytes", side_effect=AssertionError):
-            with self.assertRaisesRegex(SourceViewConflict, "workspace"):
+            with self.assertRaisesRegex(SourceViewConflict, "Source root"):
                 read_source_bytes(self.project.root, self.root, view, self.a)
-        with self.assertRaisesRegex(SourceViewConflict, "rebind"):
+        with self.assertRaisesRegex(SourceViewConflict, "project sources"):
             resolve_source_view(replace(self.inspection, source_root=external),
                                 self.inventory)
 

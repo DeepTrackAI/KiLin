@@ -112,14 +112,14 @@ an error, allowing the GUI to request fresh defaults for a valid selection.
 Reinstall or correct the definition or its required tools and restart to
 restore availability; saved workspaces require no migration.
 
-A project type does not name the source folder: every new project uses
+A project type does not name the source folder: every project uses
 `sources/`. See
 [workspace source convention](project_workspaces.md#source-directory-convention)
-for the layout and how existing projects keep theirs. A new type cannot bypass
-the core's creation-only ownership rules or authorize reuse of an occupied
-workspace. Empty projects are
-supported for every type. Missing welcome content has generic fallbacks;
-project-type prompts, tools and retrieval policies still control answers.
+for the required layout and rejection of unsupported source paths. A type
+cannot bypass the core's creation-only ownership rules or authorize reuse of
+an occupied workspace. Empty projects are supported for every type. Missing
+welcome content has generic fallbacks; project-type prompts, tools and
+retrieval policies still control answers.
 
 Each intent key names an operation. Its fields may supply a description,
 shortcuts, wording `cues` that set the intent, `requires` patterns a

@@ -88,7 +88,6 @@ from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.model_settings import (
     SourceCardGenerationSettings,
-    default_source_card_generation_settings,
     read_source_card_generation_settings,
     write_source_card_generation_settings,
 )
@@ -201,6 +200,7 @@ from kilin.project import (
     delete_project,
     open_project,
 )
+from kilin.project_layout import validate_project_sources
 from kilin.repository import DEFAULT_EXTENSIONS, scan_repository
 from kilin.repository_reason_codes import (
     SELECTION_REASON_CODES,
@@ -1233,14 +1233,9 @@ class ChatEngine:
                     continue
                 if type_id is not None and saved_type_id != type_id:
                     continue
-                if not source_text.strip():
+                if source_text != PROJECT_SOURCES_DIRECTORY:
                     continue
-                source = Path(source_text).expanduser()
-                source_path = (
-                    source if source.is_absolute() else folder / source
-                )
-                if not source_path.is_dir():
-                    continue
+                validate_project_sources(folder)
                 chat_records = tuple(
                     (folder / "logs" / "traces").glob("conversation_*.json")
                 )
@@ -4396,8 +4391,12 @@ class ChatEngine:
             return
 
         try:
+            source_root = validate_project_sources(
+                self.session.project.root, self.session.project.source,
+            )
+            open_project(self.session.project.root)
             report = {
-                "repository": str(self.session.project.source),
+                "repository": str(source_root),
                 "selected_files": [evidence.path.as_posix()],
             }
             # Read as the index read it, so line numbers match.

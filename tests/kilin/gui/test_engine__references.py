@@ -10,17 +10,20 @@ Tests use lightweight event and turn objects, without Qt or models.
 
 from __future__ import annotations
 
+from configparser import ConfigParser
 from pathlib import Path
 import json
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from kilin.gui.engine import (
     ChatEngine, _reference_context, _turn_payloads
 )
 from kilin.answer_timeline import AnswerTimeline, AnswerTimelineStep
 from kilin.rag import ConversationTurn, Evidence
+from kilin.project import initialize_project
 
 
 class TestReferencePreview(unittest.TestCase):
@@ -71,7 +74,9 @@ class TestReferencePreview(unittest.TestCase):
     def test_engine_opens_only_saved_evidence(self) -> None:
         """Reject unknown citations and fall back to saved evidence."""
         with TemporaryDirectory() as temporary:
-            source = Path(temporary).resolve()
+            root = Path(temporary).resolve()
+            project = initialize_project(root / "project", "code")
+            source = project.source
             file = source / "notes.md"
             file.write_text(
                 "before\nmemory\ncapacity\nafter\n", encoding="utf-8"
@@ -87,7 +92,7 @@ class TestReferencePreview(unittest.TestCase):
             events: list[dict[str, object]] = []
             engine = ChatEngine(source, events.append)
             engine.session = SimpleNamespace(
-                project=SimpleNamespace(source=source),
+                project=project,
                 turns=[SimpleNamespace(evidence=(evidence,))],
                 _reads_as_code=lambda: False,
             )
@@ -95,6 +100,7 @@ class TestReferencePreview(unittest.TestCase):
             engine.preview_reference(0, 1)
             self.assertEqual(events[-1]["event"], "reference_preview")
             self.assertEqual(events[-1]["path"], "notes.md")
+            self.assertEqual(events[-1]["lines"][0]["text"], "before")
             engine.preview_reference(0, 2)
             self.assertEqual(events[-1]["event"], "reference_error")
 
@@ -104,6 +110,38 @@ class TestReferencePreview(unittest.TestCase):
             self.assertTrue(
                 all(line["highlighted"] for line in events[-1]["lines"])
             )
+
+    def test_invalid_source_root_uses_saved_passage_without_reading(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            project = initialize_project(root / "project", "code")
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "notes.md").write_text("unrelated", encoding="utf-8")
+            evidence = Evidence(1, Path("notes.md"), 1, 1, None, "saved")
+            events = []
+            engine = ChatEngine(root, events.append)
+            engine.session = SimpleNamespace(
+                project=SimpleNamespace(root=project.root, source=outside),
+                turns=[SimpleNamespace(evidence=(evidence,))],
+                _reads_as_code=lambda: False,
+            )
+            for changed_profile in (False, True):
+                with self.subTest(changed_profile=changed_profile):
+                    if changed_profile:
+                        engine.session.project = project
+                        profile = project.root / "profile.ini"
+                        config = ConfigParser()
+                        config.read(profile, encoding="utf-8")
+                        config.set("project", "source", str(outside))
+                        with profile.open("w", encoding="utf-8") as stream:
+                            config.write(stream)
+                    with patch("kilin.gui.engine.read_repository_files",
+                               side_effect=AssertionError("Unexpected read")):
+                        engine.preview_reference(0, 1)
+                    self.assertEqual(events[-1]["event"], "reference_preview")
+                    self.assertIn("saved passage", events[-1]["note"])
+                    self.assertEqual(events[-1]["lines"][0]["text"], "saved")
 
 
 class TestAnswerTimelines(unittest.TestCase):

@@ -153,7 +153,7 @@ from functools import partial
 from hashlib import sha256
 import json
 from math import isfinite
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import platform
 import re
 import sys
@@ -229,7 +229,9 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
-from kilin.project_layout import source_scan_exclusions
+from kilin.project_layout import (
+    source_scan_exclusions, validate_project_sources,
+)
 from kilin.question_suggestions import (
     Suggestion,
     SuggestionWords,
@@ -279,9 +281,6 @@ from kilin.source_views import (
     SourceView,
     SourceViewConflict, capture_source_inventory, resolve_source_view,
     validate_source_view,
-)
-from kilin.retrievals.strategies.retrieval_semantic import (
-    _validate_semantic_embeddings,
 )
 from kilin.retrievals.source_coverage import (
     asks_for_all_sources,
@@ -3448,7 +3447,8 @@ class RAGSession:
         Parameters
         ----------
         project: QAProject
-            The project reopened after its sources changed.
+            The project after its sources changed. The saved profile is
+            reopened and the captured source directory validated first.
         on_organization: Callable or None, optional
             Observe the semantic outcome before indexing starts, including
             when subsequent indexing fails. Defaults to None.
@@ -3468,6 +3468,10 @@ class RAGSession:
 
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
+        # Reject stale or fabricated layouts before changing the session,
+        # publishing semantic state, or opening an indexing trace.
+        validate_project_sources(project.root, project.source)
+        project = open_project(project.root)
         self.project = project
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
@@ -4846,10 +4850,10 @@ class RAGSession:
             If the loaded index and current source binding disagree.
 
         """
+        validate_project_sources(self.project.root, self.project.source)
         inspection = inspect_source_manifest(self.project)
         binding = inspection.source_root
-        source = (self.project.root / binding.path if binding.base == "project"
-                  else Path(binding.path)).resolve()
+        source = (self.project.root / binding.path).resolve()
         if source != getattr(self, "_prepared_source_root",
                              self.project.source.resolve()):
             raise SourceViewConflict("Source root changed; refresh sources.")

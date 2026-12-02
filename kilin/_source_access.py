@@ -42,7 +42,7 @@ def selected_source_file(
     project_root: pathlib.Path
         Workspace root, containing project state and managed sources.
     source_root: pathlib.Path
-        Saved profile's source directory, which must be in the workspace.
+        Canonical real ``sources`` directory inside the workspace.
     path: pathlib.Path
         Source-relative file path, as recorded by the source inventory.
     selected: Collection[pathlib.Path]
@@ -57,9 +57,9 @@ def selected_source_file(
     Notes
     -----
     No fallback searches the workspace root or an original import folder.
-    Paths inherited from legacy profiles outside the workspace are not
-    read by tools through this helper. The checks do not prevent an
-    uncooperative process from changing files after validation.
+    Alternate source roots are not read through this helper. The checks
+    do not prevent an uncooperative process from changing files or links
+    after validation.
 
     """
 
@@ -74,7 +74,8 @@ def selected_source_file(
         source = source_root.resolve(strict=True)
         if (
             source_root.is_symlink() or source_root.is_junction()
-            or not source.is_relative_to(root)
+            or source_root != root / "sources"
+            or source != root / "sources"
             or not source.is_dir()
         ):
             return None

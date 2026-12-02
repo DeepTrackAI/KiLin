@@ -32,6 +32,7 @@ from tests.kilin._rag_support import (
     _evidence,
     _intent,
     _session,
+    _source_project,
     _turn,
 )
 
@@ -1110,8 +1111,9 @@ class TestRAGDefensiveFallbacks(unittest.TestCase):
         """Create isolated state and arrange test-specific fixtures."""
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.session = _session(self.root)
+        self.session.project = _source_project(self.root)
         self.session.project.indexes.mkdir()
         self.session.project.source.mkdir()
         self.embedding = FakeEmbeddings()

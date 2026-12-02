@@ -37,12 +37,12 @@ not currently use a templated tool. Users can add Markdown templates or
 other resources manually under `templates/<registered_tool_name>/`.
 The `outputs/` directory is a general area for
 project-owned results. Neither `outputs/` nor `templates/` is indexed as a
-source directory by default. When a project's source is its own root
-(`source = .`), KíLín's RAG scans explicitly exclude these managed
-folders and the project-owned metadata files `profile.ini`, `sources.json`,
-`source_snapshot.json`, `source_manifest.json` and its lock sidecar;
-ordinary external source directories and files
-with these names are not globally excluded.
+source directory. All project scans are rooted in `sources/`, so managed
+folders and project-root metadata are outside the source inventory. User
+files or directories inside `sources/` may use these same names. The reserved
+`.kilin_versions/` directory is excluded from ordinary scans; only explicitly
+recorded retained versions are selected separately. Standalone
+`scan_repository()` calls can still scan arbitrary directories.
 
 The derived `indexes/index_source_state.json` records the physical source
 inventory used for index reuse; it is distinct from `sources.json` (managed
@@ -55,8 +55,10 @@ accepted defaults and relationships once per completed batch. The optional
 `on_organization` observer reports new assignments, pending roles, retained
 versions, proposals and reconciliation errors without changing physical API
 return types. Use `refresh_source_manifest()` for manually arrived files.
-A changed source root must be explicitly rebound; an ordinary refresh cannot
-transfer old assignments to a different corpus.
+The semantic format is `kilin-source-manifest-v2`, with a canonical
+`project:sources` binding. Rebinding and older semantic formats are rejected;
+there is no migration or compatibility field. Moving a complete current
+workspace preserves its relative binding and accepted assignments.
 See [Accepted source organization](source_manifest.md) for the schema,
 editing API, reconciliation, and writer ownership.
 See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)
@@ -64,7 +66,7 @@ for cache reuse and rebuild behavior.
 
 ### Source-directory convention
 
-Every new project keeps its sources in `sources/`, whatever its project type
+Every project keeps its sources in `sources/`, whatever its project type
 and however it is created: `initialize_project()`,
 `prepare_project_workspace()`, and `prepare_sources_workspace()` all create
 it. The name is the core constant
@@ -73,12 +75,14 @@ Project types decide how sources are read, indexed, and answered, not the
 folder name, so a project-type JSON file has no `source_directory` field and
 one that still names it is rejected as an unknown setting.
 
-Existing projects keep the `source` recorded in their `profile.ini`, for
-example `documents/` or `repository/` from before this convention.
-`open_project()` reads that path unchanged and performs no filesystem writes;
-no folder is renamed or moved. A single-source mirror made before the
-convention keeps its copy under the original's name, and
-`synchronize_project_workspace()` updates it there.
+The saved `[project] source` value is required and must be exactly `sources`.
+The field declares the current layout; it cannot redirect source access.
+Project-root sources, `documents`, `repository`, original-name mirrors,
+absolute paths, and alternate spellings such as `./sources` are rejected in
+both the core and GUI. The physical `sources/` entry must exist as a real
+directory: files, symbolic links, and junctions are rejected. Opening and
+validation never move, rename, delete, or migrate an unsupported layout.
+Private profile writers expose no configurable source-root argument.
 
 ### Selected sources and authorized reads
 
@@ -87,9 +91,9 @@ workspace**, not arbitrary files visible on the host filesystem. Imports
 from external folders are explicit user operations; a name or relative
 path written inside an imported document never authorizes another import.
 The current index source state records selected relative paths. The
-project's configured source root determines where those names resolve,
-while a shared core check rejects paths outside the workspace and
-symlinks. A selected file missing from its managed location is reported
+project's canonical `sources/` directory determines where those names
+resolve, while a shared core check rejects alternate roots, traversal,
+symbolic links, and junctions. A selected file missing from its managed location is reported
 unavailable, not substituted from the workspace root or original folder.
 
 For example, `.bib` and `.bbl` are ordinary selectable literature sources:
@@ -129,10 +133,9 @@ subclass of `kilin.WorkspaceOccupiedError`. Other nonempty destinations,
 partial initialization, linked roots, and in-progress creation are rejected.
 Even malformed `profile.ini` entries count as an existing project. Creating
 inside another project's directory is also rejected. There is no creation
-option that overrides these safeguards. A single-source mirror also rejects
-source basenames that would alias managed state, such as `logs`, `indexes`,
-`profile.ini`, or the creation marker. Import such folders with the cumulative
-`sources/` API instead; their basenames are safe beneath that managed root.
+option that overrides these safeguards. Source basenames do not select a
+project source root: single-folder mirrors always copy into `sources/`,
+and cumulative imports allocate entries beneath that directory.
 
 For automatic workspace naming, omit `workspace_directory` and supply
 `workspace_root`. With sources, the core derives a base name from the first
@@ -181,9 +184,9 @@ copied file it records the copy's size and modification time at import
 apart; manifests written before stamps existed remain valid. Later imports
 respect the saved profile and never modify it implicitly. Existing source
 folders are copied into a new destination rather than adopted in place.
-Previously saved root-as-source or external-source profiles remain readable;
-opening them does not reinterpret their source layout. Model loading is a
-separate session operation.
+Root-as-source, external-source, and other noncanonical profiles are rejected
+without changing their files or source layout. Model loading is a separate
+session operation.
 
 ### Callers updating existing projects
 
@@ -245,9 +248,11 @@ of implicitly reopening it. As a result:
 
 - Edits and new user-created templates remain untouched on reopening.
 - Templates deliberately deleted by a user stay deleted.
-- Missing folders remain missing on read-only opening. Explicitly call
-  `kilin.project_layout.ensure_project_folders(root)` to restore empty core
-  folders, and `install_project_resources()` to repair selected resources.
+- Missing derived or resource folders remain missing on read-only opening.
+  Explicitly call `kilin.project_layout.ensure_project_folders(root)` to
+  restore empty core folders, and `install_project_resources()` to repair
+  selected resources. A missing `sources/` directory is an invalid project,
+  not a derived-cache repair case.
 - Existing, unrelated template files are never removed simply because they
   are not mentioned by the current project type.
 - A missing selected template causes the report tool to report an error
@@ -376,8 +381,8 @@ content, and such errors must be reported to the user.
 When a source snapshot is deleted through
 `kilin.remove_workspace_sources(project, paths)`, only files within a
 managed `sources/` folder can be removed. Original source paths are not
-modified, and `sources.json` is updated to reflect removed entries. Projects
-with external or root-as-source locations cannot use that deletion API.
+modified, and `sources.json` is updated to reflect removed entries. The API
+revalidates the current profile and canonical source directory before removal.
 Index refreshing is a separate core operation.
 
 `kilin.preview_project_sources(project, paths)` previews cumulative imports
@@ -494,7 +499,10 @@ The following GUI-independent core functions manage user-owned files:
   inside **either** `outputs/` or `templates/`, but cannot remove the managed
   folders themselves.
 - `kilin.list_project_files(project)` provides a filesystem inventory,
-  including empty folders, without importing the GUI.
+  including empty folders, without importing the GUI. It revalidates the
+  captured source directory and saved profile, and prunes symbolic links
+  and junctions before enumerating their contents. An unavailable project
+  type does not prevent listing, and missing derived folders remain missing.
 
 All paths are checked for containment and symlink traversal. These
 operations do not require a model or reindexing, and the GUI only delegates
@@ -560,9 +568,8 @@ with a trailing `/` rather than invented by the frontend.
 
 Creation, read-only opening, explicit updates and generated output publication
 are distinct operations because they protect different user-owned state.
-A layout change must account for both newly initialized projects and saved
-profiles with older source locations; installing a new default is not an
-implicit repair or migration.
+The same layout validation applies to new and saved projects. Unsupported
+source locations are rejected without an implicit repair or migration.
 
 Review `project._preparing_project`, `project_transaction.py`,
 `project_layout.py`, `workspace_resources.py` and the affected `workspace.py`

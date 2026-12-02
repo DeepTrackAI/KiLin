@@ -760,9 +760,9 @@ Membership and availability differ: a selected file without extracted
 passages can be a member, reported as `unindexed`. A missing or unresolved
 related path is reported as `unselected` or `unresolved` and is not included
 in usable membership. `raw_unavailable` identifies missing captured byte
-identity or a source root outside the workspace; it need not imply that
-indexed evidence is absent. The view does not assert that a source was read
-or that its content supports a claim.
+identity; it need not imply that indexed evidence is absent. Noncanonical
+source roots are rejected before creating a view. The view does not assert
+that a source was read or that its content supports a claim.
 
 ### Capturing and validating an operation
 

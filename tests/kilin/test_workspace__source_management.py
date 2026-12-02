@@ -263,11 +263,13 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
         )
         original = external / "analysis.py"
         original.write_text("number = 1\n", encoding="utf-8")
-        project = open_project(external)
-        self.assertEqual(project.source, external)
-        with self.assertRaisesRegex(ValueError, "managed sources"):
+        before = profile.read_bytes()
+        with self.assertRaisesRegex(ValueError, "project.source"):
+            open_project(external)
+        with self.assertRaisesRegex(ValueError, "project.source"):
             remove_workspace_sources(project, ["sources/analysis.py"])
-        self.assertTrue(original.is_file())
+        self.assertEqual(profile.read_bytes(), before)
+        self.assertEqual(original.read_text(), "number = 1\n")
 
     def test_removed_explicit_file_is_no_longer_scanned(self) -> None:
         """RAG selection tracks only remaining direct import snapshots."""

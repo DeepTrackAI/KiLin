@@ -79,8 +79,10 @@ An empty newly created managed workspace is valid. It uses the same
 as a populated project; no example corpus is invented. Creation eligibility
 and later import APIs are documented with
 [workspace creation](project_workspaces.md#creation-opening-and-explicit-updates).
-Opening a saved profile retains its source path. Outputs/templates are
-separately managed user files, not automatically added to source indexing.
+Opening a saved profile requires the canonical real `sources/` directory.
+Alternative roots and source-root rebinding are rejected without changing
+user files. Outputs/templates are separately managed user files and remain
+outside source indexing.
 
 After explicit source changes, the GUI asks the core to refresh indexes.
 Imports and indexing are not a single multi-file transaction: successful

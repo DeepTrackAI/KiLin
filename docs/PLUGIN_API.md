@@ -181,7 +181,7 @@ Treat indexed data and host-owned records as read-only.
 
 | `ToolContext` field | Supported behavior |
 | --- | --- |
-| `project_root`, `source_root` | Workspace root and optional saved source root. |
+| `project_root`, `source_root` | Workspace root and optional canonical `sources/` root. |
 | `chunks`, `graph`, `rank`, `retrieval_count` | Indexed `Chunk` records, `CodeGraph`, complete hybrid ranking and configured retrieval count. |
 | `source_files()`, `unsearchable(paths)` | Selected source paths and sizes; files without indexed text. |
 | `source_view(policy, scope)` | Optional host factory returning `ToolSourceServices` bound to one operation generation. |
@@ -347,9 +347,10 @@ configuration, write its files or invent interaction events. See
 
 Use `selected_paths(context)` to obtain the active selected-source inventory.
 `selected_source_file(project_root, source_root, path, selected)` validates a
-selected source-relative regular file and returns a contained path or `None`;
-it does not search arbitrary folders or accept symlink traversal. Handle an
-absent `source_root` explicitly. These helpers are not a security sandbox.
+selected source-relative regular file under the project's real `sources/`
+directory and returns a contained path or `None`. It rejects alternate roots,
+symlinks, and junctions. Handle an absent `source_root` explicitly. These
+helpers are not a security sandbox.
 `save_output_file(project_root, name, text)` writes a text output under a safe,
 unique filename in the workspace's outputs folder without overwriting an
 existing file. Use relative imports for package-local code and locate owned assets relative
