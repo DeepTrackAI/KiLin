@@ -574,13 +574,11 @@ settings remain authoritative: later changes to packaged defaults or user
 preferences affect new projects, not existing ones. To change an existing
 project's choices, use Settings rather than deleting its saved profile.
 
-Earlier KíLín versions stored effort levels, router models, and search depth
-in `effort_levels.json`, and model substitutions in `model_choices.json`.
-When opening an older project, the GUI imports compatible values into
-`profile.ini` and removes the legacy files after saving the settings.
-Customized per-level retrieval counts in legacy data can supply the new
-search-depth steps; unchanged legacy defaults do not override the current
-search-depth defaults. Changing a language model does not rebuild the index;
+Historical `effort_levels.json` and `model_choices.json` files are ignored
+and left untouched. Back up these files and transfer any desired old choices
+explicitly through Settings. An effort-level record contains only `name` and
+`model`; retrieval depth is configured separately. Changing a language
+model does not rebuild the index;
 changing the embedding model (also a dropdown of cached embedding models)
 or query format requires confirmation and rebuilds it. A note above the
 levels appears only when the selected backend's packages are not installed.

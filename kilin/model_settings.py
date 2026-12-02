@@ -8,8 +8,8 @@ selection remains an override, not a persistent configuration change.
 
 The GUI may use a different application-wide preference when first saving
 settings for a project. Once saved, the project value is authoritative.
-Older ``effort_levels.json`` router selections are read without mutating the
-workspace; the GUI's existing migration workflow owns their removal.
+Only the current profile supplies saved router selections. Historical
+sidecars are neither read nor modified.
 
 Key Features
 ------------
@@ -100,7 +100,6 @@ __all__ = [
 
 _ROUTER_SECTION: Final[str] = "router"
 _PROFILE_FILE: Final[str] = "profile.ini"
-_LEGACY_FILE: Final[str] = "effort_levels.json"
 _SOURCE_CARD_SECTION: Final[str] = "source_card_generation"
 _MAX_SOURCE_CARD_TOKENS: Final[int] = 200_000
 _SOURCE_CARD_DEFAULTS = load_defaults_section("SOURCE_CARD_GENERATION")
@@ -189,26 +188,25 @@ def read_router_model(
     backend: str
         Selected calculation backend, ``"mlx"`` or ``"torch"``.
     default_model: str | None, optional
-        Initial choice when neither current nor legacy settings specify a
-        router. GUI project setup may provide its user preference; core
-        callers default to the packaged model. Defaults to ``None``.
+        Initial choice when the project profile has no saved router. GUI
+        setup may provide its user preference; core callers default to the
+        packaged model. Defaults to ``None``.
 
     Returns
     -------
     str
-        Validated saved router, legacy router, or default in that order.
+        Validated saved router, supplied initial choice, or packaged default
+        in that order.
 
     Raises
     ------
     ValueError
         If the backend or a present model identifier is invalid.
-    json.JSONDecodeError
-        If the legacy router settings contain malformed JSON.
 
     Notes
     -----
-    This reader does not migrate or write project files. Consequently a
-    model selection made through the GUI is respected by a core-only
+    This reader does not read historical sidecars or write project files.
+    A model selection made through the GUI is respected by a core-only
     session without first initializing a GUI engine.
 
     """
@@ -222,15 +220,6 @@ def read_router_model(
             return validate_model_id(
                 profile.get(_ROUTER_SECTION, backend)
             )
-        legacy_path = directory / _LEGACY_FILE
-        if legacy_path.is_file():
-            legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
-            if isinstance(legacy, dict):
-                routers = legacy.get("router")
-                if isinstance(routers, dict) and isinstance(
-                    routers.get(backend), str
-                ):
-                    return validate_model_id(routers[backend])
     return (
         validate_model_id(default_model)
         if default_model is not None

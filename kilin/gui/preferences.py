@@ -128,7 +128,7 @@ COPYRIGHT_YEAR: Final[int] = 2026
 
 
 def validate_effort_levels(value: object) -> list[dict[str, object]]:
-    """Check five levels of name and model ID.
+    """Check five levels, each containing only a name and model ID.
 
     Parameters
     ----------
@@ -138,14 +138,14 @@ def validate_effort_levels(value: object) -> list[dict[str, object]]:
     Returns
     -------
     list[dict[str, object]]
-        Levels with names collapsed to single spaces. A ``retrieval``
-        count saved by earlier versions is ignored; see
-        ``kilin.gui.model_settings.read_search_depth``.
+        Levels with names collapsed to single spaces. Each record has
+        exactly ``name`` and ``model``; search depth is independent.
 
     Raises
     ------
     ValueError
-        If there are not five levels or a field is invalid.
+        If there are not five levels, a record has missing or extra fields,
+        or a field is invalid.
 
     """
 
@@ -153,19 +153,23 @@ def validate_effort_levels(value: object) -> list[dict[str, object]]:
         raise ValueError(f"Expected {LEVEL_COUNT} effort levels.")
     levels = []
     for item in value:
-        if not isinstance(item, dict):
-            raise ValueError("Invalid effort level.")
-        name = item.get("name")
+        if not isinstance(item, dict) or set(item) != {"name", "model"}:
+            raise ValueError(
+                "Each effort level must contain only 'name' and 'model'."
+            )
+        name = item["name"]
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Give every effort level a name.")
         name = " ".join(name.split())
+        if "|" in name:
+            raise ValueError("Effort level names cannot contain '|'.")
         if len(name) > MAX_LEVEL_NAME:
             raise ValueError(
                 f"Effort level names can have at most {MAX_LEVEL_NAME} "
                 "characters."
             )
         levels.append(
-            {"name": name, "model": validate_model_id(item.get("model"))}
+            {"name": name, "model": validate_model_id(item["model"])}
         )
     return levels
 
