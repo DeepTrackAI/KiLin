@@ -1,0 +1,1133 @@
+"""Enforce a live semantic view throughout the existing retrieval modes.
+
+Use real workspaces and accepted metadata with deterministic in-memory
+physical indexes. Models are replaced, not ranking or source resolution.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from dataclasses import replace
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import kilin
+from kilin import rag
+from kilin.answering import RouteDecision
+from kilin.repository import build_repository_manifest
+from kilin.retrievals import build_lexical_index
+from kilin.retrievals._scope import scoped_indexes
+from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
+from kilin.retrievals.source_cards.index import (
+    SourceCardVector, SourceCardVectorIndex,
+)
+from kilin.retrievals.evidence_budget import EvidenceLimits, evidence_tokens
+from kilin.source_views import SourcePolicy, SourceScope, SourceViewConflict
+from kilin.tools import EarlierTurn, RetrievalRequest, ToolRequest
+from tests.kilin._rag_support import _intent, _session, _turn, _type_config
+from tests.kilin.retrievals._support import chunk
+
+
+class TestLiveSourceScope(unittest.TestCase):
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.project = kilin.initialize_project(
+            Path(directory.name) / "workspace", "reviewing",
+        )
+        self.a = Path("manuscript.md")
+        self.b = Path("unrelated.md")
+        self.si = Path("supplement.md")
+        self.bib = Path("refs.bib")
+        self.empty = Path("empty.md")
+        self.texts = {
+            self.a: "experiment description",
+            self.b: "memory memory experiment private distractor",
+            self.si: "Memory measurements reveal a robust response.",
+            self.bib: "memory bibliography entry",
+            self.empty: "unextractable document",
+        }
+        for path, text in self.texts.items():
+            (self.project.source / path).write_text(text, encoding="utf-8")
+        self.edit(
+            kilin.RoleEdit(self.a.as_posix(), "primary"),
+            kilin.RoleEdit(self.b.as_posix(), "reference"),
+            kilin.RoleEdit(self.si.as_posix(), "supplementary"),
+            kilin.RoleEdit(self.bib.as_posix(), "bibliography"),
+            kilin.RoleEdit(self.empty.as_posix(), "primary"),
+            kilin.RelationEdit(self.si.as_posix(), self.a.as_posix(),
+                               "supplement_to"),
+            kilin.RelationEdit(self.bib.as_posix(), self.a.as_posix(),
+                               "bibliography_for"),
+        )
+        self.session = _session(self.project.root)
+        self.session.project = self.project
+        self.session.chunks = [
+            chunk("a", self.texts[self.a], path=self.a.as_posix(),
+                  kind="markdown_text"),
+            chunk("b", self.texts[self.b], path=self.b.as_posix(),
+                  kind="markdown_text"),
+            chunk("si", self.texts[self.si], path=self.si.as_posix(),
+                  kind="markdown_text"),
+            chunk("bib", self.texts[self.bib], path=self.bib.as_posix(),
+                  kind="text_file"),
+        ]
+        self.session.indexes = SimpleNamespace(
+            fingerprint="test-index",
+            semantic=rag.SemanticIndex(tuple(self.session.chunks), (
+                (0.1, 0.9), (1.0, 0.0), (0.8, 0.2), (1.0, 0.0),
+            )),
+            lexical=build_lexical_index(self.session.chunks),
+            code_graph=CodeGraph((), ()),
+        )
+        self.session.embedding_session.embed_query.return_value = [1.0, 0.0]
+        self.session.source_card_vectors = SourceCardVectorIndex(
+            "test-model", tuple(SourceCardVector(
+                path, "scientific_paper", "a" * 64, "b" * 64,
+                ((1.0, 0.0),),
+            ) for path in (self.b, self.si, self.bib, self.empty)),
+        )
+        self.session._prepared_index_metadata = {"test": "configuration"}
+        self.session._prepared_source_root = self.project.source.resolve()
+        self.refresh_state()
+        self.policy = SourcePolicy(
+            related_evidence=("supplement_to",),
+            related_lookup=("bibliography_for",),
+        )
+
+    def edit(self, *edits):
+        return kilin.apply_source_manifest(
+            self.project, kilin.preview_source_manifest(self.project, edits),
+        )
+
+    def refresh_state(self):
+        self.session._current_index_source_state = build_repository_manifest({
+            "repository": str(self.project.source), "complete": True,
+            "selected_files": [p.as_posix() for p in self.texts],
+        })
+
+    def view(self, *paths, policy=None, mode="restricted"):
+        return self.session.source_view(
+            self.policy if policy is None else policy,
+            SourceScope(mode, paths),
+        )
+
+    def retrieve(self, view, strategy="source_first", count=2):
+        return self.session._retrieve_for_tool(RetrievalRequest(
+            "memory", EvidenceLimits(count, 1, count, 2000, "exhaustive"),
+            strategy=strategy, view=view,
+        ))
+
+    def test_tool_views_share_generation_and_query_embedding(self):
+        from kilin._tool_sources import ToolSourceHost
+
+        host = ToolSourceHost(self.session, None)
+        citing = host.bind(self.policy, SourceScope("restricted", (self.a,)))
+        candidates = host.bind(SourcePolicy(target_roles=("reference",)),
+                               SourceScope())
+        self.assertEqual({c.path for c in citing.chunks}, {self.a, self.si})
+        self.assertEqual({c.path for c in candidates.chunks}, {self.b})
+        self.assertEqual(citing.view.lookup, (self.bib,))
+        self.assertEqual(citing.read_bytes(self.bib),
+                         self.texts[self.bib].encode())
+        with self.assertRaises(SourceViewConflict):
+            citing.read_bytes(self.b)
+        with self.assertRaises(SourceViewConflict):
+            citing.card(self.si)
+        with self.assertRaises(ValueError):
+            host.bind(self.policy, SourceScope("restricted", (Path("X"),)))
+        self.assertEqual({r.chunk.path for r in citing.rank("memory")},
+                         {self.a, self.si})
+        self.assertEqual({r.chunk.path for r in candidates.rank("memory")},
+                         {self.b})
+        result = citing.retrieve(RetrievalRequest(
+            "memory", EvidenceLimits(2, 1, 2, 2000), view=citing.view,
+        ))
+        self.assertTrue(result.passages)
+        self.assertEqual(result.view, citing.view)
+        self.session.embedding_session.embed_query.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "bound source view"):
+            citing.retrieve(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 2000),
+                scope=(self.b,),
+            ))
+        empty = host.bind(self.policy, SourceScope("restricted"))
+        self.assertEqual(empty.rank("not embedded"), [])
+        self.session.embedding_session.embed_query.assert_called_once()
+
+    def test_tool_service_rejects_changed_generation_and_raw_bytes(self):
+        from kilin._tool_sources import ToolSourceHost
+
+        host = ToolSourceHost(self.session, None)
+        bound = host.bind(self.policy, SourceScope("restricted", (self.a,)))
+        (self.project.source / self.bib).write_text(
+            "changed", encoding="utf-8",
+        )
+        with self.assertRaises(SourceViewConflict):
+            bound.read_bytes(self.bib)
+        self.edit(kilin.RoleEdit(self.a.as_posix(), "background"))
+        with self.assertRaises(SourceViewConflict):
+            bound.rank("memory")
+        with self.assertRaises(SourceViewConflict):
+            host.bind(self.policy, SourceScope())
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_reference_suggestion_bound_evidence_and_physical_quote(self):
+        from kilin._tool_sources import ToolSourceHost
+        from kilin.tools.suggest_reference import tool
+
+        host = ToolSourceHost(self.session, None)
+        context = SimpleNamespace(
+            source_view=host.bind, progress=Mock(), done=Mock(),
+            trace=Mock(), trace_turn_id=None, confirm=None,
+            ask_router=Mock(return_value="NONE"),
+            ask_model=Mock(return_value="VERDICT: supported\n"
+                           "QUOTE: Memory measurements reveal a robust "
+                           "response.\nCOMMENT: Data."),
+            rank=Mock(side_effect=AssertionError("Unscoped rank")),
+        )
+        request = ToolRequest("Suggest a reference for: memory measurements "
+                              "are reported here", "memory measurements")
+        for strategy in ("hybrid", "source_first"):
+            with self.subTest(strategy=strategy):
+                context.ask_model.reset_mock()
+                result = tool.run(tool.SuggestReferenceSettings(
+                    files=1, candidate_roles=("primary",),
+                    related_evidence=("supplement_to",),
+                    confirmation="never", discovery_strategy=strategy,
+                ), request, context)
+                self.assertEqual(result.summary["papers_checked"], 1)
+                context.ask_model.assert_called_once()
+                prompt = context.ask_model.call_args.args[1]
+                self.assertIn("Related source: supplement.md", prompt)
+                self.assertNotIn("private distractor", prompt)
+                self.assertNotIn("bibliography entry", prompt)
+                self.assertEqual([item["path"] for item in result.evidence],
+                                 [self.si])
+        context.rank.assert_not_called()
+
+    def reading_context(self):
+        from kilin._tool_sources import ToolSourceHost
+
+        host = ToolSourceHost(self.session, None)
+        return SimpleNamespace(
+            source_view=host.bind, project_root=self.project.root,
+            graph=self.session.indexes.code_graph, retrieval_count=4,
+            progress=Mock(), done=Mock(), trace=Mock(), trace_turn_id=None,
+            choose=None, confirm=None, model_id="fake", write_pdf=None,
+            ask_router=Mock(return_value="NONE"), ask_model=Mock(),
+            write=Mock(return_value="Measured response [2]."),
+            rank=Mock(side_effect=AssertionError("Unscoped rank")),
+        )
+
+    def test_group_reading_resolves_one_anchor_and_shared_members(self):
+        from kilin.tools._shared.group_reading import choose_group
+
+        self.edit(kilin.RelationEdit(self.si.as_posix(),
+                                     self.empty.as_posix(), "supplement_to"))
+        policy = SourcePolicy(target_roles=("primary",),
+                              related_evidence=("supplement_to",))
+        context = self.reading_context()
+        for name, expected in ((self.a, [self.a, self.si]),
+                               (self.empty, [self.si])):
+            with self.subTest(name=name):
+                reading = choose_group(
+                    ToolRequest(f"Read {name}", f"Read {name}"), context,
+                    policy, question="Which?", example="Read paper.md",
+                )
+                self.assertEqual(reading.anchor, name)
+                self.assertEqual([c.path for c in reading.chunks], expected)
+                self.assertEqual(reading.members, (name, self.si))
+                self.assertEqual(len(reading.parts(1000)), len(expected))
+                rows = reading.coverage(range(len(expected)))
+                self.assertEqual(rows[0]["complete"], name == self.a)
+                self.assertTrue(rows[1]["complete"])
+        context.ask_model.assert_not_called()
+        context.rank.assert_not_called()
+
+    def test_group_reading_reports_missing_and_unindexed_members(self):
+        from kilin.tools._shared.group_reading import choose_group
+
+        self.edit(kilin.RelationEdit(self.empty.as_posix(),
+                                     self.a.as_posix(), "attached_to"))
+        policy = SourcePolicy(
+            related_evidence=("attached_to", "supplement_to"),
+        )
+        request = ToolRequest("Read manuscript.md", "Read manuscript.md")
+        reading = choose_group(request, self.reading_context(), policy,
+                               question="Which?", example="Read paper.md")
+        row = next(row for row in reading.coverage(())
+                   if row["path"] == self.empty.as_posix())
+        self.assertIn("unindexed", row["unavailable"])
+        (self.project.source / self.empty).unlink()
+        del self.texts[self.empty]
+        self.edit()
+        self.refresh_state()
+        reading = choose_group(request, self.reading_context(), policy,
+                               question="Which?", example="Read paper.md")
+        row = next(row for row in reading.coverage(())
+                   if row["path"] == self.empty.as_posix())
+        self.assertIn("unselected", row["unavailable"])
+        self.assertNotIn(self.empty, reading.members)
+        self.assertFalse(row["complete"])
+
+    def test_group_reading_rejects_ambiguous_and_ineligible_targets(self):
+        from kilin.tools._shared.group_reading import choose_group
+
+        policy = SourcePolicy(target_roles=("primary",))
+        context = self.reading_context()
+        for question in ("Read manuscript.md and empty.md",
+                         "Read unrelated.md"):
+            with self.subTest(question=question):
+                result = choose_group(
+                    ToolRequest(question, question), context, policy,
+                    question="Which?", example="Read paper.md",
+                )
+                self.assertIsInstance(result, str)
+        self.session.embedding_session.embed_query.assert_not_called()
+        context.ask_model.assert_not_called()
+
+    def test_group_overview_preserves_original_evidence_order(self):
+        from kilin.tools.paper_overview import tool
+
+        context = self.reading_context()
+        result = tool.run(tool.OverviewSettings(
+            target_roles=("primary",), related_evidence=("supplement_to",),
+        ), ToolRequest("Summarize manuscript.md", "Summarize manuscript.md"),
+            context)
+        self.assertEqual([e["path"] for e in result.evidence],
+                         [self.a, self.si])
+        self.assertEqual([e["citation"] for e in result.evidence], [1, 2])
+        prompt = context.write.call_args.args[1]
+        self.assertLess(prompt.index("Source: manuscript.md"),
+                        prompt.index("Source: supplement.md"))
+        self.assertNotIn("private distractor", prompt)
+        self.assertNotIn("bibliography entry", prompt)
+        self.assertTrue(all(row["complete"] for row in
+                            result.summary["member_coverage"]))
+        context.rank.assert_not_called()
+
+    def test_group_overview_reports_unread_anchor(self):
+        from kilin.tools.paper_overview import tool
+
+        self.edit(kilin.RelationEdit(self.si.as_posix(),
+                                     self.empty.as_posix(), "supplement_to"))
+        context = self.reading_context()
+        context.write.return_value = "Supplement reports the response [1]."
+        result = tool.run(tool.OverviewSettings(
+            target_roles=("primary",), related_evidence=("supplement_to",),
+        ), ToolRequest("Summarize empty.md", "Summarize empty.md"), context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.si])
+        self.assertIn("empty.md (anchor): 0/0", result.answer)
+        self.assertFalse(result.summary["member_coverage"][0]["complete"])
+
+    def test_group_batch_review_uses_one_reading_call_limit(self):
+        from kilin.tools.batch_review import tool
+
+        context = self.reading_context()
+        context.ask_model.return_value = "- Experiment described [1]"
+        context.write.return_value = "Experiment described [1]."
+        result = tool.run(tool.ReviewSettings(
+            target_roles=("primary",), related_evidence=("supplement_to",),
+            max_model_calls=1, confirmation="never",
+        ), ToolRequest("Read manuscript.md", "Read manuscript.md"), context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.a])
+        context.ask_model.assert_called_once()
+        self.assertEqual(result.summary["plan"]["batches"], 2)
+        self.assertEqual(result.summary["plan"]["batches_to_run"], 1)
+        self.assertFalse(result.summary["reading_complete"])
+        self.assertIn("supplement.md (related source): 0/1", result.answer)
+
+    def test_group_batch_review_cancel_and_explicit_physical_lookup(self):
+        from kilin.tools.batch_review import tool
+
+        context = self.reading_context()
+        context.confirm = Mock(return_value="cancel")
+        result = tool.run(tool.ReviewSettings(confirmation="always"),
+                          ToolRequest("Read supplement.md",
+                                      "Read supplement.md"), context)
+        context.ask_model.assert_not_called()
+        context.write.assert_not_called()
+        self.assertEqual(result.evidence, ())
+        self.assertEqual(result.summary["document"], self.si.as_posix())
+        self.assertEqual(len(result.summary["member_coverage"]), 1)
+
+    def test_group_report_saves_partial_only_and_anchor_metadata(self):
+        from kilin.tools.generate_paper_summary import tool
+        from kilin.tools.generate_paper_summary._report_template import (
+            ReportTemplate, TemplateSection,
+        )
+
+        context = self.reading_context()
+        context.ask_model.side_effect = [
+            "- Experiment described [1]",
+            "The experiment is described in the manuscript [1].",
+        ]
+        template = ReportTemplate("test", "Test Report", "", (
+            TemplateSection("Summary", words=(3, 30)),
+        ))
+        with (
+            patch.object(tool, "choose_template", return_value=template),
+            patch.object(tool, "reference_entries", return_value=[]) as refs,
+            patch.object(tool, "_write_pdf") as pdf,
+        ):
+            result = tool.run(tool.SummarySettings(
+                target_roles=("primary",),
+                related_evidence=("supplement_to",),
+                max_model_calls=1, confirmation="never",
+            ), ToolRequest("Summarize manuscript.md",
+                           "Summarize manuscript.md"), context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.a])
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertFalse(result.summary["valid"])
+        self.assertFalse(result.summary["reading_complete"])
+        self.assertEqual([c.path for c in refs.call_args.args[0]], [self.a])
+        pdf.assert_not_called()
+        saved = self.project.root / result.summary["saved"]
+        self.assertTrue(saved.name.endswith("_summary_partial.md"))
+        self.assertIn("supplement.md (related source): 0/1",
+                      saved.read_text(encoding="utf-8"))
+
+    def project_report_context(self, template=None):
+        from kilin.tools.project_summary import tool
+
+        context = self.reading_context()
+        folder = self.project.root / "templates/project_summary"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "test_report.md").write_text(template or (
+            "---\ntitle: Test Report\nscope: project\nmax_words: 200\n"
+            "---\n\n**Documents:** {documents}\n\n"
+            "## Measurements (per document, table)\n\n"
+            "When: the document describes memory measurements.\n"
+            "Do: | Measurement | Outcome |\n"
+        ), encoding="utf-8")
+        settings = tool.ProjectSummarySettings(
+            template="test_report", target_roles=("primary",),
+            related_evidence=("supplement_to",), confirmation="never",
+        )
+        request = ToolRequest("Write test_report", "Write test_report")
+        return tool, settings, request, context
+
+    def project_report_two_anchors(self):
+        self.edit(
+            kilin.RoleEdit(self.b.as_posix(), "primary"),
+            kilin.RoleEdit(self.empty.as_posix(), "reference"),
+            kilin.RelationEdit(self.si.as_posix(), self.b.as_posix(),
+                               "supplement_to"),
+            kilin.RelationEdit(self.bib.as_posix(), self.b.as_posix(),
+                               "bibliography_for"),
+        )
+        self.session.chunks = [
+            replace(c, start_line=47, end_line=47) if c.path == self.si
+            else c for c in self.session.chunks
+        ]
+
+    def test_project_report_shared_member_has_one_physical_citation(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = (
+            "CHECK A: YES\nQUOTE A: Memory measurements reveal a robust "
+            "response.\nVALUE A1 Measurement: Memory measurements\n"
+            "VALUE A2 Outcome: robust response"
+        )
+        result = tool.run(settings, request, context)
+        self.assertEqual(result.summary["coverage"]["selected"], 2)
+        self.assertEqual(result.summary["coverage"]["read"], 2)
+        self.assertEqual(result.summary["work"]["map_calls"], 2)
+        self.assertEqual(result.summary["work"]["model_calls"], 2)
+        self.assertEqual([e["path"] for e in result.evidence],
+                         [self.a, self.b, self.si])
+        self.assertEqual(result.evidence[2]["start_line"], 47)
+        self.assertEqual(result.summary["physical_sources"]["3"],
+                         self.si.as_posix())
+        self.assertIn("2 of 2 documents.", result.answer)
+        self.assertIn("| manuscript.md (G1) [3] | Memory measurements [3]",
+                      result.answer)
+        self.assertIn("| unrelated.md (G2) [3] | Memory measurements [3]",
+                      result.answer)
+        self.assertEqual(result.answer.count("[3] `supplement.md`"), 1)
+        self.assertNotIn("refs.bib", result.answer)
+        for call in context.ask_model.call_args_list:
+            self.assertIn("Source [3] supplement.md", call.args[1])
+            self.assertNotIn("bibliography entry", call.args[1])
+        self.assertTrue(result.summary["valid"], result.answer)
+        context.rank.assert_not_called()
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_project_report_caps_logical_anchors_before_maps(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = "CHECK A: UNCLEAR\nQUOTE A: NONE"
+        result = tool.run(replace(settings, max_documents=1), request,
+                          context)
+        context.ask_model.assert_called_once()
+        self.assertEqual(result.summary["coverage"]["omitted"],
+                         [self.b.as_posix()])
+        self.assertEqual([e["path"] for e in result.evidence],
+                         [self.a, self.si])
+        self.assertIn("1 of 2 eligible logical documents", result.answer)
+        self.assertFalse(result.summary["valid"])
+        self.assertNotIn("private distractor",
+                         context.ask_model.call_args.args[1])
+
+    def test_project_report_omitted_member_is_not_negative_evidence(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.confirm = Mock(return_value="quick")
+        context.ask_model.return_value = "CHECK A: NO\nQUOTE A: none"
+        with patch.object(tool._config, "QUICK_DOCUMENT_TOKENS", 20):
+            result = tool.run(replace(settings, max_documents=1,
+                                      confirmation="always"), request,
+                              context)
+        rows = result.summary["member_coverage"][0]["members"]
+        self.assertEqual([row["status"] for row in rows],
+                         ["read", "omitted"])
+        self.assertEqual([e["path"] for e in result.evidence], [self.a])
+        self.assertIn("not all group members read", result.answer)
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_unindexed_related_member_is_disclosed(self):
+        self.project_report_two_anchors()
+        self.edit(kilin.RoleEdit(self.empty.as_posix(), "supplementary"),
+                  kilin.RelationEdit(self.empty.as_posix(),
+                                     self.a.as_posix(), "supplement_to"))
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = "CHECK A: UNCLEAR\nQUOTE A: NONE"
+        result = tool.run(settings, request, context)
+        rows = result.summary["member_coverage"][0]["members"]
+        missing = next(row for row in rows if row["path"] == "empty.md")
+        self.assertEqual(missing["status"], "unavailable")
+        self.assertIn("unindexed", missing["unavailable"])
+        self.assertIn(1, result.summary["incomplete_groups"])
+        self.assertNotIn(self.empty, [e["path"] for e in result.evidence])
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_failed_map_does_not_claim_shared_read(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.side_effect = [
+            "CHECK A: UNCLEAR\nQUOTE A: NONE", RuntimeError("map failed"),
+        ]
+        result = tool.run(settings, request, context)
+        self.assertEqual(result.summary["failed"], [2])
+        self.assertEqual([e["citation"] for e in result.evidence], [1, 3])
+        rows = result.summary["member_coverage"][1]["members"]
+        self.assertEqual([row["status"] for row in rows],
+                         ["failed", "failed"])
+        self.assertIn("Not read: G2.", result.answer)
+        self.assertIn("`unrelated.md` (not read), `supplement.md` (not read)",
+                      result.answer)
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_unread_anchor_not_substituted_by_supplement(self):
+        self.edit(kilin.RoleEdit(self.a.as_posix(), "reference"),
+                  kilin.RelationEdit(self.si.as_posix(),
+                                     self.empty.as_posix(), "supplement_to"))
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.return_value = (
+            "CHECK A: YES\nQUOTE A: Memory measurements reveal a robust "
+            "response.\nENTRY A: Memory measurements | robust response"
+        )
+        result = tool.run(settings, request, context)
+        self.assertEqual([e["path"] for e in result.evidence], [self.si])
+        self.assertEqual([e["citation"] for e in result.evidence], [2])
+        self.assertIn("`empty.md` (not read)", result.answer)
+        self.assertNotIn("[1]", result.answer)
+        self.assertFalse(result.summary["valid"])
+
+    def test_project_report_repair_uses_physical_not_parent_text(self):
+        self.edit(kilin.RoleEdit(self.empty.as_posix(), "reference"))
+        template = (
+            "---\ntitle: Test Report\nscope: project\nmax_words: 200\n"
+            "---\n\n## Findings (3-40 words)\n\nReport findings.\n"
+        )
+        for repair in (0, 1):
+            with self.subTest(repair=repair):
+                tool, settings, request, context = (
+                    self.project_report_context(template)
+                )
+                context.ask_model.side_effect = [
+                    "NOTE 1: Memory measurements reveal a robust "
+                    "response [2].",
+                    "Memory measurements reveal a robust response [1].",
+                    "Memory measurements reveal a robust response [2].",
+                ]
+                result = tool.run(replace(settings, repair_attempts=repair),
+                                  request, context)
+                self.assertEqual(result.summary["valid"], bool(repair),
+                                 result.answer)
+                if repair:
+                    self.assertIn("robust response [2].", result.answer)
+                else:
+                    self.assertIn("unresolved source attribution",
+                                  result.answer)
+                self.assertNotIn("robust response [1].", result.answer)
+
+    def test_project_report_generation_cancel_publishes_nothing(self):
+        from kilin.tools import GenerationCancelled
+
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+        context.ask_model.side_effect = [
+            "CHECK A: UNCLEAR\nQUOTE A: NONE", GenerationCancelled(),
+        ]
+        with self.assertRaises(GenerationCancelled):
+            tool.run(settings, request, context)
+        self.assertFalse(list((self.project.root / "outputs").glob("*.md")))
+
+    def test_project_report_rejects_stale_view_before_publication(self):
+        self.project_report_two_anchors()
+        tool, settings, request, context = self.project_report_context()
+
+        def change(*args):
+            self.edit(kilin.RoleEdit(self.b.as_posix(), "background"))
+            return "CHECK A: UNCLEAR\nQUOTE A: NONE"
+
+        context.ask_model.side_effect = change
+        with self.assertRaises(SourceViewConflict):
+            tool.run(settings, request, context)
+        self.assertFalse(list((self.project.root / "outputs").glob("*.md")))
+
+    def test_restrict_before_channels_and_source_limits(self):
+        for strategy in ("hybrid", "source_first"):
+            with self.subTest(strategy=strategy):
+                view = self.view(self.a)
+                with (
+                    patch.object(rag, "semantic_search",
+                                 wraps=rag.semantic_search) as semantic,
+                    patch.object(rag, "lexical_search",
+                                 wraps=rag.lexical_search) as lexical,
+                    patch.object(rag, "search_source_cards",
+                                 wraps=rag.search_source_cards) as cards,
+                ):
+                    result = self.retrieve(view, strategy)
+                for search in (semantic, lexical):
+                    self.assertEqual({item.path for item in
+                                      search.call_args.args[0].chunks},
+                                     {self.a, self.si})
+                self.assertTrue(result.passages)
+                self.assertEqual({item.path for item in result.passages},
+                                 {self.a, self.si})
+                self.assertEqual(result.view, view)
+                self.assertEqual(result.coverage["requested_sources"], 2)
+                self.assertNotIn(self.bib, result.sources)
+                # All cached cards here are ineligible (a supplement,
+                # bibliography, unrelated paper, or unindexed anchor).
+                cards.assert_not_called()
+        self.assertEqual(self.session.embedding_session.embed_query.call_count,
+                         2)
+
+    def test_excluded_cards_are_not_scored(self):
+        from kilin.retrievals.source_cards import index
+
+        vector_index = self.session.source_card_vectors
+        self.session.source_card_vectors = replace(vector_index, records=(
+            *vector_index.records,
+            SourceCardVector(self.a, "scientific_paper", "a" * 64,
+                             "b" * 64, ((0.1, 0.9),)),
+        ))
+        with patch.object(index, "_cosine", wraps=index._cosine) as cosine:
+            result = self.retrieve(self.view(self.a))
+        cosine.assert_called_once()
+        self.assertIn(self.a, result.sources)
+        self.assertNotIn(self.b, result.sources)
+
+    def test_graph_ranking_and_expansion_receive_only_allowed_entities(self):
+        session = self.session
+        names = ("main.target", "other.distractor", "extra.measure")
+        chunks = [replace(item, kind="python_function", symbol=name)
+                  for item, name in zip(session.chunks[:3], names)]
+        chunks.append(session.chunks[3])
+        session.chunks = chunks
+        session.indexes.semantic = replace(session.indexes.semantic,
+                                           chunks=tuple(chunks))
+        session.indexes.lexical = build_lexical_index(chunks)
+        session.indexes.code_graph = CodeGraph(tuple(
+            CodeEntity(name, "python_function", item.path)
+            for name, item in zip(names, chunks[:3])
+        ), (CodeRelation(names[0], "calls", names[1]),
+            CodeRelation(names[1], "calls", names[2])))
+        view = self.view(self.a)
+        with (
+            patch.object(rag, "code_search", wraps=rag.code_search) as code,
+            patch.object(rag, "expand_retrieval_context",
+                         wraps=rag.expand_retrieval_context) as expand,
+        ):
+            result = session._retrieve_for_tool(RetrievalRequest(
+                "Explain target()", EvidenceLimits(2, 1, 2, 2000),
+                strategy="hybrid", view=view,
+            ))
+        code.assert_called_once()
+        expand.assert_called_once()
+        graph, ranked_chunks = code.call_args.args[:2]
+        self.assertEqual({item.path for item in graph.entities},
+                         {self.a, self.si})
+        self.assertEqual(graph.relations, ())
+        self.assertEqual({item.path for item in ranked_chunks},
+                         {self.a, self.si})
+        self.assertEqual(expand.call_args.args[2], graph)
+        self.assertNotIn(self.b, result.sources)
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_physical_tool_scope_before_truncation(self):
+        for strategy in ("source_first", "hybrid"):
+            with self.subTest(strategy=strategy):
+                result = self.session._retrieve_for_tool(RetrievalRequest(
+                    "memory", EvidenceLimits(1, 1, 1, 1000),
+                    strategy=strategy, scope=(self.a,),
+                ))
+                self.assertEqual(tuple(item.path for item in result.passages),
+                                 (self.a,))
+
+    def test_lookup_can_rank_bibliography_but_not_unrelated_papers(self):
+        view = self.view(self.a, policy=replace(self.policy, purpose="lookup"))
+        result = self.retrieve(view)
+        self.assertEqual({item.path for item in result.passages},
+                         {self.a, self.bib})
+        self.assertNotIn(self.si, result.sources)
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            self.session._retrieve_for_tool(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 2000),
+                view=view, include_bibliographies=False,
+            ))
+
+    def test_preferred_comparison_keeps_other_eligible_candidates(self):
+        result = self.retrieve(self.view(self.a, mode="preferred"))
+        self.assertEqual(result.sources[0], self.a)
+        self.assertTrue(result.passages)
+        self.assertIn(self.b, result.view.candidates)
+        self.assertNotIn(self.bib, result.sources)
+
+    def test_empty_and_unindexed_restrictions_never_embed(self):
+        for path in ((), (self.empty,)):
+            result = self.retrieve(self.view(*path))
+            self.assertEqual(result.passages, ())
+            self.assertEqual(result.coverage["requested_sources"], len(path))
+            if path:
+                self.assertIn("empty.md", result.coverage["missing_sources"])
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_stale_and_forged_view_fail_before_query(self):
+        view = self.view(self.a)
+        forged_group = replace(view.groups[0], evidence=(self.a, self.b))
+        forged = replace(view, groups=(forged_group,))
+        with self.assertRaises(SourceViewConflict):
+            self.retrieve(forged)
+        self.edit(kilin.RoleEdit(self.a.as_posix(), "reference"))
+        with self.assertRaises(SourceViewConflict):
+            self.retrieve(view)
+        view = self.view(self.a)
+        self.session.indexes.fingerprint = "new-index"
+        with self.assertRaises(SourceViewConflict):
+            self.retrieve(view)
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_index_generation_changed_during_query_rejected(self):
+        view = self.view(self.a)
+
+        def embed(*args, **kwargs):
+            self.session.indexes.fingerprint = "new-index"
+            return [1.0, 0.0]
+
+        self.session.embedding_session.embed_query.side_effect = embed
+        with self.assertRaisesRegex(SourceViewConflict, "generation changed"):
+            self.retrieve(view)
+
+    def test_document_selection_only_uses_targets(self):
+        view = self.view(self.a)
+        selection = self.session._read_document("memory", 1000, view=view)
+        self.assertEqual(selection.path, self.a)
+        self.assertEqual(tuple(item.path for item in selection.chunks),
+                         (self.a,))
+        self.assertIsNone(self.session._read_document(
+            "memory", 1000, view=self.view(self.empty),
+        ))
+        selection = self.session._read_document(
+            "memory", 1000, view=self.view(self.bib,
+                                          policy=SourcePolicy("lookup")),
+        )
+        self.assertEqual(selection.path, self.bib)
+
+    def test_named_document_not_preferred_by_passage_quota(self):
+        intent = replace(_intent(), retrieval_strategy="source_first",
+                         related_evidence=("supplement_to",),
+                         related_lookup=("bibliography_for",),
+                         passages_per_source=4)
+        request = ToolRequest("Explain manuscript.md", "memory")
+        view = self.session._ordinary_source_view(request, intent)
+        self.assertEqual(view.operation.scope.mode, "restricted")
+        self.assertEqual(set(view.evidence), {self.a, self.si})
+        view = self.session._ordinary_source_view(
+            ToolRequest("Compare manuscript.md with others", "memory"),
+            intent, compare=True,
+        )
+        self.assertEqual(view.operation.scope.mode, "preferred")
+        self.assertIn(self.b, view.candidates)
+        # Explicitly naming a supplement is a physical lookup, not an
+        # independent-document candidate.
+        view = self.session._ordinary_source_view(
+            ToolRequest("Read supplement.md", "memory"), intent,
+        )
+        self.assertEqual(view.operation.policy.purpose, "lookup")
+        self.assertEqual(view.lookup, (self.si,))
+
+    def test_explicit_lookup_operand_precedes_earlier_paper(self):
+        view = self.session._ordinary_source_view(
+            ToolRequest("Find refs.bib entries about this paper", "memory",
+                        earlier=(EarlierTurn(1, "Read manuscript.md",
+                                             (self.a,)),)),
+            _intent(),
+        )
+        self.assertEqual(view.operation.scope.paths, (self.bib,))
+        self.assertEqual(view.operation.policy.purpose, "lookup")
+        self.assertEqual(view.lookup, (self.bib,))
+
+    def test_raw_view_cannot_rank_passages(self):
+        with self.assertRaisesRegex(ValueError, "Raw-file"):
+            self.retrieve(self.view(self.a, policy=SourcePolicy("raw")))
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_removed_known_target_never_becomes_project_search(self):
+        (self.project.source / self.a).unlink()
+        self.session.chunks = self.session.chunks[1:]
+        self.session._current_index_source_state["files"].pop(
+            self.a.as_posix()
+        )
+        with self.assertRaisesRegex(SourceViewConflict, "no longer selected"):
+            self.session._ordinary_source_view(
+                ToolRequest("Read manuscript.md", "memory"), _intent(),
+            )
+        with self.assertRaisesRegex(SourceViewConflict, "no longer selected"):
+            self.session._ordinary_source_view(
+                ToolRequest("What are its limitations?", "memory", earlier=(
+                    EarlierTurn(1, "Read manuscript.md", (self.a,)),
+                )), _intent(),
+            )
+
+    def earlier_turn(self):
+        evidence = tuple(rag.Evidence(
+            n, c.path, c.start_line, c.end_line, c.symbol, c.text, c.cell,
+        ) for n, c in enumerate(self.session.chunks, 1))
+        return _turn(evidence=evidence, parameters={
+            "evidence_source_sha256": {
+                path: item["sha256"] for path, item in
+                self.session._current_index_source_state["files"].items()
+            },
+        })
+
+    def test_current_reuse_checks_view_digest_and_original_chunk(self):
+        prior = self.earlier_turn()
+        view = self.view(self.a)
+        result, = self.session._current_evidence_turns((prior,), view)
+        self.assertEqual({item.path for item in result.evidence},
+                         {self.a, self.si})
+        self.assertEqual(len(prior.evidence), 4)
+        (self.project.source / self.si).write_text("changed contents")
+        result, = self.session._current_evidence_turns((prior,), view)
+        self.assertEqual(tuple(item.path for item in result.evidence),
+                         (self.a,))
+        unknown, = self.session._current_evidence_turns(
+            (replace(prior, parameters={}),), view,
+        )
+        self.assertEqual(unknown.evidence, ())
+        bad = replace(prior, evidence=(replace(prior.evidence[0],
+                                               text="incorrect"),))
+        result, = self.session._current_evidence_turns((bad,), view)
+        self.assertEqual(result.evidence, ())
+
+    def test_answer_search_reuse_and_related_turns_use_same_view(self):
+        session = self.session
+        prior = self.earlier_turn()
+        session.turns = [prior]
+        intent = replace(_intent(related=True),
+                         related_evidence=("supplement_to",))
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        decision = RouteDecision(intent.intent_id, False,
+                                 related_turn_ids=(1,))
+        with (
+            patch.object(session, "_behavior_config",
+                         return_value=config),
+            patch.object(session, "_route", return_value=decision),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+        ):
+            session.ask("Explain manuscript.md", use_router=False)
+            self.assertEqual(
+                {item.path for item in session.turns[-1].evidence},
+                {self.a, self.si},
+            )
+            self.assertEqual(set(session.turns[-1].parameters[
+                "evidence_source_sha256"]), {"manuscript.md", "supplement.md"})
+            self.assertEqual(len(prior.evidence), 4)
+            session.embedding_session.embed_query.reset_mock()
+            session.ask("Explain manuscript.md", reuse_evidence=True,
+                        use_router=False)
+            self.assertEqual(
+                {item.path for item in session.turns[-1].evidence},
+                {self.a, self.si},
+            )
+            session.embedding_session.embed_query.assert_not_called()
+
+    def test_grouped_shared_members_use_one_physical_budget(self):
+        self.edit(
+            kilin.RelationEdit(str(self.si), str(self.b), "supplement_to"),
+            kilin.RelationEdit(str(self.bib), str(self.b), "bibliography_for"),
+        )
+        view = self.view(self.a, self.b,
+                         policy=replace(self.policy, grouped=True))
+        limits = EvidenceLimits(2, 2, 3, 2000, "exhaustive")
+        result = self.session._retrieve_for_tool(RetrievalRequest(
+            "memory", limits, view=view,
+        ))
+        self.assertEqual(set(result.sources), {self.a, self.b, self.si})
+        self.assertEqual(len(result.passages), 3)
+        self.assertEqual(sum(item.path == self.si for item in result.passages),
+                         1)
+        for row in result.groups:
+            self.assertTrue(row.anchor_represented)
+            self.assertEqual(set(row.represented), {row.group.anchor, self.si})
+            self.assertIn(self.bib, row.group.lookup)
+            self.assertNotIn(self.bib, row.represented)
+        self.assertEqual(result.coverage["requested_groups"], 2)
+        self.assertEqual(result.coverage["selected_groups"], 2)
+        self.assertEqual(result.coverage["represented_groups"], 2)
+        self.assertEqual(result.coverage["represented_anchors"], 2)
+        self.assertEqual(result.coverage["requested_sources"], 3)
+        self.assertEqual(result.coverage["represented_sources"], 3)
+        self.assertTrue(result.coverage["complete"])
+        self.assertEqual(
+            result.coverage["source_operation"]["manifest_sha256"],
+            view.operation.manifest_sha256,
+        )
+        self.assertEqual(
+            result.coverage, json.loads(json.dumps(result.coverage)),
+        )
+        self.session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_limit_does_not_count_unselected_parent(self):
+        self.edit(kilin.RelationEdit(str(self.si), str(self.b),
+                                    "supplement_to"))
+        view = self.view(self.a, self.b,
+                         policy=replace(self.policy, grouped=True))
+        result = self.session._retrieve_for_tool(RetrievalRequest(
+            "memory", EvidenceLimits(1, 2, 3, 2000, "exhaustive"), view=view,
+        ))
+        row, = result.groups
+        other, = {self.a, self.b} - {row.group.anchor}
+        self.assertEqual(set(result.sources), {row.group.anchor, self.si})
+        self.assertEqual(result.coverage["selected_groups"], 1)
+        self.assertEqual(result.coverage["represented_anchors"], 1)
+        self.assertEqual(result.coverage["unselected_groups"], [str(other)])
+        self.assertEqual(result.coverage["missing_groups"], [str(other)])
+        self.assertIn("sources", result.coverage["limits_hit"])
+        detail, = result.coverage["unselected_group_details"]
+        self.assertIn(str(self.si), detail["represented_members"])
+        self.assertFalse(detail["anchor_represented"])
+        self.assertFalse(result.coverage["complete"])
+
+    def test_grouped_unchunked_anchor_is_not_read_by_supplement_match(self):
+        self.edit(kilin.RelationEdit(str(self.si), str(self.empty),
+                                    "supplement_to"))
+        view = self.view(self.empty, policy=replace(self.policy, grouped=True))
+        result = self.retrieve(view, count=1)
+        self.assertEqual(result.sources, (self.si,))
+        row, = result.groups
+        self.assertEqual(row.group.anchor, self.empty)
+        self.assertEqual(row.represented, (self.si,))
+        self.assertFalse(row.anchor_represented)
+        self.assertEqual(result.coverage["represented_groups"], 1)
+        self.assertEqual(result.coverage["represented_anchors"], 0)
+        self.assertEqual(result.coverage["missing_anchors"], [str(self.empty)])
+        self.assertFalse(result.coverage["complete"])
+        self.assertIn(str(self.empty), result.coverage["unindexed_sources"])
+        self.session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_shared_passage_represents_two_unindexed_groups(self):
+        self.edit(kilin.RelationEdit(str(self.si), str(self.empty),
+                                    "supplement_to"))
+        session = self.session
+        session.chunks = session.chunks[1:]
+        session.indexes.semantic = replace(
+            session.indexes.semantic, chunks=tuple(session.chunks),
+            embeddings=session.indexes.semantic.embeddings[1:],
+        )
+        session.indexes.lexical = build_lexical_index(session.chunks)
+        view = self.view(self.a, self.empty,
+                         policy=replace(self.policy, grouped=True))
+        result = session._retrieve_for_tool(RetrievalRequest(
+            "memory", EvidenceLimits(2, 1, 1, 2000, "exhaustive"),
+            view=view,
+        ))
+        self.assertEqual(result.sources, (self.si,))
+        self.assertEqual(len(result.passages), 1)
+        self.assertEqual(result.coverage["selected_groups"], 2)
+        self.assertEqual(result.coverage["represented_groups"], 2)
+        self.assertEqual(result.coverage["represented_anchors"], 0)
+        for row in result.groups:
+            self.assertEqual(row.represented, (self.si,))
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_document_read_rejects_unsupported_mode(self):
+        view = self.view(self.a, policy=replace(self.policy, grouped=True))
+        with self.assertRaisesRegex(ValueError, "source-first"):
+            self.session._read_document("memory", 2000, view=view)
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_grouped_empty_or_unindexed_scope_never_embeds(self):
+        policy = replace(self.policy, grouped=True)
+        for paths in ((), (self.empty,)):
+            with self.subTest(paths=paths):
+                result = self.retrieve(self.view(*paths, policy=policy))
+                self.assertEqual(result.passages, ())
+                self.assertEqual(result.sources, ())
+                self.assertEqual(
+                    result.coverage["requested_groups"], len(paths),
+                )
+                self.assertEqual(result.coverage["represented_anchors"], 0)
+                if paths:
+                    self.assertEqual(result.groups[0].group.anchor, self.empty)
+                    self.assertFalse(result.groups[0].anchor_represented)
+        self.session.embedding_session.embed_query.assert_not_called()
+
+    def test_grouped_budget_tries_lower_ranked_fitting_anchor(self):
+        session = self.session
+        huge = replace(session.chunks[0], text="memory " * 1000)
+        small = replace(session.chunks[0], identifier="a-small", text="data",
+                        start_line=2, end_line=2)
+        si = replace(session.chunks[2], text="memory " * 1000)
+        session.chunks = [huge, small, si, session.chunks[3]]
+        session.indexes.semantic = rag.SemanticIndex(tuple(session.chunks), (
+            (0.9, 0.1), (0.1, 0.9), (1.0, 0.0), (1.0, 0.0),
+        ))
+        session.indexes.lexical = build_lexical_index(session.chunks)
+        view = self.view(self.a, policy=replace(self.policy, grouped=True))
+        limits = EvidenceLimits(1, 1, 1, 60, "exhaustive")
+        result = session._retrieve_for_tool(RetrievalRequest(
+            "memory", limits, view=view,
+        ))
+        self.assertEqual(result.passages, (small,))
+        self.assertTrue(result.groups[0].anchor_represented)
+        self.assertIn("tokens", result.coverage["limits_hit"])
+        self.assertLessEqual(result.coverage["estimated_evidence_tokens"], 60)
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+        session = self.session
+        prior = self.earlier_turn()
+        session.turns = [prior]
+        intent = replace(
+            _intent(related=True), retrieval_strategy="source_first",
+            grouped=True, max_sources=1, passages_per_source=2,
+            max_passages=3, evidence_tokens=2000,
+            related_evidence=("supplement_to",),
+            related_lookup=("bibliography_for",),
+        )
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        decision = RouteDecision(
+            intent.intent_id, False, related_turn_ids=(1,),
+        )
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=decision),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+            patch.object(rag, "_answer_prompt",
+                         wraps=rag._answer_prompt) as prompt,
+        ):
+            session.ask("Compare two papers: manuscript.md and unrelated.md",
+                        use_router=False)
+        turn = session.turns[-1]
+        coverage = turn.parameters["coverage"]
+        self.assertTrue(coverage["grouped"])
+        self.assertEqual(coverage["requested_groups"], 2)
+        self.assertEqual(coverage["selected_groups"], 1)
+        self.assertFalse(coverage["specified_count_met"])
+        selected, = prompt.call_args.kwargs["groups"]
+        self.assertTrue({item.path for item in turn.evidence}
+                        <= set(selected.group.evidence))
+        rendered = rag._answer_prompt(*prompt.call_args.args,
+                                      **prompt.call_args.kwargs)
+        self.assertIn("LOGICAL DOCUMENT GROUPS", rendered)
+        self.assertIn("do not count a supplement as another paper", rendered)
+        self.assertIn("Coverage incomplete", turn.answer)
+        self.assertLessEqual(evidence_tokens(turn.evidence), 2000)
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_grouped_intent_explicit_lookup_remains_physical(self):
+        intent = replace(_intent(), retrieval_strategy="source_first",
+                         grouped=True,
+                         related_evidence=("supplement_to",),
+                         related_lookup=("bibliography_for",))
+        view = self.session._ordinary_source_view(
+            ToolRequest("Inspect refs.bib", "Inspect refs.bib"), intent,
+            route_scope=True,
+        )
+        self.assertEqual(view.operation.policy.purpose, "lookup")
+        self.assertFalse(view.operation.policy.grouped)
+        self.assertEqual(self.retrieve(view).sources, (self.bib,))
+
+    def test_grouped_graph_expansion_cannot_cross_unselected_groups(self):
+        session = self.session
+        names = ("main.target", "other.distractor", "extra.measure")
+        chunks = [replace(item, kind="python_function", symbol=name)
+                  for item, name in zip(session.chunks[:3], names)]
+        chunks.append(session.chunks[3])
+        session.chunks = chunks
+        session.indexes.semantic = replace(session.indexes.semantic,
+                                           chunks=tuple(chunks))
+        session.indexes.lexical = build_lexical_index(chunks)
+        session.indexes.code_graph = CodeGraph(tuple(
+            CodeEntity(name, "python_function", item.path)
+            for name, item in zip(names, chunks[:3])
+        ), (CodeRelation(names[0], "calls", names[1]),
+            CodeRelation(names[1], "calls", names[2])))
+        view = self.view(self.a, self.b,
+                         policy=replace(self.policy, grouped=True))
+        with patch.object(rag, "expand_retrieval_context",
+                          wraps=rag.expand_retrieval_context) as expand:
+            result = session._retrieve_for_tool(RetrievalRequest(
+                "Explain target()", EvidenceLimits(1, 2, 3, 2000), view=view,
+            ))
+        group, = result.groups
+        graph = expand.call_args.args[2]
+        self.assertTrue({entity.path for entity in graph.entities}
+                        <= set(group.group.evidence))
+        self.assertEqual(graph.relations, ())
+        session.embedding_session.embed_query.assert_called_once()
+
+
+    def test_graph_projection_removes_disallowed_seeds_and_bridges(self):
+        paths = [Path("a.py"), Path("b.py"), Path("c.py")]
+        chunks = [chunk(str(i), "def target(): pass", path=str(path),
+                        symbol=f"{name}.target")
+                  for i, (name, path) in enumerate(zip("abc", paths))]
+        graph = CodeGraph(tuple(CodeEntity(
+            f"{name}.target", "python_function", path,
+        ) for name, path in zip("abc", paths)), (
+            CodeRelation("a.target", "calls", "b.target"),
+            CodeRelation("b.target", "calls", "c.target"),
+        ))
+        scoped = scoped_indexes(chunks, rag.SemanticIndex(
+            tuple(chunks), ((1.0, 0.0),) * 3,
+        ), build_lexical_index(chunks), graph,
+            frozenset((paths[0], paths[2])))
+        self.assertEqual({item.path for item in scoped.code_graph.entities},
+                         {paths[0], paths[2]})
+        self.assertEqual(scoped.code_graph.relations, ())
+        self.assertEqual({item.path for item in scoped.chunks},
+                         {paths[0], paths[2]})
+
+
+if __name__ == "__main__":
+    unittest.main()

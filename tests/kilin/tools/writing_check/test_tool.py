@@ -24,6 +24,7 @@ from docx import Document as WordDocument
 
 from kilin.answering import _cued_intent
 from kilin.project_type import project_type
+from kilin.source_views import SourceViewConflict
 from kilin.tools import writing_check as tool
 from kilin.tools._contract import EarlierTurn, ToolRequest
 from kilin.tools._registry import TOOL_WRITING_CHECK
@@ -31,7 +32,7 @@ from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
     assert_registry_entry,
 )
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 DRAFT = r"""\documentclass{article}
 \begin{document}
@@ -198,7 +199,9 @@ class TestWritingCheckRun(unittest.TestCase):
             card=None,
         )
         values.update(extra)
-        return SimpleNamespace(**values)
+        context = SimpleNamespace(**values)
+        bind_sources(context, selected=context.source_files())
+        return context
 
     def _run(self, question: str, context=None, earlier=(), **settings):
         context = context or self._context()
@@ -638,7 +641,35 @@ class TestWritingCheckRun(unittest.TestCase):
     def test_unselected_document(self) -> None:
         context = self._context(source_files=lambda: {})
         result, _ = self._run("check draft.tex", context)
-        self.assertIn("could not read draft.tex", result.answer)
+        self.assertIn("no eligible indexed document", result.answer)
+        self.assertEqual(result.evidence, ())
+        context.ask_model.assert_not_called()
+        self.assertFalse((self.root / "outputs").exists())
+
+    def test_changed_source_rejected_before_review(self) -> None:
+        context = self._context()
+        (self.root / "sources" / "draft.tex").write_text(
+            "Changed after capture.", encoding="utf-8",
+        )
+        with self.assertRaises(SourceViewConflict):
+            self._run("check draft.tex", context)
+        context.ask_model.assert_not_called()
+        self.assertFalse((self.root / "outputs").exists())
+
+    def test_changed_source_rejected_before_report(self) -> None:
+        context = self._context()
+
+        def edit_then_reply(system, prompt, tokens):
+            (self.root / "sources" / "draft.tex").write_text(
+                "Changed during review.", encoding="utf-8",
+            )
+            return _model(system, prompt, tokens)
+
+        context.ask_model.side_effect = edit_then_reply
+        with self.assertRaises(SourceViewConflict):
+            self._run("check draft.tex", context)
+        context.ask_model.assert_called()
+        self.assertFalse((self.root / "outputs").exists())
 
     def test_word_document(self) -> None:
         word = WordDocument()

@@ -293,8 +293,10 @@ card is never direct evidence for an answer.
 
 The kind covers research articles, preprints, reviews, conference papers,
 methods papers and scientific-software papers. File extensions alone do not
-establish eligibility. A deterministic precheck rejects sources with no
-extracted chunks or usable text. For the remaining candidates, **one**
+establish eligibility. A deterministic precheck rejects bibliography
+containers (`.bib` and `.bbl`) and sources with no extracted chunks or usable
+text. Bibliography containers are excluded before card-generation planning;
+previously cached paper cards for them are not reused or ranked. For the remaining candidates, **one**
 dedicated-model call jointly decides applicability and produces the card.
 An explicit non-paper verdict yields `not_applicable`; malformed, ambiguous,
 truncated or unsupported responses yield `failed`, not a speculative card.
@@ -417,9 +419,19 @@ it does not guarantee that every requested source fits the evidence budget.
 from complete semantic, lexical, applicable code-graph and source-card
 rankings. Each available channel contributes one reciprocal-rank score per
 source; repeated chunks or card kinds do not inflate a source's rank.
+An opt-in grouped view substitutes logical anchors for physical sources;
+see [logical-group retrieval](#logical-group-retrieval).
 A card-ranked source need not have any globally top-ranked passage to
 be selected. All answer evidence still comes from the original chunks,
 not from generated card statements.
+
+Independent source discovery excludes `.bib` and `.bbl` before assigning
+channel positions or selecting source and passage quotas. Source-first
+lookup can include their original indexed passages when the question or
+explicit scope identifies a bibliography. Their scientific-paper cards
+remain ineligible. Paper-oriented coverage counts eligible document
+candidates, not all selected physical files. This distinction does not
+certify that every remaining PDF or other file is a paper.
 
 Fusion gives every source a position in every channel, so in a small
 project every source is ranked, however unrelated, and a position says
@@ -459,8 +471,9 @@ strategies).
 | Setting | Allowed values | Behavior |
 | --- | --- | --- |
 | `strategy` | `"source_first"` | Source-level four-channel RRF followed by original evidence. |
-| `max_sources` | Integer 1–50 | Upper bound on represented sources; default 3. |
-| `passages_per_source` | Integer 1–10 | Target per selected source; default 1. |
+| `grouped` | Boolean | Opt into logical-group source-first retrieval; default false. |
+| `max_sources` | Integer 1–50 | Upper bound on selected logical anchors in grouped mode, otherwise represented sources; default 3. |
+| `passages_per_source` | Integer 1–10 | Target per selected group or physical source; default 1. |
 | `max_passages` | Integer 1–200 | Final hard number of original evidence passages; default 8. |
 | `evidence_tokens` | Integer 1000–200000 | Final hard estimate of evidence tokens, including source headers; default 5000. |
 | `coverage` | `"bounded"` or `"exhaustive"` | Coverage policy; default `"bounded"`. |
@@ -591,7 +604,24 @@ snapshot alone does not guarantee semantic compatibility after changing
 models or indexing parameters. Older index formats without recorded model
 snapshot identity can require a full rebuild.
 
+The RAG coordinator stores the selected physical-file repository manifest
+in `indexes/index_source_state.json`. It contains the same hash and size
+records as before; its name distinguishes derived index state from managed
+imports (`sources.json`) and the [project-root semantic manifest](source_manifest.md).
+The obsolete `indexes/source_manifest.json` is neither read nor written.
+If only the old cache exists, the next nonempty index preparation rebuilds
+through the normal missing-metadata path. User sources and artifacts, as
+well as the obsolete cache file itself, are left untouched.
+
 ### Incremental updates
+
+`RAGSession.refresh_sources(project)` reconciles semantic metadata before
+physical preparation and returns its separate `SourceLifecycleResult`.
+After only a role/link edit, use `RAGSession.refresh_source_metadata()` to
+inspect current assignments, pending roles and retained versions and refresh
+headings from saved data. This path never calls embedding or card preparation
+and does not rebuild the indexes. Subsequent retrieval resolves a fresh
+view from the accepted metadata and the loaded physical generation.
 
 `RAGSession` can reuse cached embeddings for unchanged chunks when a saved
 index and the current embedding-model snapshot and chunking configuration
@@ -659,31 +689,357 @@ labels, old-cache rejection and explicit failure cases. A deterministic
 unit substitute validates structure, not live embedding quality; evaluate
 ranking quality separately before claiming a retrieval improvement.
 
+## Source views and operation snapshots
+
+`kilin.source_views` resolves accepted source organization without reading
+files, consulting installed project-type defaults, constructing models or
+changing indexes. The records and services are also exported through
+`kilin.tools`. Ordinary RAG search, complete-document reading, current
+reference reuse, bounded tool retrieval and remaining source-aware tools
+now enforce these views. The
+session captures the accepted manifest and its loaded physical generation
+before retrieval. The view is read-only: no role assignment, discovery,
+index construction or new embedding model is needed to resolve it.
+
+### Scope and purpose
+
+| Scope mode | Meaning |
+| --- | --- |
+| `project` | No explicit operands; consider eligible anchors project-wide. |
+| `preferred` | Keep explicit target operands first and permit other eligible candidates. |
+| `restricted` | Limit anchors to the explicit operands; an empty tuple means no targets, candidates or members. |
+
+`SourceScope` uses distinct canonical source-relative `Path` operands.
+Both syntax and exact membership in the inspected selected inventory are
+validated. Unknown or ineligible explicit operands raise an error; they do
+not trigger a project-wide search. Related members may be included in a
+restricted view only by the effective relationship policy for its anchors.
+
+`SourcePolicy` selects the purpose (`document`, `lookup` or `raw`), optional
+role filters and permitted relation IDs. It never changes accepted roles or
+imports files. For `document`, targets and independent candidates must have
+active accepted roles, cannot be active dependency children or retained
+historical versions, and cannot be bibliography containers. This is an
+eligibility rule, not a scientific-publication classifier. `lookup` and
+`raw` can explicitly target any selected physical file, including a
+bibliography, a dependent, an unresolved assignment or a retained version.
+They do not discover independent publications; their anchors are lookup
+members. A source without an active role cannot satisfy a named-role filter.
+
+| Policy field | Meaning and default |
+| --- | --- |
+| `target_roles` | Target roles; `None` permits any eligible target. |
+| `candidate_roles` | Independent candidate roles; `None` inherits `target_roles`. |
+| `evidence_roles` | Related evidence member roles; `None` permits any eligible member. |
+| `lookup_roles` | Related lookup member roles; `None` permits any eligible member. |
+| `related_evidence` | One-hop relation IDs allowed for supporting evidence; empty by default. |
+| `related_lookup` | One-hop relation IDs allowed for lookup; empty by default. |
+| `grouped` | Opt into logical-group ranking and quotas for documentary source-first retrieval; false by default. |
+
+An explicit empty role tuple permits no matching roles; role filters for
+related members do not remove a selected anchor. Unknown policy identifiers
+are rejected against the **accepted** vocabulary, not today's installed
+project type. A mismatch requires explicit settings adoption or a revised
+policy. Comparison and grouping are separate from scope. The current
+`compare` behavior is not a grouping switch.
+
+### Physical members and logical anchors
+
+A `SourceGroup` has one physical anchor, a tuple of physical evidence members,
+lookup members and unavailable-member diagnostics. For a dependency, expand
+from parent to immediate dependent; for an association, expand symmetrically
+only if its relation type is allowed. The latter never changes independence.
+Do not follow a dependent's own links recursively. If two anchors share a
+supplement or bibliography, both groups retain its path and the view's union
+contains it only once. Bibliography containers cannot enter scientific
+support membership even if an evidence relation or role names them. Inactive
+relationships are diagnostic only and cannot authorize access to missing
+files or unresolved roles.
+
+Membership and availability differ: a selected file without extracted
+passages can be a member, reported as `unindexed`. A missing or unresolved
+related path is reported as `unselected` or `unresolved` and is not included
+in usable membership. `raw_unavailable` identifies missing captured byte
+identity or a source root outside the workspace; it need not imply that
+indexed evidence is absent. The view does not assert that a source was read
+or that its content supports a claim.
+
+### Capturing and validating an operation
+
+Use the authoritative `inspect_source_manifest(project)` result and the
+same physical generation's original indexed paths and repository manifest
+(`indexes/index_source_state.json`). `capture_source_inventory()` captures
+physical paths, recorded SHA-256 identities and whether each has indexed
+passages. The host supplies a SHA-256 index-generation identity including
+applicable indexing configuration (not just a chunk/graph fingerprint).
+Unindexed selected paths without captured hashes are visible but cannot be
+verified for a raw read. Stale index entries outside the selection are
+rejected. A `SourceOperation` freezes semantic revision, exact manifest-byte
+digest, source-root binding, physical inventory/generation, retained-version
+identities, scope and effective policy. Do not refresh one service's view
+mid-operation while another service uses the old snapshot.
+
+For a host/notebook that already captured its physical state, for example:
+
+```python
+from pathlib import Path
+import kilin
+from kilin.tools import (
+    SourcePolicy, SourceScope, capture_source_inventory,
+    resolve_source_view, validate_source_view,
+)
+
+inspection = kilin.inspect_source_manifest(project)
+# index_state, indexed_paths and index_generation are captured by the host.
+inventory = capture_source_inventory(
+    inspection, index_state, indexed_paths, index_generation,
+)
+policy = SourcePolicy(
+    target_roles=("primary",),
+    related_evidence=("supplement_to",),
+    related_lookup=("bibliography_for",),
+    grouped=True,
+)
+scope = SourceScope("restricted", (Path("manuscript.pdf"),))
+view = resolve_source_view(inspection, inventory, policy, scope)
+print(view.targets, view.evidence, view.lookup, view.unavailable)
+validate_source_view(view, inspection, inventory, policy, scope)
+```
+
+The example assumes a Reviewing vocabulary and an accepted primary
+assignment. `validate_source_view()` compares the resolved view with an
+explicitly supplied current inspection, inventory and policy; mismatches
+raise `SourceViewConflict`. The resolver does not rescan or hash source
+bytes. Reuse one validated immutable view for an operation. No lock is held
+during model work. The host must supply coherent captured generations and
+validate current state before using a view with different index objects.
+
+`read_source_bytes(project.root, project.source, view, path)` allows only a
+member of the captured view, applies the existing selected-file workspace
+containment checks, and returns bytes only when their SHA-256 matches the
+captured identity. A changed root, unselected member, missing digest,
+symlink escape or changed bytes raises `SourceViewConflict`. This is a
+best-effort consistency and containment service, not a race-free filesystem
+opener or a Python sandbox. Trusted plugins retain the user's permissions.
+
+### Enforcing a view before ranking
+
+A loaded `RAGSession` supplies a live view through `source_view(policy, scope)`.
+For example, a host with an already prepared session can request independent
+scientific evidence, including the permitted supplementary relation:
+
+```python
+from pathlib import Path
+from kilin.tools import SourcePolicy, SourceScope, RetrievalRequest
+from kilin.retrievals.evidence_budget import EvidenceLimits
+
+view = session.source_view(
+    SourcePolicy(related_evidence=("supplement_to",)),
+    SourceScope("restricted", (Path("manuscript.pdf"),)),
+)
+request = RetrievalRequest(
+    "What were the measured effects?",
+    EvidenceLimits(3, 2, 6, 3000),
+    view=view,
+)
+```
+
+This example assumes the Reviewing, Writing or Literature vocabulary and a
+selected independent manuscript. A bounded retrieval host validates a
+supplied view against the current accepted manifest and loaded physical
+generation before scoring. A stale or altered view raises
+`SourceViewConflict`; an explicitly empty restriction returns empty coverage
+without a query embedding. Ordinary search resolves the question's recognized
+operands and uses its intent's `related_evidence` and `related_lookup` arrays.
+Explicit physical lookup may include dependent or bibliography files. A
+recognized removed operand or an ineligible explicit documentary operand
+fails rather than widening the scope. Natural-language operand recognition
+remains the existing name/description resolver, not a general file parser.
+
+The private `_scope` projection limits semantic vectors, lexical vectors,
+chunks and the code-entity graph before scoring or rank fusion. Original
+corpus-wide TF-IDF weights and all eligible vector identities are reused.
+Excluded graph entities cannot seed a search or bridge between eligible files;
+context planning and expansion also receive the projected graph and chunks.
+Card paths must be indexed independent candidates in the view before their
+vectors are scored. Related lookup members do not vote as documentary
+support. An explicitly preferred scope retains other eligible candidates
+but prioritizes its operands; restricted scopes admit only their permitted
+physical members. Complete-document mode selects one eligible target or
+candidate, not an automatically merged document. Grouped views support
+source-first retrieval only; hybrid, complete-document and raw ranking
+requests using them fail explicitly. Existing ungrouped retrieval retains
+physical-source quotas.
+
+The single-document tools `paper_overview`, `batch_review` and
+`generate_paper_summary` choose one eligible anchor through a bound source
+service and then resolve its explicitly permitted related evidence. This is
+separate from grouped search and ordinary complete-document retrieval.
+Their shared reading helper preserves original passage coordinates and orders
+members anchor first, then by relative path. The overview shares one passage
+text budget; multi-part tools share their reading-call limit across members.
+Coverage reports processed passages per member, including absent and
+unindexed members. A related passage never counts as a read anchor. Explicit
+physical lookup stays single-file; explicit saved-output inputs remain
+outside the indexed-source view and do not enter the manifest.
+
+The project-wide `project_summary` uses the same accepted source policies.
+It enumerates independent anchors before applying `max_documents`. A
+logical group receives one bounded map excerpt, including permitted
+related evidence; no search or embedding is needed for this enumeration.
+Physical citation IDs are distinct from logical report rows. A shared
+attachment can contribute to multiple map prompts without becoming a
+separate row or duplicating its physical citation. Failed and omitted
+reads supply no evidence. Actual model calls and estimated prompt costs
+include repeated shared excerpts, while final physical source identities
+are deduplicated. See the [project-summary guide](../kilin/tools/project_summary/README.md).
+
+New ordinary turns record `evidence_source_sha256` in saved parameters.
+Current reuse or related-turn merging retains only evidence in the active
+view with matching captured source hashes, exact indexed chunk text and
+coordinates, and unchanged on-disk source bytes. Only files actually reused
+are hashed, not the full corpus. Older or otherwise unverifiable evidence is
+not reused as current support; historical citations remain unchanged.
+
+### Logical-group retrieval
+
+Set `grouped: true` on an ordinary source-first search intent, or supply a
+resolved view with `SourcePolicy(grouped=True)` to a bounded retrieval
+request. The bundled defaults are unchanged (`false`); comparison alone
+never enables grouping. Grouped views have documentary purpose. An ordinary
+explicit bibliography lookup instead uses a physical lookup view.
+
+Each eligible evidence member can contribute its best channel position to
+its parent anchors, but an anchor receives at most one vote per channel.
+Repeated passages and card kinds cannot inflate its score. A shared best
+member gives its parents equal channel rank (subsequent positions skip the
+tied ranks). Equal fused scores are ordered by source-relative anchor path.
+Lookup-only members do not vote or appear as supporting evidence; cards
+remain physical discovery hints. One existing query embedding and the
+projected physical channels serve all groups. Grouping never rebuilds or
+merges indexes.
+
+`max_sources` limits selected anchors, not their combined physical files.
+`passages_per_source` is a desired number of passages per selected group,
+not per attachment. First reserve a fitting original anchor passage for
+each selected group, then try to represent any still-unrepresented groups,
+then approach their desired quotas and fill remaining capacity. A lower
+ranked fitting anchor passage may be selected when a larger passage does not
+fit. Expand context only within the selected groups' evidence membership.
+Deduplicate shared physical passages before charging `max_passages` and
+`evidence_tokens`; one shared passage may contribute to each selected parent
+but consumes the global budget once. The existing evidence token estimate
+includes physical citation headers and text, not the full model context.
+Any original lookup passages in a separate explicit lookup request are
+subject to that request's physical evidence budget.
+
+For example, two selected papers sharing one supplement and one bibliography
+can be represented by three original evidence passages (one per paper and
+one shared supplement) under `max_sources=2`, `passages_per_source=2` and
+`max_passages=3`. The bibliography is recorded as lookup membership but is
+not a fourth scientific passage. The original supplement citation is shared,
+not copied under synthetic paper paths. If neither anchor has an indexed
+passage, their shared supplement may still represent both groups under a
+one-passage cap, but neither anchor is represented.
+
+### Group coverage contract
+
+`RetrievalResult` keeps original chunks and physical `sources`. In grouped
+mode `sources` lists distinct represented physical paths in citation order;
+`groups` records selected anchors even when no passage fits. With a
+resolved view, `SourceGroupCoverage` records actual represented physical
+members, omitted available members, unavailable members and whether the
+anchor has an original returned passage. `group_coverage(group, passages)`
+derives representation from those passages. `RetrievalResult.groups` holds
+selected groups' coverage and `coverage["groups"]` is its JSON-compatible
+representation. The view-aware result validates membership and duplicate
+physical passages; a shared chunk can represent more than one group without
+changing its path or identifier. Representation does not mean complete
+review, and a supplement alone does not represent its anchor.
+
+Grouped reports add `requested_groups`, `selected_groups`,
+`represented_groups` (at least one evidence member), `represented_anchors`
+(at least one passage of the anchor itself), `missing_groups`,
+`missing_anchors`, `unselected_groups` and `unselected_group_details`.
+The physical `requested_sources`/`represented_sources` counts refer to
+unique evidence paths, not the number of papers. Lookup memberships and
+unavailable members remain explicit in group rows. `complete` concerns
+representation of requested anchors and their authorized evidence paths;
+it does not certify that unavailable attachments were read. A shared
+member in an unselected group's diagnostic row does not count that group
+as selected or represented. Explicit requests for a number of documents
+are checked against represented anchors. Ordinary answer prompts identify
+the selected groups using original citation numbers, with missing anchors
+marked explicitly. Selection and final coverage traces also record the
+captured manifest revision/digest, physical generations, policy and scope.
+Group-aware complete-document reading is a separate operation, not enabled
+by this setting.
+
 ## Tool-owned bounded retrieval
 
 The core `RetrievalRequest` and `RetrievalResult` records in
 `retrievals/requests.py` provide an explicit, model-free retrieval boundary
 for registered tools. `ToolContext.retrieve(request)` delegates to the same
 `RAGSession._retrieve()` path used by ordinary answering. The request owns
-its strategy (`hybrid` or `source_first`), `EvidenceLimits`, optional
+its strategy (`hybrid` or `source_first`), `EvidenceLimits`, explicit
 source-relative scope, comparison behavior, and optional registered
-source-card-kind filter. The result returns original indexed `Chunk` objects
-in citation order, the source-ranked candidates, and a deterministic coverage
-report. A selected source may not have a passage that fits the token budget;
+source-card-kind filter. Omitted `scope` is project-wide; `scope=()` is an
+empty restriction. `scope_mode` explicitly selects the scope, or defaults
+to preferred for a single comparison operand and restricted for other
+explicit operands. Use `request.source_scope` for the normalized record.
+The current coordinator validates explicit operands against the captured
+physical inventory and handles empty restrictions without querying models.
+Both strategies support nonempty restricted and preferred operands and
+validated ungrouped views; source-first also accepts grouped documentary
+views. The coordinator resolves an operation when the
+caller omits a view, preserving independent-document source-first discovery
+and explicit physical lookup. The result returns the resolved view, original
+indexed `Chunk` objects
+in citation order, the source-ranked candidates (represented physical paths
+in grouped mode), and a deterministic coverage report. A selected source may not have a passage that fits the token budget;
 selection is **not** evidence that it supports the user's question.
 
 Tools must opt in; `ToolContext.rank(query)` still returns a complete hybrid
-ranking without source cards or hard evidence limits. Exhaustive scanners
-continue using full rankings or original chunks. `retrieve()` never inherits
+ranking without source cards or hard evidence limits. Exhaustive scanners use full rankings or original chunks **within their
+bound source views**, without imposing ordinary retrieval limits. `retrieve()` never inherits
 ordinary answering-intent limits: tools must declare their own budgets in
 validated tool settings. The hard limits cover selected original passages,
 source headers and estimated evidence tokens, not model output, full chat
 history, or the complete source contents. Unknown card kinds are rejected,
 and card-kind filtering applies only to source-first discovery.
+`RetrievalRequest.include_bibliographies` is optional and valid only for
+source-first retrieval: `None` recognizes explicit bibliography lookup
+from the query or scope, `False` requires independent document candidates,
+and `True` permits bibliography text. No value admits bibliography paper
+cards. Reference suggestions explicitly use `False`.
 
 See [Tool retrieval and settings](tool_packages.md#tool-retrieval-and-settings)
 and [suggest_reference](../kilin/tools/suggest_reference/README.md) for the
 first opt-in consumer.
+
+### Remaining tool consumers
+
+`find_fact`, `find_passages`, `scan_and_list`, and `batch_classify` bind a
+source view before scanning or ranking. Explicit paper-oriented requests
+use independent current document anchors; literal physical lookups retain
+selected dependents, retained versions, and bibliography containers. No
+relationship expansion is implicit in these tools. Exact restrictions
+preserve selected but unindexed members as coverage omissions, not negative
+matches. Long-list exports validate their captured view after confirmation.
+
+`writing_check` resolves one selected physical file and reads its verified
+bytes through a restricted `raw` view. It does not assemble a logical group.
+A named dependent or retained version may be checked explicitly, but it
+cannot become an independent discovery candidate. Binary document readers
+receive a temporary copy of the verified bytes. The tool revalidates the
+operation and byte identity before report publication or rewrite return.
+
+`show_source` may add context only from selected indexed files whose saved
+quotation still matches its original coordinate. Otherwise it labels the
+saved quotation as historical evidence. `filter_results` classifies saved
+items without fresh retrieval. Neither historical operation turns earlier
+text into verified current evidence. Physical project inventory and assistant
+guide retain their existing physical-inventory contracts.
 
 ### Regeneration and memory-safe refresh
 

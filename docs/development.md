@@ -44,8 +44,9 @@ sandbox/               # Local development workspaces; export empty
 The repository includes 21 numbered tutorial notebooks. They introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
-trace logging, project types, conversation memory, custom tools, an
-end-to-end research assistant capstone, and LLM-assisted plugin development.
+trace logging, project types, source organization, conversation memory,
+custom tools, an end-to-end research assistant capstone, and LLM-assisted
+plugin development.
 Notebook examples are not a substitute for production API tests and must
 not rely on changes to hidden
 per-user files. `assets/clean_repository.ipynb` supports a controlled clean
@@ -120,6 +121,18 @@ links. They are not a semantic deduplication or factual-proof engine.
 These checks detect structural drift; they do not prove prose semantics or
 native GUI behavior. Review the implementation and focused runtime tests
 when changing a contract.
+
+For source-organization changes, verify the complete path from project
+creation and explicit imports through pending roles, preview/apply, scoped
+retrieval and physical citations, trace validation and replay. Exercise a
+shared dependent without merging its independent parents, bibliography
+lookup without documentary promotion, no-op and stale previews, and
+reopening without implicit adoption. The model-free [Tutorial 160](../tutorials/160_project_types.ipynb)
+exercise is executed by the tutorial regression suite. The engine and
+system-testing suites cover chronological command replay; native Qt smoke
+tests should additionally check the Workspace editor, Settings entry,
+pending attachments, cancellation and project switching. A passing
+model-free test does not establish model quality or native GUI behavior.
 
 ### Maintaining an integrated reference
 
@@ -528,6 +541,9 @@ Clean source ZIP exports must also include the tracked root files
 PyPI distribution description. Keep their top-level selection enabled in
 `assets/clean_repository.ipynb`; see the
 [README publication contract](readme_publication.md).
+The default selection also includes the Git-tracked root `CHANGELOG.md`,
+which repository versioning checks expect to be present. When selected,
+export rejects a missing or untracked changelog rather than omitting it.
 
 The root `LICENSE` holds the Apache License 2.0 text declared by
 `pyproject.toml`. It must be committed to Git and present in source ZIPs,

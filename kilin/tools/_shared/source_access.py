@@ -42,13 +42,14 @@ True
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from pathlib import Path
 
-from kilin.tools._contract import ToolContext
+from kilin._source_access import selected_source_file
+from kilin.tools._contract import ToolContext, ToolSourceServices
 
 __all__ = [
     "selected_paths",
+    "optional_source_bytes",
     "selected_source_file",
 ]
 
@@ -76,63 +77,27 @@ def selected_paths(context: ToolContext) -> frozenset[Path]:
     return frozenset(chunk.path for chunk in context.chunks)
 
 
-def selected_source_file(
-    project_root: Path,
-    source_root: Path,
-    path: Path,
-    selected: Collection[Path],
-) -> Path | None:
-    """Locate one selected regular file under the project source root.
+def optional_source_bytes(
+    services: ToolSourceServices, path: Path,
+) -> bytes | None:
+    """Read a verified member unless raw access was unavailable at capture.
 
     Parameters
     ----------
-    project_root: pathlib.Path
-        Workspace root, containing project state and managed sources.
-    source_root: pathlib.Path
-        Saved profile's source directory, which must be in the workspace.
+    services: ToolSourceServices
+        Bound physical access service.
     path: pathlib.Path
-        Source-relative file path, as recorded by the source inventory.
-    selected: Collection[pathlib.Path]
-        Explicitly selected source-relative file paths.
+        Exact member to read.
 
     Returns
     -------
-    pathlib.Path | None
-        Validated source file path, or ``None`` if the selection, file,
-        source root, containment or symlink conditions fail.
-
-    Notes
-    -----
-    No fallback searches the workspace root or an original import folder.
-    Paths inherited from legacy profiles outside the workspace are not
-    read by tools through this helper. The checks do not prevent an
-    uncooperative process from changing files after validation.
+    bytes | None
+        Verified content, or None for recorded raw unavailability. A stale
+        identity or unauthorized member is an error, not a fallback.
 
     """
-
-    if not isinstance(path, Path) or path.is_absolute():
+    if any(item.path.as_posix() == path.as_posix()
+           and item.reason == "raw_unavailable"
+           for item in services.view.unavailable):
         return None
-    if not path.parts or any(part in ("", ".", "..") for part in path.parts):
-        return None
-    if path not in selected:
-        return None
-    try:
-        root = project_root.resolve(strict=True)
-        source = source_root.resolve(strict=True)
-        if (
-            source_root.is_symlink()
-            or not source.is_relative_to(root)
-            or not source.is_dir()
-        ):
-            return None
-        candidate = source
-        for part in path.parts:
-            candidate = candidate / part
-            if candidate.is_symlink():
-                return None
-        target = candidate.resolve(strict=True)
-        if target.is_relative_to(source) and target.is_file():
-            return candidate
-    except (OSError, ValueError):
-        pass
-    return None
+    return services.read_bytes(path)

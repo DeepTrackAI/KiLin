@@ -26,14 +26,14 @@ from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
     assert_registry_entry,
 )
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
 def _quick_context(passages, terms):
     """Return tool services that choose the quick answer."""
 
     reply = json.dumps({"terms": list(terms)})
-    return SimpleNamespace(
+    context = SimpleNamespace(
         chunks=passages,
         ask_router=Mock(return_value=reply),
         ask_check=None,
@@ -52,6 +52,8 @@ def _quick_context(passages, terms):
         trace_turn_id="test",
         model_id="fake",
     )
+    bind_sources(context)
+    return context
 
 
 class TestFindFact(unittest.TestCase):

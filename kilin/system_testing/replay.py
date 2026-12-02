@@ -34,6 +34,7 @@ from kilin.conversation_memory.feedback import FeedbackStore
 from ._plugin_provenance import compare_plugins, preflight_plugins
 from ._replay_interactions import InteractionReplay
 from ._replay_sources import SourceReplay
+from ._semantic_replay import compare_semantics
 from .timeline import TimelineOperation, build_timeline, one
 from .traces import read_recording
 from .validation import ValidationReport
@@ -365,6 +366,40 @@ def _plugin_differences(
     return changes
 
 
+def _semantic_differences(
+    original: tuple[TimelineOperation, ...],
+    reproduced: tuple[TimelineOperation, ...],
+) -> list[ReplayDifference]:
+    """Report independently recorded source-organization observations.
+
+    Parameters
+    ----------
+    original: tuple of TimelineOperation
+        Reference operations.
+    reproduced: tuple of TimelineOperation
+        Complete or partial replay history.
+
+    Returns
+    -------
+    list of ReplayDifference
+        Comparable differences in the common chronological prefix.
+
+    """
+    changes = []
+    for before, after in zip(original, reproduced):
+        if before.kind != after.kind:
+            break
+        for pair in compare_semantics(before, after):
+            if pair["equal"] is False:
+                field = (f"source_organization.{pair['event_type']}."
+                         f"{pair['occurrence']}")
+                changes.extend(_differences(
+                    before.start_sequence, field,
+                    pair["original"]["value"], pair["replayed"]["value"],
+                ))
+    return changes
+
+
 class _Runner:
     """Coordinate one replay, using the same synchronous engine as the GUI."""
 
@@ -397,6 +432,8 @@ class _Runner:
         self.sequence: int | None = None
         self.events: set[str] = set()
         self.error: str | None = None
+        self.semantic_reply: dict | None = None
+        self.semantic_previews: dict[str, str] = {}
         self.engine = ChatEngine(workspace.parent, self._observe,
                                  trace_enabled=True,
                                  read_command=self.interactions.read_command)
@@ -413,11 +450,17 @@ class _Runner:
         self.interactions.observe(event)
         kind = event["event"]
         self.events.add(kind)
+        if kind == "source_organization":
+            self.semantic_reply = event
         if self.error is None and (
             kind in ("error", "workspace_conflict", "backend_failed",
                      "answer_cancelled", "memory_sync_failed")
             or kind in ("message_feedback", "memory_exclusion",
                         "memory_status") and event.get("error")
+            or kind in ("source_organization",
+                        "source_organization_lifecycle") and any(
+                            event.get(key) for key in (
+                                "error", "trace_error", "refresh_error"))
         ):
             self.error = str(event.get("error") or event.get("message")
                              or kind)
@@ -441,6 +484,7 @@ class _Runner:
         """
         self.events.clear()
         self.error = None
+        self.semantic_reply = None
         method(*args, **kwargs)
         _require(self.error is None, self.error or "Engine command failed.")
         _require(expected is None or expected in self.events,
@@ -704,6 +748,53 @@ class _Runner:
         _require(asdict(rating) == recorded,
                  "Feedback mutation differs from the recorded result.")
 
+    def _semantic_command(self, op: TimelineOperation) -> None:
+        """Reissue explicit semantic decisions using live engine identities.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Validated reference command, including its original outcome.
+
+        Notes
+        -----
+        A preview binds to the independently reconstructed live state. The
+        historical digest and token are evidence, never reusable authority.
+        Current inherited defaults can differ; no historical result is
+        copied or forced into the replay manifest.
+
+        """
+        from kilin.source_manifest import read_source_manifest
+
+        self._active()
+        request = deepcopy(op.request)
+        operation = request["operation"]
+        request["project"] = str(self.workspace)
+        if operation == "preview":
+            snapshot = read_source_manifest(self.engine.session.project)
+            request.update(revision=snapshot.manifest.revision,
+                           sha256=snapshot.sha256)
+            self.semantic_previews.clear()
+        elif operation == "apply":
+            request["preview_id"] = self.semantic_previews.pop(
+                request["preview_id"])
+            self.semantic_previews.clear()
+        elif operation != "inspect":
+            self.semantic_previews.clear()
+        self._call(self.engine.source_organization, request,
+                   expected="source_organization")
+        result = self.semantic_reply
+        _require(result is not None and result.get("operation") == operation
+                 and result.get("project") == str(self.workspace) and
+                 result.get("request_id") == request["request_id"],
+                 "Missing or unrelated semantic command acknowledgement.")
+        if operation == "preview":
+            token = result.get("preview_id")
+            _require(isinstance(token, str) and bool(token),
+                     "Replay did not produce a semantic preview.")
+            original = op.events[-1].details["preview_id"]
+            self.semantic_previews[original] = token
+
     def _execute(self, op: TimelineOperation) -> None:
         """Dispatch one validated operation without executing recorded code.
 
@@ -714,6 +805,11 @@ class _Runner:
 
         """
         kind, request = op.kind, op.request
+        if kind in ("create_project", "open_project", "close_project",
+                    "sync_sources") or (kind == "add_sources" and
+                    op.matching("workspace.prepare.started",
+                                "workspace.sync.started")):
+            self.semantic_previews.clear()
         if kind == "create_project":
             self._create(op)
         elif kind == "open_project":
@@ -755,6 +851,8 @@ class _Runner:
         elif kind == "sync_memory":
             self._call(self.engine.sync_memory_index, str(self.workspace),
                        expected="memory_synced")
+        elif kind == "source_organization":
+            self._semantic_command(op)
         elif kind == "regenerate_source_cards":
             self._call(self.engine.regenerate_source_cards,
                        expected="source_cards_regenerated")
@@ -867,6 +965,9 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
                 runner.differences.extend(_plugin_differences(
                     operations, partial
                 ))
+                runner.differences.extend(_semantic_differences(
+                    operations, partial
+                ))
             except Exception as inspection:
                 error.add_note(f"Partial inspection failed: {inspection!r}")
         raise ReplayError(target, runner.sequence, runner.completed,
@@ -878,6 +979,9 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
         operations, validation.operations
     ))
     runner.differences.extend(_plugin_differences(
+        operations, validation.operations
+    ))
+    runner.differences.extend(_semantic_differences(
         operations, validation.operations
     ))
     if (not validation.valid or [op.kind for op in validation.operations] !=

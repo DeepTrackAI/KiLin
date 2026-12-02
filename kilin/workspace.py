@@ -19,7 +19,9 @@ in ``kilin.project``. A workspace organizes local files; it is not an
 execution sandbox or a complete defense against hostile filesystem changes.
 First-time initialization commits profile.ini last and rolls back newly
 created entries on failure. Later cumulative imports can leave earlier
-successful copies in place if a subsequent source fails.
+successful copies in place if a subsequent source fails. Source lifecycle
+reconciliation records their accepted semantic organization once per batch.
+Optional observers receive that outcome independently of physical results.
 
 Key Features
 ------------
@@ -122,7 +124,7 @@ This writes a workspace copy; it does not alter the source repository.
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from hashlib import sha256
 import json
@@ -133,19 +135,23 @@ import stat
 from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import (
-    Callable, Final, Literal, Mapping, NotRequired, Sequence, TypeAlias,
+    Callable, Final, Iterator, Literal, Mapping, NotRequired, Sequence,
+    TypeAlias,
     TypedDict, cast,
 )
 
 from kilin._project_creation import check_available, destination_path
 from kilin.project import (
-    _require_project_type,
+    _require_project_type, _read_project,
     ProjectTypeId,
     QAProject,
     _preparing_project,
     open_project,
 )
 from kilin.repository import scan_repository
+from kilin.source_manifest import (
+    SourceLifecycleResult, _reconcile_source_operation,
+)
 from kilin.repository_reason_codes import (
     SELECTION_REASON_EMPTY_FILE,
     SELECTION_REASON_FILE_TOO_LARGE,
@@ -347,6 +353,7 @@ def prepare_sources_workspace(
     selected_files: Mapping[str, Sequence[str]] | None = None,
     settings: dict[str, object] | None = None,
     trace: TraceConfig | TraceSink | None = None,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Create a new managed workspace without reusing an existing project.
 
@@ -374,6 +381,9 @@ def prepare_sources_workspace(
         owned project trace after exclusive reservation. Defaults to None.
         No event is emitted before the destination is claimed and inputs
         are validated. A configuration must not specify an output path.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -419,6 +429,7 @@ def prepare_sources_workspace(
     return _prepare_sources_workspace(
         source_paths, type_id, destination, selected_files=selected_files,
         settings=settings, trace=trace, allocate=allocate,
+        on_organization=on_organization,
     )
 
 
@@ -429,6 +440,7 @@ def add_project_sources(
     selected_files: Mapping[str, Sequence[str]] | None = None,
     replace_existing: bool = False,
     trace: TraceSink | None = None,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Deliberately import sources into an existing managed workspace.
 
@@ -446,6 +458,9 @@ def add_project_sources(
         Defaults to False, preserving existing project-owned copies.
     trace: TraceSink | None, optional
         Caller-owned diagnostic sink. Defaults to None.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -474,7 +489,7 @@ def add_project_sources(
     return _prepare_sources_workspace(
         source_paths, project.profile.type_id, project.root,
         selected_files=selected_files, replace_existing=replace_existing,
-        trace=trace, existing=project,
+        trace=trace, existing=project, on_organization=on_organization,
     )
 
 
@@ -617,6 +632,7 @@ def _prepare_sources_workspace(
     trace: TraceConfig | TraceSink | None = None,
     existing: QAProject | None = None,
     allocate: bool = False,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Share validated source copying between explicit create and import.
 
@@ -641,6 +657,9 @@ def _prepare_sources_workspace(
         Explicitly opened destination for an import. Defaults to None.
     allocate: bool, optional
         Reserve a fresh default sibling for creation. Defaults to False.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -732,6 +751,7 @@ def _prepare_sources_workspace(
         if existing is not None
         else _preparing_project(
             workspace, type_id, settings=settings, allocate=allocate,
+            on_organization=on_organization,
         )
     )
 
@@ -813,68 +833,78 @@ def _prepare_sources_workspace(
                 )
             manifest_path = workspace / "sources.json"
             records = _read_records(manifest_path)
-            used = {item["name"] for item in records}
-            for source in chosen:
-                original = str(source)
-                record = next(
-                    (item for item in records if item["original"] == original),
-                    None,
-                )
-                if record is None:
-                    name = _unique_name(source, used, source_root)
-                    record = _SourceRecord(
-                        original=original, name=name,
-                        kind="file" if source.is_file() else "folder",
+            reconciliation = (
+                _reconcile_source_operation(project, active_trace,
+                                            on_organization)
+                if existing is not None else nullcontext()
+            )
+            with reconciliation:
+                used = {item["name"] for item in records}
+                for source in chosen:
+                    original = str(source)
+                    record = next(
+                        (item for item in records
+                         if item["original"] == original),
+                        None,
                     )
-                else:
-                    record.setdefault(
-                        "kind", "file" if source.is_file() else "folder"
+                    if record is None:
+                        name = _unique_name(source, used, source_root)
+                        record = _SourceRecord(
+                            original=original, name=name,
+                            kind="file" if source.is_file() else "folder",
+                        )
+                    else:
+                        record.setdefault(
+                            "kind", "file" if source.is_file() else "folder"
+                        )
+                    destination = source_root / record["name"]
+                    selection = (
+                        selections[original] if selections is not None
+                        else None
                     )
-                destination = source_root / record["name"]
-                selection = (
-                    selections[original] if selections is not None else None
-                )
-                copied, preserved = _copy_source(
-                    source,
-                    destination,
-                    project,
-                    workspace,
-                    selection,
-                    replace_existing=replace_existing,
-                    on_create=journal.note if journal is not None else None,
-                )
-                if source.is_file():
-                    record["files"] = copied + preserved
-                else:
-                    inventory = set(record.get("files", [])) | set(copied)
-                    record["files"] = sorted(
-                        relative
-                        for relative in inventory
-                        if _is_regular_snapshot(destination, relative)
-                    )
-                _stamp_copies(record, destination, copied)
-                if record not in records:
-                    records.append(record)
+                    copied, preserved = [], []
+                    try:
+                        copied, preserved = _copy_source(
+                            source, destination, project, workspace, selection,
+                            replace_existing=replace_existing,
+                            on_create=(journal.note if journal is not None
+                                       else None),
+                            progress=(copied, preserved),
+                        )
+                    except BaseException as error:
+                        if journal is None and (copied or preserved):
+                            try:
+                                _record_import(
+                                    record, records, destination, copied,
+                                    preserved, manifest_path,
+                                )
+                            except BaseException as failure:
+                                error.add_note(
+                                    "Partial import provenance failed: "
+                                    f"{failure!r}"
+                                )
+                        raise
+                    if journal is not None:
+                        journal.note(manifest_path)
+                    _record_import(record, records, destination, copied,
+                                   preserved, manifest_path)
                     used.add(record["name"])
-                if journal is not None:
-                    journal.note(manifest_path)
-                _write_records(manifest_path, records)
-                active_trace.emit(
-                    "workspace.source.copied",
-                    component="workspace",
-                    data={
-                        "batch_id": batch_id,
-                        "source": str(source),
-                        "kind": record["kind"],
-                        "workspace_path": destination.relative_to(
-                            workspace
-                        ).as_posix(),
-                        "destination": str(destination),
-                        "requested_files": selection,
-                        "copied_files": copied,
-                        "preserved_files": preserved,
-                    },
-                )
+                    active_trace.emit(
+                        "workspace.source.copied",
+                        component="workspace",
+                        data={
+                            "batch_id": batch_id,
+                            "source": str(source),
+                            "kind": record["kind"],
+                            "workspace_path": destination.relative_to(
+                                workspace
+                            ).as_posix(),
+                            "destination": str(destination),
+                            "requested_files": selection,
+                            "copied_files": copied,
+                            "preserved_files": preserved,
+                        },
+                    )
             if owned_creation:
                 # Finalize the owned diagnostics while all their files are
                 # still journaled. A strict failure must prevent publication.
@@ -899,6 +929,58 @@ def _prepare_sources_workspace(
                     f"Project trace cleanup also failed: {cleanup_error!r}"
                 )
         raise
+
+
+def _record_import(
+    record: _SourceRecord, records: list[_SourceRecord], destination: Path,
+    copied: Sequence[str], preserved: Sequence[str], manifest: Path,
+) -> None:
+    """Persist the completed portion of one import, including partial copies.
+
+    Parameters
+    ----------
+    record: _SourceRecord
+        Ownership record for this original source.
+    records: list[_SourceRecord]
+        Current managed import inventory.
+    destination: pathlib.Path
+        Managed copy of the original file or directory.
+    copied: Sequence[str]
+        Files whose copy completed successfully.
+    preserved: Sequence[str]
+        Existing selected snapshots left untouched.
+    manifest: pathlib.Path
+        Managed import provenance path.
+
+    """
+    if record.get("kind") == "file":
+        record["files"] = list(copied) + list(preserved)
+    else:
+        inventory = set(record.get("files", [])) | set(copied)
+        record["files"] = sorted(
+            relative for relative in inventory
+            if _is_regular_snapshot(destination, relative)
+        )
+    try:
+        _stamp_copies(record, destination, copied)
+    except OSError as error:
+        # Completed copies still belong to this original. Avoid recording
+        # stale stamps as if they described the newly imported bytes.
+        unchanged = set(record["files"]) - set(copied)
+        record["stamps"] = {name: stamp for name, stamp in
+                            record.get("stamps", {}).items()
+                            if name in unchanged}
+        if record not in records:
+            records.append(record)
+        try:
+            _write_records(manifest, records)
+        except OSError as failure:
+            error.add_note(f"Partial import provenance failed: {failure!r}")
+        raise
+    if record not in records:
+        records.append(record)
+    _write_records(manifest, records)
+
 
 
 def _unique_name(source: Path, used: set[str], root: Path) -> str:
@@ -969,6 +1051,7 @@ def _copy_source(
     *,
     replace_existing: bool = False,
     on_create: Callable[[Path], None] | None = None,
+    progress: tuple[list[str], list[str]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Copy eligible files while protecting existing snapshots.
 
@@ -991,6 +1074,10 @@ def _copy_source(
         Replace existing regular snapshot files when True. Defaults to False.
     on_create: Callable[[pathlib.Path], None] | None, optional
         Record newly created snapshot paths for first-creation rollback.
+
+    progress: tuple[list[str], list[str]] | None, optional
+        Caller-owned copied and preserved lists, recording actual successes
+        even if a later file copy fails.
 
     Returns
     -------
@@ -1016,6 +1103,7 @@ def _copy_source(
 
     """
 
+    copied, preserved = progress if progress is not None else ([], [])
     profile = project.profile
     if source.is_file():
         if selected_files is not None and list(selected_files) != [
@@ -1030,8 +1118,10 @@ def _copy_source(
             source, destination, replace_existing=replace_existing,
             on_create=on_create,
         ):
-            return [source.name], []
-        return [], [source.name]
+            copied.append(source.name)
+        else:
+            preserved.append(source.name)
+        return copied, preserved
 
     excludes: tuple[str, ...] = ()
     if workspace.is_relative_to(source):
@@ -1055,8 +1145,6 @@ def _copy_source(
     if on_create is not None:
         on_create(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    copied: list[str] = []
-    preserved: list[str] = []
     for relative in selected:
         path = str(relative)
         if _copy_file(
@@ -1423,7 +1511,9 @@ def _write_records(path: Path, records: list[_SourceRecord]) -> None:
 
 
 def remove_workspace_sources(
-    project: QAProject, paths: Sequence[str]
+    project: QAProject, paths: Sequence[str], *,
+    trace: TraceSink | None = None,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> list[str]:
     """Delete managed source snapshots, never the original source files.
 
@@ -1433,6 +1523,11 @@ def remove_workspace_sources(
         Opened project backed by the managed ``sources/`` directory.
     paths: Sequence[str]
         Workspace-relative files or folders strictly beneath ``sources/``.
+
+    trace: TraceSink | None, optional
+        Caller-owned semantic reconciliation trace sink. Defaults to None.
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -1455,6 +1550,10 @@ def remove_workspace_sources(
 
     if not isinstance(project, QAProject):
         raise TypeError("Expected an opened QAProject.")
+    current = _read_project(project.root, require_registered_type=False)
+    if current.source != project.source:
+        raise ValueError("Project source changed; reopen before removal.")
+    project = current
     root = project.root.resolve(strict=True)
     managed = root / PROJECT_SOURCES_DIRECTORY
     if (
@@ -1504,51 +1603,97 @@ def remove_workspace_sources(
 
     manifest = root / "sources.json"
     records = _read_records(manifest)
-    try:
-        for target in targets:
-            if target.is_dir():
-                shutil.rmtree(target)
-            else:
-                target.unlink()
-    finally:
-        if manifest.exists():
-            retained: list[_SourceRecord] = []
-            for record in records:
-                destination = managed / record["name"]
-                if destination.is_symlink():
-                    record["files"] = []
-                elif destination.is_file():
-                    record["files"] = [
-                        Path(record["original"]).name
-                        if Path(record["original"]).name in
-                        record.get("files", []) else ""
-                    ]
-                    record["files"] = [
-                        value for value in record["files"] if value
-                    ]
-                elif destination.is_dir():
-                    record["files"] = [
-                        item for item in record.get("files", [])
-                        if _is_regular_snapshot(destination, item)
-                    ]
+    with _reconcile_source_operation(project, trace, on_organization):
+        with _finish_source_batch(
+            lambda: _prune_removed_records(manifest, managed, records)
+        ):
+            for target in targets:
+                if target.is_dir():
+                    shutil.rmtree(target)
                 else:
-                    record["files"] = []
-                if "versions" in record:
-                    record["versions"] = [
-                        version for version in record["versions"]
-                        if _is_regular_snapshot(managed, version["path"])
-                    ]
-                if not record["files"] and not record.get("versions"):
-                    continue
-                if "stamps" in record:
-                    record["stamps"] = {
-                        relative: stamp
-                        for relative, stamp in record["stamps"].items()
-                        if relative in record["files"]
-                    }
-                retained.append(record)
-            _write_records(manifest, retained)
+                    target.unlink()
     return [target.relative_to(root).as_posix() for target in targets]
+
+
+@contextmanager
+def _finish_source_batch(finalize: Callable[[], None]) -> Iterator[None]:
+    """Persist completed provenance without masking a physical failure.
+
+    Parameters
+    ----------
+    finalize: Callable[[], None]
+        Persist the actual completed portion of the source batch.
+
+    Yields
+    ------
+    None
+        Physical operations that may fail after some successes.
+
+    """
+    try:
+        yield
+    except BaseException as error:
+        try:
+            finalize()
+        except BaseException as failure:
+            error.add_note(f"Source provenance update failed: {failure!r}")
+        raise
+    else:
+        finalize()
+
+
+def _prune_removed_records(
+    manifest: Path, managed: Path, records: list[_SourceRecord],
+) -> None:
+    """Retain ownership records for snapshots that actually remain.
+
+    Parameters
+    ----------
+    manifest: pathlib.Path
+        Managed import provenance path.
+    managed: pathlib.Path
+        Managed source directory after deletion.
+    records: list[_SourceRecord]
+        Prior import inventory, pruned according to remaining copies.
+
+    """
+    if manifest.exists():
+        retained: list[_SourceRecord] = []
+        for record in records:
+            destination = managed / record["name"]
+            if destination.is_symlink():
+                record["files"] = []
+            elif destination.is_file():
+                record["files"] = [
+                    Path(record["original"]).name
+                    if Path(record["original"]).name in
+                    record.get("files", []) else ""
+                ]
+                record["files"] = [
+                    value for value in record["files"] if value
+                ]
+            elif destination.is_dir():
+                record["files"] = [
+                    item for item in record.get("files", [])
+                    if _is_regular_snapshot(destination, item)
+                ]
+            else:
+                record["files"] = []
+            if "versions" in record:
+                record["versions"] = [
+                    version for version in record["versions"]
+                    if _is_regular_snapshot(managed, version["path"])
+                ]
+            if not record["files"] and not record.get("versions"):
+                continue
+            if "stamps" in record:
+                record["stamps"] = {
+                    relative: stamp
+                    for relative, stamp in record["stamps"].items()
+                    if relative in record["files"]
+                }
+            retained.append(record)
+        _write_records(manifest, retained)
 
 
 def find_source_changes(project: QAProject) -> SourceChanges:
@@ -1635,6 +1780,7 @@ def sync_project_sources(
     *,
     decisions: Mapping[str, SourceAction] | None = None,
     trace: TraceSink | None = None,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> SourceChanges:
     """Synchronize selected files and optionally retain indexed versions.
 
@@ -1653,6 +1799,9 @@ def sync_project_sources(
         copies, while preserving edited and detached copies.
     trace: TraceSink | None, optional
         Caller-owned project diagnostic sink. Defaults to None.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -1685,6 +1834,12 @@ def sync_project_sources(
 
     """
 
+    if not isinstance(project, QAProject):
+        raise TypeError("Expected an opened QAProject.")
+    current = _read_project(project.root, require_registered_type=False)
+    if current.source != project.source:
+        raise ValueError("Project source changed; reopen before sync.")
+    project = current
     root = _managed_root(project)
     done = _empty_changes()
     if root is None:
@@ -1759,115 +1914,125 @@ def sync_project_sources(
         "workspace.sync.started", component="workspace", status="started",
         data={"batch_id": batch_id, "decisions": decisions},
     )
-    modified = False
-    try:
-        for record, group, source, copy, relative in pending:
-            path = copy.relative_to(root).as_posix()
-            action = (
-                decisions.get(path, "keep") if decisions is not None else
-                {
-                    "added": "keep", "changed": (
-                        "replace" if relative in record.get("files", [])
-                        else "keep"
-                    ),
-                    "deleted": "delete", "edited": "keep",
-                }[group]
-            )
-            if action == "keep":
-                if decisions is not None and group == "deleted":
+    with _reconcile_source_operation(project, active_trace, on_organization):
+        modified = False
+        def persist() -> None:
+            """Save the completed portion of this synchronization."""
+            if modified:
+                _write_records(manifest, records)
+
+        with _finish_source_batch(persist):
+            for record, group, source, copy, relative in pending:
+                path = copy.relative_to(root).as_posix()
+                action = (
+                    decisions.get(path, "keep") if decisions is not None else
+                    {
+                        "added": "keep", "changed": (
+                            "replace" if relative in record.get("files", [])
+                            else "keep"
+                        ),
+                        "deleted": "delete", "edited": "keep",
+                    }[group]
+                )
+                if action == "keep":
+                    if decisions is not None and group == "deleted":
+                        _untrack_file(record, relative)
+                        modified = True
+                        active_trace.emit(
+                            "workspace.sync.detached", component="workspace",
+                            data={"batch_id": batch_id, "path": path},
+                        )
+                    elif group == "edited" and (
+                        decisions is None or path in decisions
+                    ):
+                        done["edited"].append(path)
+                    continue
+                if action == "import":
+                    if (
+                        not _regular_original(source)
+                        or _linked_source_parent(
+                            Path(record["original"]), source
+                        )
+                    ):
+                        raise ValueError(
+                            "The newly selected file is no longer safe: "
+                            f"{source}"
+                        )
+                    size = source.stat().st_size
+                    if not 0 < size <= project.profile.max_file_bytes:
+                        raise ValueError(
+                            f"New file is empty or exceeds the limit: {source}"
+                        )
+                    if copy.exists() or copy.is_symlink():
+                        raise ValueError(
+                            "New source conflicts with a workspace copy: "
+                            f"{path}"
+                        )
+                    _copy_file(source, copy)
+                    modified = True
+                    record["files"] = sorted(
+                        set(record.get("files", [])) | {relative}
+                    )
+                    stamps = record.setdefault("stamps", {})
+                    stamps.pop(relative, None)
+                    stamps[relative] = _copy_stamp(copy)
+                    done["added"].append(path)
+                elif action in ("replace", "keep_both"):
+                    if (
+                        not _regular_original(source)
+                        or _linked_source_parent(
+                            Path(record["original"]), source
+                        )
+                    ):
+                        raise FileNotFoundError(
+                            "Source disappeared during synchronization: "
+                            f"{source}"
+                        )
+                    identical = _same_contents(source, copy)
+                    if action == "keep_both" and not identical:
+                        retained = _archive_source_version(
+                            root, record, relative, copy
+                        )
+                        record.setdefault("versions", []).append(retained)
+                        modified = True
+                    if identical:
+                        shutil.copystat(source, copy)
+                    else:
+                        _copy_file(source, copy, replace_existing=True)
+                    modified = True
+                    record["files"] = sorted(
+                        set(record.get("files", [])) | {relative}
+                    )
+                    stamps = record.setdefault("stamps", {})
+                    stamps.pop(relative, None)
+                    stamps[relative] = _copy_stamp(copy)
+                    done["changed"].append(path)
+                elif action == "delete":
+                    if _regular_original(source) or source.is_symlink():
+                        raise ValueError(
+                            f"The original source is available again: {source}"
+                        )
+                    copy.unlink()
+                    modified = True
                     _untrack_file(record, relative)
-                    modified = True
-                    active_trace.emit(
-                        "workspace.sync.detached", component="workspace",
-                        data={"batch_id": batch_id, "path": path},
-                    )
-                elif group == "edited" and (
-                    decisions is None or path in decisions
-                ):
-                    done["edited"].append(path)
-                continue
-            if action == "import":
-                if (
-                    not _regular_original(source)
-                    or _linked_source_parent(
-                        Path(record["original"]), source
-                    )
-                ):
-                    raise ValueError(
-                        f"The newly selected file is no longer safe: {source}"
-                    )
-                size = source.stat().st_size
-                if not 0 < size <= project.profile.max_file_bytes:
-                    raise ValueError(
-                        f"New file is empty or exceeds the limit: {source}"
-                    )
-                if copy.exists() or copy.is_symlink():
-                    raise ValueError(
-                        f"New source conflicts with a workspace copy: {path}"
-                    )
-                _copy_file(source, copy)
-                record["files"] = sorted(
-                    set(record.get("files", [])) | {relative}
+                    folder = root / PROJECT_SOURCES_DIRECTORY / record["name"]
+                    parent = copy.parent
+                    while (
+                        parent != folder and parent.is_relative_to(folder)
+                        and not any(parent.iterdir())
+                    ):
+                        parent.rmdir()
+                        parent = parent.parent
+                    done["deleted"].append(path)
+                active_trace.emit(
+                    "workspace.sync.file", component="workspace",
+                    data={
+                        "batch_id": batch_id, "action": action,
+                        "path": path, "source": str(source),
+                        "original": record["original"],
+                        "relative": relative, "kind": record.get("kind"),
+                    },
                 )
-                record.setdefault("stamps", {})[relative] = _copy_stamp(copy)
-                done["added"].append(path)
-                modified = True
-            elif action in ("replace", "keep_both"):
-                if (
-                    not _regular_original(source)
-                    or _linked_source_parent(
-                        Path(record["original"]), source
-                    )
-                ):
-                    raise FileNotFoundError(
-                        f"Source disappeared during synchronization: {source}"
-                    )
-                identical = _same_contents(source, copy)
-                if action == "keep_both" and not identical:
-                    retained = _archive_source_version(
-                        root, record, relative, copy
-                    )
-                    record.setdefault("versions", []).append(retained)
-                    modified = True
-                if identical:
-                    shutil.copystat(source, copy)
-                else:
-                    _copy_file(source, copy, replace_existing=True)
-                record["files"] = sorted(
-                    set(record.get("files", [])) | {relative}
-                )
-                record.setdefault("stamps", {})[relative] = _copy_stamp(copy)
-                done["changed"].append(path)
-                modified = True
-            elif action == "delete":
-                if _regular_original(source) or source.is_symlink():
-                    raise ValueError(
-                        f"The original source is available again: {source}"
-                    )
-                copy.unlink()
-                _untrack_file(record, relative)
-                folder = root / PROJECT_SOURCES_DIRECTORY / record["name"]
-                parent = copy.parent
-                while (
-                    parent != folder and parent.is_relative_to(folder)
-                    and not any(parent.iterdir())
-                ):
-                    parent.rmdir()
-                    parent = parent.parent
-                done["deleted"].append(path)
-                modified = True
-            active_trace.emit(
-                "workspace.sync.file", component="workspace",
-                data={
-                    "batch_id": batch_id, "action": action,
-                    "path": path, "source": str(source),
-                    "original": record["original"],
-                    "relative": relative, "kind": record.get("kind"),
-                },
-            )
-    finally:
-        if modified:
-            _write_records(manifest, records)
     for paths in done.values():
         paths.sort()
     active_trace.emit(

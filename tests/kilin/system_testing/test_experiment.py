@@ -16,6 +16,10 @@ import unittest
 from unittest.mock import patch
 
 from kilin.project import open_project
+from kilin.source_manifest import (
+    RoleEdit, apply_source_manifest, preview_source_manifest,
+    read_source_manifest,
+)
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.trace_logging import TraceLogger
 from tests.kilin.gui import test_engine__recording as recording_tests
@@ -113,6 +117,97 @@ class TestExperiment(unittest.TestCase):
         self.assertEqual(len(operations[-2].matching("index.reused")), 1)
         self.assertEqual(before, _snapshot(self.root))
 
+    def _record_semantic_edit(self):
+        snapshot = read_source_manifest(self.engine.session.project)
+        request = {"project": str(self.root), "request_id": 1,
+                   "operation": "preview",
+                   "revision": snapshot.manifest.revision,
+                   "sha256": snapshot.sha256, "edits": [
+                       {"kind": "role", "path": "source.txt", "role": "draft"},
+                   ]}
+        self.engine.source_organization(request)
+        preview = self.fixture.events[-1]
+        self.assertTrue(preview["changed"], preview)
+        self.engine.source_organization({
+            "project": str(self.root), "request_id": 2,
+            "operation": "apply", "preview_id": preview["preview_id"],
+        })
+        self.assertTrue(self.fixture.events[-1]["changed"])
+        self.fixture._ask("After semantic edit")
+        self.engine.close()
+        return self.assertValid()
+
+    def test_explicit_semantic_edit_cannot_be_ignored(self):
+        self._record_semantic_edit()
+        path = self.root / "logs/traces/project.json"
+        # Modify all copies of the request while keeping the proposed,
+        # committed and final manifests and their exact digests unchanged.
+        for operation in ("preview", "apply"):
+            for terminal in ("requested", "completed"):
+                key = ("request" if operation == "preview" else
+                       "preview_request")
+                self._change(path, f"gui.source_organization.{operation}."
+                             f"{terminal}", lambda node: node["details"][key][
+                                 "edits"][0].update(role="reference"))
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_semantic_preview_linkage_cannot_be_reused(self):
+        self._record_semantic_edit()
+        path = self.root / "logs/traces/project.json"
+        for terminal in ("requested", "completed"):
+            self._change(path, f"gui.source_organization.apply.{terminal}",
+                         lambda node: node["details"].update(
+                             preview_command_id="different-command"))
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_stale_question_semantics_block_validation(self):
+        report = self._record_semantic_edit()
+        ask = next(op for op in report.operations if op.kind == "ask")
+        path = self.root / ask.events[0].path
+        self._change(path, "gui.question.request.started",
+                     lambda node: node["details"].update(
+                         source_organization_revision=0))
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_semantic_mutation_without_trace_blocks_replay(self):
+        self.fixture.test_complete_lifecycle_and_interactions()
+        self.assertValid()
+        project = open_project(self.root)
+        preview = preview_source_manifest(project)
+        # An explicit role assignment advances the semantic revision even
+        # when the role text equals the accepted default.
+        role = preview.after.files[0]
+        result = apply_source_manifest(project, preview_source_manifest(
+            project, (RoleEdit(role.path, role.role),)))
+        self.assertTrue(result.changed)
+        before = _snapshot(self.root)
+        self.assertInvalid("source.organization.unsupported")
+        self.assertEqual(before, _snapshot(self.root))
+
+    def test_semantic_mutation_event_cannot_be_ignored(self):
+        self.fixture.test_complete_lifecycle_and_interactions()
+        self.assertValid()
+        # Use the actual producer and an active project-scoped logger.
+        # Restoring the file afterwards must not conceal the recorded edit.
+        from kilin.source_manifest import SOURCE_MANIFEST_FILE
+        from kilin.trace_logging import TraceConfig, _project_trace_logger
+
+        project = open_project(self.root)
+        path = project.root / SOURCE_MANIFEST_FILE
+        initial = path.read_bytes()
+        role = preview_source_manifest(project).after.files[0]
+        trace = _project_trace_logger(TraceConfig(enabled=True), self.root)
+        try:
+            result = apply_source_manifest(project, preview_source_manifest(
+                project, (RoleEdit(role.path, role.role),)), trace=trace)
+            self.assertIsNone(result.trace_error)
+        finally:
+            trace.close()
+        path.write_bytes(initial)
+        report = self.assertInvalid("source.organization.unsupported")
+        self.assertTrue(any(event.event_type == "source_organization.committed"
+                            for event in report.events))
+
     def test_additive_source_batches_and_active_archive(self):
         folder = self.fixture.root / "folder"
         folder.mkdir()
@@ -144,6 +239,46 @@ class TestExperiment(unittest.TestCase):
             "gui.conversation.deleted"
         )[0].details["archived_path"]
         self.assertTrue(archived.is_file())
+
+    def test_lifecycle_digest_chain_cannot_be_ignored(self):
+        source = self.fixture.root / "added.txt"
+        source.write_text("Additional source", encoding="utf-8")
+        self.engine.add_project_sources([str(source)])
+        self.engine.close()
+        report = self.assertValid()
+        self.assertTrue(any(
+            event.event_type == "source_organization.reconciled"
+            for event in report.events
+        ))
+        path = self.root / "logs/traces/project.json"
+        self._change(path, "source_organization.reconciled", lambda node:
+                     node["details"].update(previous_sha256="0" * 64))
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_lifecycle_addition_requires_final_physical_checkpoint(self):
+        from kilin.source_manifest import refresh_source_manifest
+        from kilin.trace_logging import TraceConfig, _project_trace_logger
+
+        self.engine.close()
+        self.assertValid()
+        project = open_project(self.root)
+        extra = project.source / "transient.txt"
+        extra.write_text("Unindexed source", encoding="utf-8")
+        trace = _project_trace_logger(TraceConfig(enabled=True), self.root)
+        try:
+            result = refresh_source_manifest(project, trace=trace)
+            self.assertTrue(result.changed)
+            self.assertIsNone(result.trace_error)
+        finally:
+            trace.close()
+        # Physical history is unchanged, but its final semantic state is
+        # not reproducible by the existing physical replay commands.
+        extra.unlink()
+        report = self.assertInvalid("source.organization.unsupported")
+        self.assertTrue(any(
+            "no final physical index checkpoint" in issue.message
+            for issue in report.issues
+        ))
 
     def test_blank_reference(self):
         self.engine.close()

@@ -141,6 +141,7 @@ paths and source paths remain subject to downstream core validation.
 | `regenerate_source_cards` | None | Confirmed user action regenerating derived cards without rescanning chunks or rebuilding ordinary retrieval indexes; send `source_cards_regenerated` with counts |
 | `save_answer_settings` | None at dispatcher | `settings` is forwarded (default `None`); the handler requires an object and an open project. Accepted updates are `temperature`, `thinking`, and `max_new_tokens`; other keys are ignored. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
 | `settings_info` | None | Fetch descriptive core and registered tool metadata without opening a project; returns `settings_info` or `settings_info_failed` |
+| `source_organization` | `request` | Inspect, preview, apply, initialize or reconcile accepted source organization; correlated `source_organization` reply; see [semantic source commands](#semantic-source-commands) |
 | `project_behavior` | None | Read project-wide, capability and intent editors, defaults, identity and revision |
 | `save_project_behavior` | `project`, `scope`, `intent_id`, `values`, `revision`, `request_id` | Save global, intent, capabilities, memory or intent_memory settings with project and revision checks; rebuild source indexes only for capabilities |
 | `conversation_feedback` | `project` | Read the active project's feedback revision and per-message ratings without changing its conversation files |
@@ -350,8 +351,8 @@ The page invokes the Qt slots rather than writing these dictionaries itself.
 The bridge decodes JSON-encoded arguments for source lists, generation
 settings, folder edits, and model settings. `openProject()` additionally
 rejects a decoded source selection that is not a list of strings, emitting
-`error` directly through the Qt bridge. Other malformed slot arguments can
-raise JSON decoding errors in Qt and do not become normal engine commands.
+`error` directly through the Qt bridge. `sourceOrganization()` also emits a local `error` for malformed JSON.
+Other malformed slot arguments can raise JSON decoding errors in Qt and do not become normal engine commands.
 
 Native file selection, `openWorkspaceFile`, appearance and backend
 preference changes (saved in `preferences.json` by Qt), drag/drop
@@ -481,6 +482,82 @@ or focusing a prompt never authorizes it.
 
 This path is why the child must keep *one shared iterator* over stdin.
 
+## Semantic source commands
+
+The headless engine accepts an ordinary sequential `source_organization`
+action with a `request` object. This protocol is available to Python engine
+clients and the browser editor through `ChatBridge.sourceOrganization()`;
+the bridge forwards the JSON request without interpreting semantic edits.
+All requests require the open project's absolute `project` path, positive integer
+`request_id`, and an `operation`. A stale project or closed/busy session
+cannot mutate another workspace. The response has event `source_organization`
+and echoes the operation, project and request ID.
+
+| Operation | Additional fields | Effect |
+| --- | --- | --- |
+| `inspect` | None | Read saved and current organization; no repair or write |
+| `preview` | `revision`, `sha256`; optional `edits`, `organization`, `adopt_type_defaults`, `role_mapping`, `relation_mapping`, `rebind`, `adopt_detector_versions` | Validate a batch against the displayed exact saved identity; no write |
+| `apply` | `preview_id` | Consume the current server-side preview and atomically apply it through the core |
+| `initialize` | None | Explicitly initialize missing metadata, never overwrite malformed metadata |
+| `reconcile` | None | Materialize defaults and reconcile selected paths/discovery under accepted settings |
+
+The preview's ordered edits are JSON objects with `kind`:
+`role` requires `path` and `role` (null resets to the accepted default);
+`relation` requires `source`, `target`, `relation` and `action` (`link`,
+`unlink` or `restore_suppression`); `resolve` requires `path` and boolean
+`restore`. All paths are source-relative; declarations and graph constraints
+are validated by the core. The `organization` object follows the existing
+[declaration schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
+After inspection, submit a preview with the returned revision and digest.
+An example element of its `edits` list is:
+
+```json
+{"kind": "role", "path": "manuscript.md", "role": "primary"}
+```
+
+A preview response includes `inspection`, `proposed_source_organization`,
+`discovery`, `changed`, and an opaque `preview_id`. Only the most recent
+successful preview is retained in the engine, bound to the current workspace;
+starting another valid preview, attempting an apply, another semantic
+mutation, closing/activating the project or refreshing sources invalidates
+it. Apply accepts only the identifier, never a client-supplied replacement
+manifest. The core revalidates exact bytes, inventory, root binding and
+proposal before committing. Conflicts require a new inspection and preview.
+
+`inspection` includes `revision`, `sha256`, canonical `source_organization`,
+`source_root`, `binding_matches`, `selected`, `active_files`, `current_files`,
+`active_relations`, `inactive_files`, `inactive_relations`, `pending`,
+`pending_roles` and `retained_versions`. Successful apply/initialize/reconcile
+replies retain the committed revision/digest/state at the top level, and
+include `changed`, `discovery` and the refreshed inspection. The metadata
+refresh uses no model generation or physical index rebuild. `error` denotes
+command or reconciliation failure; `error_type` and `conflict` identify
+rejected commands. `refresh_error` or `trace_error` after a successful mutation
+is not rollback; inspect again instead of resubmitting the mutation. A source
+root or physical inventory change still requires the normal source/index
+refresh before using the new physical sources.
+
+`opened` includes a `source_organization` object with `inspection` or an
+inspection error. Physical creation, imports, sync, removal and index refresh
+also emit `source_organization_lifecycle` events with `project`, `operation`,
+`inspection`, `changed`, `added_files`, `new_pending_roles`, `discovery`,
+`error` and `trace_error`. These describe the semantic outcome, not index
+completion. Refresh reconciliation is reported before physical indexing;
+a subsequent indexing failure does not undo the recorded semantic result.
+The browser keeps one request and preview for the current open project.
+Only replies matching project, request ID and operation may settle a command.
+Project activation, lifecycle observations, draft edits and engine
+interruption invalidate local preview authority. A lifecycle observation is
+not an indexing or command-completion acknowledgement. On the corresponding
+`opened`, the browser can prompt once for the union of newly pending paths
+still pending in the fresh inspection. No semantic command or role change
+is sent merely by displaying the dialog. Workspace shortcuts and ordinary
+settings use the same existing preview/apply protocol. The editor shows
+pending assignments, retained versions, inactive records, discovery proposals
+and diagnostics. A preview displays canonical changes, and Apply sends only
+the opaque token; the browser does not write the manifest. A rejected or
+uncertain apply requires fresh inspection and is never retried automatically.
+
 ## Frontend event inventory
 
 Events are JSON objects with an `event` string plus event-specific fields.
@@ -497,7 +574,8 @@ can accompany an event.
 | Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `indexing_applied` (`profile` after the index was rebuilt); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `thinking`, `max_new_tokens`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (validated project editor, defaults, revision, and correlated saved or error status); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
 | Plugins | `plugins` (`request_id`, `operation`, optional `error`, `validation`, `change`, `canceled`, `inventory` with installed, runtime and pending records) |
 | Versions | `versions` (`request_id`, `project`, `creation_provenance`, `inventory` or `error`) |
-| Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
+| Semantic source organization | `source_organization` (correlated operation, inspection, preview or mutation outcome); `source_organization_lifecycle` (project, operation, reconciliation outcome and pending roles) |
+| Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, `source_organization`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (request-correlated trace text or error); `memory_exclusion` (correlated exclusion update or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
 | Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `reset` (`archived`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
 | Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`); `answer_cancelled` (`usage`); `progress` (core progress record) |

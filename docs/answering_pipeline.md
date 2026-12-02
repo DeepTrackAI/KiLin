@@ -174,6 +174,13 @@ turns compete for the same final evidence budget. An explicit request for
 all sources triggers exhaustive source-coverage reporting; when a source
 cannot be represented, a deterministic notice is appended **after** the
 model reply. This reports source representation, not full-document review.
+When the selected source-first intent opts into `grouped`, the source quota
+counts logical anchors, original anchor passages receive priority, and
+shared physical evidence is charged only once. The answer prompt lists
+selected logical groups with their original physical citation numbers.
+Coverage distinguishes evidence-bearing groups from represented anchors;
+a supplement-only match cannot satisfy a request for a read manuscript.
+Lookup-only members do not provide scientific supporting evidence.
 Details and example per-intent JSON are in
 [Retrieval pipeline](retrieval_pipeline.md#per-intent-source-first-configuration).
 Tool-backed intents keep their separately validated tool settings.
@@ -298,8 +305,20 @@ question remains the question to answer even when search text differs.
 `RAGSession` then chooses among `search`, `document`, `reuse` and `none`.
 The retrieved evidence supplies exact text and source coordinates, with
 citation numbers referenced by the answer. A named-document operation may
-use extra document-scoped ranking or a full-document token budget; its
-semantics cannot be emulated reliably by global top-k alone.
+use a restricted [source view](retrieval_pipeline.md#source-views-and-operation-snapshots)
+or a full-document token budget; its semantics cannot be emulated reliably
+by global top-k alone. The session resolves one immutable operation from the
+accepted manifest and loaded index. Ordinary intent relation policies govern
+which one-hop evidence and lookup members may participate. Every search
+channel, card score and context-expansion step uses that membership. Named
+comparison operands may be preferred rather than restricted; an empty
+restriction does not become project-wide. Complete-document selection reads
+one eligible original target/candidate. The `reuse` path and
+`include_related_evidence` retain only current eligible passages whose
+saved source identity, indexed text/coordinates and on-disk content agree.
+New ordinary turns save their evidence-source hashes for this purpose;
+older unverified citations remain historical records, not current support.
+No-retrieval conversation and historical memory operations are unchanged.
 
 For ordinary **hybrid** `search` intents, routed answers make at most
 one evidence-sufficiency check per search round (one by default) using the

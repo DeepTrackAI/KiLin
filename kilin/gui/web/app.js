@@ -1877,7 +1877,7 @@ function behaviorValues(editor) {
     if (values.retrieval.mode !== "search"
         || values.retrieval.strategy !== "source_first") {
       for (const name of ["max_sources", "passages_per_source",
-        "max_passages", "evidence_tokens", "coverage"]) {
+        "max_passages", "evidence_tokens", "coverage", "grouped"]) {
         delete values.retrieval[name];
       }
     }
@@ -2194,6 +2194,10 @@ function createBehaviorEditor(scope, record, id = "") {
       limits.append(behaviorField(`retrieval.${key}`, title,
         valuesLimits[key] ?? defaults[key], "number",
         { min, max, ...restricted }));
+    }
+    if (!record.tool) {
+      limits.append(behaviorField("retrieval.grouped", "Logical document groups",
+        valuesLimits.grouped ?? false, "checkbox"));
     }
     limits.append(behaviorField("retrieval.coverage", "Coverage",
       valuesLimits.coverage ?? defaults.coverage, "select", { choices: [
@@ -3677,6 +3681,7 @@ function renderWorkspace(paths) {
     host.append(line);
   }
   markActiveConversationFile();
+  globalThis.kilinSourceOrganizationPanel?.decorateWorkspace();
 }
 
 /**
@@ -3732,6 +3737,10 @@ function visibleRect(target) {
  */
 function syncSourceDropTarget() {
   if (!bridge?.setSourceDropTarget) return;
+  if (globalThis.kilinSourceOrganizationPanel?.dialog.open) {
+    sendSourceDropBounds(JSON.stringify({folders: []}));
+    return;
+  }
   const sources = visibleRect(ready ? byId("workspace-source-drop") : byId("drop-zone"));
   const folders = ready ? [...document.querySelectorAll("#workspace-tree details[data-path]")].flatMap((folder) => {
     const name = folder.dataset.path;
@@ -3809,10 +3818,14 @@ document.body.append(sourceMenu);
  * @param isFile Whether the path is a file rather than a folder.
  */
 function showSourceMenu(x, y, path, isFile) {
-  showWorkspaceMenu(x, y, [[
-    isFile ? "Delete file from project…" : "Delete folder from project…",
-    () => removeSource(path, isFile),
-  ]]);
+  const items = [];
+  const panel = globalThis.kilinSourceOrganizationPanel;
+  const relative = isFile ? panel?.workspaceSource(path) : null;
+  if (relative) items.push(...panel.workspaceActions(relative, (choices) =>
+    showWorkspaceMenu(x, y, choices)));
+  items.push([isFile ? "Delete file from project…" : "Delete folder from project…",
+    () => removeSource(path, isFile)]);
+  showWorkspaceMenu(x, y, items);
 }
 
 /**
@@ -3829,7 +3842,10 @@ function showWorkspaceMenu(x, y, items) {
     button.type = "button";
     button.setAttribute("role", "menuitem");
     button.textContent = label;
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      // A submenu replaces the clicked button; do not let the document's
+      // outside-click handler mistake that detached node for an outside click.
+      event.stopPropagation();
       hideSourceMenu();
       action();
     });
@@ -3838,8 +3854,8 @@ function showWorkspaceMenu(x, y, items) {
   sourceMenu.replaceChildren(...buttons);
   sourceMenu.classList.remove("hidden");
   const { width, height } = sourceMenu.getBoundingClientRect();
-  sourceMenu.style.left = `${Math.min(x, window.innerWidth - width - 8)}px`;
-  sourceMenu.style.top = `${Math.min(y, window.innerHeight - height - 8)}px`;
+  sourceMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+  sourceMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
   buttons[0]?.focus();
 }
 
@@ -4504,6 +4520,7 @@ function setBusy(value, message = "") {
   if (!value) focusComposer();
   globalThis.kilinPluginPanel?.refreshIfOpen();
   globalThis.kilinVersionPanel?.refreshIfOpen();
+  globalThis.kilinSourceOrganizationPanel?.updateControls();
 }
 
 /**
@@ -7291,10 +7308,19 @@ function onEvent(raw) {
     globalThis.kilinVersionPanel?.handleEvent(data);
     return;
   }
+  if (data.event === "source_organization") {
+    globalThis.kilinSourceOrganizationPanel?.handleEvent(data);
+    return;
+  }
+  if (data.event === "source_organization_lifecycle") {
+    globalThis.kilinSourceOrganizationPanel?.lifecycle(data);
+    return;
+  }
   if (["stopped", "backend_failed", "backend_restarted"].includes(data.event)
       || (data.event === "projects_folder" && switchingProjectsFolder)) {
     globalThis.kilinPluginPanel?.interrupted();
     globalThis.kilinVersionPanel?.interrupted();
+    globalThis.kilinSourceOrganizationPanel?.interrupted();
   }
   if (data.event === "trace_ready") {
     activeTracePath = data.trace_path || "";
@@ -7703,6 +7729,7 @@ function onEvent(raw) {
     sourceWelcome = pending?.welcome || [];
     pendingSourceQuestions = null;
     openProjectPath = data.project;
+    globalThis.kilinSourceOrganizationPanel?.opened(data.project, data.source_organization);
     projectPresentation = data.behavior_presentation || null;
     requestProjectBehavior();
     messageAttachments = [];
@@ -7745,6 +7772,7 @@ function onEvent(raw) {
       attachedAsk = null;
       sendQuestion(ask);
     }
+    globalThis.kilinSourceOrganizationPanel?.promptNewPending();
   } else if (data.event === "question_suggestions") {
     const questions = (data.questions || []).filter((item) => item?.question);
     const welcome = (data.welcome || []).filter((text) => typeof text === "string" && text);
@@ -8000,6 +8028,7 @@ function onEvent(raw) {
     // retry a mutation; allow an explicit inventory refresh instead.
     if (globalThis.kilinPluginPanel?.request) globalThis.kilinPluginPanel.interrupted(false);
     if (globalThis.kilinVersionPanel?.request) globalThis.kilinVersionPanel.interrupted();
+    globalThis.kilinSourceOrganizationPanel?.transportFailed(data.message);
     // A failed switch may already have released the previous session.
     // Do not show its stale conversation or claim it is still active.
     if (data.resume_released) returnToLaunch();
@@ -8495,6 +8524,23 @@ function sendQuestion(ask) {
   answeringConversationId = activeConversationId;
   const listed = ask.files.map((path) => `- ${path}`).join("\n");
   const text = listed ? `${ask.question}\n\nAttached files:\n${listed}` : ask.question;
+  const organization = globalThis.kilinSourceOrganizationPanel;
+  const pendingAttachments = organization?.pendingAttachments(ask.files) || [];
+  const pendingRoles = [...new Set([...pendingAttachments,
+    ...(organization?.newPendingPaths?.() || [])])];
+  if (pendingRoles.length) {
+    // The copies are already saved. Preserve their exact paths in the
+    // draft rather than silently asking before their roles are reviewed.
+    unansweredQuestion = "";
+    answeringConversationId = "";
+    setQuestionDraft(text);
+    error.textContent = (pendingAttachments.length ? "Some attached files need source roles." : "Newly imported files need source roles.")
+      + " Review their organization, then send the draft when ready."
+      + (ask.leftOut.length ? ` Not added: ${ask.leftOut.join(", ")}.` : "");
+    error.classList.remove("hidden");
+    organization.open("pending", "", pendingRoles);
+    return;
+  }
   addPendingTurn(text);
   showAskingConversation(ask.question);
   setBusy(true, "Finding evidence and answering…");
@@ -8569,6 +8615,7 @@ function returnToLaunch() {
   answerSettingsSave.uncertain = false;
   bridge.closeProject();
   openProjectPath = "";
+  globalThis.kilinSourceOrganizationPanel?.interrupted();
   projectPresentation = null;
   sourceQuestions = [];
   sourceWelcome = [];
@@ -8794,6 +8841,12 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
     bridge.applicationVersion?.((version) => {
       globalThis.kilinVersionPanel.applicationVersion(version);
     });
+  }
+  if (globalThis.SourceOrganizationPanel) {
+    globalThis.kilinSourceOrganizationPanel = new globalThis.SourceOrganizationPanel(
+      bridge, () => busy, setBusy, () => ready ? openProjectPath : "", askKilin,
+      syncSourceDropTarget,
+    );
   }
   bridge.pathsSelected.connect(addSources);
   bridge.folderFilesSelected.connect(folderFilesChosen);

@@ -180,7 +180,7 @@ class TestSourceFirstBudget(unittest.TestCase):
     def test_unindexed_sources_are_reported_separately(self):
         session = fixtures._session()
         session.chunks = [chunk("a", "first", path="a.pdf")]
-        session._current_source_manifest = {
+        session._current_index_source_state = {
             "files": {
                 "a.pdf": {"size_bytes": 10},
                 "scanned.pdf": {"size_bytes": 1000},

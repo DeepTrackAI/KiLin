@@ -785,6 +785,15 @@ def _state(data):
                    if pair.get("status") != "equal"]
         body += _section("Plugin identity differences and unknowns",
                          _table(("Sequence", "Observation"), changes))
+    if any(data[s].get("source_organization") for s in SIDES):
+        body += _section("Recorded semantic source organization", _pair(
+            *[_raw(data[s].get("source_organization")) for s in SIDES]))
+        changes = [(op.get("original_sequence"), pair)
+                   for op in data["operations"]
+                   for pair in _list(op.get("source_organization"))
+                   if pair.get("equal") is not True]
+        body += _section("Semantic source differences and unknowns",
+                         _table(("Sequence", "Observation"), changes))
     return body
 
 

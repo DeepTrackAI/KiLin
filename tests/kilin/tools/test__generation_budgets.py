@@ -21,7 +21,7 @@ from kilin.tools.find_passages import tool as passages
 from kilin.tools.generate_paper_summary import tool as summary
 from kilin.tools.paper_overview import tool as overview
 from kilin.tools.show_source import tool as source
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
 class TestProductionBudgets(unittest.TestCase):
@@ -55,10 +55,8 @@ class TestProductionBudgets(unittest.TestCase):
             ask_model=Mock(return_value="Explanation [1]"),
         )
         request = ToolRequest("Summarize paper.pdf", "Summarize paper.pdf")
-        with patch.object(overview, "choose_document",
-                          return_value=(piece.path, "named", False)):
-            result = overview.run(overview.OverviewSettings(), request,
-                                  context)
+        bind_sources(context)
+        result = overview.run(overview.OverviewSettings(), request, context)
         self.assertEqual(context.write.call_args.args[-1], None)
         self.assertEqual(result.answer, "Summary [1]")
         self.assertEqual(len(result.evidence), 1)

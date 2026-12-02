@@ -3,8 +3,8 @@
 This package owns the `project_summary` registered tool: one report on all
 the documents of a project, written from a project template (`scope:
 project`). Where a search-based answer reads the few passages a question
-retrieves, this tool considers all indexed documents, up to the
-configured `MAX_DOCUMENTS` limit. A skipped or failed document makes the
+retrieves, this tool enumerates eligible independent logical documents before the
+configured `MAX_DOCUMENTS` limit. A skipped or failed member makes the
 saved report explicitly partial. It is offered by the
 `templated_project_report` intent of the Literature and Writing Assistant
 project types.
@@ -23,8 +23,8 @@ For "write a project overview", the tool:
 2. **Plans the work**: one model call per document and one per written
    section, with an estimated time (`ESTIMATES`). With `CONFIRMATION`
    `when_large`, a plan of more than `LARGE_BATCHES` calls asks first; the
-   quick version ("Shorter reading") reads only each document's card and
-   opening (`QUICK_DOCUMENT_TOKENS`). Documents beyond `MAX_DOCUMENTS`, in
+   quick version ("Shorter reading") uses a smaller aggregate group excerpt
+   (`QUICK_DOCUMENT_TOKENS`). Independent anchors beyond `MAX_DOCUMENTS`, in
    path order, are left out and the plan says so. The saved report
    also identifies omitted files in a **Coverage** section (up to ten
    filenames; all omitted paths remain in result metadata).
@@ -32,9 +32,9 @@ For "write a project overview", the tool:
 4. **Writes the report** (the reduce step, below), checks it against the
    template (`TEMPLATE_VALIDATION`), and saves it to
    `outputs/<template>_project_report.md`, closed by the numbered list of
-   the documents. The chat answer is the report; citation `[n]` names
-   its indexed document, with a representative source passage shown as
-   evidence. What the checks still found (sections
+   the logical documents and physical sources. The chat answer is the
+   report; citation `[n]` names an original physical evidence file, with a
+   representative original passage shown as evidence. What the checks still found (sections
    outside their limits or citing doubtfully, sections that could not be
    written, documents that could not be read) is saved in the report, in
    a **Check** list before the documents. In any partial result, a
@@ -46,6 +46,60 @@ For "write a project overview", the tool:
    condition with its document number and reason; the saved **Check**
    section shows up to ten. The `coverage` counts distinguish indexed,
    selected, and successfully read documents.
+
+### Logical documents and physical sources
+
+The host resolves one immutable project-wide document view after validating
+its template. Independent current anchors are enumerated in path order.
+Bibliographies (`.bib` and `.bbl`), retained historical versions and accepted
+dependent files do not become independent rows. The remaining anchors are
+not necessarily verified scientific publications. Unindexed or unavailable
+members are disclosed rather than silently represented by their parents.
+
+The settings `target_roles`, `evidence_roles` and `related_evidence` control
+the accepted roles and one-hop relationships. Empty role filters impose no
+additional restriction; an empty relation list reads anchors alone. For
+example, in a project whose accepted vocabulary defines `supplement_to`:
+
+```json
+{
+  "name": "project_summary",
+  "target_roles": ["paper"],
+  "evidence_roles": ["supplementary"],
+  "related_evidence": ["supplement_to"]
+}
+```
+
+Two papers with a shared supplement yield two report rows (`G1`, `G2`) and
+three physical citation IDs (`[1]`, `[2]`, `[3]`). A table value from the
+supplement cites `[3]`, even when the row belongs to `G1`. The source list
+contains the supplement once; each row's membership and reading status is
+reported separately. A shared member is not independent confirmation of
+both papers. The report's numeric citations are allocated to physical paths,
+with anchor IDs first; failed or omitted reads can leave gaps. Unread paths
+never receive evidence records. The compact single-file report format is
+retained when every selected group has just its anchor and was read.
+
+Group excerpts reserve one fitting opening passage from each member before
+selecting further topical passages. The card, labelled original passages
+and attachments share a single approximate token budget per group. An
+oversized group passage is omitted, never cut. The historical first-passage
+exception remains for single-file excerpts. Shared file preparation is
+reused, but repeated input in different map prompts is still model work.
+Metadata `work` records attempted model and map calls, estimated prompt
+tokens, successful mapped passages and distinct physical passages. Plan
+time estimates use the prepared full and quick excerpts; subsequent
+condensation, repair and backend recovery may add calls.
+
+`coverage.indexed` counts eligible indexed anchors; `eligible_documents`
+includes unindexed anchors. `coverage.read` counts successful maps, not
+fully read manuscripts. `member_coverage` records each selected group's
+indexed, selected and successfully mapped passages, unavailable reasons and
+status (`read`, `omitted`, `failed`, `unavailable`). A `read` member supplied
+an excerpt, not necessarily its entire text. A missing member or one with no
+fitting passage makes the report partial. Failed maps cannot contribute
+citations. Stale views and generation cancellation prevent publication.
+
 
 ## Project templates
 
@@ -89,17 +143,19 @@ It reads a short excerpt of each document (`_documents.py`), of about
 
 - what the document's source card says (title, aim, methods, findings),
   when it has one;
-- its opening passages (title, abstract); the first is always read;
+- its opening passages (title, abstract); the first is always read for
+  a single-file document, while grouped excerpts skip openings that
+  do not fit the aggregate budget;
 - the passages that share most words with what the template asks for
   (its sections' names and instructions, and its per-document conditions
   and actions), in document order.
 
-Documents are the project's indexed sources, numbered in path order; the
-number is how the report cites a document (`[3]`). Notebook passages are
+Logical groups are numbered in anchor path order; physical source numbers
+are distinct identifiers. Notebook passages are
 read by cell number and then by their cell-local line ranges. PDF pages
 are likewise ordered by page number before page-local lines.
 
-One model call per document (`_mapping.py`) asks for:
+One model call per logical group with fitting passages (`_mapping.py`) asks for:
 
 1. a note for each section written from all documents (`notes`
    sections): what the document contributes to it (for a section about
@@ -114,8 +170,8 @@ separately from source cards and model-generated notes:
 
 - Every segment of a quoted phrase must occur **in full and in order** in
   the supplied excerpt and original source. An ellipsis may separate
-  segments from different passages, but a continuous quote may not be
-  constructed by joining passage boundaries. A four-word prefix is no
+  segments from different passages of the same physical file, but a quote
+  may not splice different files or join passage boundaries continuously. A four-word prefix is no
   longer sufficient. Numerical signs, decimal values, percentages and
   mathematical inequalities are retained.
 - A proposed `ENTRY` must be found verbatim in an original passage and
@@ -139,7 +195,8 @@ separately from source cards and model-generated notes:
   conditions ("not trained on labeled data") remain **unclear**. For
   compound ``When:`` conditions, negating one alternative is not enough.
   This conservative lexical check cannot prove document-wide absence;
-  unfamiliar grammar also remains **unclear**.
+  unfamiliar grammar also remains **unclear**. An unread group member
+  prevents a confirmed negative classification.
 - Missing or invalid answers remain unclear. The model is instructed to
   copy quotations, entries and table values without inventing or silently
   normalizing them. Source validation is deterministic. It may trigger
@@ -215,18 +272,26 @@ other documents continue.
   text as citations ("Document 1 and 4 both…" becomes "[1] and [4]
   both…", only when every number is a document), removes brackets still
   citing no document, and lists what remains wrong in the report's Check
-  list.
+  list. In group reports unresolved source attribution after repair withholds
+  that section rather than retaining a misleading physical citation. An
+  agreement needs independent group evidence, and `all documents` coverage
+  cannot be established by a shared supplement alone.
 - **Per-document sections**: assembled by code, never by the model: a
   count ("3 of 12 documents."), the unclear documents with why and those
-  not read, then one entry or table row per matching document.
+  not read, then one entry or table row per matching logical group. In a
+  group report the condition quotation and every nonmissing table cell
+  have independently verified physical citation IDs.
 - **`{documents}`** and **`{key_documents}`**: the count, and the chosen
   documents' titles, written by code.
 - **Citation evidence**: the tool's `[n]` citation identifies the entire
-  document. The displayed evidence excerpt is selected from an original
-  indexed passage containing a checked positive or negative quotation,
+  physical file. The displayed evidence excerpt is selected from an original
+  successfully mapped passage containing a checked positive or negative quotation,
   where possible, rather than automatically taking only the first page.
   One excerpt cannot establish every claim about a long document; the
-  report's document list retains the complete source path.
+  report's physical source list retains the complete path.
+  `physical_locations` records its representative page/section, line range
+  and notebook cell. Reduction and repair use only the original passages
+  supplied in successful map calls, not unread passages from that file.
 - **The headline**, when the template asks for one, in one call; a
   headline over its limit is asked for again, shorter, and if still too
   long cut at a word, without a final "and" or "of". Citations are
@@ -241,9 +306,14 @@ Overridable by a project type (`tool` object of an intent).
 - `TEMPLATE` (default `"choose"`): the project template's file name
   without `.md`, or `choose` for the one the question names, the only one,
   or the user's choice.
-- `DOCUMENT_TOKENS` (default `2500`): tokens read from each document
-  (300-16000).
-- `MAX_DOCUMENTS` (default `200`): most documents read (1-2000).
+- `DOCUMENT_TOKENS` (default `2500`): approximate aggregate excerpt
+  tokens per logical group (300-16000).
+- `MAX_DOCUMENTS` (default `200`): most independent anchors (1-2000).
+- `TARGET_ROLES` (default `[]`): allowed accepted anchor roles.
+- `EVIDENCE_ROLES` (default `[]`): allowed accepted supporting roles.
+- `RELATED_EVIDENCE` (default `[]`): accepted evidence relation IDs to
+  expand. Empty lists preserve anchor-only reading unless an explicit
+  role filter or relationship is configured.
 - `REPAIR_ATTEMPTS` (default `2`): rewrites of a section outside its
   limits or with a citation problem (0-4).
 - `CONFIRMATION` (default `"when_large"`): `always`, `when_large` or
@@ -253,7 +323,7 @@ Overridable by a project type (`tool` object of an intent).
 
 ### `READING`
 
-- `QUICK_DOCUMENT_TOKENS` (default `600`): tokens read from each document
+- `QUICK_DOCUMENT_TOKENS` (default `600`): aggregate group excerpt tokens
   in the quick version (100-16000).
 - `GROUP_TOKENS` (default `6000`): most tokens of notes written from in
   one call; more are condensed in groups first (1000-64000).

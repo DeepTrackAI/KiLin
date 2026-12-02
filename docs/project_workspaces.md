@@ -19,6 +19,7 @@ Every newly initialized project has the following core entries:
 ```text
 project/
     profile.ini
+    source_manifest.json
     sources/
     indexes/
     logs/
@@ -39,8 +40,27 @@ project-owned results. Neither `outputs/` nor `templates/` is indexed as a
 source directory by default. When a project's source is its own root
 (`source = .`), KíLín's RAG scans explicitly exclude these managed
 folders and the project-owned metadata files `profile.ini`, `sources.json`,
-and `source_snapshot.json`; ordinary external source directories and files
+`source_snapshot.json`, `source_manifest.json` and its lock sidecar;
+ordinary external source directories and files
 with these names are not globally excluded.
+
+The derived `indexes/index_source_state.json` records the physical source
+inventory used for index reuse; it is distinct from `sources.json` (managed
+imports and retained versions) and `source_snapshot.json` (single-source
+mirror bookkeeping). The project-root `source_manifest.json` holds accepted
+source organization, initialized before profile publication for new projects.
+Existing projects missing the manifest require explicit initialization;
+opening remains read-only. Creation and explicit source operations reconcile
+accepted defaults and relationships once per completed batch. The optional
+`on_organization` observer reports new assignments, pending roles, retained
+versions, proposals and reconciliation errors without changing physical API
+return types. Use `refresh_source_manifest()` for manually arrived files.
+A changed source root must be explicitly rebound; an ordinary refresh cannot
+transfer old assignments to a different corpus.
+See [Accepted source organization](source_manifest.md) for the schema,
+editing API, reconciliation, and writer ownership.
+See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)
+for cache reuse and rebuild behavior.
 
 ### Source-directory convention
 
@@ -66,9 +86,9 @@ A project tool's source-data access is limited to files **selected into the
 workspace**, not arbitrary files visible on the host filesystem. Imports
 from external folders are explicit user operations; a name or relative
 path written inside an imported document never authorizes another import.
-The current source manifest records selected relative paths. The
+The current index source state records selected relative paths. The
 project's configured source root determines where those names resolve,
-while a shared tool-side check rejects paths outside the workspace and
+while a shared core check rejects paths outside the workspace and
 symlinks. A selected file missing from its managed location is reported
 unavailable, not substituted from the workspace root or original folder.
 
@@ -77,7 +97,10 @@ they are copied, indexed, and searchable like `.tex`. A reference checker
 may use their bibliography metadata only if those files were selected.
 Selection from a folder uses the active project extension/profile policy;
 users can control that selection before import. No LaTeX declaration
-silently adds additional files. See [Security](security.md#workspace-source-access-policy)
+silently adds additional files. Explicit semantic reconciliation may link
+selected bibliography companions under accepted deterministic rules; it does
+not import or index any new file. See [deterministic discovery](source_manifest.md#deterministic-bibliography-discovery)
+and [Security](security.md#workspace-source-access-policy)
 for the limits of this application-level contract.
 
 ## Creation, opening, and explicit updates

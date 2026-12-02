@@ -81,7 +81,7 @@ class TestSessionCards(unittest.TestCase):
 
     def _hashes(self, hashes):
         from hashlib import sha256
-        self.session._current_source_manifest = {
+        self.session._current_index_source_state = {
             "files": {name: {"sha256": sha256(value.encode()).hexdigest()}
                       for name, value in hashes.items()}
         }
@@ -154,6 +154,25 @@ class TestSessionCards(unittest.TestCase):
         self.embedding.embed_documents.assert_not_called()
         self.assertEqual(again, cards)
         self.assertEqual(again_vectors, vectors)
+
+    def test_bibliographies_never_construct_the_card_generator(self):
+        """Exclude both bibliography formats before model preparation."""
+
+        from kilin.retrievals.source_cards.indexing import (
+            reconcile_source_cards,
+        )
+        self.chunks = _paper("refs.bib") + _paper("refs.bbl")
+        self._hashes({"refs.bib": "ha", "refs.bbl": "hb"})
+        generator = Mock(side_effect=AssertionError("unexpected generator"))
+        cards, vectors = reconcile_source_cards(
+            self.session.project, self.chunks,
+            self.session._current_index_source_state, self.embedding,
+            backend="mlx", generator_factory=generator,
+        )
+        self.assertEqual(cards.records, ())
+        self.assertIsNone(vectors)
+        generator.assert_not_called()
+        self.embedding.embed_documents.assert_not_called()
 
     def test_changed_file_writes_only_its_card(self):
         self._prepare()

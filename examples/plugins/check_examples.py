@@ -78,11 +78,38 @@ def _stage(root: Path) -> None:
 def _context(root: Path, chunks=(), inventory=None, choose=None):
     """Provide controlled host services and forbid all model calls."""
 
-    from kilin.tools import CodeGraph, ToolContext
+    from hashlib import sha256
+    from kilin import open_project, inspect_source_manifest
+    from kilin.tools import (
+        CodeGraph, ToolContext, ToolSourceServices, SourceInventory,
+        SourceFileState, resolve_source_view, read_source_bytes,
+    )
 
     def unused(*args, **kwargs):
         """Reject calls not required by these deterministic examples."""
         raise AssertionError("Unexpected retrieval or model call")
+
+    # A controlled host implements the same public resolver contract as RAG.
+    # Inventory-only examples intentionally leave unrelated services unused.
+    def bind(policy, scope):
+        """Resolve selected physical identities without model services."""
+        project = open_project(root)
+        inspection = inspect_source_manifest(project)
+        states = SourceInventory(tuple(
+            SourceFileState(path, sha256((project.source / path)
+                                       .read_bytes()).hexdigest(),
+                            any(c.path == path for c in chunks))
+            for path in inventory or {}
+        ), "a" * 64)
+        view = resolve_source_view(inspection, states, policy, scope)
+        allowed = set(view.lookup if policy.purpose == "lookup"
+                      else view.evidence)
+        return ToolSourceServices(
+            view, tuple(c for c in chunks if c.path in allowed),
+            unused, unused, unused,
+            lambda path: read_source_bytes(root, project.source, view, path),
+            lambda: None,
+        )
 
     return ToolContext(
         project_root=root, chunks=chunks, graph=CodeGraph((), ()),
@@ -91,7 +118,7 @@ def _context(root: Path, chunks=(), inventory=None, choose=None):
         ask_model=unused, write=unused, model_id="deterministic-test",
         progress=Mock(), done=Mock(), confirm=None, trace=Mock(),
         trace_turn_id="example-turn", choose=choose,
-        source_root=root / "sources",
+        source_root=root / "sources", source_view=bind,
     )
 
 
@@ -131,6 +158,10 @@ def _notes(root: Path) -> None:
         (workspace / "sources" / chunk.path).write_text(
             chunk.text, encoding="utf-8"
         )
+    project = kilin.open_project(workspace)
+    kilin.apply_source_manifest(
+        project, kilin.preview_source_manifest(project),
+    )
     choose = Mock(return_value=1)
     context = _context(workspace, chunks, inventory, choose)
     use = kilin.project_type("source-notes").intents["note"].tool
@@ -160,12 +191,36 @@ def _notes(root: Path) -> None:
     assert saved.read_bytes() == first_bytes
     before = set((workspace / "outputs").iterdir())
     for absent in (replace(context, choose=None),
-                   replace(context, choose=lambda *args: None),
-                   replace(context, source_files=dict)):
+                   replace(context, choose=lambda *args: None)):
         rejected = run_tool(use, request, absent)
         assert rejected.summary["saved"] is None, rejected
         assert rejected.evidence == ()
         assert set((workspace / "outputs").iterdir()) == before
+    empty = root / "empty-notes"
+    kilin.initialize_project(empty, "source-notes")
+    rejected = run_tool(use, request, _context(empty, (), {}))
+    assert rejected.summary["saved"] is None, rejected
+    assert rejected.evidence == ()
+    assert not list((empty / "outputs").iterdir())
+
+    def wrong_view(policy, scope):
+        """Return a different scope, which the consumer must reject."""
+        from kilin.tools import SourceScope
+
+        return context.source_view(policy, SourceScope("restricted"))
+
+    try:
+        run_tool(use, request, replace(context, source_view=wrong_view))
+    except RuntimeError as error:
+        assert "different policy or scope" in str(error)
+    else:
+        raise AssertionError("Mismatched scope was accepted")
+    try:
+        run_tool(use, request, replace(context, source_view=None))
+    except RuntimeError as error:
+        assert "requires ToolContext.source_view" in str(error)
+    else:
+        raise AssertionError("Missing scoped service widened the view")
     save_tool_settings(workspace, "source_note", {"max_options": 1})
     use = with_project_settings(workspace, use)
     assert use.settings.max_options == 1

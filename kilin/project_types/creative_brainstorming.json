@@ -1,6 +1,25 @@
 {
   "version": "0.1.0",
   "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "material",
+      "notes",
+      "background",
+      "data",
+      "supporting"
+    ],
+    "default_role": "material",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
   "display_name": "Brainstorming (Creative)",
   "description": "A creativity-first scientific brainstorming workspace for bold hypotheses, unexpected connections, radical thought experiments, and optional evidence-grounded exploration.",
   "extensions": [

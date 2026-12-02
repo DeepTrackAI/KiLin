@@ -438,6 +438,39 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
     if pending is not None:
         add("add_sources", pending, None, pending.details)
 
+    # Semantic requests and outcomes are correlated by command identity,
+    # not by client request IDs (which can be reused by another editor).
+    prefix = "gui.source_organization."
+    semantic = {}
+    for event in events:
+        if not event.event_type.startswith(prefix):
+            continue
+        if event.event_type == prefix + "observed":
+            continue
+        suffix = event.event_type.removeprefix(prefix).split(".")
+        identifier = event.details.get("command_id")
+        if (len(suffix) != 2 or suffix[0] not in (
+                "inspect", "preview", "apply", "initialize", "reconcile")
+                or suffix[1] not in ("requested", "completed", "failed")
+                or event.path != _PROJECT or not isinstance(identifier, str)
+                or not identifier):
+            recording.issue("command.scope", "Invalid semantic command.",
+                            event.path, event.sequence)
+            continue
+        semantic.setdefault(identifier, []).append(event)
+    for group in semantic.values():
+        start = group[0]
+        if (len(group) != 2 or not start.event_type.endswith(".requested")
+                or group[1].event_type.rsplit(".", 1)[0] !=
+                start.event_type.rsplit(".", 1)[0]
+                or not group[1].event_type.endswith((".completed", ".failed"))
+                or start.metadata["trace_id"] != group[1].metadata["trace_id"]
+                or not isinstance(start.details.get("request"), dict)):
+            recording.issue("command.coverage", "Unpaired semantic command.",
+                            start.path, start.sequence)
+            continue
+        add("source_organization", start, group[1], start.details["request"])
+
     for start in by_type.get("workspace.sync.started", []):
         end = _batch_end(recording, start, by_type)
         if any(op.kind == "add_sources" and op.start_sequence < start.sequence
@@ -456,8 +489,14 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         refreshes = [e for e in by_type.get("gui.sources.refreshed", [])
                      if end is not None and end.sequence < e.sequence
                      < next_bound]
-        add("sync_sources", start,
-            refreshes[0] if len(refreshes) == 1 else None, start.details)
+        terminal = refreshes[0] if len(refreshes) == 1 else None
+        if terminal is not None:
+            opened = [e for e in by_type.get(prefix + "observed", [])
+                      if terminal.sequence < e.sequence < next_bound
+                      and e.details.get("reason") == "opened"]
+            if len(opened) == 1:
+                terminal = opened[0]
+        add("sync_sources", start, terminal, start.details)
     for event in by_type.get("gui.project.closed", []):
         add("close_project", event, event, event.details)
 

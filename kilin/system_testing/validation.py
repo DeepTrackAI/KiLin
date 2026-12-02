@@ -23,7 +23,7 @@ Examples
 from __future__ import annotations
 
 from configparser import ConfigParser, Error as ConfigError
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 import json
 import os
@@ -41,10 +41,16 @@ from kilin.conversation_memory.models import (
 )
 from kilin.project import _read_project
 from kilin.repository import _manifest_files
+from kilin.source_manifest import (
+    SOURCE_MANIFEST_FILE, SourceManifest, SourceRole,
+    _read_manifest_file, _serialize,
+)
+from kilin._source_manifest import parse_manifest
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
 from ._filesystem import is_incidental_metadata
 from ._plugin_provenance import plugin_observations
+from ._semantic_replay import PREFIX, validate_semantic_history
 from .timeline import TimelineOperation, build_timeline, one
 from .traces import (
     Recording, TraceEvent, ValidationIssue, read_json, safe_path,
@@ -1481,6 +1487,131 @@ def _environment_warnings(recording: Recording) -> list[ValidationIssue]:
             for message in sorted(differences)]
 
 
+def _default_only_organization(manifest: SourceManifest) -> bool:
+    """Test whether source organization has no semantic choices to replay.
+
+    Parameters
+    ----------
+    manifest: SourceManifest
+        Validated saved or recorded semantic state.
+
+    Returns
+    -------
+    bool
+        Only untouched default assignments, without semantic graph edits.
+
+    """
+    return not (manifest.relations or manifest.suppressed_automatic
+                or manifest.unresolved or any(
+        item.origin != "default" or item.role !=
+        manifest.organization.declaration.default_role
+        for item in manifest.files
+    ))
+
+
+def _check_source_organization(recording: Recording) -> None:
+    """Validate additive default-only histories from pre-PR14 recordings.
+
+    Parameters
+    ----------
+    recording: Recording
+        Closed reference workspace and ordered decoded events.
+
+    Notes
+    -----
+    Lifecycle-only default additions are redundant with the validated
+    physical creation/import history. Verify their exact revision chain;
+    do not infer an unrecorded edit, detector adoption or relationship.
+    Nontrivial histories without correlated commands remain unsupported.
+
+    """
+    lifecycle = []
+    initial = None
+    for event in recording.events:
+        if event.event_type == "source_organization.committed":
+            recording.issue(
+                "source.organization.unsupported",
+                "Semantic source mutations lack correlated replay commands.",
+                event.path, event.sequence,
+            )
+        elif event.event_type == "source_organization.reconciled":
+            lifecycle.append(event)
+        elif (initial is None and not lifecycle and event.event_type in
+              ("index.check.completed", "index.empty")):
+            initial = event.details.get("source_manifest")
+    try:
+        path = safe_path(recording.root, SOURCE_MANIFEST_FILE)
+    except (ValueError, OSError) as error:
+        recording.issue("source.organization.invalid", str(error),
+                        SOURCE_MANIFEST_FILE)
+        return
+    try:
+        if not path.exists() and not path.is_symlink():
+            if lifecycle:
+                raise ValueError("Recorded source organization is missing.")
+            return
+        try:
+            snapshot = _read_manifest_file(path)
+        except (ValueError, OSError) as error:
+            recording.issue("source.organization.invalid", str(error),
+                            SOURCE_MANIFEST_FILE)
+            return
+        manifest = snapshot.manifest
+        if not _default_only_organization(manifest):
+            raise ValueError("Edited source organization is not replayable.")
+        if not lifecycle and manifest.revision == 0:
+            return
+        if not lifecycle or initial is None:
+            raise ValueError("Source organization history is incomplete.")
+        first = parse_manifest(lifecycle[0].details["source_organization"])
+        default = first.organization.declaration.default_role
+        previous = replace(first, revision=0, files=tuple(
+            SourceRole(name, default, "default")
+            for name in sorted(_manifest_files(initial))
+        ))
+        if not _default_only_organization(previous):
+            raise ValueError("Nondefault initial organization is unsupported.")
+        indexed_names = set(_manifest_files(initial))
+        for event in recording.events:
+            if event.event_type in ("index.check.completed", "index.empty"):
+                indexed_names = set(_manifest_files(
+                    event.details.get("source_manifest")
+                ))
+                if indexed_names != {item.path for item in previous.files}:
+                    raise ValueError(
+                        "Source organization differs from indexed selection."
+                    )
+            if event.event_type != "source_organization.reconciled":
+                continue
+            data = event.details
+            state = parse_manifest(data["source_organization"])
+            old_digest = sha256(_serialize(previous).encode("utf-8"))
+            new_digest = sha256(_serialize(state).encode("utf-8"))
+            if (
+                not _default_only_organization(state)
+                or state.organization != previous.organization
+                or state.source_root != previous.source_root
+                or not set(previous.files) < set(state.files)
+                or state.revision != previous.revision + 1
+                or data.get("previous_revision") != previous.revision
+                or data.get("revision") != state.revision
+                or data.get("previous_sha256") != old_digest.hexdigest()
+                or data.get("sha256") != new_digest.hexdigest()
+            ):
+                raise ValueError("Nonadditive source organization history.")
+            previous = state
+        if indexed_names != {item.path for item in previous.files}:
+            raise ValueError(
+                "Source organization has no final physical index checkpoint."
+            )
+        if (manifest != previous or
+                snapshot.sha256 != lifecycle[-1].details.get("sha256")):
+            raise ValueError("Saved organization differs from its history.")
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        recording.issue("source.organization.unsupported", str(error),
+                        SOURCE_MANIFEST_FILE)
+
+
 def validate_recording(recording: Recording) -> ValidationReport:
     """Collect structural, chronological and durable-state inconsistencies.
 
@@ -1498,6 +1629,12 @@ def validate_recording(recording: Recording) -> ValidationReport:
     """
     _sequence_checks(recording)
     operations = build_timeline(recording)
+    if any(event.event_type.startswith(PREFIX) or
+           "source_organization_revision" in event.details
+           for event in recording.events):
+        validate_semantic_history(recording, operations)
+    else:
+        _check_source_organization(recording)
     creations = [op for op in operations if op.kind == "create_project"]
     if (len(creations) != 1 or not operations
             or operations[0].kind != "create_project"):

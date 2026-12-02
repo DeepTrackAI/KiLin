@@ -96,12 +96,56 @@ replacement, deletion, or manual resource edits may destroy historical inputs.
 
 Index preparation, including model loading, index reuse/rebuild decisions,
 source-card reconciliation, and preparation progress, is recorded in the
-project trace. The content manifest already computed by indexing is included
-in `index.check.completed` or `index.empty`; it records relative filenames,
-sizes, and SHA-256 digests without rereading files for tracing. Comparing these
+project trace. The physical repository manifest already computed by indexing
+is included under the existing `source_manifest` field in
+`index.check.completed` or `index.empty`; it records relative filenames,
+sizes, and SHA-256 digests without rereading files for tracing. The
+`manifest_path` field, where present, points to
+`indexes/index_source_state.json`. Comparing these
 manifests can detect changed or removed indexed source content. Source-card
 regeneration is recorded separately. Question-related model switches and
 inference, evidence, and mandatory checkpoints remain in conversation traces.
+
+Explicit [semantic source-manifest mutations](source_manifest.md) emit
+`source_organization.committed` when tracing is supplied, with the previous
+and committed revision/digest and the state under `source_organization`.
+Lifecycle reconciliation emits `source_organization.reconciled` with the
+same identity and state fields on a changed manifest. Neither is the physical
+`source_manifest` field of index events. Replay validates complete semantic
+command and lifecycle chains when the engine recording protocol is present;
+older histories retain default-only additive validation. See
+[semantic replay](system_testing.md#semantic-source-organization).
+
+The headless engine records explicit source-organization commands in the
+project trace as `gui.source_organization.<operation>.requested` and
+`.completed` or `.failed`, with a common `command_id`, the original JSON
+request and the resulting identity, proposal or error. Apply additionally
+retains the original `preview_request` and `preview_command_id`; the opaque
+preview ID is a live engine token, not a portable replay input. Rejected
+foreign-project or malformed envelopes never write to another project's
+trace. A completed mutation may include `refresh_error` or `trace_error`;
+these are independent post-publication diagnostics, not rollback markers.
+
+`gui.source_organization.observed` records opening and lifecycle outcomes,
+including the semantic revision, digest, canonical state, pending paths and
+any independent reconciliation error. The question-request span captures
+`source_organization_revision` and `source_organization_sha256` (or
+`source_organization_error`) at request start without rescanning source text.
+These are observations, not a guarantee that no external edit will occur
+while answering; tool source-operation records describe actual bound views.
+The existing physical index `source_manifest` field is unchanged. Replay
+reissues the recorded explicit decisions chronologically against live preview
+identities and compares the resulting semantic observations independently.
+
+Grouped source-first operations retain the physical citation records. Their
+`retrieval.sources.ranked` diagnostics describe the selected anchors and
+member paths under `source_operation`, including semantic revision, manifest
+digest, selection/index generation, effective policy and scope. Final
+`retrieval.coverage` and `retrieval.tool.coverage` report requested/selected/
+represented groups, represented anchors, unique physical evidence counts,
+unselected groups and unavailable members. A shared physical passage is
+recorded once and may represent several selected groups. These diagnostics
+are representation records, not full-review or replay certificates.
 
 ### Configuration and lifecycle
 

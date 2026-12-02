@@ -2,6 +2,13 @@
 
 This package owns the `find_passages` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Passage searches use the same accepted source view for exact matches,
+ranking and exhaustive reading. Paper-oriented wording selects independent
+current document anchors; physical lookup includes selected dependents,
+retained versions and bibliographies. No related-file expansion is implicit.
+Selected files without indexed text are reported, and long-list exports
+validate the view after confirmation before writing.
+
 ## Defaults
 
 ### `SETTINGS`

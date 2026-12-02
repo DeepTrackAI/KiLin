@@ -18,6 +18,27 @@ are the authoring contracts. The [example pack](../examples/plugins/README.md)
 contains complete source packages and matching JSON. It is included in the
 source distribution, not installed as executable tools in the wheel.
 
+When defining source organization, use the declared vocabulary and closed
+set of detector names from the
+[project-type schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
+Do not name a Python function as a discovery detector. Keep ordinary-intent
+relation policies separate from tool-owned settings; ordinary answering
+applies them when resolving the active view, and deterministic discovery
+operates under the accepted manifest. The [source-view contracts](PLUGIN_API.md#source-view-services)
+resolve accepted roles and relationships for host-provided snapshots.
+Specify distinct target and candidate roles, supporting evidence and lookup
+relations, and explicit scope; bibliographies are not publications. Use
+custom role and relation IDs only when declared in the accepted vocabulary.
+Test two parents sharing a dependency and a restricted empty scope. Do not
+make a relation or a role grant filesystem access. Bounded `retrieve()`
+validates and enforces explicit scopes and views; grouped documentary views
+require source-first retrieval. Count anchors for logical quotas and unique
+physical passages for hard budgets. Inspect `result.groups` and anchor
+coverage rather than counting physical `result.sources` as papers. View-bound
+raw ranks, chunks and other tool services are still pending. Fail explicitly
+when a required service is unavailable, rather than falling back to
+unrestricted ranking or raw reads.
+
 ## A repeatable development loop
 
 1. Specify the task, accepted inputs, expected answer/evidence and output
@@ -166,6 +187,22 @@ never rewrite a saved profile to bypass the missing requirement. Removing a
 plugin does not remove its existing workspace outputs or copied resources.
 Historical traces and comparisons remain readable; a fresh replay checks
 current availability and reports known plugin identity changes.
+
+## Scoped source services
+
+A tool that selects documents or supporting evidence should declare its
+source policies in validated settings and use `require_source_services`
+from `kilin.tools`. The optional `Tool.source_policies` callback returns a
+pure tuple of policies, checked against the enclosing type and accepted
+project vocabulary. Do not interpret relationship graphs independently.
+Use a document view for eligible publication anchors, separate lookup views
+for physical queries, and restricted views when the user selects a target.
+Use only the bound chunks, rank, card, retrieval and verified-byte services.
+Call `validate()` before writing derived outputs. Test empty restrictions,
+missing services, stale views and separate evidence/lookup membership.
+The runnable `examples/plugins/tools/source_note` example uses an explicit
+lookup view and then a restricted view of the chosen original excerpt.
+See [source-view services](PLUGIN_API.md#source-view-services).
 
 ## Acceptance checklist
 

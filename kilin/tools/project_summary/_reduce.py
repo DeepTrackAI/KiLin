@@ -72,11 +72,12 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 import re
 from typing import Final
 
 from kilin._model_completion import strip_thinking
+from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.report_templates import (
     ReportTemplate,
@@ -91,6 +92,7 @@ from ._mapping import (
 
 __all__ = [
     "chosen_numbers",
+    "physical_marker",
     "agreement_problem",
     "citation_problem",
     "statement_citation_problem",
@@ -115,7 +117,8 @@ __all__ = [
 _SYSTEM: Final[str] = (
     "You write one section of a report on a collection of scientific "
     "documents, from notes on each document. Say only what the notes say. "
-    "After each statement, cite the documents it rests on by the numbers "
+    "After each statement, cite the physical sources it rests on by the "
+    "numbers "
     "the notes give, in brackets, such as [2] or [1, 4]. Never refer to a "
     "document as \"Document 2\" or \"the first document\": cite it. "
     "Compare and group the documents; do not describe them one by one. An "
@@ -281,13 +284,17 @@ def note_groups(
     return [group for group in groups if group]
 
 
-def _notes_text(notes: Sequence[tuple[int, str]]) -> str:
+def _notes_text(
+    notes: Sequence[tuple[int, str]], *, logical: bool = False,
+) -> str:
     """Return notes as prompt lines, each with its document's number.
 
     Parameters
     ----------
     notes: Sequence[tuple[int, str]]
         Each document's number and note.
+    logical: bool
+        Label logical groups separately from physical citation numbers.
 
     Returns
     -------
@@ -296,11 +303,15 @@ def _notes_text(notes: Sequence[tuple[int, str]]) -> str:
 
     """
 
-    return "\n".join(f"[{number}] {note}" for number, note in notes)
+    return "\n".join(
+        (f"G{number}: {note}" if logical else f"[{number}] {note}")
+        for number, note in notes
+    )
 
 
 def condense_prompt(
-    section: TemplateSection, notes: Sequence[tuple[int, str]]
+    section: TemplateSection, notes: Sequence[tuple[int, str]],
+    *, logical: bool = False,
 ) -> tuple[str, str]:
     """Return the prompts condensing one group of notes for a section.
 
@@ -310,6 +321,8 @@ def condense_prompt(
         The section the notes are for.
     notes: Sequence[tuple[int, str]]
         One group's notes.
+    logical: bool
+        Keep G identifiers distinct from physical citations.
 
     Returns
     -------
@@ -321,12 +334,16 @@ def condense_prompt(
 
     user = (
         f"Notes on several documents for the report section "
-        f"“{section.name}” ({section.guidance}):\n\n{_notes_text(notes)}"
+        f"“{section.name}” ({section.guidance}):\n\n"
+        f"{_notes_text(notes, logical=logical)}"
         "\n\nCondense them into short lines of facts, grouping documents "
         "that say the same and keeping each line's document numbers, such "
         "as “U-Net models segment nuclei [3, 7].” Keep differences between "
         "documents. Add nothing."
     )
+    if logical:
+        user += (" Preserve the original physical citation numbers; G"
+                 " identifiers label logical groups and are not citations.")
     return _SYSTEM, user
 
 
@@ -335,6 +352,7 @@ def section_prompt(
     section: TemplateSection,
     notes: str,
     documents: int,
+    *, logical: bool = False,
 ) -> tuple[str, str]:
     """Return the prompts writing one section from all documents' notes.
 
@@ -349,6 +367,8 @@ def section_prompt(
         documents.
     documents: int
         How many documents the report covers.
+    logical: bool
+        Distinguish group labels from physical evidence IDs.
 
     Returns
     -------
@@ -372,6 +392,10 @@ def section_prompt(
             if section.all_documents else ""
         )
     )
+    if logical:
+        user += (" Cite the physical sources using their existing [n] IDs."
+                 " G labels identify logical documents, not citations."
+                 " A shared supplement is not independent confirmation.")
     return _SYSTEM, user
 
 
@@ -443,6 +467,7 @@ def key_documents_prompt(
     section: TemplateSection,
     documents: Sequence[ProjectDocument],
     notes: dict[int, str],
+    *, logical: bool = False,
 ) -> tuple[str, str]:
     """Return the prompts choosing documents for a section.
 
@@ -454,6 +479,8 @@ def key_documents_prompt(
         The documents.
     notes: dict[int, str]
         A line on each document (its notes), by number.
+    logical: bool, optional
+        Label logical rows separately from physical citations.
 
     Returns
     -------
@@ -465,26 +492,31 @@ def key_documents_prompt(
 
     low, high = section.items or (1, 3)
     listed = "\n".join(
-        f"[{d.number}] {d.title}: {notes.get(d.number, '')[:300]}"
+        f"{'G' + str(d.number) if logical else f'[{d.number}]'} "
+        f"{d.title}: {notes.get(d.number, '')[:300]}"
         for d in documents
     )
     user = (
         f"Choose {low}-{high} documents for the section “{section.name}”: "
         f"{section.guidance}\n\nDocuments:\n{listed}\n\nAnswer with one "
         "line: NUMBERS: <the chosen numbers, separated by commas>"
+        + (". Choose logical group numbers, not physical citations."
+           if logical else "")
     )
     return _SYSTEM, user
 
 
-def chosen_numbers(reply: str, documents: int, most: int) -> list[int]:
+def chosen_numbers(
+    reply: str, documents: int | Collection[int], most: int,
+) -> list[int]:
     """Return the document numbers a reply chooses.
 
     Parameters
     ----------
     reply: str
         The model's reply to ``key_documents_prompt``.
-    documents: int
-        How many documents there are.
+    documents: int | Collection[int]
+        Number of documents or exact allowed logical row IDs.
     most: int
         Most numbers kept.
 
@@ -492,7 +524,7 @@ def chosen_numbers(reply: str, documents: int, most: int) -> list[int]:
     -------
     list[int]
         The numbers on the ``NUMBERS:`` line (or the whole reply), in
-        order, each once, between 1 and ``documents``.
+        order, each once, from the allowed document numbers.
 
     """
 
@@ -504,20 +536,24 @@ def chosen_numbers(reply: str, documents: int, most: int) -> list[int]:
     chosen: list[int] = []
     for found in _NUMBERS.findall(line):
         number = int(found)
-        if 1 <= number <= documents and number not in chosen:
+        allowed = (1 <= number <= documents if isinstance(documents, int)
+                   else number in documents)
+        if allowed and number not in chosen:
             chosen.append(number)
     return chosen[:most]
 
 
-def _cited(marker: str, documents: int) -> list[int] | None:
+def _cited(
+    marker: str, documents: int | Collection[int],
+) -> list[int] | None:
     """Return the document numbers one bracketed citation holds.
 
     Parameters
     ----------
     marker: str
         The text between the brackets ("1, 4", "2-3", "n1").
-    documents: int
-        How many documents there are.
+    documents: int | Collection[int]
+        Number of documents or exact allowed physical source IDs.
 
     Returns
     -------
@@ -527,6 +563,9 @@ def _cited(marker: str, documents: int) -> list[int] | None:
 
     """
 
+    allowed = (range(1, documents + 1) if isinstance(documents, int)
+               else documents)
+    upper = max(allowed, default=0)
     numbers: list[int] = []
     for part in re.split(r"\s*[,;]\s*", marker.strip()):
         found = re.fullmatch(r"(\d+)(?:\s*[–-]\s*(\d+))?", part)
@@ -534,21 +573,25 @@ def _cited(marker: str, documents: int) -> list[int] | None:
             return None
         low = int(found.group(1))
         high = int(found.group(2) or low)
-        if not 1 <= low <= high <= documents:
+        if not 1 <= low <= high <= upper or any(
+            n not in allowed for n in range(low, high + 1)
+        ):
             return None
         numbers.extend(range(low, high + 1))
     return numbers or None
 
 
-def citation_problem(content: str, documents: int, cite: bool) -> str:
+def citation_problem(
+    content: str, documents: int | Collection[int], cite: bool,
+) -> str:
     """Return what is wrong with how a section cites documents, or ``""``.
 
     Parameters
     ----------
     content: str
         A section written from the notes.
-    documents: int
-        How many documents there are.
+    documents: int | Collection[int]
+        Number of documents or exact allowed physical source IDs.
     cite: bool
         Whether the section must cite at least one document (it was
         written from notes).
@@ -569,6 +612,10 @@ def citation_problem(content: str, documents: int, cite: bool) -> str:
         if _cited(marker, documents) is None
     ]
     if invalid:
+        if not isinstance(documents, int):
+            allowed = ", ".join(str(n) for n in sorted(documents))
+            return ("Invalid physical citations: " + ", ".join(invalid)
+                    + f". Use only these read source IDs: {allowed}.")
         return (
             f"It has citations that are not document numbers from 1 to "
             f"{documents}: {', '.join(dict.fromkeys(invalid))}. Cite "
@@ -650,15 +697,17 @@ def _substantive(text: str) -> bool:
     return bool(_FACT_NUMBER.search(text)) or len(_stems(text)) >= 2
 
 
-def statement_citation_problem(content: str, documents: int) -> str:
+def statement_citation_problem(
+    content: str, documents: int | Collection[int],
+) -> str:
     """Find an uncited substantive assertion in a model-written section.
 
     Parameters
     ----------
     content: str
         The text to check, with document citations in ``[n]`` form.
-    documents: int
-        Number of indexed documents included in the report.
+    documents: int | Collection[int]
+        Count or exact allowed physical source IDs.
 
     Returns
     -------
@@ -693,7 +742,9 @@ def statement_citation_problem(content: str, documents: int) -> str:
     return ""
 
 
-def clean_citations(content: str, documents: int) -> tuple[str, int]:
+def clean_citations(
+    content: str, documents: int | Collection[int],
+) -> tuple[str, int]:
     """Return a section with brackets that cite no document removed.
 
     Parameters
@@ -920,7 +971,7 @@ def support_problem(
         for match in _BRACKETS.finditer(sentence):
             phrase = sentence[start:match.start()]
             start = match.end()
-            cited = _cited(match.group(1), max(stems, default=0))
+            cited = _cited(match.group(1), stems)
             if not cited:
                 continue
             if len(cited) > 1:
@@ -1062,7 +1113,7 @@ def numeric_support_problem(
             clause = sentence[start:match.start()]
             start = match.end()
             numbers = _FACT_NUMBER.findall(clause)
-            cited = _cited(match.group(1), max(texts, default=0))
+            cited = _cited(match.group(1), texts)
             if not cited:
                 continue
             if len(cited) > 1:
@@ -1116,13 +1167,18 @@ def numeric_support_problem(
     return ""
 
 
-def agreement_problem(content: str) -> str:
+def agreement_problem(
+    content: str, memberships: Mapping[int, set[int]] | None = None,
+) -> str:
     """Return an agreement or disagreement citing one document, or ``""``.
 
     Parameters
     ----------
     content: str
         A section.
+    memberships: Mapping[int, set[int]] | None
+        Physical IDs mapped to the logical groups they serve. Shared
+        members alone cannot establish independent agreement.
 
     Returns
     -------
@@ -1139,6 +1195,16 @@ def agreement_problem(content: str) -> str:
             continue
         for match in _BRACKETS.finditer(sentence):
             cited = re.findall(r"\d+", match.group(1))
+            if memberships is not None:
+                ids = _cited(match.group(1), memberships) or []
+                independent = set().union(*(
+                    memberships[n] for n in ids if len(memberships[n]) == 1
+                ))
+                if ids and len(independent) < 2:
+                    return ("Agreement or disagreement requires evidence"
+                            " from two independent logical documents;"
+                            " related or shared files do not establish it.")
+                continue
             if len(set(cited)) == 1 and not re.search(
                 r"\d\s*[–-]\s*\d", match.group(1)
             ):
@@ -1153,7 +1219,10 @@ def agreement_problem(content: str) -> str:
     return ""
 
 
-def coverage_problem(content: str, noted: Sequence[int]) -> str:
+def coverage_problem(
+    content: str, noted: Sequence[int],
+    memberships: Mapping[int, set[int]] | None = None,
+) -> str:
     """Return the documents a section covering all of them leaves out.
 
     Parameters
@@ -1162,6 +1231,8 @@ def coverage_problem(content: str, noted: Sequence[int]) -> str:
         A section marked ``all documents``.
     noted: Sequence[int]
         The documents it must cover: every document read.
+    memberships: Mapping[int, set[int]] | None
+        Physical source IDs and their logical memberships.
 
     Returns
     -------
@@ -1171,11 +1242,22 @@ def coverage_problem(content: str, noted: Sequence[int]) -> str:
 
     """
 
+    allowed = (memberships if memberships is not None
+               else max(noted, default=0))
     cited = {
         int(number)
         for marker in _BRACKETS.findall(content)
-        for number in (_cited(marker, max(noted, default=0)) or ())
+        for number in (_cited(marker, allowed) or ())
     }
+    if memberships is not None:
+        covered = set().union(*(memberships[n] for n in cited
+                                if len(memberships[n]) == 1))
+        missing = [n for n in noted if n not in covered]
+        if not missing:
+            return ""
+        return ("It must cover every logical document, but leaves out "
+                + ", ".join(f"G{n}" for n in missing)
+                + "; cite each anchor or its unique supporting evidence.")
     missing = [number for number in noted if number not in cited]
     if not missing:
         return ""
@@ -1295,10 +1377,24 @@ def cite_document_names(content: str, documents: int) -> tuple[str, int]:
     return _DOCUMENT_NAMES.sub(cite, content), count
 
 
+def physical_marker(numbers: Collection[int]) -> str:
+    """Format actual physical IDs without inventing a logical citation.
+
+    Parameters
+    ----------
+    numbers: Collection[int]
+        Verified physical source citation IDs.
+
+    """
+    return "[" + ", ".join(str(n) for n in sorted(set(numbers))) + "]" if (
+        numbers) else ""
+
+
 def per_document_markdown(
     section: TemplateSection,
     documents: Sequence[ProjectDocument],
     notes: dict[int, DocumentNotes],
+    *, logical: bool = False,
 ) -> str:
     """Return a per-document section, assembled from the checks.
 
@@ -1310,6 +1406,8 @@ def per_document_markdown(
         The documents, in order.
     notes: dict[int, DocumentNotes]
         Each read document's notes and checks, by number.
+    logical: bool
+        Use explicit group labels and verified physical citations.
 
     Returns
     -------
@@ -1338,7 +1436,8 @@ def per_document_markdown(
             matching.append((document, check))
         elif check.answer == CHECK_UNCLEAR:
             unclear.append(
-                f"[{document.number}]"
+                (f"G{document.number}" if logical
+                 else f"[{document.number}]")
                 + (f" ({check.why})" if check.why else "")
             )
     count = (
@@ -1356,7 +1455,9 @@ def per_document_markdown(
             f" and {more} more" if more else ""
         ) + "."
     if unread:
-        count += " Not read: " + ", ".join(f"[{n}]" for n in unread) + "."
+        count += " Not read: " + ", ".join(
+            f"G{n}" if logical else f"[{n}]" for n in unread
+        ) + "."
     lines = [count]
     if not matching:
         return "\n".join(lines)
@@ -1382,25 +1483,41 @@ def per_document_markdown(
         lines.append("| Document | " + " | ".join(section.columns) + " |")
         lines.append("| --- |" + " --- |" * len(section.columns))
         for document, check in matching:
-            lines.append(
-                f"| {cell(document.title)} [{document.number}] | "
-                + " | ".join(cell(value) for value in check.cells) + " |"
-            )
+            if logical:
+                label = (f"{cell(document.title)} (G{document.number}) "
+                         + physical_marker(check.quote_citations))
+                values = [cell(value) + (" " + physical_marker(cited)
+                                         if cited else "")
+                          for value, cited in zip(check.cells,
+                                                  check.cell_citations)]
+            else:
+                label = f"{cell(document.title)} [{document.number}]"
+                values = [cell(value) for value in check.cells]
+            lines.append(f"| {label} | " + " | ".join(values) + " |")
     else:
         for document, check in matching:
-            lines.append(
-                f"- **{document.title}**: {check.entry} [{document.number}]"
-            )
+            if logical:
+                marker = physical_marker((*check.quote_citations,
+                                          *check.entry_citations))
+                lines.append(f"- **{document.title} (G{document.number})**: "
+                             f"{check.entry} {marker}")
+            else:
+                lines.append(f"- **{document.title}**: {check.entry} "
+                             f"[{document.number}]")
     return "\n".join(lines)
 
 
-def documents_line(documents: Sequence[ProjectDocument]) -> str:
+def documents_line(
+    documents: Sequence[ProjectDocument], *, logical: bool = False,
+) -> str:
     """Return the content of a ``{documents}`` line.
 
     Parameters
     ----------
     documents: Sequence[ProjectDocument]
         The documents covered.
+    logical: bool
+        List logical groups without a physical citation range.
 
     Returns
     -------
@@ -1410,19 +1527,32 @@ def documents_line(documents: Sequence[ProjectDocument]) -> str:
     """
 
     count = len(documents)
+    if logical:
+        return f"{count} logical documents; see the group and source lists."
     return (
         f"{count} document{'s' if count != 1 else ''}, listed at the end of "
         f"the report [1{f'–{count}' if count > 1 else ''}]."
     )
 
 
-def documents_list(documents: Sequence[ProjectDocument]) -> str:
+def documents_list(
+    documents: Sequence[ProjectDocument], *,
+    sources: Mapping[int, Chunk] | None = None,
+    logical: bool = False,
+    memberships: Mapping[int, set[int]] | None = None,
+) -> str:
     """Return the numbered list of documents closing a project report.
 
     Parameters
     ----------
     documents: Sequence[ProjectDocument]
         The documents covered.
+    sources: Mapping[int, Chunk] | None
+        Representative original passages for successful physical reads.
+    logical: bool
+        Render logical membership separately from physical source IDs.
+    memberships: Mapping[int, set[int]] | None
+        Groups that successfully read each physical source.
 
     Returns
     -------
@@ -1432,6 +1562,25 @@ def documents_list(documents: Sequence[ProjectDocument]) -> str:
 
     """
 
+    if logical:
+        sources = sources or {}
+        by_path = {chunk.path.as_posix(): n for n, chunk in sources.items()}
+        lines = ["**Logical documents**", ""]
+        for document in documents:
+            members = ", ".join(
+                f"`{path.as_posix()}` "
+                + (physical_marker((by_path[path.as_posix()],))
+                   if path.as_posix() in by_path and (
+                       memberships is None or document.number in
+                       memberships[by_path[path.as_posix()]]
+                   ) else "(not read)")
+                for path in document.paths
+            )
+            lines.append(f"- G{document.number} {document.title}: {members}")
+        lines.extend(["", "**Physical sources**", ""])
+        lines.extend(f"[{n}] `{chunk.path.as_posix()}`  "
+                     for n, chunk in sorted(sources.items()))
+        return "\n".join(lines).rstrip()
     lines = ["**Documents**", ""]
     for document in documents:
         path = document.path.as_posix()

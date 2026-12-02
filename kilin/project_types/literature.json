@@ -1,6 +1,39 @@
 {
   "version": "0.1.0",
   "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "document",
+      "paper",
+      "supplementary",
+      "reference",
+      "bibliography",
+      "background"
+    ],
+    "default_role": "document",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      },
+      "bibliography_for": {
+        "behavior": "dependency"
+      },
+      "supplement_to": {
+        "behavior": "dependency"
+      }
+    },
+    "automatic_rules": [
+      {
+        "id": "latex_bibliography",
+        "detector": "latex_bibliography",
+        "relation": "bibliography_for",
+        "mode": "apply"
+      }
+    ]
+  },
   "display_name": "Literature Collection",
   "description": "A collection of scientific literature and related documents.",
   "extensions": [
@@ -51,6 +84,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 8,
@@ -92,6 +127,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 12,
@@ -157,6 +194,7 @@
       },
       "tool": {
         "name": "reference_check",
+        "related_lookup": ["bibliography_for"],
         "max_listed": 20
       }
     },
@@ -413,6 +451,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 12,

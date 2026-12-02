@@ -6,6 +6,9 @@ sections, checks their structure and length, and saves the report to the
 project's `outputs/` directory. The model can still make factual errors:
 validation checks structure, not scientific correctness.
 
+Bibliography containers (`.bib` and `.bbl`) are excluded from paper
+selection. Explicit saved-output operands retain their existing behavior.
+
 ## Selecting the source paper or a saved output
 
 An explicitly named file in `outputs/` can be used as input to a new report.
@@ -288,3 +291,27 @@ sections. If useful checked sections remain, the tool saves a labelled
 `*_summary_partial.md` with `status: partial`, `valid: false`, omissions and no
 PDF. Existing complete outputs remain intact. With no usable notes/sections,
 no report is published. Normal report validation remains unchanged.
+
+### Source organization settings
+
+- `TARGET_ROLES` (`target_roles`, default `[]`): eligible anchor roles.
+- `EVIDENCE_ROLES` (`evidence_roles`, default `[]`): eligible related roles.
+- `RELATED_EVIDENCE` (`related_evidence`, default `[]`): accepted relation
+  identifiers to expand. Empty disables expansion. Empty role lists impose
+  no extra role restriction. Project overrides retain their precedence.
+
+Only original indexed passages of the chosen target and explicitly permitted
+related evidence are used. Bibliography links are not scientific evidence.
+Coverage identifies each physical member; unindexed or omitted material is
+not negative evidence.
+
+Reading parts never mix physical members. The anchor is read first, then
+related members in relative-path order, each in indexed passage order.
+`max_model_calls` limits planned reading-part calls across the group; final
+synthesis/section calls and existing bounded recovery are separate.
+
+Reports with incomplete reading coverage use the partial Markdown filename
+and produce no PDF. Bibliographic metadata and reference entries come only
+from the anchor. Group reports include a physical passage-number source map
+in addition to the template-controlled body. The explicit output operand
+remains a separate single-file read and is never imported or indexed.

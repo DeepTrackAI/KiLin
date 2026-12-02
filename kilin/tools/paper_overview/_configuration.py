@@ -32,6 +32,8 @@ True
 
 from __future__ import annotations
 
+from kilin.tools import check_source_ids
+
 from pathlib import Path
 from typing import Final
 
@@ -50,6 +52,10 @@ from kilin.tools._model_calls import (
 )
 
 __all__ = [
+    "DEFAULT_TARGET_ROLES",
+    "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_RELATED_EVIDENCE",
+
     "MODEL_CALLS",
     "DEFAULT_MAX_TOKENS",
     "OPENING_PASSAGES",
@@ -69,6 +75,7 @@ _SETTINGS = require_section(
 require_keys(
     _SETTINGS, {
         "MAX_TOKENS",
+        "TARGET_ROLES", "EVIDENCE_ROLES", "RELATED_EVIDENCE",
     }, "paper_overview.SETTINGS"
 )
 DEFAULT_MAX_TOKENS: Final[int] = (
@@ -100,4 +107,14 @@ OPENING_PASSAGES: Final[int] = (
 
 MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
     Path(__file__).with_name("defaults.json")
+)
+
+DEFAULT_TARGET_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    "paper_overview.SETTINGS", _SETTINGS, "TARGET_ROLES"
+)
+DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    "paper_overview.SETTINGS", _SETTINGS, "EVIDENCE_ROLES"
+)
+DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
+    "paper_overview.SETTINGS", _SETTINGS, "RELATED_EVIDENCE"
 )

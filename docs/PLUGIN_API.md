@@ -151,6 +151,7 @@ could appear compatible. The descriptor has the following fields:
 | `follows_up` | Whether the tool always operates on an earlier answer; defaults to false. |
 | `follows_up_when(question)` | Optional predicate for conditional follow-up behavior. |
 | `routing(settings, project_root, others)` | Optional project-specific `ToolRouting` or `None`; `others` contains settings of other intents using the tool. |
+| `source_policies(settings)` | Optional pure tuple of `SourcePolicy` declarations; identifiers are validated at configuration boundaries. |
 | `workspace_resources(settings)` | Optional tuple of `WorkspaceResource` declarations for new workspaces. |
 
 Settings must round-trip through `dataclasses.asdict` and JSON. Use strings,
@@ -183,6 +184,7 @@ Treat indexed data and host-owned records as read-only.
 | `project_root`, `source_root` | Workspace root and optional saved source root. |
 | `chunks`, `graph`, `rank`, `retrieval_count` | Indexed `Chunk` records, `CodeGraph`, complete hybrid ranking and configured retrieval count. |
 | `source_files()`, `unsearchable(paths)` | Selected source paths and sizes; files without indexed text. |
+| `source_view(policy, scope)` | Optional host factory returning `ToolSourceServices` bound to one operation generation. |
 | `retrieve(request)` | Optional bounded retrieval returning `RetrievalResult`. |
 | `card(path)` | Optional indexed metadata/statements mapping or `None`, without a new model call. |
 | `ask_router(system, prompt, max_new_tokens)` | Controlled router call, greedy and without thinking. |
@@ -209,8 +211,14 @@ fields and constructor semantics are part of the tool-facing contract.
 | `HybridResult` | `score` (rank-fusion score), `chunk`, `channels`. |
 | `CodeGraph` | `entities` and `relations`; `CodeEntity(name, kind, path)` and `CodeRelation(source, relation, target)`. |
 | `EvidenceLimits` | `max_sources`, `passages_per_source`, `max_passages`, `max_tokens`, `coverage` (`bounded` or `exhaustive`). |
-| `RetrievalRequest` | `query`, `limits`, `strategy` (`source_first` or `hybrid`), optional relative `scope`, `compare`, `card_kinds`. |
-| `RetrievalResult` | Original `passages` in citation order, selected `sources`, and JSON-compatible `coverage`. Source selection does not imply exhaustive reading. |
+| `RetrievalRequest` | `query`, `limits`, `strategy` (`source_first` or `hybrid`), relative `scope`, `scope_mode`, `compare`, `card_kinds`, `include_bibliographies` (`None`, `False`, or `True`; source-first only), optional resolved `view`. |
+| `RetrievalResult` | Original `passages` in citation order, selected physical `sources`, JSON-compatible `coverage`, optional logical `groups` and resolved `view`. In grouped mode `sources` contains distinct represented physical paths; `groups` records selected anchors. Source selection does not imply exhaustive reading. |
+| `SourceScope`, `ScopeMode` | Immutable mode and ordered explicit path operands; project, preferred or restricted. |
+| `SourcePolicy`, `SourcePurpose` | Document/lookup/raw purpose, target/candidate/evidence/lookup role filters, permitted `related_evidence` and `related_lookup`, and opt-in `grouped`. |
+| `SourceFileState`, `SourceInventory` | Physical path, recorded digest, indexed availability and captured index generation. |
+| `SourceOperation`, `SourceView` | Frozen semantic and physical generation, effective policy/scope, targets, candidates and groups. |
+| `SourceGroup`, `UnavailableMember` | Anchor-centered physical evidence/lookup membership and unavailable-path reasons. |
+| `SourceGroupCoverage` | Actual represented members and anchor representation; not full-document review. |
 | `Suggestion` | `intent`, `question`. |
 | `ToolRouting` | Additional regex `cues` and router `description`. |
 | `WorkspaceResource` | Package-owned file `source`, workspace-relative POSIX `destination`. |
@@ -218,6 +226,81 @@ fields and constructor semantics are part of the tool-facing contract.
 See the [retrieval pipeline](retrieval_pipeline.md) and the [retrieval request
 contracts](../kilin/retrievals/requests.py) for semantics of limits, source
 coverage and evidence. A card is not original source evidence.
+
+### Source-view services
+
+The immutable source-view records and these functions are exported from
+`kilin.tools`, without initializing the catalog or loading models:
+
+| Service | Contract |
+| --- | --- |
+| `capture_source_inventory(inspection, index_state, indexed, index_generation)` | Capture the host's coherent physical selection and index identities. |
+| `resolve_source_view(inspection, inventory, policy, scope)` | Validate against accepted project vocabulary and selected membership; resolve one-hop views without I/O. |
+| `validate_source_view(view, inspection, inventory, policy, scope)` | Compare with current supplied state; raise `SourceViewConflict` on incompatible or stale views. |
+| `read_source_bytes(project_root, source_root, view, path)` | Read a permitted selected file and verify its captured digest, preserving the existing workspace raw-read boundary. |
+| `group_coverage(group, passages)` | Derive physical group representation from original returned chunks. |
+
+See [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+for field defaults, purpose, scope, relationship direction, availability and
+snapshot semantics. `scope=None`/omitted is project-wide; `scope=()` is
+restricted empty. A nonempty explicit scope defaults to restricted except
+for a single comparison operand, which defaults to preferred. An explicit
+mode takes precedence. `compare` does not enable grouping.
+
+The records and pure resolver are available to host code and controlled
+fixtures. A prepared `RAGSession.source_view(policy, scope)` resolves against
+the live accepted manifest and loaded index generation. `retrieve()` enforces
+an explicit scope or validated `view` before all ranking channels and
+expansion. Grouped documentary views require `source_first`; ungrouped
+views support both strategies. Stale views, grouped hybrid and raw ranking
+requests fail clearly. Grouped requests count anchors for `max_sources`,
+and `passages_per_source` is a target for each selected group. Shared
+original passages consume the hard global passage and estimated-token
+budgets only once. `groups` reports represented physical members, lookup
+membership, unavailable members and actual anchor representation; coverage
+counts evidence-bearing groups and anchors separately.
+The result carries its resolved view. New scoped tools obtain services
+through `require_source_services(context, policy, scope)`. The host captures
+one generation lazily and resolves all subsequent views for that tool run
+against it. For example:
+
+```python
+from kilin.tools import SourcePolicy, SourceScope, require_source_services
+
+citing = require_source_services(
+    context, SourcePolicy(related_lookup=("bibliography_for",)),
+    SourceScope("restricted", (manuscript,)),
+)
+for path in citing.view.lookup:
+    data = citing.read_bytes(path)
+```
+
+This example assumes the project accepts `bibliography_for` and `manuscript`
+is an eligible relative `Path`. The returned `ToolSourceServices` exposes
+`view`, immutable `chunks`, `files` (including unindexed members), scoped
+`rank(text)`, `retrieve(request)`, `card(path)`, `read_bytes(path)` and
+`validate()`. Construct bounded requests with `view=services.view` to
+inherit the exact scope; the host rejects scope changes. Query embeddings
+are reused across views within one run. Raw views cannot rank. Cards are
+available only for eligible independent anchors, and lookup-only members
+are not document ranking evidence. `read_bytes` verifies the captured
+content digest and existing workspace containment. Validate before saving
+derived output. Changed operation identities cause an explicit conflict.
+
+Tools may declare `source_policies(settings)` on their descriptor;
+`check_source_ids` validates arrays of distinct identifiers, and
+`validate_source_policy` checks the accepted vocabulary. The bound type
+validates declared policies at load time; project overrides validate merged
+settings before persistence against accepted organization. Runtime views
+are always validated again. Empty role arrays in the reference tools mean
+unrestricted roles; empty relation arrays disable expansion. Missing scoped
+services are errors, not permission to fall back to `context.rank()`.
+The original `chunks`, `rank`, `source_files` and related inventory services
+remain available for tools intentionally working on physical inventory.
+Do not scan the project or open metadata independently from a tool to
+invent an operation snapshot.
+These APIs preserve correctness of selection and provenance, not security
+against arbitrary trusted in-process Python. No plugin sandbox is provided.
 
 ## Results, failures and interactions
 
@@ -370,6 +453,22 @@ the minimal tool above:
 {
   "version": "0.1.0",
   "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "document",
+      "notes"
+    ],
+    "default_role": "document",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
   "display_name": "Repetition",
   "description": "Repeat a question using a deterministic tool.",
   "extensions": [".txt", ".md"],

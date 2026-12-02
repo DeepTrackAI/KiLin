@@ -316,6 +316,7 @@ def run(
         count=len(scan.mentions),
         what=f"mentions of {terms}",
         name=file_name("mentions", " ".join(scan.terms)),
+        validate=found.services.validate if found.services else None,
         markdown=mention_report(
             scan,
             limit=len(scan.mentions),
@@ -344,6 +345,8 @@ def run(
             f"as `{saved.as_posix()}`."
         )
 
+    if found.services is not None:
+        found.services.validate()
     summary["listed"] = len(evidence)
     context.trace.emit(
         "tool.scan_and_list.result",

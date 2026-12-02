@@ -20,7 +20,8 @@ replace one another. The supported environment is defined in
 | --- | --- | --- |
 | Understand the system | [Architecture](architecture.md) | [Module map](module_map.md), then the owning subsystem and source |
 | Explain an answer | [Answering](answering_pipeline.md) | [Retrieval](retrieval_pipeline.md), [Traces](trace_recording.md) |
-| Import/update local data | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
+| Import/update local data | [Accepted source organization](source_manifest.md) | Accepted file roles, relations, settings, source-root binding, reconciliation and conflict-safe editing. |
+| Understand source selection and extraction | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
 | Add a type, reader or tool | [Extension interfaces](extension_interfaces.md) | [Configuration](configuration.md), [tool services](tool_packages.md) |
 | Change desktop behavior | [GUI architecture](gui_architecture.md) | [Protocol](gui_protocol.md), [conversation ownership](conversation_ownership.md) |
 | Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [macOS builds](release.md), [Performance](performance.md), [Security](security.md) |
@@ -36,6 +37,7 @@ responsibility, not authority over the source implementation.
 | --- | --- |
 | [Architecture](architecture.md) | Overall component boundaries, core/GUI dependency direction and state lifetimes. |
 | [Project workspaces](project_workspaces.md) | Creation, source-directory convention, resources, explicit updates and filesystem failure residue. |
+| [Accepted source organization](source_manifest.md) | Accepted graph, role and relation declarations, lifecycle, explicit initialization, preview/apply and revision ownership. |
 | [Source pipeline](source_pipeline.md) | Selection versus reading, source coordinates, extraction and chunk identity. |
 | [Retrieval pipeline](retrieval_pipeline.md) | Ranking/fusion, context expansion, persisted index identity and empty/incremental indexes. |
 | [Answering pipeline](answering_pipeline.md) | Routing/history, answer production, completion/recovery, partial results and turn commitment. |
@@ -84,6 +86,7 @@ still applies after a focused subset passes.
 | --- | --- | --- | --- |
 | Create/open projects or change their layout | [Workspaces](project_workspaces.md) | Reservation, profile publication, resources, GUI activation and saved-layout compatibility. | [Creation](../tests/kilin/test_project__creation.py), [transactions](../tests/kilin/test__project_transactions.py), [GUI creation](../tests/kilin/gui/test_engine__creation.py) |
 | Import, synchronize or remove sources | [Source pipeline](source_pipeline.md), [workspace updates](project_workspaces.md#explicit-imports-and-source-selection) | Selection, provenance/version records, original-file protection and explicit index refresh. | [Source management](../tests/kilin/test_workspace__source_management.py), [source changes](../tests/kilin/test_workspace__source_changes.py) |
+| Change accepted source roles, links or settings | [Source manifest](source_manifest.md) | Selected inventory, graph validation, creation journal, revision/content ownership and replay boundaries. | [Manifest](../tests/kilin/test_source_manifest.py), [recording validation](../tests/kilin/system_testing/test_experiment.py) |
 | Add a reader or change chunk boundaries | [Source extensions](extension_interfaces.md#source-readerextractor-contract) | Dispatch, exact text/coordinates, citation previews, chunk IDs and cache reuse. | [Readers](../tests/kilin/sources/), [chunking](../tests/kilin/test_chunking.py), [index provenance](../tests/kilin/test_rag__index_provenance.py) |
 | Change retrieval, expansion or saved indexes | [Retrieval](retrieval_pipeline.md) | All channel depths/order, model identity, evidence labels, checksum and empty-state behavior. | [Retrieval](../tests/kilin/retrievals/), [RAG corrections](../tests/kilin/test_rag__retrieval_corrections.py), [empty projects](../tests/kilin/test_rag__empty_workspace.py) |
 | Change answer completion or tool model calls | [Answering](answering_pipeline.md), [tool policy](tool_packages.md#generation-settings-for-tools) | Side-call isolation, thinking/budgets, retries, partial status, usage and committed history. | [Completion](../tests/kilin/test_rag__completion.py), [recovery](../tests/kilin/test_rag__tool_recovery.py), [budgets](../tests/kilin/test_rag__tool_budgets.py) |

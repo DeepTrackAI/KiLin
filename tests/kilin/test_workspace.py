@@ -2251,13 +2251,20 @@ class TestWorkspaceTracing(WorkspaceFixture):
         self.assertEqual(
             [call.args[0] for call in trace.emit.call_args_list],
             ["workspace.sync.started", "workspace.sync.file",
-             "workspace.sync.completed"],
+             "source_organization.reconciled", "workspace.sync.completed"],
         )
         self.assertEqual(trace.emit.call_args_list[1].kwargs["data"], {
             "batch_id": "batch", "action": "import", "path": path,
             "source": str(new), "original": str(folder),
             "relative": "nested/two.py", "kind": "folder",
         })
+        semantic = trace.emit.call_args_list[2].kwargs["data"]
+        self.assertEqual(semantic["previous_revision"], 0)
+        self.assertEqual(semantic["revision"], 1)
+        from kilin.source_manifest import read_source_manifest
+
+        self.assertEqual(semantic["sha256"],
+                         read_source_manifest(project).sha256)
         self.assertEqual(trace.emit.call_args.kwargs["data"], {
             "batch_id": "batch", "changes": done,
         })

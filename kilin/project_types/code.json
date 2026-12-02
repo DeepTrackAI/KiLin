@@ -1,6 +1,26 @@
 {
   "version": "0.1.0",
   "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "source",
+      "test",
+      "documentation",
+      "example",
+      "configuration",
+      "data"
+    ],
+    "default_role": "source",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
   "display_name": "Code Repository",
   "description": "A software repository with source code and documentation.",
   "extensions": [

@@ -280,7 +280,8 @@ def _validate_descriptor(name: str, tool: object) -> None:
     for key in ("parse_settings", "run"):
         if not callable(getattr(tool, key)):
             raise ValueError(f"Tool {name!r} requires callable {key}.")
-    for key in ("follows_up_when", "routing", "workspace_resources"):
+    for key in ("follows_up_when", "routing", "workspace_resources",
+                "source_policies"):
         value = getattr(tool, key)
         if value is not None and not callable(value):
             raise ValueError(f"Tool {name!r} has invalid {key}.")

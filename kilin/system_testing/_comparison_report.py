@@ -150,6 +150,19 @@ def markdown_report(data: dict) -> str:
                                       (pair["replayed"] or {}).get(
                                           "identity")))
         lines.append("")
+    if any(side.get("source_organization") for side in (a, b)):
+        lines.extend(("## Semantic source organization", "",
+                      "Compared recorded semantic states and bound views, "
+                      "not live preview tokens or project paths.", "",
+                      "| Original seq. | Event | Occurrence | Equal |",
+                      "|---:|---|---:|---|"))
+        for op in data["operations"]:
+            for pair in op.get("source_organization", []):
+                if pair["equal"] is not True:
+                    lines.append(_row(op["original_sequence"],
+                                      pair["event_type"], pair["occurrence"],
+                                      pair["equal"]))
+        lines.append("")
     inspection = data.get("inspection")
     if inspection is not None:
         lines.extend(("## Additional reference inspection", "",

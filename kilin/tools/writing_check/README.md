@@ -23,9 +23,11 @@ spelling, typos, style or wording (`requires`).
 
 For "check the grammar and style of the methods of draft.tex", the tool:
 
-1. Chooses the document with `choose_document` (the named file, the file
-   the earlier turns discussed, or the user's choice) and reads its
-   selected source file (`_shared/source_access.py`): `.tex`, `.md` and
+1. Resolves one selected physical file. Explicit names can identify
+   dependent or retained files; automatic discovery uses independent
+   current document candidates. It reads verified captured bytes through
+   a restricted raw source view (`_shared/source_access.py`): `.tex`,
+   `.md` and
    `.txt` as written; `.docx` through its source reader, as Markdown;
    `.doc` and `.pdf` through theirs, as plain text (their line numbers are
    those of the extracted text).
@@ -54,7 +56,9 @@ For "check the grammar and style of the methods of draft.tex", the tool:
    to this tool (see "Rewriting a line").
 
 Failed model calls are reported per paragraph (a partial result); the
-other paragraphs are still checked.
+other paragraphs are still checked. Related files are never assembled
+implicitly. Before returning a rewrite or saving a report, the tool
+validates the operation and verifies the physical file has not changed.
 
 ## Sections and paragraphs
 

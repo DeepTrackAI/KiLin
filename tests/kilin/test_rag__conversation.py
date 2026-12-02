@@ -79,7 +79,15 @@ class TestRAGLifecycle(unittest.TestCase):
         session._prepare_source_cards = Mock(
             return_value=(sentinel.cards, sentinel.card_vectors)
         )
-        session.refresh_sources(new_project)
+        from kilin.source_manifest import SourceLifecycleResult
+
+        result = SourceLifecycleResult()
+        with patch.object(rag, "refresh_source_manifest",
+                          return_value=result) as refresh:
+            self.assertIs(session.refresh_sources(new_project), result)
+        refresh.assert_called_once_with(
+            new_project, trace=session._project_diagnostics(),
+        )
         session._prepare_source_cards.assert_called_once_with(
             values[0], sentinel.indexes, session.embedding_session,
         )
@@ -91,6 +99,30 @@ class TestRAGLifecycle(unittest.TestCase):
         self.assertEqual(session.index_status, "reused")
         self.assertEqual(session.source_changes, {"a": 1})
         self.assertIs(session.chat_session, previous_chat)
+
+    def test_source_refresh_notifies_before_failed_indexing(self):
+        """Preserve semantic outcome when later physical indexing fails."""
+        from kilin.source_manifest import SourceLifecycleResult
+
+        session = _session()
+        project = SimpleNamespace(root=Path("/new"))
+        outcome = SourceLifecycleResult(changed=True)
+        observed = []
+        original_indexes = session.indexes
+
+        def fail(*args):
+            self.assertEqual(observed, [outcome])
+            raise OSError("index failure")
+
+        session._prepare_retrieval = Mock(side_effect=fail)
+        with patch.object(rag, "refresh_source_manifest",
+                          return_value=outcome):
+            with self.assertRaisesRegex(OSError, "index failure"):
+                session.refresh_sources(
+                    project, on_organization=observed.append,
+                )
+        self.assertIs(session.indexes, original_indexes)
+        self.assertEqual(observed, [outcome])
 
     def test_card_refresh_uses_existing_indexes(self) -> None:
         """Reconcile cards without rescanning or embedding source chunks."""
@@ -190,7 +222,11 @@ class TestRAGLifecycle(unittest.TestCase):
         original_index = session.indexes
         project = SimpleNamespace(root=Path("/new"))
         session._prepare_retrieval = Mock(side_effect=OSError("bad scan"))
-        with self.assertRaisesRegex(OSError, "bad scan"):
+        from kilin.source_manifest import SourceLifecycleResult
+
+        with (patch.object(rag, "refresh_source_manifest",
+                           return_value=SourceLifecycleResult()),
+              self.assertRaisesRegex(OSError, "bad scan")):
             session.refresh_sources(project)
         self.assertIs(session.project, project)
         self.assertIs(session.indexes, original_index)

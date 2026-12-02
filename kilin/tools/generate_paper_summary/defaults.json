@@ -5,7 +5,10 @@
     "REPAIR_ATTEMPTS": 1,
     "MAX_MODEL_CALLS": 20,
     "CONFIRMATION": "when_large",
-    "LARGE_BATCHES": 3
+    "LARGE_BATCHES": 3,
+    "TARGET_ROLES": [],
+    "EVIDENCE_ROLES": [],
+    "RELATED_EVIDENCE": []
   },
   "PAPER": {
     "BEGINNING_PASSAGES": 3,

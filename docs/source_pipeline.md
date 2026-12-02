@@ -13,7 +13,7 @@ operations should not be mistaken for one transaction:
 | Step | Owner / main API | Output |
 | --- | --- | --- |
 | Preview policy | `repository.scan_repository()` | Scan report with entries, selected files, skip codes |
-| Snapshot / source management | Create through preparation APIs; update through explicit import/synchronization APIs | Managed copies and source manifest |
+| Snapshot / source management | Create through preparation APIs; update through explicit import/synchronization APIs | Managed copies and import inventory |
 | File content | `sources.read_repository_files()` | `SourceFile` records |
 | Natural units | `sources.extract_source_units()` | `SourceUnit` records |
 | Chunking | `chunking.chunk_source_units()` | `Chunk` records with stable identifiers |
@@ -50,7 +50,7 @@ The directory scanner's exclusions are project/source-selection defaults,
 not a guarantee that every secret has been identified. Especially important:
 **direct file selection has a separate rule from automatic directory scans**.
 An explicitly imported regular file may have an excluded-looking name or
-extension. The managed source manifest records the selection, and
+extension. The managed import inventory (`sources.json`) records the selection, and
 `workspace.include_explicit_imports()` keeps eligible snapshots in the RAG
 index scope; unsupported content can still fail extraction. Do not add a
 security prohibition to the GUI by reinterpreting a scanner explanation.
@@ -85,7 +85,7 @@ separately managed user files, not automatically added to source indexing.
 After explicit source changes, the GUI asks the core to refresh indexes.
 Imports and indexing are not a single multi-file transaction: successful
 copies can remain when a later import or index refresh fails. Do not infer
-that a valid source manifest proves a completed retrieval rebuild.
+that a valid managed import inventory proves a completed retrieval rebuild.
 
 The optional source-card channel runs *after* ordinary chunk, semantic,
 lexical and graph indexing. It selects eligible documents, reuses cached
@@ -193,9 +193,23 @@ auxiliary resources: a BibTeX entry and a compiled `\bibitem` can each
 be searched with its original source provenance. The lightweight
 extractors do not compile LaTeX or prove that a cited paper supports a
 scientific claim. Bibliographic declarations in a `.tex` document are
-resolved by `reference_check` only against files explicitly included
-in the workspace source inventory. See the
+resolved by the reference checker and semantic discovery only against files
+explicitly included in the workspace source inventory. The accepted manifest
+can link both declared databases and same-directory compiled companions during
+[deterministic discovery](source_manifest.md#deterministic-bibliography-discovery).
+The reference checker independently retains its consumption precedence. See the
 [workspace source-access policy](security.md#workspace-source-access-policy).
+
+The intrinsic eligibility rules in `source_eligibility.py` distinguish
+bibliography containers (`.bib` and `.bbl`, case-insensitively) from
+independent document candidates. Both formats remain indexed physical files:
+file inventories, literal scans and explicit bibliography lookup retain their
+original paths and coordinates. Paper-oriented discovery, scientific-paper
+cards, reference suggestions, and project reports exclude these containers
+before applying selection limits. Eligibility of another suffix does not
+establish that its contents are a publication. These deterministic rules do
+not authorize additional reads or infer semantic relationships. Regression
+coverage is in [bibliography eligibility tests](../tests/kilin/test__bibliography_eligibility.py).
 
 The implementation uses the actual suffix-to-reader dispatch in
 `sources/sources.py` and its `extensions/` directory. An unsupported suffix
@@ -232,15 +246,26 @@ projects; the active RAG pipeline passes its project's saved values.
 
 ## 5. Refreshing sources and avoiding unnecessary embeddings
 
-A repository manifest records selected file fingerprints for change
-comparison. After a source update, `RAGSession.refresh_sources(project)`
-connects the new inventory to extraction, chunking and index reuse. Changes
+[Accepted source organization](source_manifest.md) uses the authoritative
+selected inventory for role and relationship editing and lifecycle
+reconciliation. Managed imports, synchronization and removals reconcile
+completed changes under the saved defaults, even after partial failures.
+`refresh_source_manifest()` reconciles manually arrived selected files and
+reports pending roles, retained versions and discovery proposals. Explicit
+semantic edits and `RAGSession.refresh_source_metadata()` do not update
+physical fingerprints, rebuild indexes or prepare source cards.
+
+The derived index source state (`indexes/index_source_state.json`) stores
+a repository manifest of selected file fingerprints for change comparison.
+After a source update, `RAGSession.refresh_sources(project)` first reconciles
+semantic metadata, returning its separate outcome, then connects the new
+inventory to extraction, chunking and index reuse. Changes
 to a reader's text or coordinates can change chunk identity even when the
 original file is unchanged, so reader changes need cache/evidence tests too.
 
 The [incremental-index contract](retrieval_pipeline.md#incremental-updates)
 owns reuse eligibility, model identity, full-rebuild fallback and which
-indexes are rebuilt. Source manifest equality is not index-payload integrity;
+indexes are rebuilt. Index source state equality is not index-payload integrity;
 `retrievals.persistence` validates that separate boundary. A refresh should
 not silently reuse vectors merely because a path or model ID looks familiar.
 

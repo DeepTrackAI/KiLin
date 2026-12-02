@@ -32,6 +32,8 @@ True
 
 from __future__ import annotations
 
+from kilin.tools import check_source_ids
+
 from pathlib import Path
 from typing import Final
 
@@ -50,6 +52,10 @@ from kilin.tools._model_calls import (
 )
 
 __all__ = [
+    "DEFAULT_TARGET_ROLES",
+    "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_RELATED_EVIDENCE",
+
     "ANSWER_REPLY_TOKENS",
     "NOTE_REPLY_TOKENS",
     "MODEL_CALLS",
@@ -79,6 +85,7 @@ require_keys(
         "MAX_MODEL_CALLS",
         "CONFIRMATION",
         "LARGE_BATCHES",
+        "TARGET_ROLES", "EVIDENCE_ROLES", "RELATED_EVIDENCE",
     }, "batch_review.SETTINGS"
 )
 DEFAULT_PART_TOKENS: Final[int] = (
@@ -143,4 +150,14 @@ PROMPT_OVERHEAD_TOKENS: Final[int] = (
 
 MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
     Path(__file__).with_name("defaults.json")
+)
+
+DEFAULT_TARGET_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    "batch_review.SETTINGS", _SETTINGS, "TARGET_ROLES"
+)
+DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    "batch_review.SETTINGS", _SETTINGS, "EVIDENCE_ROLES"
+)
+DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
+    "batch_review.SETTINGS", _SETTINGS, "RELATED_EVIDENCE"
 )

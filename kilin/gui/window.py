@@ -229,6 +229,8 @@ class ChatBridge(QObject):
         Delete confirmed workspace source copies and reindex.
     syncProjectSources(decisions_json)
         Apply the user's choice for each changed source and reindex.
+    sourceOrganization(request_json)
+        Forward a correlated semantic source command to the engine.
     renameProject(name)
         Ask the backend to rename the active project directory.
     findSavedProject(type_id, workspace)
@@ -1411,6 +1413,27 @@ class ChatBridge(QObject):
                 "decisions": json.loads(decisions_json),
             }
         )
+
+    @Slot(str)
+    def sourceOrganization(self, request_json: str) -> None:
+        """Forward semantic source commands without interpreting edits.
+
+        Parameters
+        ----------
+        request_json: str
+            JSON-encoded project-bound command from the editor.
+
+        """
+        try:
+            request = json.loads(request_json)
+        except (ValueError, TypeError):
+            self.event.emit(json.dumps({
+                "event": "error", "message": "Invalid source command JSON.",
+            }))
+            return
+        self.commandRequested.emit({
+            "action": "source_organization", "request": request,
+        })
 
     @Slot(str)
     def renameProject(self, name: str) -> None:

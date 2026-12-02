@@ -1,0 +1,296 @@
+"""Plan source-ordered reading of one authorized logical document.
+
+The host resolves relationships. This module only chooses an anchor and
+orders its physical members, preserving original chunks and citation numbers.
+
+Key Features
+------------
+
+- One aggregate reading plan and explicit per-member coverage.
+- Separate physical-file lookup for an explicitly named dependent file.
+- No directory scans, graph traversal or independent index construction.
+
+Module Structure
+----------------
+
+- ``GroupReading``: chosen anchor, physical passages and member coverage.
+- ``choose_group``: choose and bind one target through the tool host.
+- ``reading_policy``: construct the effective document policy.
+
+Examples
+--------
+>>> from kilin.tools._shared.group_reading import reading_policy
+>>> reading_policy((), (), ()).related_evidence
+()
+
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from kilin.chunking import Chunk
+from kilin.retrievals.document_reading import named_paths
+from kilin.source_eligibility import document_candidate
+from kilin.source_views import SourcePolicy, SourceScope, UnavailableMember
+from kilin.tools import (
+    ToolContext, ToolRequest, ToolSourceServices, require_source_services,
+)
+from .choose_document import choose_document
+from .document_notes import plan_parts
+
+__all__ = ["GroupReading", "choose_group", "reading_policy", "bind_group"]
+
+
+def reading_policy(
+    target_roles: tuple[str, ...], evidence_roles: tuple[str, ...],
+    related_evidence: tuple[str, ...],
+) -> SourcePolicy:
+    """Construct the effective policy without enabling lookup expansion.
+
+    Parameters
+    ----------
+    target_roles: tuple[str, ...]
+        Accepted roles eligible as document anchors.
+    evidence_roles: tuple[str, ...]
+        Accepted roles eligible as supporting evidence.
+    related_evidence: tuple[str, ...]
+        Permitted direct evidence relationships.
+
+    """
+    return SourcePolicy(
+        target_roles=target_roles or None,
+        evidence_roles=evidence_roles or None,
+        related_evidence=related_evidence,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GroupReading:
+    """One selected anchor, with original passages ordered by member.
+
+    Attributes
+    ----------
+    anchor: Path
+        The chosen source or explicit output operand.
+    chunks: tuple[Chunk, ...]
+        Original passages, anchor first and other members in path order.
+    members: tuple[Path, ...]
+        Selected reading members, including those without indexed text.
+    unavailable: tuple[UnavailableMember, ...]
+        Missing or unresolved members reported by the host.
+    reason: str
+        How the anchor was selected.
+    guessed: bool
+        Whether the selection needs user confirmation where available.
+    services: ToolSourceServices | None
+        Bound generation; None only for the separate output operand.
+    functions: tuple[str, ...]
+        Explicit code-function selection within a physical file.
+
+    """
+
+    anchor: Path
+    chunks: tuple[Chunk, ...]
+    members: tuple[Path, ...]
+    unavailable: tuple[UnavailableMember, ...]
+    reason: str
+    guessed: bool
+    services: ToolSourceServices | None = None
+    functions: tuple[str, ...] = ()
+
+    def parts(self, limit: int, indices: Sequence[int] | None = None
+              ) -> list[list[int]]:
+        """Pack consecutive passages of each member without mixing files.
+
+        Parameters
+        ----------
+        limit: int
+            Estimated token target for each physical reading part.
+        indices: Sequence[int] | None
+            Optional global passage indices to include.
+
+        """
+        selected = list(range(len(self.chunks))) if indices is None else (
+            sorted(set(indices))
+        )
+        parts = []
+        for path in self.members:
+            local = [i for i in selected if self.chunks[i].path == path]
+            parts.extend([[local[i] for i in part] for part in plan_parts(
+                [self.chunks[i] for i in local], limit
+            )])
+        return parts
+
+    def coverage(self, read: Iterable[int]) -> list[dict[str, object]]:
+        """Describe actual processed passages, not planned or ranked ones.
+
+        Parameters
+        ----------
+        read: Iterable[int]
+            Global indices of successfully processed passages.
+
+        """
+        indices = set(read)
+        paths = tuple(dict.fromkeys((*self.members, *(
+            item.path for item in self.unavailable
+            if item.reason != "raw_unavailable"
+        ))))
+        result = []
+        for path in paths:
+            available = {i for i, c in enumerate(self.chunks)
+                         if c.path == path}
+            count = len(indices & available)
+            reasons = [item.reason for item in self.unavailable
+                       if item.path == path
+                       and item.reason != "raw_unavailable"]
+            result.append({
+                "path": path.as_posix(), "anchor": path == self.anchor,
+                "passages": len(available), "read": count,
+                "unavailable": reasons,
+                "complete": bool(available) and count == len(available)
+                and not reasons,
+            })
+        return result
+
+    def notice(self, read: Iterable[int]) -> str:
+        """Describe incomplete or multi-file coverage without attribution.
+
+        Parameters
+        ----------
+        read: Iterable[int]
+            Global indices of successfully processed passages.
+
+        """
+        rows = self.coverage(read)
+        if len(rows) == 1 and rows[0]["complete"]:
+            return ""
+        details = []
+        for row in rows:
+            label = "anchor" if row["anchor"] else "related source"
+            reasons = ", ".join(row["unavailable"])
+            suffix = f"; {reasons}" if reasons else ""
+            details.append(
+                f"{row['path']} ({label}): {row['read']}/"
+                f"{row['passages']} indexed passages read{suffix}"
+            )
+        return ("Reading coverage: " + "; ".join(details) + ". "
+                "Unread or unavailable material is not negative evidence.")
+
+    def part_sources(
+        self, parts: Sequence[Sequence[int]],
+        notes: Sequence[tuple[int, list[str]]],
+    ) -> str:
+        """Label completed note blocks by their original physical source.
+
+        Parameters
+        ----------
+        parts: Sequence[Sequence[int]]
+            Planned passage indices in each reading part.
+        notes: Sequence[tuple[int, list[str]]]
+            Successfully processed part numbers and their notes.
+
+        """
+        if len(self.members) == 1:
+            return ""
+        lines = [f"Part {n}: {self.chunks[parts[n - 1][0]].path.as_posix()}"
+                 for n, _ in notes]
+        return "\n\nPhysical sources of notes:\n" + "\n".join(lines)
+
+    def validate(self) -> None:
+        """Reject stale source operations before publishing their results."""
+        if self.services is not None:
+            self.services.validate()
+
+
+def bind_group(
+    context: ToolContext, policy: SourcePolicy, anchor: Path,
+    reason: str, guessed: bool,
+) -> GroupReading:
+    """Bind a single target and order its original indexed members.
+
+    Parameters
+    ----------
+    context: ToolContext
+        Host services for the current tool operation.
+    policy: SourcePolicy
+        Effective source membership policy.
+    anchor: Path
+        Selected physical document identity.
+    reason: str
+        Description of how the document was selected.
+    guessed: bool
+        Whether selection is a guess requiring confirmation.
+
+    """
+    service = require_source_services(
+        context, policy, SourceScope("restricted", (anchor,)),
+    )
+    group = service.view.groups[0]
+    paths = group.evidence if policy.purpose == "document" else group.lookup
+    members = (anchor, *sorted((p for p in paths if p != anchor),
+                               key=Path.as_posix))
+    chunks = tuple(chunk for path in members for chunk in service.chunks
+                   if chunk.path.as_posix() == path.as_posix())
+    return GroupReading(anchor, chunks, members, group.unavailable,
+                        reason, guessed, service)
+
+
+def choose_group(
+    request: ToolRequest, context: ToolContext, policy: SourcePolicy,
+    *, question: str, example: str, prefer: tuple[str, ...] = (),
+    paper_only: bool = False,
+    targets: ToolSourceServices | None = None,
+) -> GroupReading | str:
+    """Choose an eligible anchor or an explicitly named physical file.
+
+    An explicit dependent or retained file is a single-file operation,
+    not an independent publication candidate. Role restrictions remain
+    binding. Bibliography files are permitted only for non-paper reading.
+    Unindexed anchors may be chosen when their permitted members have text.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        Question and earlier-turn context.
+    context: ToolContext
+        Host services for the current tool operation.
+    policy: SourcePolicy
+        Effective source membership policy.
+    question: str
+        Prompt for choosing an ambiguous document.
+    example: str
+        Example of an explicitly named request.
+    prefer: tuple[str, ...]
+        Preferred filename suffixes for selection.
+    paper_only: bool
+        Whether bibliography containers must be excluded.
+    targets: ToolSourceServices | None
+        Optional prebound anchor-only selection services.
+
+    """
+    discovery = SourcePolicy(target_roles=policy.target_roles)
+    if targets is None:
+        targets = require_source_services(context, discovery)
+    selected = targets.view.operation.inventory.selected
+    named = named_paths(request.question, selected)
+    if len(named) == 1:
+        path = named[0]
+        eligible = {p.as_posix() for p in targets.view.targets}
+        if path.as_posix() not in eligible:
+            if paper_only and not document_candidate(path):
+                return "A bibliography is not an independent paper."
+            if policy.target_roles is not None:
+                return "The named file is not an eligible document."
+            return bind_group(context, SourcePolicy(purpose="lookup"),
+                              path, "named physical file", False)
+    chosen = choose_document(
+        request, context, question=question, example=example,
+        prefer=prefer, paper_only=paper_only, services=targets,
+        allow_unindexed=True,
+    )
+    if isinstance(chosen, str):
+        return chosen
+    return bind_group(context, policy, *chosen)

@@ -343,7 +343,7 @@ class TestListingAndChecking(_Project):
             choose=choose,
         )
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_paper"
+            "kilin.tools.generate_paper_summary.tool._choose_paper"
         ) as choose_paper:
             result = run(SummarySettings(template=TEMPLATE_CHOOSE),
                          ToolRequest(question, question), context)
@@ -445,7 +445,7 @@ class TestListingAndChecking(_Project):
             choose=choose,
         )
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_paper"
+            "kilin.tools.generate_paper_summary.tool._choose_paper"
         ) as choose_paper:
             choose_paper.return_value = "No paper chosen."
             result = run(

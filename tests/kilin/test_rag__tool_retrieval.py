@@ -76,6 +76,84 @@ class TestToolRetrieval(unittest.TestCase):
             chunk.path in request.scope for chunk in result.passages
         ))
 
+    def test_restricted_empty_does_not_embed_or_widen(self):
+        for strategy in ("hybrid", "source_first"):
+            with self.subTest(strategy=strategy):
+                session = _session()
+                result = session._retrieve_for_tool(RetrievalRequest(
+                    "memory", EvidenceLimits(2, 1, 2, 1000, "exhaustive"),
+                    strategy=strategy, scope=(),
+                ))
+                self.assertEqual(result.sources, ())
+                self.assertEqual(result.passages, ())
+                self.assertEqual(result.coverage["requested_sources"], 0)
+                self.assertEqual(result.coverage["scope_mode"], "restricted")
+                self.assertEqual(result.coverage["scope_operands"], [])
+                session.embedding_session.embed_query.assert_not_called()
+
+    def test_unknown_and_stale_scope_never_embed(self):
+        session = _session()
+        for path in (Path("absent.pdf"), Path("A.pdf")):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, "unselected"):
+                    session._retrieve_for_tool(RetrievalRequest(
+                        "memory", EvidenceLimits(2, 1, 2, 1000),
+                        scope=(path,),
+                    ))
+        session._current_index_source_state = {"files": {}}
+        with self.assertRaisesRegex(ValueError, "unselected"):
+            session._retrieve_for_tool(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 1000),
+                scope=(Path("a.pdf"),),
+            ))
+        session.embedding_session.embed_query.assert_not_called()
+
+    def test_case_insensitive_path_equality_does_not_authorize_alias(self):
+        # Exercise Windows-style equality even on a case-sensitive host.
+        class FoldedPath(type(Path())):
+            def __eq__(self, other):
+                return (isinstance(other, FoldedPath)
+                        and self.as_posix().casefold()
+                        == other.as_posix().casefold())
+
+            def __hash__(self):
+                return hash(self.as_posix().casefold())
+
+        original, alias = FoldedPath("a.pdf"), FoldedPath("A.pdf")
+        self.assertEqual(original, alias)
+        session = _session()
+        session._source_files = Mock(return_value={original: 10})
+        with self.assertRaisesRegex(ValueError, "unselected"):
+            session._retrieve_for_tool(RetrievalRequest(
+                "memory", EvidenceLimits(2, 1, 2, 1000), scope=(alias,),
+            ))
+        session.embedding_session.embed_query.assert_not_called()
+
+    def test_restricted_comparison_does_not_expand_to_other_sources(self):
+        session = _session()
+        result = session._retrieve_for_tool(RetrievalRequest(
+            "memory", EvidenceLimits(3, 1, 3, 1000),
+            scope=(Path("a.pdf"),), scope_mode="restricted", compare=True,
+        ))
+        self.assertEqual(result.sources, (Path("a.pdf"),))
+        self.assertTrue(result.passages)
+        self.assertTrue(all(item.path == Path("a.pdf")
+                            for item in result.passages))
+
+    def test_multiple_preferred_operands_precede_other_candidates(self):
+        for strategy in ("source_first", "hybrid"):
+            with self.subTest(strategy=strategy):
+                session = _session()
+                result = session._retrieve_for_tool(RetrievalRequest(
+                    "memory", EvidenceLimits(2, 1, 2, 1000),
+                    scope=(Path("b.pdf"), Path("c.pdf")),
+                    scope_mode="preferred", strategy=strategy,
+                ))
+                self.assertTrue(result.passages)
+                self.assertIn(result.passages[0].path,
+                              (Path("b.pdf"), Path("c.pdf")))
+                session.embedding_session.embed_query.assert_called_once()
+
     def test_unknown_kind_rejected_without_query(self):
         session = _session()
         request = RetrievalRequest(

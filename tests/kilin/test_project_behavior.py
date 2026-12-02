@@ -239,6 +239,96 @@ class TestProjectBehavior(ProjectBehaviorFixture):
             )
         self.assertFalse((self.first / PROJECT_BEHAVIOR_FILE).exists())
 
+    def test_relation_policy_overrides_are_independent_and_validated(self):
+        """Save ordinary relation policies without changing the vocabulary."""
+
+        original = project_type("literature")
+        manifest = self.first / kilin.SOURCE_MANIFEST_FILE
+        accepted = manifest.read_bytes()
+        other = self.second / kilin.SOURCE_MANIFEST_FILE
+        other_accepted = other.read_bytes()
+        payload = project_behavior_settings(self.first)
+        item = next(x for x in payload["intents"]
+                    if x["id"] == "question_answering")
+        values = deepcopy(item["values"])
+        values["retrieval"]["related_evidence"] = ["attached_to"]
+        values["retrieval"]["related_lookup"] = []
+        saved = save_project_behavior(
+            self.first, "intent", values, intent_id="question_answering",
+            expected_revision=payload["revision"],
+        )
+        config = effective_project_type(self.first)
+        intent = config.intents["question_answering"]
+        self.assertEqual(intent.related_evidence, ("attached_to",))
+        self.assertEqual(intent.related_lookup, ())
+        self.assertEqual(intent.include_related_evidence,
+                         original.intents["question_answering"]
+                         .include_related_evidence)
+        self.assertEqual(config.source_organization,
+                         original.source_organization)
+        self.assertEqual(effective_project_type(self.second), original)
+        self.assertEqual(manifest.read_bytes(), accepted)
+        self.assertEqual(other.read_bytes(), other_accepted)
+        path = self.first / PROJECT_BEHAVIOR_FILE
+        before = path.read_bytes()
+        values["retrieval"]["related_lookup"] = ["unknown"]
+        with self.assertRaisesRegex(ValueError, "related_lookup"):
+            save_project_behavior(
+                self.first, "intent", values, intent_id="question_answering",
+                expected_revision=saved["revision"],
+            )
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(manifest.read_bytes(), accepted)
+        save_project_behavior(
+            self.first, "intent", item["defaults"],
+            intent_id="question_answering",
+        )
+        self.assertEqual(effective_project_type(self.first), original)
+        self.assertEqual(manifest.read_bytes(), accepted)
+        self.assertEqual(other.read_bytes(), other_accepted)
+
+    def test_grouped_override_preserves_manifest_and_other_projects(self):
+        manifest = self.first / kilin.SOURCE_MANIFEST_FILE
+        before = manifest.read_bytes()
+        payload = project_behavior_settings(self.first)
+        record = next(item for item in payload["intents"]
+                      if item["id"] == "question_answering")
+        self.assertFalse(record["values"]["retrieval"]["grouped"])
+        values = deepcopy(record["values"])
+        values["retrieval"]["grouped"] = True
+        self.save_intent("question_answering", retrieval=values["retrieval"])
+        self.assertTrue(effective_project_type(self.first)
+                        .intents["question_answering"].grouped)
+        self.assertFalse(effective_project_type(self.second)
+                         .intents["question_answering"].grouped)
+        self.assertEqual(manifest.read_bytes(), before)
+        values["retrieval"]["strategy"] = "hybrid"
+        with self.assertRaisesRegex(ValueError, "grouped"):
+            self.save_intent("question_answering",
+                             retrieval=values["retrieval"])
+        self.assertTrue(effective_project_type(self.first)
+                        .intents["question_answering"].grouped)
+
+
+    def test_tool_and_global_editors_cannot_change_relation_ownership(self):
+        """Leave vocabulary with the type and policies with their owners."""
+
+        payload = project_behavior_settings(self.first)
+        item = next(x for x in payload["intents"]
+                    if x["id"] == "reference_check")
+        values = deepcopy(item["values"])
+        self.assertNotIn("related_evidence", values["retrieval"])
+        values["retrieval"]["related_evidence"] = []
+        with self.assertRaisesRegex(ValueError, "tool-backed"):
+            save_project_behavior(
+                self.first, "intent", values, intent_id="reference_check",
+            )
+        global_values = deepcopy(payload["global"]["values"])
+        global_values["source_organization"] = {}
+        with self.assertRaisesRegex(ValueError, "project-wide"):
+            save_project_behavior(self.first, "global", global_values)
+        self.assertFalse((self.first / PROJECT_BEHAVIOR_FILE).exists())
+
     def test_restoring_defaults_removes_sparse_overrides(self):
         self.save_global(description="Personal")
         self.save_intent("question_answering", thinking=True)

@@ -40,7 +40,8 @@ and data without depending on a remote AI service for every answer.
 KíLín provides six built-in project types for code, literature, writing,
 grounded brainstorming, creative brainstorming, and researcher-directed
 reviewing. Source-grounded responses reference project files for independent
-inspection.
+inspection. Projects can organize selected files by role and relationship,
+while citations retain their original physical source locations.
 
 **Version `0.1.0b2` (beta):** This is the second public beta.
 Backward compatibility of public interfaces and saved project
@@ -102,6 +103,10 @@ GitHub or from the KíLín team.
 After installation, open `kilin-gui`, select models and a project workspace,
 create a project of the appropriate type, and add source files. Ask a
 question, inspect the retrieved evidence, and save useful conversations.
+Use **Organize sources** in Workspace to assign roles and relate supporting
+files to their parent documents. Review the proposed changes before applying
+them. For existing workspaces with missing semantic metadata, initialize it
+explicitly through the editor; see [Accepted source organization](docs/source_manifest.md).
 
 The GUI requires a **beta invitation passkey** on first launch for each
 user account. Contact the project maintainers to obtain one. This is a
@@ -137,8 +142,9 @@ covers setup, dependency and test requirements.
 
 KíLín includes **21 progressive Jupyter notebooks** covering models,
 source processing, semantic/lexical/code retrieval, indexing, project chat,
-diagnostic traces, project types, conversation memory, custom tools, an
-end-to-end research assistant, and LLM-assisted plugin development.
+diagnostic traces, project types and source organization, conversation
+memory, custom tools, an end-to-end research assistant, and LLM-assisted
+plugin development.
 
 Begin with the
 [complete tutorial guide](tutorials/README.md),

@@ -38,6 +38,10 @@ Module Structure
 
     Reserve source coverage and select whole evidence items within limits.
 
+- ``allocate_group_evidence``
+
+    Reserve anchors and share a physical evidence budget across groups.
+
 - ``evidence_block``
 
     Render one numbered evidence block, also used in answer prompts.
@@ -62,6 +66,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Final, Generic, Literal, Protocol, TypeVar
 
 from kilin.retrievals.document_reading import estimate_tokens
+from kilin.source_views import SourceGroup
 
 __all__ = [
     "COVERAGE_BOUNDED",
@@ -70,6 +75,7 @@ __all__ = [
     "EvidenceLimits",
     "EvidenceSelection",
     "allocate_evidence",
+    "allocate_group_evidence",
     "coverage_report",
     "evidence_block",
     "evidence_tokens",
@@ -121,9 +127,11 @@ class EvidenceLimits:
     Parameters
     ----------
     max_sources: int
-        Maximum number of represented sources.
+        Maximum selected logical anchors in grouped mode; otherwise the
+        maximum number of represented physical sources.
     passages_per_source: int
-        Desired passages per selected source; a target, not a guarantee.
+        Desired passages per selected group or physical source; a target,
+        not a guarantee.
     max_passages: int
         Hard number of evidence passages.
     max_tokens: int
@@ -345,6 +353,133 @@ def allocate_evidence(
                 present += 1
     # Related expansion and related-turn evidence compete for any space
     # left after sources and quotas have been represented.
+    for index in range(len(ordered)):
+        add(index)
+    retained = tuple(ordered[index] for index in chosen)
+    return EvidenceSelection(
+        items=retained,
+        estimated_tokens=evidence_tokens(retained),
+        omitted=len(ordered) - len(retained),
+        limits_hit=tuple(sorted(hit)) if len(used) < len(ordered) else (),
+    )
+
+
+def allocate_group_evidence(
+    items: Sequence[_EvidenceT], limits: EvidenceLimits,
+    groups: Sequence[SourceGroup],
+) -> EvidenceSelection[_EvidenceT]:
+    """Reserve anchor passages and allocate one shared physical budget.
+
+    Parameters
+    ----------
+    items: Sequence[_EvidenceT]
+        Original candidate passages in retrieval priority order. Evidence
+        members of the selected groups only are eligible; lookup-only
+        members never enter documentary context.
+    limits: EvidenceLimits
+        Hard logical-source, physical-passage and estimated-token limits.
+    groups: Sequence[SourceGroup]
+        Selected groups in ranking order, including unindexed anchors.
+
+    Returns
+    -------
+    EvidenceSelection[_EvidenceT]
+        Deduplicated original passages and applicable budget diagnostics.
+
+    Notes
+    -----
+    The anchor's best fitting passage is reserved for each selected group
+    before attachments consume capacity. A shared passage counts toward
+    each selected parent's desired quota but costs only one physical slot
+    and one evidence block. After attempting each quota, remaining space
+    can be filled in retrieval order, as in physical-source allocation.
+    The token estimate includes headers and conservative citation widths.
+
+    """
+    anchors = tuple(group.anchor for group in groups)
+    if len(set(anchors)) != len(anchors):
+        raise ValueError("Duplicate group anchor.")
+    if len(groups) > limits.max_sources:
+        raise ValueError("Selected groups exceed the logical source limit.")
+    members: dict[Path, list[Path]] = {}
+    for group in groups:
+        for path in group.evidence:
+            members.setdefault(path, []).append(group.anchor)
+    ordered = []
+    seen = set()
+    for item in items:
+        # Coordinates include notebook cell/page information and exact
+        # text, not the citation number or context label of a past turn.
+        key = (item.path, item.start_line, item.end_line, item.symbol,
+               getattr(item, "cell", None), item.text)
+        if item.path in members and key not in seen:
+            seen.add(key)
+            ordered.append(item)
+    by_path: dict[Path, list[int]] = {}
+    by_group: dict[Path, list[int]] = {anchor: [] for anchor in anchors}
+    for index, item in enumerate(ordered):
+        by_path.setdefault(item.path, []).append(index)
+        for anchor in members[item.path]:
+            by_group[anchor].append(index)
+    chosen: list[int] = []
+    used: set[int] = set()
+    represented = dict.fromkeys(anchors, 0)
+    hit: set[str] = set()
+    token_total = 0
+    number = int("9" * len(str(limits.max_passages)))
+
+    def add(index: int) -> bool:
+        """Add one physical item and update every selected membership.
+
+        Parameters
+        ----------
+        index: int
+            Original candidate index to consider.
+
+        Returns
+        -------
+        bool
+            Whether the item was newly accepted within the hard limits.
+
+        """
+        nonlocal token_total
+        if index in used:
+            return False
+        if len(chosen) >= limits.max_passages:
+            hit.add("passages")
+            return False
+        item = ordered[index]
+        cost = estimate_tokens("\n\n" + evidence_block(item, number))
+        if token_total + cost > limits.max_tokens:
+            hit.add("tokens")
+            return False
+        chosen.append(index)
+        used.add(index)
+        token_total += cost
+        for anchor in members[item.path]:
+            represented[anchor] += 1
+        return True
+
+    # Do not let long attachments consume the initial anchor reservation.
+    for anchor in anchors:
+        if any(index in used for index in by_path.get(anchor, ())):
+            continue
+        for index in by_path.get(anchor, ()):
+            if add(index):
+                break
+    # An unindexed or oversized anchor can still have supporting evidence;
+    # coverage must continue to distinguish that from the anchor itself.
+    for anchor in anchors:
+        if represented[anchor]:
+            continue
+        for index in by_group[anchor]:
+            if add(index):
+                break
+    for anchor in anchors:
+        for index in by_group[anchor]:
+            if represented[anchor] >= limits.passages_per_source:
+                break
+            add(index)
     for index in range(len(ordered)):
         add(index)
     retained = tuple(ordered[index] for index in chosen)

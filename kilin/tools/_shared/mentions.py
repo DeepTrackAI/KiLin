@@ -35,8 +35,13 @@ import re
 from typing import Protocol
 
 from kilin.chunking import Chunk
+from kilin.tools._shared.search_sources import (
+    restrict_sources, search_sources, unindexed_sources,
+)
 from kilin.retrievals.document_reading import dominant_path
-from kilin.tools._contract import ToolContext, ToolRequest, ToolResult
+from kilin.tools._contract import (
+    ToolContext, ToolRequest, ToolResult, ToolSourceServices,
+)
 from kilin.tools._shared.choose_document import document_scope
 from kilin.tools._shared.terms import (
     CATEGORIES_REPLY_TOKENS,
@@ -236,12 +241,14 @@ class MentionCollection:
     scope_note: str | None
         How the scanned files were chosen, when not all were scanned.
     unsearchable: tuple[pathlib.Path, ...]
-        Source files without indexed text (only for a full scan).
+        Selected files in scope without indexed text.
     summary: dict[str, object]
         Terms, scope, and counts, saved with the turn.
     reply: str
         The router model's extraction reply (it may also carry
         categories).
+    services: ToolSourceServices | None
+        Bound source view for validation before publishing results.
 
     """
 
@@ -250,6 +257,7 @@ class MentionCollection:
     unsearchable: tuple[Path, ...]
     summary: dict[str, object]
     reply: str
+    services: ToolSourceServices | None = None
 
 
 def collect_mentions(
@@ -293,6 +301,14 @@ def collect_mentions(
     """
 
     trace = context.trace
+    sources = search_sources(request, context)
+    if not sources.view.targets:
+        sources.validate()
+        context.done("No eligible sources", evidence_count=0)
+        return ToolResult(
+            "The requested scope has no eligible sources to scan.",
+            (), {"name": tool, "unsearchable_files": []},
+        )
     context.progress("Finding the terms to scan")
 
     # Terms come from the question itself; earlier questions are used only
@@ -338,8 +354,11 @@ def collect_mentions(
             summary,
         )
 
-    indexed = list(dict.fromkeys(chunk.path for chunk in context.chunks))
-    named, scoped_by = document_scope(request, context.ask_router, indexed)
+    indexed = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
+    eligible = set(indexed)
+    named, scoped_by = document_scope(
+        request, context.ask_router, list(sources.view.targets)
+    )
     file_terms = [
         term
         for term in terms
@@ -365,11 +384,12 @@ def collect_mentions(
         )
         if scoped_by != "named in the question":
             scope_note += " Name the file to scan a different one."
-    elif document:
+    elif document and eligible:
         # A described document ("the Smith paper") is the file that
         # dominates a search for the description.
         path = dominant_path(
-            context.rank(document)[: context.retrieval_count]
+            [result for result in sources.rank(document)
+             if result.chunk.path in eligible][: context.retrieval_count]
         )
         if path is not None:
             scope = [path]
@@ -378,6 +398,19 @@ def collect_mentions(
                 f"“{document}”. Name the file to scan a different one."
             )
 
+    if scope:
+        sources = restrict_sources(context, sources, scope)
+    if not sources.chunks:
+        sources.validate()
+        summary["unsearchable_files"] = [
+            path.as_posix() for path in unindexed_sources(sources)
+        ]
+        context.done("No searchable text", evidence_count=0)
+        return ToolResult(
+            "The requested scope has no searchable indexed text; "
+            "the presence or absence of the terms cannot be established.",
+            (), summary,
+        )
     listed = " or ".join(f"“{term}”" for term in terms)
     context.progress(
         f"Scanning {scope[0].name} for {listed}"
@@ -391,7 +424,7 @@ def collect_mentions(
         turn_id=context.trace_turn_id,
     ):
         scan = scan_mentions(
-            context.chunks,
+            sources.chunks,
             terms,
             case_sensitive=settings.case_sensitive,
             whole_words=settings.whole_words,
@@ -399,7 +432,8 @@ def collect_mentions(
             paths=scope or None,
         )
 
-    unsearchable = () if scope else tuple(context.unsearchable(indexed))
+    sources.validate()
+    unsearchable = unindexed_sources(sources)
     summary.update(
         {
             "total_mentions": len(scan.mentions),
@@ -413,7 +447,9 @@ def collect_mentions(
             "whole_words": scan.whole_words,
         }
     )
-    return MentionCollection(scan, scope_note, unsearchable, summary, reply)
+    return MentionCollection(
+        scan, scope_note, unsearchable, summary, reply, sources
+    )
 
 
 def scan_mentions(

@@ -65,7 +65,20 @@ from kilin.tools import (
     IncompleteModelResponse, ToolPlan, ask_choice, confirm_plan,
     partial_result, save_output_file, selected_paths, selected_source_file,
     check_bool, check_int, check_choice, reject_unknown,
+    ScopeMode, SourcePurpose, SourceScope, SourcePolicy, SourceFileState,
+    SourceInventory, SourceOperation, SourceView, SourceGroup,
+    UnavailableMember, SourceViewConflict, SourceGroupCoverage,
+    capture_source_inventory, resolve_source_view, validate_source_view,
+    read_source_bytes, group_coverage, ToolSourceServices,
+    require_source_services, check_source_ids, validate_source_policy,
 )
+import kilin
+assert kilin.SourcePolicy is SourcePolicy
+assert kilin.ToolSourceServices is ToolSourceServices
+assert kilin.require_source_services is require_source_services
+assert kilin.resolve_source_view is resolve_source_view
+assert SourceScope("restricted").paths == ()
+assert SourcePolicy().grouped is False
 from kilin.tools import _registry
 assert PLUGIN_API_VERSION == 1
 assert Tool.__module__ == "kilin.tools._contract"

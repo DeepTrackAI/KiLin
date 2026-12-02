@@ -2,6 +2,13 @@
 
 This package owns the `find_fact` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+Fact searches bind the accepted source generation before ranking or
+reading. Paper-oriented wording selects independent current document anchors;
+physical lookup includes selected dependents, retained versions and
+bibliographies. No related-file expansion is implicit. Named ineligible
+operands do not widen the search, and selected files without indexed text
+are reported as coverage omissions.
+
 ## Defaults
 
 ### `SETTINGS`

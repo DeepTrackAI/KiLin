@@ -40,10 +40,12 @@ from .tool import (
     OverviewSettings,
     overview_prompt,
     parse_settings,
+    source_policies,
     run,
 )
 
 __all__ = [
+    "source_policies",
     "PLUGIN",
     "OverviewSettings",
     "overview_prompt",
@@ -57,6 +59,7 @@ PLUGIN = Tool(
     summary="Summarize one paper in the chat; ask which paper when it is "
     "unclear.",
     parse_settings=parse_settings,
+    source_policies=source_policies,
     run=run,
     version="0.1.0",
     api_version=1,

@@ -2,6 +2,12 @@
 
 This package owns the `batch_classify` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
 
+The scan uses the same accepted source view as `scan_and_list`. Literal
+physical scans include selected dependents, retained versions and
+bibliographies; paper-oriented wording selects independent current document
+anchors without automatic relationship expansion. Unsearchable members are
+reported separately and never classified as negative matches.
+
 ## Defaults
 
 ### `SETTINGS`

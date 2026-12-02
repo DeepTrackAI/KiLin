@@ -100,6 +100,50 @@ Adding/removing confirmed managed sources refreshes retrieval; editing
 outputs/templates through `project_files` does not. These are core operations
 with different ownership, even when adjacent in the interface.
 
+### Accepted source organization
+
+The headless engine delegates role, relationship and discovery edits to the
+core [source manifest](source_manifest.md). Its private adapter retains one
+project-bound, single-use preview and serializes inspections and lifecycle
+outcomes. It does not reimplement semantic validation or accept a replacement
+manifest from a client. Successful semantic edits refresh session metadata
+and saved suggestions without model generation or index rebuilding. Physical
+source operations continue to refresh indexes; semantic reconciliation is
+reported independently, even if a subsequent index build fails.
+
+The [semantic source command protocol](gui_protocol.md#semantic-source-commands)
+is available independently of Qt. `ChatBridge.sourceOrganization()` forwards
+requests unchanged; `web/source_organization_panel.js` owns only the transient
+editor state. The Workspace action and Settings > General open the same modal.
+The editor lists source-relative identities and accepted roles, including
+pending and inactive assignments and retained versions. It stages ordered role,
+resolution and relationship edits, or explicit declaration changes, then
+renders the core's proposed differences before enabling Apply. Automatic
+proposals can be staged as manual links, and disconnected automatic edges
+remain suppressed unless explicitly restored. No physical tree mutation is
+performed by the editor.
+
+The panel correlates replies by project, request ID and operation. Reopening,
+engine recovery, physical lifecycle observations and draft changes invalidate
+local preview state. Errors after a possible commit require fresh inspection
+rather than an automatic retry. The Workspace tree's role labels and chain buttons are derived
+only when the source-root binding exactly matches `sources/`. Active
+relationships determine chain tooltips and dependency styling; associations
+alone do not subdue files. Context-menu role changes and exact-edge
+disconnects open focused previews, while linking supports either dependency
+direction. The tree remains a physical inventory with its existing nested
+paths, drag targets and file operations. Ordinary settings edit the same
+prospective declaration as the advanced JSON fields.
+
+Lifecycle observations can arrive before physical indexing completes. The
+browser accumulates newly pending roles for the reported project and consumes
+that notification once on successful activation (`opened`), intersecting it
+with the current pending paths. Existing pending files do not repeatedly
+prompt on reopening. The compact dialog offers batch assignments and a full
+editor; closing without applying retains pending status. A question with
+pending attached files is returned to the composer with its imported paths
+rather than sent automatically before the user reviews the roles.
+
 ## Workspace ownership and paths
 
 `gui/_paths.py` resolves writable config/data locations independently of Qt;

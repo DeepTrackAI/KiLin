@@ -1126,7 +1126,8 @@ class TestRAGDefensiveFallbacks(unittest.TestCase):
         (self.session.project.indexes / "settings.json").write_text(
             json.dumps(metadata), encoding="utf-8"
         )
-        (self.session.project.indexes / "source_manifest.json").write_text(
+        state_path = self.session.project.indexes / "index_source_state.json"
+        state_path.write_text(
             json.dumps({"selected_files": ["a.py"], "files": {}}),
             encoding="utf-8",
         )

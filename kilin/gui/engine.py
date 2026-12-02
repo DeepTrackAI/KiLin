@@ -122,6 +122,13 @@ from kilin.gui.preferences import (
     write_defaults,
 )
 from kilin.gui._report_pdf import write_report_pdf
+from kilin.gui._source_organization import (
+    SourceOrganizationCommands,
+    inspect_payload,
+    lifecycle_payload,
+    record,
+)
+from kilin.source_manifest import SourceLifecycleResult, read_source_manifest
 from kilin.gui.model_settings import (
     DEFAULT_LEVEL,
     LEVEL_COUNT,
@@ -371,6 +378,8 @@ class ChatEngine:
         Delete managed source copies through the core and reindex.
     sync_sources(decisions)
         Apply the user's choice for each changed source, then reindex.
+    source_organization(request)
+        Inspect or explicitly edit accepted semantic source organization.
     edit_folder(folder, operation)
         Delegate editing outputs/ and templates/ to the core API.
     rename_project(name)
@@ -498,6 +507,7 @@ class ChatEngine:
         # Set from the input thread by Stop; checked by every model call.
         self._answer_stop = Event()
         self._answering = False
+        self._source_organization_commands = SourceOrganizationCommands()
         self.project_trace: TraceSink = NullTraceLogger()
         self._creation_defaults: tuple[str, dict[str, object]] | None = None
         self.conversation_trace: TraceSink = NullTraceLogger()
@@ -2122,6 +2132,8 @@ class ChatEngine:
                 options["workspace_root"] = self.sandbox
             if self.trace_enabled:
                 options["trace"] = TraceConfig(enabled=True)
+            organization_outcomes = []
+            options["on_organization"] = organization_outcomes.append
             project = prepare_sources_workspace(
                 sources, type_id, workspace if workspace.strip() else None,
                 **options,
@@ -2156,6 +2168,10 @@ class ChatEngine:
                     "displayed_defaults": displayed_defaults,
                 },
             )
+            for outcome in organization_outcomes:
+                self._publish_source_organization(
+                    project, "create", outcome
+                )
             if created_levels:
                 self.project_trace.emit(
                     "gui.models.effort_levels.saved",
@@ -2316,6 +2332,7 @@ class ChatEngine:
         options["conversation_path"] = self.conversation_store.state_path(
             conversation
         )
+        self._source_organization_commands.clear()
         session = RAGSession(project.root, **options)
         # RAGSession resolves the same saved router setting in the core.
         self.session = session
@@ -2343,8 +2360,11 @@ class ChatEngine:
         session = self.session
         behavior = effective_project_type(project.root)
         self._send_question_suggestions(project)
+        organization = inspect_payload(project)
+        self._record_source_organization(project, "opened", organization)
         self._send(
             "opened",
+            source_organization=organization,
             project=str(project.root),
             source=str(project.source),
             type_id=project.profile.type_id,
@@ -3068,7 +3088,7 @@ class ChatEngine:
             if scope == "capabilities":
                 self._send("status", message="Rebuilding the index…")
                 refreshed = open_project(root)
-                self.session.refresh_sources(refreshed)
+                self._refresh_source_indexes(refreshed, "capabilities")
                 self.project_trace.emit(
                     "gui.indexing.capabilities.refreshed",
                     component="gui_engine",
@@ -3098,8 +3118,9 @@ class ChatEngine:
                                 path, previous_content.decode("utf-8")
                             )
                         # Revalidate the old indexes after a failed build.
-                        self.session.refresh_sources(
-                            open_project(recovery_root)
+                        self._refresh_source_indexes(
+                            open_project(recovery_root),
+                            "capabilities_recovery",
                         )
                 except Exception as failure:
                     recovery_error = failure
@@ -3251,6 +3272,94 @@ class ChatEngine:
                 f"Could not save the tool settings: {error}",
             )
 
+    def source_organization(self, request: object) -> None:
+        """Inspect, preview, apply or reconcile accepted source metadata.
+
+        Parameters
+        ----------
+        request: object
+            Project-scoped JSON request with operation and request ID.
+            The adapter holds one validated preview until application.
+
+        """
+        self._source_organization_commands.execute(self, request)
+
+    def _record_source_organization(
+        self, project: QAProject, reason: str, payload: dict,
+    ) -> None:
+        """Record an observation without changing physical trace fields.
+
+        Parameters
+        ----------
+        project: QAProject
+            Workspace that produced the observation.
+        reason: str
+            Opening or lifecycle operation responsible for the outcome.
+        payload: dict
+            Semantic outcome, augmented with any recording failure.
+
+        """
+        inspection = payload.get("inspection")
+        identity = ({key: inspection[key] for key in (
+            "revision", "sha256", "source_organization",
+            "source_root", "binding_matches", "selected", "pending",
+            "pending_roles", "retained_versions",
+        )} if inspection is not None else {})
+        details = {key: value for key, value in payload.items()
+                   if key != "inspection"}
+        error = record(
+            self.project_trace, "gui.source_organization.observed",
+            {"project": str(project.root), "reason": reason,
+             **identity, **details},
+            status="failed" if payload.get("error") else "completed",
+        )
+        if error and not payload.get("trace_error"):
+            payload["trace_error"] = error
+
+    def _publish_source_organization(
+        self, project: QAProject, operation: str,
+        outcome: SourceLifecycleResult,
+    ) -> None:
+        """Publish one semantic outcome independently of indexing.
+
+        Parameters
+        ----------
+        project: QAProject
+            Workspace that produced the outcome.
+        operation: str
+            Lifecycle operation responsible for reconciliation.
+        outcome: SourceLifecycleResult
+            Core result, including independent semantic and trace errors.
+
+        """
+        self._source_organization_commands.clear()
+        payload = lifecycle_payload(outcome)
+        self._record_source_organization(project, operation, payload)
+        self._send("source_organization_lifecycle", project=str(project.root),
+                   operation=operation, **payload)
+
+    def _organization_observer(
+        self, project: QAProject, operation: str,
+    ) -> Callable[[SourceLifecycleResult], None]:
+        """Bind a lifecycle observer to the original project and command.
+
+        Parameters
+        ----------
+        project: QAProject
+            Workspace undergoing physical changes.
+        operation: str
+            Name of the triggering operation.
+
+        Returns
+        -------
+        Callable[[SourceLifecycleResult], None]
+            Observer called after semantic reconciliation.
+
+        """
+        return lambda result: self._publish_source_organization(
+            project, operation, result,
+        )
+
     def check_sources(self, sources: list[str]) -> None:
         """Tell the user what adding these sources would copy.
 
@@ -3389,12 +3498,20 @@ class ChatEngine:
                 if selected_files:
                     raise ValueError("Selections require new sources.")
             if new:
-                options = {"trace": self.project_trace}
+                options = {
+                    "trace": self.project_trace,
+                    "on_organization": self._organization_observer(
+                        self.session.project, "add"),
+                }
                 if selected_files is not None:
                     options["selected_files"] = selected_files
                 add_project_sources(root, new, **options)
             if decisions:
-                options = {"decisions": decisions}
+                options = {
+                    "decisions": decisions,
+                    "on_organization": self._organization_observer(
+                        self.session.project, "sync"),
+                }
                 if self.project_trace.enabled:
                     options["trace"] = self.project_trace
                 sync_project_sources(open_project(root), **options)
@@ -3461,7 +3578,11 @@ class ChatEngine:
             self._send(
                 "status", message="Removing sources and updating the index…"
             )
-            removed = remove_workspace_sources(self.session.project, paths)
+            removed = remove_workspace_sources(
+                self.session.project, paths, trace=self.project_trace,
+                on_organization=self._organization_observer(
+                    self.session.project, "remove"),
+            )
             self.project_trace.emit(
                 "gui.sources.remove.completed", component="gui_engine",
                 data={"paths": removed},
@@ -3530,7 +3651,11 @@ class ChatEngine:
                 "status", message="Updating sources and the index…"
             )
             try:
-                options = {"decisions": decisions}
+                options = {
+                    "decisions": decisions,
+                    "on_organization": self._organization_observer(
+                        project, "sync"),
+                }
                 if self.project_trace.enabled:
                     options["trace"] = self.project_trace
                 sync_project_sources(project, **options)
@@ -3613,6 +3738,25 @@ class ChatEngine:
                 f"Could not change {folder}/: {error}",
             )
 
+    def _refresh_source_indexes(
+        self, project: QAProject, reason: str,
+    ) -> None:
+        """Publish reconciliation before physical index preparation.
+
+        Parameters
+        ----------
+        project: QAProject
+            Reopened project after changes to sources or settings.
+        reason: str
+            Triggering refresh or recovery operation.
+
+        """
+        self._source_organization_commands.clear()
+        self.session.refresh_sources(
+            project, on_organization=self._organization_observer(
+                project, reason),
+        )
+
     def _refresh_sources(self, project: QAProject) -> None:
         """Re-index changed sources, keeping the models and the chat.
 
@@ -3626,7 +3770,7 @@ class ChatEngine:
 
         """
 
-        self.session.refresh_sources(project)
+        self._refresh_source_indexes(project, "refresh")
         self.project_trace.emit(
             "gui.sources.refreshed",
             component="gui_engine",
@@ -3818,6 +3962,16 @@ class ChatEngine:
                     if self.active_conversation is not None else None
                 ),
             }
+            if self.active_trace.enabled:
+                try:
+                    snapshot = read_source_manifest(self.session.project)
+                    requested.update({
+                        "source_organization_revision":
+                            snapshot.manifest.revision,
+                        "source_organization_sha256": snapshot.sha256,
+                    })
+                except (OSError, ValueError) as error:
+                    requested["source_organization_error"] = str(error)
             with self.active_trace.span(
                 "gui.question.request", component="gui_engine",
                 data=requested,
@@ -5070,6 +5224,7 @@ class ChatEngine:
 
         """
 
+        self._source_organization_commands.clear()
         if self.session is not None:
             self.session.close()
             self.session = None
@@ -5874,6 +6029,8 @@ def main() -> None:
                         )
                     elif action == "settings_info":
                         engine.settings_info()
+                    elif action == "source_organization":
+                        engine.source_organization(command.get("request"))
                     elif action == "project_behavior":
                         engine.behavior_settings()
                     elif action == "save_project_behavior":

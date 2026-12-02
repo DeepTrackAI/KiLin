@@ -103,6 +103,9 @@ their horizontal scrolling behavior.
 Files attached to a message are first added to the project's sources and
 indexed, without the add dialog; the question then lists their `sources/`
 paths. The question shows them as chips that open the workspace tree there.
+If an attached source still needs a role, KíLín instead opens the source
+organization editor and keeps the question and imported paths in the composer.
+Review the roles, close the editor, and send the draft explicitly.
 
 ## Source selection and workspace preparation
 
@@ -129,7 +132,7 @@ reject drops. A confirmation explains the copy and index update before any
 import command is sent. Direct empty and oversized files are left out,
 missing or linked source paths are rejected, and same-name imports show
 their distinct destination names. Confirmed imports use saved filters,
-update the source manifest and indexes, and restore the active conversation.
+update the managed import inventory and indexes, and restore the active conversation.
 On resume, the GUI checks imported originals for changes and asks which
 files to update, preserve as versions, keep, or remove. A kept copy whose
 original has disappeared remains detached; restoring the original offers
@@ -137,7 +140,8 @@ explicit reconciliation without silently overwriting the kept copy.
 Sync rejects updates that exceed the project's saved file-size limit.
 
 Right-clicking a file or folder inside `sources` (not `sources` itself or any
-other workspace item) offers deletion. After confirmation the workspace copy
+other workspace item) offers deletion. Selected source files also offer
+**Organize this source** when the source-root binding matches the tree. After confirmation the workspace copy
 is deleted and the project is reopened, so the index drops the removed files;
 originals outside the workspace and saved chats are untouched.
 
@@ -233,6 +237,61 @@ downloaded from Settings with their Download buttons. Literature defaults
 permit larger files than code defaults; the profile and current GUI fields
 remain the effective configuration.
 
+## Source organization
+
+Use **Organize sources** in Workspace, right-click an eligible source file,
+or choose **Source organization settings** in Settings > General. This edits
+semantic metadata, not the source files or physical indexes. The Workspace
+entry shows the number of selected files and pending role assignments.
+Role labels beside selected source files reflect accepted state only. A chain
+button identifies active relationships; hover to see the other files,
+directions, types and origins, or activate it to manage those relationships.
+Dependent files have subdued names while remaining visible and openable in
+the same physical folders. A symmetric association alone does not dim a file.
+A dependent shared by several parents remains subdued until its last active
+dependency is disconnected.
+
+- Right-click a selected source for **Set role**, **Link to** (choose the other
+  source, type and dependency direction), **Disconnect from** (choose an
+  individual active relationship), or **Manage relationships**. Role and
+  disconnect shortcuts open a focused preview, not an immediate mutation.
+  Disconnecting an automatic relationship suppresses its recreation.
+- When creating a project or adding or synchronizing sources introduces new
+  pending role assignments, a compact assignment dialog opens after the
+  engine reports that the project is ready. Select roles individually or in
+  batches. Sources with accepted defaults need no prompt. Closing without
+  applying leaves the pending roles visible; reopening alone does not repeat
+  the prompt. Pending attachments return the unsent question to the composer.
+- In the full editor, filter paths or show only pending assignments; select
+  multiple files to stage a shared explicit role or reset to the accepted
+  default. Select one source to inspect stored and suppressed relationships.
+  Stage links, disconnects, manual pins, or restoration of automatic
+  eligibility. Selected unresolved paths require explicit restoration or
+  reset before assignment. Inactive records and retained historical versions
+  remain visible.
+- Accepted organization settings provide a role list, default-role selector
+  and a mode selector for each configured discovery rule (apply, propose or
+  disable). Disabling removes that rule from the declaration; restore it in
+  Advanced settings or explicitly adopt the installed type's declarations.
+  Advanced settings retain relationship types, rule definitions, explicit
+  JSON mappings, detector adoption and deliberate source-root rebinding.
+  The core validates all declaration fields against the
+  [source organization schema](../../docs/PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
+- Review the ordered staged changes and choose **Preview / reconcile**. The
+  engine validates the batch and reports canonical differences, discovery
+  diagnostics and proposed automatic links. Stage a proposal as a manual link
+  if desired, then preview again. Only **Apply preview** commits changes;
+  closing or discarding the draft does not alter accepted metadata. A stale
+  preview or uncertain outcome requires fresh inspection, never automatic retry.
+
+The editor can initialize genuinely missing metadata only after confirmation.
+It does not overwrite malformed metadata. Opening and refreshing inspection
+are read-only; a semantic commit does not rebuild physical indexes. Role and
+relationship choices survive reopening and synchronization according to the
+[manifest lifecycle](../../docs/source_manifest.md). Ordinary nested workspace
+imports, version retention, removal, and output/template operations continue
+to use their existing physical workflows.
+
 ## Project types
 
 Project types live in `kilin/project_types/`, one JSON file per type
@@ -289,7 +348,7 @@ is loaded, and unknown settings are rejected. The tools are:
 
 - `project_inventory` (intent `project_inventory`): exact counts and lists
   of the project's files by type and folder, and which have no searchable
-  text, from the source manifest and index.
+  text, from the index source state and retrieval index.
 - `scan_and_list` (intent `mention_listing`): every exact mention of the
   question's terms, counted and listed with clickable lines, across all
   files or the one file the question names or describes.
@@ -349,6 +408,12 @@ types; absent prompts fall back to "What would you like to work on?".
 Tutorial 160 explains
 project types and intents and builds a new type; tutorial 170 shows how to
 write and register a new tool.
+
+Ordinary source-first intents can opt into **Logical document groups** in
+the intent settings. Source limits then count logical anchors; the final
+passage and estimated-token limits continue to count physical evidence
+once. Grouping is off in the bundled defaults and does not alter the
+source files, physical indexes or card generation.
 
 ## Models and generation settings
 

@@ -60,6 +60,7 @@ retrieval. The memory object accepts exactly:
 | --- | --- |
 | `default_intent` | One of the defined intent IDs; defaults to the first intent. |
 | `answer_guidance` | Text; empty by default. |
+| `source_organization` | Role vocabulary, default role, relation types and deterministic discovery declarations. See below. |
 | `generation` | `thinking` (boolean) and/or `temperature` (finite nonnegative number). Omitted fields inherit packaged profile defaults. Applies to new projects only. |
 | `capabilities.code_graph` | `true`, `false`, or `"auto"` (default). |
 | `capabilities.document_headers` | Boolean; default false. |
@@ -73,6 +74,83 @@ Template placeholders are `{file}`, `{file2}`, `{topic}`, `{term}`, and
 kinds must correspond to the available card-generation behavior when used;
 this JSON field does not register a new card generator. The parser accepts
 an identifier structurally, rather than importing a generator by name.
+
+## Source organization declarations
+
+`source_organization` declares a vocabulary, not assignments to individual
+files. It is independent of intrinsic file eligibility, physical indexing,
+source-card kinds and conversation memory. Both distribution and user types use the same declaration parser. New projects
+capture the accepted vocabulary and exact type identity in the
+[semantic source manifest](source_manifest.md); later changes to installed
+defaults require explicit adoption. Deterministic discovery executes under
+accepted settings. [Source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+resolve accepted declarations without I/O; ranking integration remains
+subsequent work.
+
+If the object is omitted, the neutral default is the single role
+`unassigned`, the two generic relations, and no automatic rules. If supplied,
+`roles` and `default_role` are required. The other fields are optional.
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `roles` | Nonempty array of unique role IDs. |
+| `default_role` | One of the declared roles; not inferred from file extension. |
+| `relation_types` | Object mapping relation IDs to objects containing exactly `behavior`: `dependency` or `association`. Omitted defaults to the two generic relations. |
+| `automatic_rules` | Array of objects containing exactly `id`, `detector`, `relation`, `mode`. Omitted defaults to empty. |
+
+Role, relation and rule IDs match `[a-z][a-z0-9_-]{0,31}`. Case and whitespace
+are not normalized. `attached_to` is always a directed `dependency`, from
+the dependent file to its parent. `related_to` is always a symmetric
+`association`, preserving both files' independence. Both are supplied even
+when omitted and cannot be redefined with a different behavior. A role
+alone does not grant access to a file or establish a scientific publication.
+
+The closed detector registry currently accepts only `latex_bibliography`.
+Its declared relation must exist and have `dependency` behavior. The rule
+may name a custom dependency relation. Each detector can occur at most once
+per vocabulary; duplicate rule IDs also fail validation. Rule mode `apply`
+applies confidently identified selected relationships; `propose` returns
+them for user acceptance. Omit the rule to disable discovery.
+No rule accepts executable expressions, Python paths, or arbitrary imports.
+Explicit manifest reconciliation executes the accepted rule and preserves
+manual links and suppressions. See [deterministic discovery](source_manifest.md#deterministic-bibliography-discovery).
+
+Example declaration (inside a complete project type):
+
+```text
+"source_organization": {
+  "roles": ["document", "bibliography", "supplementary"],
+  "default_role": "document",
+  "relation_types": {
+    "bibliography_for": {"behavior": "dependency"},
+    "supplement_to": {"behavior": "dependency"}
+  },
+  "automatic_rules": [
+    {
+      "id": "latex_bibliography",
+      "detector": "latex_bibliography",
+      "relation": "bibliography_for",
+      "mode": "propose"
+    }
+  ]
+}
+```
+
+| Bundled type | Default role | Additional roles | Declared discovery |
+| --- | --- | --- | --- |
+| `code` | `source` | test, documentation, example, configuration, data | None |
+| `literature` | `document` | paper, supplementary, reference, bibliography, background | LaTeX bibliography (`apply`) |
+| `writing` | `document` | draft, reference, bibliography, figure, supporting | LaTeX bibliography (`apply`) |
+| `reviewing` | `unassigned` | primary, supplementary, reference, bibliography, background, guidelines | LaTeX bibliography (`apply`) |
+| `grounded_brainstorming` | `material` | paper, background, notes, data, supporting | None |
+| `creative_brainstorming` | `material` | notes, background, data, supporting | None |
+
+Literature, writing and reviewing also declare `bibliography_for` and
+`supplement_to` as dependencies. Reviewing never infers a primary role.
+The parsed `ProjectType.source_organization` contains immutable tuples of
+roles, `RelationType` and `DiscoveryRule` records. Inspect available relation
+IDs with `.relation_ids`. `kilin.parse_source_organization()` validates a
+standalone declaration using the same parser.
 
 ## Intent objects
 
@@ -105,7 +183,9 @@ all intents match the same broad question.
 | --- | --- |
 | `mode` | `search` (default without tool), `document`, `reuse`, or `none` (required/default with tool). |
 | `strategy` | `hybrid` (default) or `source_first`. |
-| `include_related_evidence` | Boolean, false by default. |
+| `include_related_evidence` | Boolean, false by default; related earlier conversation evidence. |
+| `related_evidence` | Ordinary intent only: array of unique declared relation IDs for linked original evidence; default empty. |
+| `related_lookup` | Ordinary intent only: array of unique declared relation IDs for linked lookup material; default empty. |
 | `prefer_source_code` | Boolean, false by default. |
 | `max_tokens` | Integer 1000–200000; document-reading budget defaults to packaged `PROJECT_TYPES.DOCUMENT_MAX_TOKENS` (currently 30000). |
 | `max_sources` | Integer 1–50; omitted defaults to 3 in source-first search. |
@@ -113,14 +193,44 @@ all intents match the same broad question.
 | `max_passages` | Integer 1–200; defaults to 8. |
 | `evidence_tokens` | Integer 1000–200000; defaults to 5000. |
 | `coverage` | `bounded` (default) or `exhaustive`. |
+| `grouped` | Boolean, false by default; true selects logical-group source-first retrieval. |
 
 The five source-first fields (`max_sources` through `coverage`) may be
 specified only for non-tool intents with mode `search` and strategy
 `source_first`. Coverage describes the retrieval objective, not proof that
-all sources were read; budgets still apply. The mode `document` reads one
+all sources were read; budgets still apply. `grouped: true` is allowed only
+for an ordinary `source_first` search intent; tool-backed intents must omit
+the field. Grouped source quotas count logical anchors and passage quotas
+apply to groups, with shared physical passages counted once against global
+passage and estimated-token limits. The mode `document` reads one
 selected file/function subject to the budget, `reuse` uses related earlier
 evidence, and `none` requests no ordinary evidence. See the
 [retrieval pipeline](retrieval_pipeline.md) for precise behavior.
+
+The two relation policies are independent of `include_related_evidence` and
+comparison semantics. Both arrays must refer to the enclosing type's
+relation vocabulary; unknown IDs, duplicates and non-array values are errors.
+Tool-backed intents must omit both fields, even if empty; their policies are
+tool-owned. `reference_check` and `suggest_reference` declare role and
+relation settings in their `tool` objects. The registered tool validates
+identifier syntax and its optional policy callback is validated against
+the type vocabulary; project overrides additionally use the accepted
+manifest vocabulary. Ordinary intents may retain declarations when retrieval is
+`none`, but no retrieval is enabled by these fields. Literature, writing and
+reviewing ordinary search intents declare `supplement_to` for evidence and
+`bibliography_for` for lookup. Other intents default to empty arrays. These
+are validated configuration; ordinary search now expands the allowed
+one-hop evidence and lookup members before ranking. For example, a restricted
+manuscript search with `related_evidence: ["supplement_to"]` can rank its
+selected supplement, but `related_lookup: ["bibliography_for"]` does not
+make bibliography text scientific support. A physical lookup view may use
+lookup members instead. `project_behavior.json` may override these ordinary
+intent arrays
+but cannot edit the vocabulary. The core source-view resolver validates a
+`SourcePolicy` using these relation IDs against the project's **accepted**
+vocabulary; an installed type update does not silently import new relation
+semantics. Unknown IDs require explicit adoption or revised policy. See
+[source views](retrieval_pipeline.md#source-views-and-operation-snapshots).
 
 ### Tool object
 
@@ -143,6 +253,10 @@ are still necessary project-wide fields even for a deterministic tool.
 {
   "version": "0.1.0",
   "schema_version": 1,
+  "source_organization": {
+    "roles": ["notes"],
+    "default_role": "notes"
+  },
   "display_name": "Text inventory",
   "description": "Inventory a collection of plain text notes.",
   "extensions": [".txt", ".md"],

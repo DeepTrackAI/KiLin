@@ -483,7 +483,7 @@ class TestRAGSourcePreparation(unittest.TestCase):
             {item.path for item in indexes.semantic.chunks}, expected
         )
         manifest = json.loads(
-            (project.indexes / "source_manifest.json").read_text()
+            (project.indexes / "index_source_state.json").read_text()
         )
         self.assertEqual(set(manifest["files"]), {
             item.as_posix() for item in expected
@@ -706,7 +706,7 @@ class TestRAGSourceInventory(unittest.TestCase):
 
     def test_source_files_reads_manifest_sizes(self) -> None:
         """Read source inventory and file sizes from the saved manifest."""
-        manifest = self.session.project.indexes / "source_manifest.json"
+        manifest = self.session.project.indexes / "index_source_state.json"
         manifest.write_text(json.dumps({
             "files": {
                 "a.py": {"size_bytes": 123},
@@ -722,9 +722,28 @@ class TestRAGSourceInventory(unittest.TestCase):
             [Path("b.py"), Path("c.py")],
         )
 
+    def test_source_files_ignores_obsolete_cache(self) -> None:
+        """Prefer only the current cache and the latest in-memory state."""
+
+        old_path = self.session.project.indexes / "source_manifest.json"
+        old_path.write_text(json.dumps({
+            "files": {"old.py": {"size_bytes": 10}},
+        }), encoding="utf-8")
+        self.assertEqual(self.session._source_files(), {})
+
+        state_path = self.session.project.indexes / "index_source_state.json"
+        state_path.write_text(json.dumps({
+            "files": {"new.py": {"size_bytes": 20}},
+        }), encoding="utf-8")
+        self.assertEqual(self.session._source_files(), {Path("new.py"): 20})
+
+        # An explicitly empty current inventory must not use stale disk data.
+        self.session._current_index_source_state = {"files": {}}
+        self.assertEqual(self.session._source_files(), {})
+
     def test_invalid_source_manifest_yields_empty_inventory(self) -> None:
         """Return an empty inventory for malformed manifests."""
-        manifest = self.session.project.indexes / "source_manifest.json"
+        manifest = self.session.project.indexes / "index_source_state.json"
         self.assertEqual(self.session._source_files(), {})
         for value in ("bad JSON", "{}", '{"files": []}',
                       '{"files": {"a": {"size_bytes": "oops"}}}'):
@@ -746,7 +765,9 @@ class TestRAGIndexMetadataRecovery(unittest.TestCase):
         self.embedding = FakeEmbeddings()
         self.embedding.model_id = "embedding"
         self.embedding.model_source = "resolved-source"
-        self.manifest = self.session.project.indexes / "source_manifest.json"
+        self.manifest = (
+            self.session.project.indexes / "index_source_state.json"
+        )
         self.settings = self.session.project.indexes / "settings.json"
         self.report = {
             "repository": str(self.session.project.source),
