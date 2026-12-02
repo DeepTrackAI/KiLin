@@ -33,10 +33,13 @@ Module Structure
   Update the shared project trace under short-lived ownership.
 - ``project_trace_publication``
 
-  Coordinate a configuration observation with a single publication lease.
-- ``compact_project_configuration``
+  Coordinate a snapshot observation with a single publication lease.
+- ``compact_project_configuration`` and ``compact_project_source_snapshot``
 
-  Compare a new configuration with the latest persisted full observation.
+  Compare new observations with the latest persisted full snapshots.
+- ``compact_project_semantic_snapshot``
+
+  Share exact semantic manifests across supported operation types.
 
 Examples
 --------
@@ -60,11 +63,21 @@ from time import monotonic, sleep
 from typing import Final, TypeAlias
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._trace_json import trace_json_dumps
 from kilin._trace_configuration import (
+    CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
     CONFIGURATION_REFERENCE,
     configuration_bytes,
+    configuration_content_bytes,
+    configuration_content_reference,
     configuration_reference,
+)
+from kilin._trace_snapshots import (
+    SEMANTIC_SNAPSHOT_EVENTS, SEMANTIC_SNAPSHOT_REFERENCE,
+    SEMANTIC_SNAPSHOT_WRITERS,
+    SOURCE_SNAPSHOT_REFERENCE, snapshot_bytes, snapshot_reference,
+    semantic_snapshot, source_snapshot,
 )
 from kilin.conversation_ownership import (
     ConversationFileLock,
@@ -78,6 +91,8 @@ __all__ = [
     "project_trace_directory",
     "ProjectTracePublisher",
     "compact_project_configuration",
+    "compact_project_source_snapshot",
+    "compact_project_semantic_snapshot",
     "project_trace_publication",
     "write_project_trace",
 ]
@@ -169,7 +184,7 @@ def _short_ownership(path: Path) -> Iterator[None]:
     Notes
     -----
     Ordinary publication and sequence allocation take separate leases.
-    Configuration observations may reserve a sequence while holding the
+    Compactable observations may reserve a sequence while holding the
     project publication lease; no path holds the sequence lease while
     acquiring the project lease. The lock companion is never removed.
 
@@ -405,8 +420,9 @@ def compact_project_configuration(
     -------
     dict
         Original full configuration or a direct reference to the latest
-        equal full configuration. Ineligible or ambiguous history is not
-        used for compaction.
+        equal full configuration. When only the path differs, share all other
+        content while preserving the exact current path inline. Ineligible or
+        ambiguous history is not used for compaction.
 
     Notes
     -----
@@ -443,7 +459,8 @@ def compact_project_configuration(
                     or "turn_id" in event):
                 return configuration
             seen.add(number)
-            if CONFIGURATION_REFERENCE in details:
+            if (CONFIGURATION_REFERENCE in details
+                    or CONFIGURATION_CONTENT_REFERENCE in details):
                 continue
             if latest is None or number > latest[0]:
                 latest = (number, details)
@@ -452,11 +469,176 @@ def compact_project_configuration(
             encoded = configuration_bytes(configuration)
             if encoded == configuration_bytes(latest[1]):
                 return configuration_reference(latest[0], encoded)
+            content = configuration_content_bytes(configuration)
+            if content == configuration_content_bytes(latest[1]):
+                compact = configuration_content_reference(
+                    latest[0], content, configuration["behavior"]["project"]
+                )
+                if len(snapshot_bytes(compact)) < len(encoded):
+                    return compact
         except (ValueError, TypeError, RecursionError):
             # Keep full evidence rather than guessing when a configuration
             # cannot be compared. Inspection still validates the history.
             pass
     return configuration
+
+
+def _latest_project_snapshot(
+    previous: Mapping[str, object], event_types: frozenset[str],
+    sequence: int, reference_fields: tuple[str, ...],
+) -> tuple[int, dict, dict] | None:
+    """Find the latest full snapshot without traversing arbitrary payloads.
+
+    Parameters
+    ----------
+    previous: mapping of str to object
+        Project trace read under the current publication lease.
+    event_types: frozenset of str
+        Event types sharing this snapshot's namespace.
+    sequence: int
+        New allocation under the project publication lease.
+    reference_fields: tuple of str
+        Reserved reference markers. Compact nodes never become targets.
+
+    Returns
+    -------
+    tuple of int, dict and dict or None
+        Latest number, metadata and full details, or no usable candidate.
+
+    Notes
+    -----
+    Retain the latest full node even when its payload or status is invalid:
+    the caller must then store new full evidence rather than skipping it.
+
+    """
+
+    latest = None
+    seen = set()
+    sessions = previous.get("sessions", {})
+    if not isinstance(sessions, dict):
+        return None
+    for session in sessions.values():
+        if not isinstance(session, dict):
+            return None
+        operations = session.get("operations", {})
+        if not isinstance(operations, dict):
+            return None
+        for node in operations.values():
+            if not isinstance(node, dict):
+                continue
+            event = node.get("event")
+            if (not isinstance(event, dict)
+                    or event.get("event_type") not in event_types):
+                continue
+            number = event.get("sequence")
+            payload = node.get("details", {})
+            if (type(number) is not int or not 0 < number < sequence
+                    or number in seen or not isinstance(payload, dict)
+                    or "turn_id" in event):
+                return None
+            seen.add(number)
+            if any(key in payload for key in reference_fields):
+                continue
+            if latest is None or number > latest[0]:
+                latest = (number, event, payload)
+    return latest
+
+
+def compact_project_source_snapshot(
+    previous: Mapping[str, object], event_type: str, details: dict,
+    sequence: int,
+) -> dict:
+    """Replace unchanged source snapshot fields with a direct reference.
+
+    Parameters
+    ----------
+    previous: mapping of str to object
+        Project trace read under the current publication lease.
+    event_type: str
+        Source observation type. References never cross event types.
+    details: dict
+        New complete JSON-ready observation.
+    sequence: int
+        Newly allocated sequence under the publication lease.
+
+    Returns
+    -------
+    dict
+        Full observation or smaller compact observation with all independent
+        fields intact. Invalid full observations reset the candidate.
+
+    """
+
+    latest = _latest_project_snapshot(
+        previous, frozenset({event_type}), sequence,
+        (SOURCE_SNAPSHOT_REFERENCE,),
+    )
+    if latest is None or latest[1].get("status") != "completed":
+        return details
+    try:
+        snapshot = source_snapshot(event_type, details)
+        encoded = snapshot_bytes(snapshot)
+        if encoded != snapshot_bytes(source_snapshot(event_type, latest[2])):
+            return details
+        reference = snapshot_reference(
+            SOURCE_SNAPSHOT_REFERENCE, latest[0], encoded,
+        )
+        if len(snapshot_bytes(reference)) >= len(encoded):
+            return details
+    except (ValueError, TypeError, RecursionError):
+        return details
+    return {**{key: value for key, value in details.items()
+               if key not in snapshot}, **reference}
+
+
+def compact_project_semantic_snapshot(
+    previous: Mapping[str, object], event_type: str, details: dict,
+    sequence: int,
+) -> dict:
+    """Share a semantic manifest without eliding an operation or its result.
+
+    Parameters
+    ----------
+    previous: mapping of str to object
+        Project trace read under the current publication lease.
+    event_type: str
+        Supported semantic commit, reconciliation or application event.
+    details: dict
+        Full JSON-ready event details, including its operation context.
+    sequence: int
+        Newly allocated sequence number under the same publication lease.
+
+    Returns
+    -------
+    dict
+        Original details or a smaller representation referencing the latest
+        raw full semantic manifest. No historical event is rewritten.
+
+    """
+
+    if event_type not in SEMANTIC_SNAPSHOT_WRITERS:
+        return details
+    latest = _latest_project_snapshot(
+        previous, SEMANTIC_SNAPSHOT_EVENTS, sequence,
+        (SOURCE_SNAPSHOT_REFERENCE, SEMANTIC_SNAPSHOT_REFERENCE),
+    )
+    if latest is None or latest[1].get("status") != "completed":
+        return details
+    try:
+        snapshot = semantic_snapshot(event_type, details)
+        encoded = snapshot_bytes(snapshot)
+        target = semantic_snapshot(latest[1]["event_type"], latest[2])
+        if encoded != snapshot_bytes(target):
+            return details
+        reference = snapshot_reference(
+            SEMANTIC_SNAPSHOT_REFERENCE, latest[0], encoded,
+        )
+        if len(snapshot_bytes(reference)) >= len(encoded):
+            return details
+    except (ValueError, TypeError, RecursionError):
+        return details
+    return {**{key: value for key, value in details.items()
+               if key not in snapshot}, **reference}
 
 
 @contextmanager
@@ -478,8 +660,8 @@ def project_trace_publication(
 
     Notes
     -----
-    The configuration event reserves its sequence and chooses its payload
-    inside this context. This prevents another configuration writer from
+    Compactable observations reserve their sequence and choose their payload
+    inside this context. This prevents another snapshot writer from
     publishing an intervening full snapshot. Other operations continue to
     allocate numbers before separately acquiring the publication lease.
 
@@ -521,7 +703,7 @@ def project_trace_publication(
                     != TRACE_FORMAT_VERSION):
                 raise ValueError("Unsupported project trace format version.")
             saved = dict(previous.get("sessions", {}))
-            # Preserve other runs, including their configuration snapshots.
+            # Preserve other runs, including their full snapshots.
             for key, value in sessions.items():
                 saved[f"{key}_{trace_id}"] = value
             payload = {
@@ -533,7 +715,7 @@ def project_trace_publication(
                 "sessions": dict(sorted(saved.items())),
             }
             atomic_write_text(
-                path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+                path, trace_json_dumps(payload) + "\n"
             )
 
         yield previous, publish

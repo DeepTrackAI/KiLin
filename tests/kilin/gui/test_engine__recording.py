@@ -27,6 +27,7 @@ from kilin.gui import engine as gui_engine
 from kilin.gui.engine import ChatEngine
 from kilin.project import open_project
 from kilin.project_type import RETRIEVAL_MODE_NONE
+from kilin.system_testing.traces import read_recording
 from kilin.tools import ToolResult, ToolUse
 from kilin.tools._shared.planning import (
     CONFIRMATION_ALWAYS,
@@ -204,7 +205,11 @@ class TestEngineRecording(unittest.TestCase):
         self.assertEqual(started["preview_command_id"], proposed["command_id"])
         self.assertEqual(started["command_id"], done["command_id"])
         self.assertEqual(done["sha256"], committed["sha256"])
-        self.assertEqual(done["source_organization"],
+        recording = read_recording(self.workspace)
+        self.assertFalse(recording.issues, recording.issues)
+        resolved = next(event.details for event in recording.events
+                        if event.event_type == prefix + "apply.completed")
+        self.assertEqual(resolved["source_organization"],
                          committed["source_organization"])
         self.assertTrue(failed["conflict"])
         observation = self.project_details(prefix + "observed")

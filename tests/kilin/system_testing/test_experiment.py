@@ -15,6 +15,7 @@ from shutil import copytree
 import unittest
 from unittest.mock import patch
 
+from kilin._trace_configuration import CONFIGURATION_CONTENT_REFERENCE
 from kilin.project import open_project
 from kilin.source_manifest import (
     RoleEdit, apply_source_manifest, preview_source_manifest,
@@ -392,10 +393,20 @@ class TestExperiment(unittest.TestCase):
 
     def test_legacy_rename_requires_independent_path_corroboration(self):
         self._rename_without_markers()
+
+        def change_project(node):
+            """Corrupt the same historical path in either representation."""
+
+            details = node["details"]
+            value = str(self.root.with_name("other"))
+            if "behavior" in details:
+                details["behavior"]["project"] = value
+            else:
+                self.assertIn(CONFIGURATION_CONTENT_REFERENCE, details)
+                details["project"] = value
+
         self._change(self.root / "logs/traces/project.json",
-                     "gui.project.configuration.effective", lambda node: node[
-                         "details"]["behavior"].update(
-                             project=str(self.root.with_name("other"))))
+                     "gui.project.configuration.effective", change_project)
         self.assertInvalid("relocation.history")
 
     def test_unrelated_same_directory_internal_reopen_is_rejected(self):

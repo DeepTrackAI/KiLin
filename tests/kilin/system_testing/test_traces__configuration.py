@@ -14,14 +14,18 @@ from unittest.mock import Mock, patch
 
 from kilin import rag
 from kilin._trace_configuration import (
+    CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
     CONFIGURATION_REFERENCE,
     configuration_bytes,
+    configuration_content_bytes,
+    configuration_content_reference,
     configuration_reference,
 )
 from kilin.gui.engine import ChatEngine
 from kilin.gui.preferences import DEFAULTS_ENVIRONMENT
 from kilin.system_testing import Experiment, InvalidRecordingError
+from kilin.system_testing.reference import _prefix_digest
 from kilin.system_testing.traces import read_recording
 from tests.kilin import test_trace_logging__configuration as writer_tests
 
@@ -186,7 +190,7 @@ class TestConfigurationInspection(unittest.TestCase):
         self.assertEqual(replayed.operation_count, len(report.operations))
         self.assertEqual(before, _snapshot(original))
 
-    def test_rename_remains_full_and_replays_with_fixed_directory(self):
+    def test_rename_reuses_content_and_replays_with_fixed_directory(self):
         self._resume()
         renamed = self.workspace.with_name("renamed")
         self.engine.rename_project(renamed.name)
@@ -197,20 +201,73 @@ class TestConfigurationInspection(unittest.TestCase):
         self._resume()
         self.engine.close()
         rows = _nodes(self._raw())
-        self.assertEqual(rows[-2]["details"]["behavior"]["project"],
-                         str(renamed))
-        self.assertEqual(rows[-1]["details"], configuration_reference(
-            rows[-2]["event"]["sequence"],
-            configuration_bytes(rows[-2]["details"]),
-        ))
+        first = rows[0]
+        expected = configuration_content_reference(
+            first["event"]["sequence"],
+            configuration_content_bytes(first["details"]), str(renamed),
+        )
+        self.assertEqual(rows[-2]["details"], expected)
+        self.assertEqual(rows[-1]["details"], expected)
         experiment = Experiment(renamed)
         before = _snapshot(renamed)
         report = experiment.validate()
         self.assertTrue(report.valid, report.issues)
+        configurations = [event.details for event in report.events
+                          if event.event_type == CONFIGURATION_EVENT]
+        self.assertEqual(configurations[-2]["behavior"]["project"],
+                         str(renamed))
+        self.assertEqual(configurations[-1]["behavior"]["project"],
+                         str(renamed))
         replayed = experiment.replay(self.target)
         self.assertTrue(replayed.validation.valid, replayed.validation.issues)
         self.assertEqual(replayed.operation_count, len(report.operations))
         self.assertEqual(before, _snapshot(renamed))
+
+    def test_relocated_references_and_full_payloads_have_same_receipt(self):
+        self._resume()
+        self.engine.rename_project("relocated")
+        self.engine.close()
+        self.workspace = self.workspace.with_name("relocated")
+        self.path = self.workspace / "logs" / "traces" / "project.json"
+        experiment = Experiment(self.workspace)
+        compact = experiment.validate()
+        self.assertTrue(compact.valid, compact.issues)
+        digest = _prefix_digest(compact.events, compact.events[-1].sequence)
+        payload = self._raw()
+        configurations = {event.sequence: event.details
+                          for event in compact.events
+                          if event.event_type == CONFIGURATION_EVENT}
+        for node in _nodes(payload):
+            node["details"] = configurations[node["event"]["sequence"]]
+        self._write(payload)
+        full = experiment.validate()
+        self.assertTrue(full.valid, full.issues)
+        self.assertEqual(compact, full)
+        self.assertEqual(digest, _prefix_digest(full.events,
+                                              full.events[-1].sequence))
+
+    def test_corrupted_relocation_blocks_validation_and_replay(self):
+        self._resume()
+        self.engine.rename_project("relocated")
+        self.engine.close()
+        self.workspace = self.workspace.with_name("relocated")
+        self.path = self.workspace / "logs" / "traces" / "project.json"
+        payload = self._raw()
+        last = _nodes(payload)[-1]["details"]
+        last[CONFIGURATION_CONTENT_REFERENCE]["sha256"] = "0" * 64
+        self._write(payload)
+        before = _snapshot(self.workspace)
+        experiment = Experiment(self.workspace)
+        report = experiment.validate()
+        self.assertFalse(report.valid)
+        self.assertIn("configuration.reference",
+                      {issue.code for issue in report.issues})
+        with self.assertRaises(InvalidRecordingError):
+            experiment.timeline()
+        with self.assertRaises(InvalidRecordingError):
+            experiment.replay(self.target)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(before, _snapshot(self.workspace))
 
     def test_corrupted_references_block_validation_and_replay(self):
         original = self._raw()
@@ -316,6 +373,101 @@ class TestRecordedConfigurationResolution(unittest.TestCase):
 
     def test_resolve_concurrent_process_observations(self):
         self._assert_resolved(self.fixture._record_processes())
+
+
+class TestConfigurationContentResolution(unittest.TestCase):
+    """Reject malformed relocation references without altering originals."""
+
+    def setUp(self):
+        fixture = writer_tests.TestConfigurationRecording()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.fixture = fixture
+        logger = fixture._logger()
+        fixture._emit(logger)
+        relocated = deepcopy(fixture.config)
+        relocated["behavior"]["project"] = "../KíLín relocated"
+        fixture._emit(logger, relocated)
+        fixture._emit(logger, relocated)
+        logger.close()
+        self.path = fixture.path
+        self.original = json.loads(self.path.read_text("utf-8"))
+
+    def test_relocated_reference_corruption_is_blocking(self):
+        cases = ("missing", "self", "forward", "chain", "digest",
+                 "boolean", "extra_key", "nonmapping", "mixed",
+                 "superseded", "failed_target", "failed_reference",
+                 "changed_target", "duplicate_target", "duplicate_current",
+                 "incomplete_target", "no_target", "unsupported_event",
+                 "wrong_turn", "missing_path", "mixed_references")
+        for case in cases:
+            with self.subTest(case=case):
+                payload = deepcopy(self.original)
+                first, second, third = _nodes(payload)
+                reference = third["details"][CONFIGURATION_CONTENT_REFERENCE]
+                if case == "missing":
+                    reference["sequence"] = 0
+                elif case == "self":
+                    reference["sequence"] = third["event"]["sequence"]
+                elif case == "forward":
+                    reference["sequence"] = third["event"]["sequence"] + 1
+                elif case == "chain":
+                    reference["sequence"] = second["event"]["sequence"]
+                elif case == "digest":
+                    reference["sha256"] = "0" * 64
+                elif case == "boolean":
+                    reference["sequence"] = True
+                elif case == "extra_key":
+                    reference["extra"] = True
+                elif case == "nonmapping":
+                    third["details"][CONFIGURATION_CONTENT_REFERENCE] = "bad"
+                elif case == "mixed":
+                    third["details"]["profile"] = {}
+                elif case == "superseded":
+                    second["details"] = deepcopy(first["details"])
+                elif case == "failed_target":
+                    first["event"]["status"] = "failed"
+                elif case == "failed_reference":
+                    third["event"]["status"] = "failed"
+                elif case == "changed_target":
+                    first["details"]["behavior"]["prompt"] += " changed"
+                elif case == "duplicate_target":
+                    second["event"]["sequence"] = first["event"]["sequence"]
+                elif case == "duplicate_current":
+                    second["event"]["sequence"] = third["event"]["sequence"]
+                elif case == "incomplete_target":
+                    first["details"]["behavior"].pop("project")
+                elif case == "no_target":
+                    first["details"] = deepcopy(second["details"])
+                elif case == "unsupported_event":
+                    third["event"]["event_type"] = "fixture.observed"
+                elif case == "wrong_turn":
+                    first["event"]["turn_id"] = "turn_fixture"
+                elif case == "missing_path":
+                    third["details"].pop("project")
+                elif case == "mixed_references":
+                    third["details"][CONFIGURATION_REFERENCE] = reference
+                self.path.write_text(json.dumps(payload), encoding="utf-8")
+                before = self.path.read_bytes()
+                recording = read_recording(self.fixture.root)
+                self.assertIn("configuration.reference",
+                              {issue.code for issue in recording.issues})
+                self.assertEqual(before, self.path.read_bytes())
+
+    def test_conversation_reference_cannot_reuse_project_snapshot(self):
+        logger = self.fixture._logger(name="conversation_a.json",
+                                      scope="conversation")
+        self.fixture._emit(logger)
+        logger.close()
+        payload = json.loads(logger.readable_path.read_text("utf-8"))
+        node, = _nodes(payload)
+        node["details"] = deepcopy(_nodes(self.original)[-1]["details"])
+        logger.readable_path.write_text(json.dumps(payload), encoding="utf-8")
+        before = _snapshot(self.fixture.root)
+        recording = read_recording(self.fixture.root)
+        self.assertIn("configuration.reference",
+                      {issue.code for issue in recording.issues})
+        self.assertEqual(before, _snapshot(self.fixture.root))
 
 
 if __name__ == "__main__":

@@ -144,12 +144,18 @@ from uuid import uuid4
 import warnings
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._trace_json import trace_json_dumps
 from kilin._trace_configuration import CONFIGURATION_EVENT
+from kilin._trace_snapshots import (
+    SEMANTIC_SNAPSHOT_WRITERS, SOURCE_SNAPSHOT_FIELDS,
+)
 from kilin._trace_project import (
     TRACE_FORMAT_VERSION,
     ProjectTracePublisher,
     ProjectTraceSequence,
     compact_project_configuration,
+    compact_project_semantic_snapshot,
+    compact_project_source_snapshot,
     project_trace_directory,
     project_trace_publication,
     write_project_trace,
@@ -694,8 +700,8 @@ class TraceLogger:
         retains all supplied event types, including token diagnostics. Event
         sequencing is serialized within this logger. Progress and activity
         updates can be throttled; other events trigger a refresh. Effective
-        project configuration observations may reference an unchanged
-        persisted full snapshot. Arbitrary payload content is not
+        project configuration and source observations may reference unchanged
+        persisted snapshot fields. Arbitrary payload content is not
         automatically redacted.
 
         """
@@ -713,12 +719,14 @@ class TraceLogger:
                 return
             if span_id is None:
                 span_id = self._active_span_id.get()
-            # Only configuration observations need publication ordering
-            # in addition to the ordinary project-wide allocation order.
+            # Snapshot references must follow publication order as well as
+            # project-wide allocation order.
             publication = (
                 project_trace_publication(self.readable_path)
                 if self.scope == "project"
-                and normalized_event_type == CONFIGURATION_EVENT
+                and (normalized_event_type == CONFIGURATION_EVENT
+                     or normalized_event_type in SOURCE_SNAPSHOT_FIELDS
+                     or normalized_event_type in SEMANTIC_SNAPSHOT_WRITERS)
                 and turn_id is None
                 else nullcontext(({}, None))
             )
@@ -756,9 +764,21 @@ class TraceLogger:
                     event["data"] = _json_value(dict(data or {}))
                     if publish is not None:
                         if status == "completed":
-                            event["data"] = compact_project_configuration(
-                                previous, event["data"], self._sequence
-                            )
+                            if normalized_event_type == CONFIGURATION_EVENT:
+                                event["data"] = compact_project_configuration(
+                                    previous, event["data"], self._sequence
+                                )
+                            elif started_elapsed_ms is None:
+                                compact = (
+                                    compact_project_semantic_snapshot
+                                    if normalized_event_type in
+                                    SEMANTIC_SNAPSHOT_WRITERS else
+                                    compact_project_source_snapshot
+                                )
+                                event["data"] = compact(
+                                    previous, normalized_event_type,
+                                    event["data"], self._sequence,
+                                )
                         self._write_event(event, publish_project=publish)
                     else:
                         self._write_event(event)
@@ -1203,7 +1223,7 @@ class TraceLogger:
             Structured event dictionary used for storage or readable
             projection.
         publish_project: ProjectTracePublisher or None, optional
-            Publisher for a configuration observation under an already held
+            Publisher for a snapshot observation under an already held
             project lease. Otherwise the ordinary write path is used.
 
         Notes
@@ -1241,7 +1261,7 @@ class TraceLogger:
         Parameters
         ----------
         publish_project: ProjectTracePublisher or None, optional
-            Publisher for a configuration observation whose project lease is
+            Publisher for a snapshot observation whose project lease is
             already held. Ordinary project writes acquire their own lease.
 
         Notes
@@ -1343,7 +1363,7 @@ class TraceLogger:
             )
         )
         payload = {**metadata, "sessions": sessions}
-        content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        content = trace_json_dumps(payload) + "\n"
         atomic_write_text(self.readable_path, content)
         self._pending_events = False
 
