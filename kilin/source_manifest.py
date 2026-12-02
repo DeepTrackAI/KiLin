@@ -450,7 +450,11 @@ def _current_project(project: QAProject) -> QAProject:
         Current saved project profile and resolved directories.
 
     """
-    return _read_project(project.root, require_registered_type=False)
+    from kilin.workspace import _source_records
+
+    current = _read_project(project.root, require_registered_type=False)
+    _source_records(current.root, allow_mirror=True)
+    return current
 
 
 def _binding(project: QAProject) -> SourceRoot:

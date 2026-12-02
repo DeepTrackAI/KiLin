@@ -180,7 +180,9 @@ class TestRAGLifecycle(unittest.TestCase):
 
     def test_card_refresh_uses_existing_indexes(self) -> None:
         """Reconcile cards without rescanning or embedding source chunks."""
-        session = _session()
+        project = self.project_for_refresh()
+        session = _session(project.root)
+        session.project = project
         session._prepare_retrieval = Mock()
         session._prepare_source_cards = Mock(return_value=(
             sentinel.cards, sentinel.vectors,

@@ -119,7 +119,7 @@ folder.** This rule is enforced in the core, independently of the GUI.
 | `kilin.open_project(path)` | Read and validate a saved profile and source path without changing files or creating missing folders. |
 | `kilin.add_project_sources(path, source_paths, ...)` | Explicit cumulative import using the saved profile. Preserve existing snapshots unless `replace_existing=True` is requested. |
 | `kilin.prepare_project_workspace(source, type_id, parent)` | Create a fresh single-source mirror in `sources/` and record `source_snapshot.json`. |
-| `kilin.synchronize_project_workspace(source, path)` | Explicitly synchronize that saved mirror. May replace local snapshot edits or remove copies deleted from the original. |
+| `kilin.synchronize_project_workspace(source, path)` | Synchronize only recorded mirror paths. Repair tracked edits or missing copies, remove tracked deletions, and preserve untracked local files. |
 | `kilin.project.configure_project(path, settings)` | Explicitly validate and update the saved profile. |
 | `kilin.project.delete_project(path)` | Move a closed project into the `.deleted/` folder beside it, keeping its files. A name already there gets `_2`, `_3`, ... |
 
@@ -480,8 +480,67 @@ after accepted changes, callers should invoke
 `RAGSession.refresh_sources(project)` once, or reopen a RAG session to
 trigger incremental indexing. The GUI refreshes once after applying a
 batch. This API is specific to managed multi-source workspaces;
-`kilin.synchronize_project_workspace()` is an older single-source
-mirroring API with different semantics.
+`kilin.synchronize_project_workspace()` is the single-source mirroring
+API described below.
+
+### Single-source mirror ownership and synchronization
+
+A workspace uses at most one external-source ownership format:
+
+| Ownership metadata | Meaning |
+| --- | --- |
+| Neither file | Empty or manually populated project with no recorded external owner. |
+| `sources.json` only | Cumulative managed imports. |
+| `source_snapshot.json` only | A mirror of one original folder. |
+| Both files | Conflicting ownership; source operations are rejected. |
+
+A present malformed file, symlink, junction, or non-file entry is an error,
+not missing ownership. The semantic `source_manifest.json` is independent of
+these files and can describe sources in any of the valid ownership modes.
+Neither an import nor a mirror operation converts the other ownership mode.
+Cumulative import preview, import, and synchronization reject a valid mirror;
+read-only selection and version queries validate its metadata without creating
+import records. Explicit local source deletion remains available and retains
+mirror provenance, allowing a later mirror synchronization to restore a
+tracked copy. Removing manual files without an ownership record does not
+create `sources.json`.
+
+Ownership validation precedes copying, deletion, trace creation, semantic
+writer locks, and RAG session preparation. Rejected ownership changes leave
+source files and saved state unchanged. Read-only access to the saved project
+profile and accepted semantic record remains available for inspection.
+
+`prepare_project_workspace()` creates a fresh mirror and records the absolute
+original directory plus selected file sizes and SHA-256 hashes. An empty
+selection still records that owner. `synchronize_project_workspace()` requires
+valid saved mirror provenance matching the explicitly supplied original.
+Missing, corrupt, incomplete, or conflicting provenance is rejected without
+writing, renaming, deleting, or reconstructing the source tree.
+
+Synchronization scans and validates the whole planned batch before applying
+it. It repairs edited or missing **tracked** copies, deletes tracked copies
+no longer selected in the original, and imports newly selected originals
+only into unoccupied paths. Any new original colliding with an untracked
+local file is rejected before the first copy or deletion. Linked parents
+are rejected. Original file/directory transitions are supported only when
+planned tracked deletions own every blocking entry; untracked descendants,
+including empty directories, block replacement. A tracked leaf symlink can
+be replaced without reading or modifying its external target.
+
+Untracked local files, links, unrelated empty directories, and retained-version
+contents are preserved. Cleanup attempts only the empty parents of removed
+tracked files. There is no recursive removal or reconstruction of `sources/`.
+Files are copied through unique temporary siblings and checked against the
+scanned hash; newly owned names are published exclusively without overwriting
+a concurrent local file. Unchanged tracked copies retain their inode.
+
+The batch is not one filesystem transaction. If a later copy or deletion
+fails, earlier completed changes remain and their actual inventory is saved
+atomically so a later synchronization can continue. A provenance write error
+is reported, with the original physical error preserved when both fail;
+completed physical changes are never falsely described as rolled back.
+Original folders are never modified. As with other workspace operations,
+these checks do not provide isolation against arbitrary concurrent writers.
 
 ## Project-owned outputs and templates
 

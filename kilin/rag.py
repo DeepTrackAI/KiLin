@@ -239,7 +239,7 @@ from kilin.question_suggestions import (
     suggestion_words,
     welcome_prompts,
 )
-from kilin.workspace import include_explicit_imports
+from kilin.workspace import _source_records, include_explicit_imports
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
     Intent,
@@ -1274,6 +1274,7 @@ class RAGSession:
         self._progress_last_emit: dict[str, float] = {}
         self._progress_last_trace_percent: dict[str, float] = {}
         self.project = open_project(project_directory)
+        _source_records(self.project.root, allow_mirror=True)
         self.conversation_path = self._resolve_conversation_path(
             conversation_path
         )
@@ -3472,6 +3473,7 @@ class RAGSession:
         # publishing semantic state, or opening an indexing trace.
         validate_project_sources(project.root, project.source)
         project = open_project(project.root)
+        _source_records(project.root, allow_mirror=True)
         self.project = project
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
@@ -3551,6 +3553,8 @@ class RAGSession:
         ------
         RuntimeError
             If the session is closed or source cards are disabled.
+        ValueError, OSError
+            If the current source layout or ownership cannot be validated.
 
         Notes
         -----
@@ -3562,6 +3566,9 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        validate_project_sources(self.project.root, self.project.source)
+        current = open_project(self.project.root)
+        _source_records(current.root, allow_mirror=True)
         policy = read_source_card_policy(
             self.project.root, self._behavior_config()
         )
@@ -3587,6 +3594,8 @@ class RAGSession:
         ------
         RuntimeError
             If the session is closed.
+        ValueError, OSError
+            If the current source layout or ownership cannot be validated.
 
         Notes
         -----
@@ -3597,6 +3606,9 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        validate_project_sources(self.project.root, self.project.source)
+        current = open_project(self.project.root)
+        _source_records(current.root, allow_mirror=True)
         with self._project_embedding_diagnostics():
             cards, vectors = self._prepare_source_cards(
                 self.chunks, self.indexes, self.embedding_session,

@@ -141,6 +141,7 @@ from typing import (
 )
 
 from kilin._project_creation import check_available, destination_path
+from kilin._source_ownership import read_mirror_manifest, source_ownership
 from kilin.project import (
     _require_project_type, _read_project,
     ProjectTypeId,
@@ -534,7 +535,7 @@ def preview_project_sources(
     root = _managed_root(project)
     if not isinstance(source_paths, (list, tuple)):
         raise ValueError("Choose source files or folders.")
-    records = _read_records(root / "sources.json")
+    records = _source_records(root)
     imported = {item["original"]: item["name"] for item in records}
     used = set(imported.values())
     shown = {
@@ -697,6 +698,9 @@ def _prepare_sources_workspace(
         )
     if not allocate and workspace.exists() and not workspace.is_dir():
         raise NotADirectoryError(f"Choose a workspace folder: {workspace}")
+    if existing is not None:
+        # Reject invalid ownership before even borrowed trace failure events.
+        _source_records(workspace)
     chosen: list[Path] = []
     for value in source_paths:
         source = Path(value).expanduser()
@@ -789,6 +793,8 @@ def _prepare_sources_workspace(
                 for source in chosen
             ):
                 raise ValueError("Do not add the workspace as its own source.")
+            manifest_path = workspace / "sources.json"
+            records = _source_records(workspace)
             if isinstance(trace, TraceConfig):
                 if trace.enabled and journal is not None:
                     directory = project.logs / "traces"
@@ -830,8 +836,6 @@ def _prepare_sources_workspace(
                 raise ValueError(
                     "project.source must use the managed sources/ folder."
                 )
-            manifest_path = workspace / "sources.json"
-            records = _read_records(manifest_path)
             reconciliation = (
                 _reconcile_source_operation(project, active_trace,
                                             on_organization)
@@ -1344,6 +1348,47 @@ def _safe_relative(value: str) -> bool:
     )
 
 
+def _source_records(
+    root: Path, *, allow_mirror: bool = False,
+) -> list[_SourceRecord]:
+    """Validate ownership before an operation observes or changes sources.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Current canonical workspace root.
+    allow_mirror: bool, optional
+        Permit valid mirror ownership for selection, inspection, or explicit
+        local removal. Defaults to False for cumulative import operations.
+
+    Returns
+    -------
+    list[_SourceRecord]
+        Validated cumulative imports, or an empty list for a manual project
+        or an allowed mirror. No ownership is inferred from local files.
+
+    Raises
+    ------
+    ValueError
+        If metadata is malformed, unsafe, conflicting, or an import operation
+        is requested for a mirror.
+    OSError
+        If recorded ownership cannot be read.
+
+    """
+
+    kind = source_ownership(root)
+    if kind == "mirror":
+        read_mirror_manifest(root)
+        if not allow_mirror:
+            raise ValueError(
+                "Cumulative imports cannot modify a mirror workspace; "
+                "use synchronize_project_workspace for mirror updates."
+            )
+        return []
+    return _read_records(root / "sources.json")
+
+
 def _read_records(path: Path) -> list[_SourceRecord]:
     """Validate persisted source ownership before using destination names.
 
@@ -1595,7 +1640,7 @@ def remove_workspace_sources(
             raise ValueError("Cannot remove a folder and its child together.")
 
     manifest = root / "sources.json"
-    records = _read_records(manifest)
+    records = _source_records(root, allow_mirror=True)
     with _reconcile_source_operation(project, trace, on_organization):
         with _finish_source_batch(
             lambda: _prune_removed_records(manifest, managed, records)
@@ -1715,7 +1760,7 @@ def find_source_changes(project: QAProject) -> SourceChanges:
 
     root = _managed_root(project)
     changes = _empty_changes()
-    records = _read_records(root / "sources.json")
+    records = _source_records(root, allow_mirror=True)
     for _record, group, _source, copy, _relative in _differences(
         project, root, records
     ):
@@ -1750,7 +1795,7 @@ def list_source_versions(project: QAProject) -> list[SourceVersion]:
     root = _managed_root(project)
     versions: list[SourceVersion] = []
     managed = root / PROJECT_SOURCES_DIRECTORY
-    for record in _read_records(root / "sources.json"):
+    for record in _source_records(root, allow_mirror=True):
         copy = f"{PROJECT_SOURCES_DIRECTORY}/{record['name']}"
         for item in record.get("versions", []):
             if not _is_regular_snapshot(managed, item["path"]):
@@ -1832,7 +1877,7 @@ def sync_project_sources(
     root = _managed_root(project)
     done = _empty_changes()
     manifest = root / "sources.json"
-    records = _read_records(manifest)
+    records = _source_records(root)
     pending = _differences(project, root, records)
     changes_by_path = {
         copy.relative_to(root).as_posix(): (
@@ -2415,9 +2460,9 @@ def include_explicit_imports(
 
     root = _managed_root(project)
     managed = root / PROJECT_SOURCES_DIRECTORY
-    if not (root / "sources.json").is_file():
+    records = _source_records(root, allow_mirror=True)
+    if not (root / "sources.json").exists():
         return report
-    records = _read_records(root / "sources.json")
     rows = report.get("entries")
     if not isinstance(rows, list):
         raise ValueError("Invalid project source scan report.")

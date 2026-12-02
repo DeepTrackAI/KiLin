@@ -150,6 +150,7 @@ from kilin.gui.model_catalog import (
 )
 from kilin import RAGSession, prepare_sources_workspace
 from kilin.workspace import (
+    _source_records,
     add_project_sources,
     default_workspace_path,
     find_source_changes,
@@ -1257,6 +1258,47 @@ class ChatEngine:
             reverse=True,
         )
 
+    def _preflight_source_project(
+        self, directory: str | Path, message: str, *,
+        allow_mirror: bool = True, **event_fields: object,
+    ) -> QAProject | None:
+        """Validate current source authority before GUI side effects.
+
+        Parameters
+        ----------
+        directory: str | pathlib.Path
+            Workspace whose profile and ownership are checked by the core.
+        message: str
+            Context for a frontend-only error response.
+        allow_mirror: bool, optional
+            Permit mirrors for activation, inspection and local removal.
+            False requires cumulative-import or manual ownership.
+        **event_fields: object
+            Additional response fields, such as resume recovery state.
+
+        Returns
+        -------
+        QAProject | None
+            Current project, or None after reporting a rejected operation.
+
+        Notes
+        -----
+        A rejected preflight never opens a conversation, initializes GUI
+        settings, changes the live session, or appends a project trace.
+        Schema and filesystem policy remain entirely in the core readers.
+
+        """
+        try:
+            project = open_project(directory)
+            _source_records(project.root, allow_mirror=allow_mirror)
+        except Exception as error:
+            self._send(
+                "error", message=f"{message}: {error}", trace_path=None,
+                **event_fields,
+            )
+            return None
+        return project
+
     def resume_project(
         self, directory: str, conversation_id: str | None = None
     ) -> None:
@@ -1274,7 +1316,12 @@ class ChatEngine:
 
         previous_released = False
         try:
-            project = open_project(directory)
+            project = self._preflight_source_project(
+                directory, "Could not resume the project",
+                resume_released=False,
+            )
+            if project is None:
+                return
             # Once closing starts, the previous UI cannot assume its
             # session remains usable if a subsequent load fails.
             previous_released = True
@@ -2265,6 +2312,7 @@ class ChatEngine:
 
         """
 
+        _source_records(project.root, allow_mirror=True)
         options: dict[str, object] = {
             "progress_callback": lambda progress: self._send(
                 "progress", **asdict(progress)
@@ -3071,6 +3119,16 @@ class ChatEngine:
             if not isinstance(revision, str):
                 raise ValueError("Invalid project behavior revision.")
             if scope == "capabilities":
+                try:
+                    current = open_project(root)
+                    _source_records(current.root, allow_mirror=True)
+                except Exception as error:
+                    self._send(
+                        "project_behavior", project=project, error=str(error),
+                        scope=scope, intent_id=intent_id,
+                        request_id=request_id,
+                    )
+                    return
                 recovery_root = root
                 path = root / PROJECT_BEHAVIOR_FILE
                 previous_content = (
@@ -3376,6 +3434,12 @@ class ChatEngine:
         try:
             if self.session is None:
                 raise RuntimeError("Open a project first.")
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not check the sources",
+                allow_mirror=False,
+            )
+            if project is None:
+                return
             if (
                 not sources
                 or not isinstance(sources, list)
@@ -3384,7 +3448,6 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Choose source files or folders.")
-            project = self.session.project
             plan = preview_project_sources(project, sources)
             changes = {"added": [], "changed": [], "deleted": [], "edited": []}
             existing = [
@@ -3451,6 +3514,12 @@ class ChatEngine:
         try:
             if self.session is None or self.active_conversation is None:
                 raise RuntimeError("Open a project first.")
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not finish adding sources",
+                allow_mirror=False,
+            )
+            if project is None:
+                return
             if (
                 not sources
                 or not isinstance(sources, list)
@@ -3459,7 +3528,7 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Choose source files or folders.")
-            root = self.session.project.root
+            root = project.root
             conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
                 "gui.sources.add.requested",
@@ -3483,7 +3552,7 @@ class ChatEngine:
             # A folder without a single file of the project's types cannot
             # be copied, and a source already in the project changes only
             # through the user's choices; the check told the user both.
-            plan = preview_project_sources(self.session.project, sources)
+            plan = preview_project_sources(project, sources)
             new = [
                 value
                 for value, item in zip(plan["sources"], plan["add"])
@@ -3496,7 +3565,7 @@ class ChatEngine:
                 options = {
                     "trace": self.project_trace,
                     "on_organization": self._organization_observer(
-                        self.session.project, "add"),
+                        project, "add"),
                 }
                 if selected_files is not None:
                     options["selected_files"] = selected_files
@@ -3505,7 +3574,7 @@ class ChatEngine:
                 options = {
                     "decisions": decisions,
                     "on_organization": self._organization_observer(
-                        self.session.project, "sync"),
+                        project, "sync"),
                 }
                 if self.project_trace.enabled:
                     options["trace"] = self.project_trace
@@ -3563,7 +3632,12 @@ class ChatEngine:
         try:
             if self.session is None or self.active_conversation is None:
                 raise RuntimeError("Open a project first.")
-            root = self.session.project.root
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not remove sources",
+            )
+            if project is None:
+                return
+            root = project.root
             conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
                 "gui.sources.remove.requested",
@@ -3574,9 +3648,9 @@ class ChatEngine:
                 "status", message="Removing sources and updating the index…"
             )
             removed = remove_workspace_sources(
-                self.session.project, paths, trace=self.project_trace,
+                project, paths, trace=self.project_trace,
                 on_organization=self._organization_observer(
-                    self.session.project, "remove"),
+                    project, "remove"),
             )
             self.project_trace.emit(
                 "gui.sources.remove.completed", component="gui_engine",
@@ -3633,6 +3707,12 @@ class ChatEngine:
         try:
             if self.session is None:
                 raise RuntimeError("Open a project first.")
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not update sources",
+                allow_mirror=False,
+            )
+            if project is None:
+                return
             if decisions is not None and not (
                 isinstance(decisions, dict)
                 and all(
@@ -3641,7 +3721,6 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Source decisions must map paths to actions.")
-            project = self.session.project
             self._send(
                 "status", message="Updating sources and the index…"
             )
@@ -3746,6 +3825,7 @@ class ChatEngine:
             Triggering refresh or recovery operation.
 
         """
+        _source_records(project.root, allow_mirror=True)
         self._source_organization_commands.clear()
         self.session.refresh_sources(
             project, on_organization=self._organization_observer(
@@ -3790,6 +3870,7 @@ class ChatEngine:
 
         """
 
+        _source_records(project.root, allow_mirror=True)
         self._close_traces()
         store = ConversationStore(project.root)
         store.ensure()
@@ -4394,7 +4475,8 @@ class ChatEngine:
             source_root = validate_project_sources(
                 self.session.project.root, self.session.project.source,
             )
-            open_project(self.session.project.root)
+            current = open_project(self.session.project.root)
+            _source_records(current.root, allow_mirror=True)
             report = {
                 "repository": str(source_root),
                 "selected_files": [evidence.path.as_posix()],
@@ -4856,6 +4938,11 @@ class ChatEngine:
         try:
             if self.session is None or getattr(self.session, "_closed", False):
                 raise RuntimeError("Open a project before changing cards.")
+            current = self._preflight_source_project(
+                self.session.project.root, "Could not update source cards",
+            )
+            if current is None:
+                return
             policy, models = self._validate_source_card_settings(request)
             session = self.session
             root = session.project.root
@@ -4916,6 +5003,11 @@ class ChatEngine:
         try:
             if self.session is None or getattr(self.session, "_closed", False):
                 raise RuntimeError("Open a project before regenerating.")
+            current = self._preflight_source_project(
+                self.session.project.root, "Could not regenerate source cards",
+            )
+            if current is None:
+                return
             self._send("status", message="Regenerating source cards…")
             self.session.regenerate_source_cards()
             self._send(
@@ -4957,13 +5049,18 @@ class ChatEngine:
         try:
             if self.session is None:
                 raise RuntimeError("Open a project before changing indexing.")
+            current = self._preflight_source_project(
+                self.session.project.root, "Could not apply indexing settings",
+            )
+            if current is None:
+                return
             if (
                 not isinstance(settings, dict)
                 or not settings
                 or not set(settings) <= _INDEXING_SETTINGS
             ):
                 raise ValueError("Invalid indexing settings.")
-            root = self.session.project.root
+            root = current.root
             profile_text = (root / PROFILE_FILE).read_text(encoding="utf-8")
             conversation_id = self.active_conversation.conversation_id
             self._send("status", message="Rebuilding the index…")

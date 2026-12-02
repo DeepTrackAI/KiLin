@@ -130,6 +130,9 @@ from tempfile import NamedTemporaryFile
 from typing import Callable, Final, Iterator, Literal, TYPE_CHECKING, cast
 
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
+from kilin._source_ownership import (
+    read_mirror_manifest, source_ownership, validate_mirror_manifest,
+)
 from kilin._project_creation import (
     ProjectAlreadyExistsError,
     WorkspaceOccupiedError,
@@ -168,7 +171,6 @@ from kilin.query_formats import (
 )
 from kilin.repository import (
     build_repository_manifest,
-    compare_repository_manifests,
     normalize_extensions,
     scan_repository,
 )
@@ -1153,7 +1155,8 @@ def prepare_project_workspace(
     with _preparing_project(
         preferred, type_id, allocate=True, on_organization=on_organization,
     ) as (project, journal):
-        _synchronize_snapshot(project, source, sandbox, journal)
+        plan = _plan_snapshot(project, source, sandbox, None)
+        _synchronize_snapshot(project, source, plan, journal)
     return open_project(project.root)
 
 
@@ -1167,9 +1170,8 @@ def synchronize_project_workspace(
     Parameters
     ----------
     source_directory: str | pathlib.Path
-        Original repository to scan. Its identity must match any valid saved
-        provenance. An unreadable manifest may be rebuilt from this explicit
-        source after profile and layout validation.
+        Original repository to scan. Its identity must match valid saved
+        mirror provenance. Missing or invalid provenance is never rebuilt.
     project_directory: str | pathlib.Path
         Existing mirror workspace. Missing or invalid profiles are errors;
         this operation never creates or changes the project profile.
@@ -1191,42 +1193,155 @@ def synchronize_project_workspace(
 
     Notes
     -----
-    Unlike cumulative add_project_sources, this explicit operation may replace
-    local snapshot edits and remove copies deleted from the original. The
-    copy is the project's canonical ``sources/`` folder. Existing
-    resource templates are not restored. Synchronization is not atomic across
-    all files; a failure may leave earlier snapshot changes in place.
+    This explicit operation may replace tracked local edits and remove
+    tracked copies deleted from the original. Untracked files are preserved;
+    an original added at an untracked local path is a conflict. Only the
+    canonical ``sources/`` directory is supported. Import ownership cannot
+    coexist with mirror ownership. Validation and collision checks precede
+    all writes. A later I/O failure preserves completed operations and their
+    provenance; synchronization is not atomic across the whole file batch.
 
     """
 
     requested = Path(project_directory).expanduser()
-    if requested.is_symlink():
+    if requested.is_symlink() or requested.is_junction():
         raise ValueError("Managed workspace root must not be a symbolic link.")
     project = open_project(project_directory)
+    saved = read_mirror_manifest(project.root)
     source = Path(source_directory).expanduser().resolve(strict=True)
     if not source.is_dir():
         raise NotADirectoryError(f"Choose a source folder: {source}")
     if source == project.root or source.is_relative_to(project.root):
         raise ValueError("The source must be outside the mirror workspace.")
-    saved = _read_json_if_possible(project.root / "source_snapshot.json")
-    if saved is not None and saved.get("source_directory") not in (
-        None, str(source)
-    ):
+    if saved["source_directory"] != str(source):
         raise ValueError("The source conflicts with saved mirror provenance.")
+    plan = _plan_snapshot(project, source, project.root.parent, saved)
     from kilin.source_manifest import _reconcile_source_operation
 
     with _reconcile_source_operation(project, callback=on_organization):
-        _synchronize_snapshot(project, source, project.root.parent, None)
+        _synchronize_snapshot(project, source, plan, None)
     return open_project(project.root)
 
 
-def _synchronize_snapshot(
+@dataclass(frozen=True)
+class _MirrorPlan:
+    """Record validated per-file mirror operations before any mutation.
+
+    Attributes
+    ----------
+    previous: dict[str, object] | None
+        Validated saved provenance, or None only during fresh creation.
+    current: dict[str, object]
+        Complete current inventory and original identity.
+    copies: tuple[str, ...]
+        Selected paths whose local bytes need creating or replacing.
+    removed: tuple[str, ...]
+        Previously owned paths no longer selected in the original.
+
+    """
+
+    previous: dict[str, object] | None
+    current: dict[str, object]
+    copies: tuple[str, ...]
+    removed: tuple[str, ...]
+
+
+def _mirror_target(
+    snapshot: Path, relative: str, *, allow_directory: bool = False,
+) -> Path:
+    """Check a mirror destination without traversing linked directories.
+
+    Parameters
+    ----------
+    snapshot: pathlib.Path
+        Canonical managed source directory.
+    relative: str
+        Validated source-relative filename from a mirror inventory.
+    allow_directory: bool, optional
+        Permit an ordinary leaf directory during read-only preflight. The
+        caller must establish that planned removals own all its contents.
+
+    Returns
+    -------
+    pathlib.Path
+        Missing, regular, or leaf-symlink target. An owned leaf symlink may
+        be replaced or unlinked without accessing its external target.
+
+    Raises
+    ------
+    ValueError
+        If a parent is linked or not a directory, or the target is neither
+        a regular file, a missing entry, nor a leaf symlink.
+
+    """
+    current = snapshot
+    if (current.is_symlink() or current.is_junction()
+            or not current.is_dir()):
+        raise ValueError("Managed sources must be an ordinary directory.")
+    parts = Path(relative).parts
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink() or current.is_junction():
+            raise ValueError(f"Mirror parent cannot be a link: {relative}")
+        if current.exists() and not current.is_dir():
+            raise ValueError(f"Mirror parent is not a folder: {relative}")
+    target = current / parts[-1]
+    directory = allow_directory and target.is_dir()
+    if target.is_junction() or (
+        target.exists() and not target.is_file() and not target.is_symlink()
+        and not directory
+    ):
+        raise ValueError(f"Mirror destination is not a file: {relative}")
+    return target
+
+
+def _removable_mirror_directory(
+    snapshot: Path, target: Path, removed: set[str],
+) -> bool:
+    """Check whether planned owned deletions will vacate a target folder.
+
+    Parameters
+    ----------
+    snapshot: pathlib.Path
+        Canonical managed source directory.
+    target: pathlib.Path
+        Ordinary directory occupying a newly selected original filename.
+    removed: set[str]
+        Previously tracked files scheduled for deletion.
+
+    Returns
+    -------
+    bool
+        True only when every file is a planned removal and each directory
+        is an ancestor of a planned removal. Untracked empty folders block
+        replacement just as untracked files do.
+
+    """
+    files = {snapshot / name for name in removed}
+    directories = {parent for path in files for parent in path.parents
+                   if parent.is_relative_to(snapshot) and parent != snapshot}
+    pending = [target]
+    while pending:
+        directory = pending.pop()
+        if directory not in directories:
+            return False
+        for path in directory.iterdir():
+            if path.is_junction():
+                return False
+            if not path.is_symlink() and path.is_dir():
+                pending.append(path)
+            elif path not in files:
+                return False
+    return True
+
+
+def _plan_snapshot(
     project: QAProject,
     source: Path,
     sandbox: Path,
-    journal: _InitializationJournal | None,
-) -> None:
-    """Apply the existing selected-file mirroring algorithm explicitly.
+    saved: dict[str, object] | None,
+) -> _MirrorPlan:
+    """Scan and validate all mirror operations without modifying anything.
 
     Parameters
     ----------
@@ -1235,132 +1350,203 @@ def _synchronize_snapshot(
     source: pathlib.Path
         Original source directory.
     sandbox: pathlib.Path
-        Workspace parent excluded when it lies inside the original source.
-    journal: _InitializationJournal | None
-        New-project rollback journal, or None for an intentional update.
+        Workspace parent excluded when inside the original directory.
+    saved: dict[str, object] | None
+        Complete saved provenance, or None during reserved fresh creation.
+
+    Returns
+    -------
+    _MirrorPlan
+        Checked tracked-file changes and copied-content repairs.
 
     """
-
-    root = project.root
-    snapshot = validate_project_sources(root, project.source)
-    excludes: tuple[str, ...] = ()
+    snapshot = validate_project_sources(project.root, project.source)
+    if saved is None and source_ownership(project.root) is not None:
+        raise ValueError("New mirror already has source ownership metadata.")
+    excludes = (".kilin_versions",)
     if sandbox.is_relative_to(source):
-        excludes = (sandbox.relative_to(source).as_posix(),)
-
+        excluded = project.root if sandbox == source else sandbox
+        excludes += (excluded.relative_to(source).as_posix(),)
     report = scan_repository(
         source,
         extensions=project.profile.extensions,
         exclude_paths=excludes,
         max_file_bytes=project.profile.max_file_bytes,
     )
-    current_manifest = build_repository_manifest(report)
-    snapshot_manifest_path = root / "source_snapshot.json"
-    saved_manifest = _read_json_if_possible(snapshot_manifest_path)
+    current = validate_mirror_manifest({
+        **build_repository_manifest(report),
+        "source_directory": str(source),
+    })
+    previous_files = {} if saved is None else saved["files"]
+    current_files = current["files"]
+    removed = set(previous_files) - set(current_files)
+    for relative in previous_files:
+        _mirror_target(snapshot, relative)
+    for relative in sorted(current_files):
+        if any(parent.as_posix() in removed
+               for parent in Path(relative).parents):
+            # A checked, tracked file will be removed before its name is
+            # used as a directory. Do not follow a replaced leaf symlink.
+            continue
+        target = _mirror_target(snapshot, relative, allow_directory=True)
+        if target.is_dir() and not target.is_symlink():
+            if not _removable_mirror_directory(snapshot, target, removed):
+                raise ValueError(
+                    f"Mirror destination is not a file: {relative}"
+                )
+            continue
+        if relative not in previous_files and (
+            target.exists() or target.is_symlink()
+        ):
+            raise ValueError(
+                f"New mirror source conflicts with untracked file: {relative}"
+            )
+    # Scan completeness remains required, but untracked bytes never grant
+    # ownership and need not be hashed to authorize tracked-file repairs.
+    copied = _snapshot_content(
+        snapshot, project.profile, set(previous_files) & set(current_files),
+    )
+    return _MirrorPlan(
+        saved, current,
+        tuple(name for name in sorted(current_files)
+              if copied.get(name) != current_files[name]),
+        tuple(sorted(removed)),
+    )
+
+
+def _snapshot_content(
+    snapshot: Path, profile: ProjectProfile, tracked: set[str],
+) -> dict[str, object]:
+    """Hash only selected owned copies after a complete directory scan.
+
+    Parameters
+    ----------
+    snapshot: pathlib.Path
+        Canonical managed source directory.
+    profile: ProjectProfile
+        Current selected extensions and maximum file size.
+    tracked: set[str]
+        Owned paths still selected from the current original.
+
+    Returns
+    -------
+    dict[str, object]
+        Content records for present, selected, regular tracked files.
+
+    """
+    report = scan_repository(
+        snapshot,
+        extensions=profile.extensions,
+        exclude_paths=(".kilin_versions",),
+        max_file_bytes=profile.max_file_bytes,
+    )
+    report["selected_files"] = [
+        name for name in report["selected_files"] if name in tracked
+    ]
+    return build_repository_manifest(report)["files"]
+
+
+def _synchronize_snapshot(
+    project: QAProject,
+    source: Path,
+    plan: _MirrorPlan,
+    journal: _InitializationJournal | None,
+) -> None:
+    """Apply a validated mirror plan and preserve completed provenance.
+
+    Parameters
+    ----------
+    project: QAProject
+        New provisional or explicitly opened mirror project.
+    source: pathlib.Path
+        Validated original source directory.
+    plan: _MirrorPlan
+        Read-only scan, ownership, collision and integrity decisions.
+    journal: _InitializationJournal | None
+        Fresh-project rollback journal, or None during explicit updates.
+
+    """
+    snapshot = project.root / PROJECT_SOURCES_DIRECTORY
+    manifest_path = project.root / "source_snapshot.json"
+    if plan.previous is not None:
+        if read_mirror_manifest(project.root) != plan.previous:
+            raise ValueError("Mirror provenance changed; synchronize again.")
+    elif journal is None or source_ownership(project.root) is not None:
+        raise ValueError("Missing reserved mirror creation ownership.")
+    previous = {} if plan.previous is None else plan.previous["files"]
+    completed = dict(previous)
+    current = plan.current["files"]
+    for relative in set(current) - set(plan.copies):
+        completed[relative] = current[relative]
+
+    def persist() -> None:
+        """Save the successful portion without claiming failed copies.
+
+        """
+        payload = {**plan.current, "files": completed}
+        if payload == plan.previous:
+            return
+        if plan.previous is not None:
+            if read_mirror_manifest(project.root) != plan.previous:
+                raise ValueError("Mirror provenance changed during sync.")
+        elif source_ownership(project.root) is not None:
+            raise ValueError("Mirror ownership appeared during creation.")
+        if journal is not None:
+            journal.note(manifest_path)
+        _write_json(manifest_path, payload)
+
     try:
-        changes = compare_repository_manifests(
-            saved_manifest,
-            current_manifest,
-        )
-    except ValueError:
-        saved_manifest = None
-        changes = compare_repository_manifests(None, current_manifest)
-
-    # The saved source manifest alone cannot detect edits to the managed
-    # copy. Verify selected copied bytes before using the incremental diff.
-    # A divergent snapshot is rebuilt, not synchronized on top of untrusted
-    # content (including unexpected selected files and symbolic links).
-    if saved_manifest is not None and not _snapshot_matches_manifest(
-        snapshot, project.profile, saved_manifest
-    ):
-        saved_manifest = None
-        changes = compare_repository_manifests(None, current_manifest)
-
-    if not bool(changes["matches"]):
-        if saved_manifest is None:
-            shutil.rmtree(snapshot)
-            snapshot.mkdir(parents=True, exist_ok=True)
-
-        for relative in changes["removed"]:
-            target = snapshot / str(relative)
-            if target.is_file() or target.is_symlink():
-                target.unlink()
-
-        for relative in [*changes["added"], *changes["modified"]]:
-            source_path = source / str(relative)
-            target = snapshot / str(relative)
+        for relative in plan.removed:
+            target = _mirror_target(snapshot, relative)
+            target.unlink(missing_ok=True)
+            completed.pop(relative)
+            _remove_empty_directories(snapshot, (relative,))
+        for relative in plan.copies:
+            target = _mirror_target(snapshot, relative)
+            if relative not in previous and (
+                target.exists() or target.is_symlink()
+            ):
+                raise ValueError(
+                    "New mirror source conflicts with untracked file: "
+                    f"{relative}"
+                )
             if journal is not None:
                 journal.note(target)
             target.parent.mkdir(parents=True, exist_ok=True)
-            # A failed copy must not leave a partial selected file behind.
             with NamedTemporaryFile(
                 dir=target.parent, prefix=f".{target.name}.",
                 suffix=".tmp", delete=False,
             ) as stream:
                 temporary = Path(stream.name)
             try:
-                shutil.copy2(source_path, temporary)
-                temporary.replace(target)
+                original = _mirror_target(source, relative)
+                if original.is_symlink():
+                    raise ValueError(f"Original became a link: {relative}")
+                shutil.copy2(original, temporary)
+                copied = build_repository_manifest({
+                    "repository": str(temporary.parent), "complete": True,
+                    "selected_files": [temporary.name],
+                })["files"][temporary.name]
+                if copied != current[relative]:
+                    raise OSError(f"Original changed during copy: {relative}")
+                _mirror_target(snapshot, relative)
+                if relative in previous:
+                    temporary.replace(target)
+                else:
+                    # Publishing a new owned name must not overwrite an
+                    # untracked file appearing after the collision check.
+                    target.hardlink_to(temporary)
+                completed[relative] = current[relative]
             finally:
                 temporary.unlink(missing_ok=True)
-
-        _remove_empty_directories(snapshot)
-
-    # Always record ownership, including the zero-file case.  This lets the
-    # next open distinguish different sources with the same basename.
-    manifest_payload = {
-        **current_manifest,
-        "source_directory": str(source),
-    }
-    if journal is not None:
-        journal.note(snapshot_manifest_path)
-    _write_json(snapshot_manifest_path, manifest_payload)
-
-
-def _snapshot_matches_manifest(
-    snapshot: Path,
-    profile: ProjectProfile,
-    manifest: dict[str, object],
-) -> bool:
-    """Verify that selected copied files still match their saved hashes.
-
-    Parameters
-    ----------
-    snapshot: pathlib.Path
-        Managed copy of the original source directory.
-    profile: ProjectProfile
-        Profile defining the literal extensions and file-size limit.
-    manifest: dict[str, object]
-        Previously validated source manifest used to construct the copy.
-
-    Returns
-    -------
-    bool
-        True when the selected copied content exactly matches the manifest.
-
-    Raises
-    ------
-    ValueError
-        If the snapshot cannot be scanned completely.
-    OSError
-        If files cannot be read or change while their hashes are computed.
-
-    Notes
-    -----
-    Selected files are rehashed on each workspace preparation, including
-    when the source manifest is unchanged. Unselected files are not part of
-    this integrity contract. A mismatched copy is rebuilt by the caller.
-
-    """
-
-    report = scan_repository(
-        snapshot,
-        extensions=profile.extensions,
-        max_file_bytes=profile.max_file_bytes,
-    )
-    copied_manifest = build_repository_manifest(report)
-    return bool(compare_repository_manifests(manifest, copied_manifest)[
-        "matches"
-    ])
+    except BaseException as error:
+        try:
+            persist()
+        except BaseException as failure:
+            error.add_note(f"Mirror provenance update failed: {failure!r}")
+        raise
+    else:
+        persist()
 
 
 def open_project(directory: str | Path) -> QAProject:
@@ -1516,36 +1702,6 @@ def delete_project(directory: str | Path) -> Path:
     return destination
 
 
-def _read_json_if_possible(path: Path) -> dict[str, object] | None:
-    """Return one JSON object, or ``None`` when it is missing or invalid.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Local JSON path to read or replace.
-
-    Returns
-    -------
-    dict[str, object] | None
-        Decoded dictionary when an existing file can be read as a JSON object,
-        otherwise None.
-
-    Notes
-    -----
-    This helper deliberately treats missing, unreadable, and malformed JSON as
-    an unavailable baseline.
-
-    """
-
-    if not path.is_file():
-        return None
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
 def _write_json(path: Path, value: dict[str, object]) -> None:
     """Atomically write one readable JSON object.
 
@@ -1569,27 +1725,31 @@ def _write_json(path: Path, value: dict[str, object]) -> None:
     )
 
 
-def _remove_empty_directories(root: Path) -> None:
-    """Remove empty snapshot directories left after deleted source files.
+def _remove_empty_directories(root: Path, removed: tuple[str, ...]) -> None:
+    """Prune empty parents of removed owned files, preserving other folders.
 
     Parameters
     ----------
     root: pathlib.Path
-        Directory whose empty descendant directories should be removed.
+        Canonical source directory, which is never removed.
+    removed: tuple[str, ...]
+        Source-relative owned files successfully removed by this operation.
 
     Notes
     -----
-    Directories are attempted deepest first. Nonempty or otherwise unremovable
-    directories are left in place; OSError is suppressed.
+    Only affected parents are considered, deepest first. Unrelated empty
+    folders and nonempty parents are preserved. Cleanup failures are benign.
 
     """
-
-    directories = sorted(
-        (path for path in root.rglob("*") if path.is_dir()),
-        key=lambda path: len(path.parts),
-        reverse=True,
-    )
-    for directory in directories:
+    directories = {
+        parent for name in removed for parent in (root / name).parents
+        if parent != root and parent.is_relative_to(root)
+    }
+    for directory in sorted(
+        directories, key=lambda path: len(path.parts), reverse=True,
+    ):
+        if directory.is_symlink() or directory.is_junction():
+            continue
         try:
             directory.rmdir()
         except OSError:

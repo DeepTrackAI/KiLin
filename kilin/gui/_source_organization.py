@@ -35,6 +35,7 @@ from uuid import uuid4
 
 from kilin._source_manifest import manifest_data
 from kilin.source_manifest import (
+    _current_project,
     RelationEdit,
     ResolveSourceEdit,
     RoleEdit,
@@ -349,6 +350,7 @@ class SourceOrganizationCommands:
             fields = json.loads(json.dumps(fields, allow_nan=False))
             response["project"] = str(project.root)
             name += f".{operation}"
+            project = _current_project(project)
             command = {"command_id": uuid4().hex, "request": fields}
             if (operation == "apply" and self.pending is not None and
                     fields.get("preview_id") == self.pending[0]):
