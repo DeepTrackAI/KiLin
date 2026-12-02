@@ -61,7 +61,7 @@ if TYPE_CHECKING:
 
 __all__ = ["Comparison", "compare", "COMPARISON_FORMAT_VERSION"]
 
-COMPARISON_FORMAT_VERSION: Final[int] = 1
+COMPARISON_FORMAT_VERSION: Final[int] = 2
 
 
 @dataclass(frozen=True, slots=True)

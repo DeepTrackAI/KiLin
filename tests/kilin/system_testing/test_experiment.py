@@ -367,6 +367,44 @@ class TestExperiment(unittest.TestCase):
                      "gui.question.request.started", remove_identity)
         self.assertInvalid("source.organization.unsupported")
 
+    def test_missing_opening_plugin_snapshot_blocks_replay(self):
+        self.engine.close()
+        self.assertValid()
+        path = self.root / "logs/traces/project.json"
+        self._change(path, "gui.project.configuration.effective", lambda node:
+                     node["details"].pop("plugins"))
+        before = _snapshot(self.root)
+        report = self.assertInvalid("plugin.provenance")
+        self.assertTrue(any("plugin snapshot" in issue.message
+                            for issue in report.issues))
+        target = self.root.with_name("missing_plugin_snapshot_replay")
+        with self.assertRaises(InvalidRecordingError):
+            self.experiment.replay(target)
+        self.assertFalse(target.exists())
+        self.assertEqual(before, _snapshot(self.root))
+
+    def test_missing_tool_identity_field_blocks_replay(self):
+        self.fixture.commands.extend([
+            {"action": "plan_choice", "choice": "quick"},
+            {"action": "plan_choice", "choice": "option:0"},
+        ])
+        self.fixture._ask("Inspect the source", tool=True)
+        self.engine.close()
+        report = self.assertValid()
+        event = next(event for event in report.events
+                     if event.event_type == "tool.run.started")
+        self._change(self.root / event.path, event.event_type, lambda node:
+                     node["details"].pop("plugin"))
+        before = _snapshot(self.root)
+        report = self.assertInvalid("plugin.provenance")
+        self.assertTrue(any("Missing plugin identity field" in issue.message
+                            for issue in report.issues))
+        target = self.root.with_name("missing_tool_identity_replay")
+        with self.assertRaises(InvalidRecordingError):
+            self.experiment.replay(target)
+        self.assertFalse(target.exists())
+        self.assertEqual(before, _snapshot(self.root))
+
     def test_blank_reference(self):
         self.engine.close()
         root = self.fixture.root / "blank"

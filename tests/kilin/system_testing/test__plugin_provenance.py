@@ -306,10 +306,12 @@ class TestPluginProvenance(unittest.TestCase):
         known = _operation(_event("tool.run.started", {
             "name": _TOOL, "plugin": identity,
         }), kind="ask")
-        old = _operation(_event("tool.run.started", {"name": _TOOL}),
-                         kind="ask")
-        self.assertEqual(compare_plugins(old, known)[0]["status"], "unknown")
-        self.assertEqual(_plugin_differences((old,), (known,)), [])
+        unknown = _operation(_event("tool.run.started", {
+            "name": _TOOL, "plugin": None,
+        }), kind="ask")
+        self.assertEqual(compare_plugins(unknown, known)[0]["status"],
+                         "unknown")
+        self.assertEqual(_plugin_differences((unknown,), (known,)), [])
         self.assertEqual(compare_plugins(known, known)[0]["status"], "equal")
         self.assertEqual(compare_plugins(known, _operation(kind="ask"))[0][
             "status"], "one_sided")
@@ -321,9 +323,10 @@ class TestPluginProvenance(unittest.TestCase):
         observation["identity"]["version"] = "changed"
         self.assertEqual(identity["version"], "1.0.0")
 
-    def test_legacy_activation_preserves_unknown_requirements(self):
+    def test_activation_preserves_explicitly_unknown_requirements(self):
         operation = _operation(_event("gui.project.configuration.effective", {
             "profile": {"type_id": _TYPE}, "tools": [{"name": _TOOL}],
+            "plugins": {"project_type": None, "tools": {_TOOL: None}},
         }))
         items = plugin_observations(operation.events)
         self.assertEqual([x["name"] for x in items], [_TYPE, _TOOL])
@@ -338,3 +341,45 @@ class TestPluginProvenance(unittest.TestCase):
                                                return_value=()):
             with self.assertRaisesRegex(ValueError, _TOOL):
                 preflight_plugins((operation,))
+
+    def test_missing_required_plugin_metadata_is_invalid(self):
+        cases = (
+            ("gui.project.configuration.effective", {
+                "profile": {"type_id": _TYPE}, "tools": [{"name": _TOOL}],
+            }),
+            ("gui.project.configuration.effective", {
+                "profile": {"type_id": _TYPE}, "tools": [{"name": _TOOL}],
+                "plugins": {"project_type": None, "tools": {}},
+            }),
+            ("gui.project.configuration.effective", {
+                "profile": {}, "tools": [],
+                "plugins": {"project_type": None, "tools": {}},
+            }),
+            ("gui.project.configuration.effective", {
+                "profile": {"type_id": _TYPE}, "tools": [None],
+                "plugins": {"project_type": None, "tools": {}},
+            }),
+            ("turn.settings.snapshot", {"project_type_plugin": None}),
+            ("tool.run.started", {"name": _TOOL}),
+            ("tool.run.started", {"plugin": None}),
+            ("tool.run.started", {"name": [], "plugin": None}),
+        )
+        for kind, details in cases:
+            with self.subTest(kind=kind, details=details):
+                items = plugin_observations((_event(kind, details),))
+                self.assertEqual(len(items), 1)
+                self.assertEqual(items[0]["status"], "invalid")
+                self.assertIsNone(items[0]["identity"])
+                self.assertTrue(items[0]["error"])
+
+    def test_unavailable_turn_identity_remains_unknown(self):
+        # Current turn producers omit an unavailable project-type identity.
+        for data in ({"project_type_id": _TYPE}, {
+                "project_type_id": _TYPE, "project_type_plugin": None}):
+            with self.subTest(data=data):
+                items = plugin_observations((
+                    _event("turn.settings.snapshot", data),
+                ))
+                self.assertEqual(len(items), 1)
+                self.assertEqual(items[0]["status"], "unknown")
+                self.assertEqual(items[0]["name"], _TYPE)

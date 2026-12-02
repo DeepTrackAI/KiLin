@@ -171,18 +171,47 @@ class TestFormatVersions(unittest.TestCase):
             "summary", "original", "replayed", "files", "final_state",
             "embedding_evaluation",
         )}
+        self.assertEqual(comparison.COMPARISON_FORMAT_VERSION, 2)
         payload.update(format_version=comparison.COMPARISON_FORMAT_VERSION,
                        alignment={"status": "complete"}, operations=[],
                        report_issues=[])
+        for side in ("original", "replayed"):
+            payload[side].update(event_count=0, event_counts={})
         path.write_text(json.dumps(payload), encoding="utf-8")
         self.assertEqual(analysis.load_report(path), payload)
-        for invalid in _INVALID_VERSIONS:
+        # Comparison reports have an independent format generation.
+        for invalid in (True, False, 1, 1.0, 2.0, "1", "2", None, 0, 3,
+                        "missing"):
             with self.subTest(version=invalid):
-                path.write_text(json.dumps(dict(payload,
-                                                format_version=invalid)),
-                                encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "format version"):
+                data = dict(payload, format_version=invalid)
+                if invalid == "missing":
+                    del data["format_version"]
+                path.write_text(json.dumps(data), encoding="utf-8")
+                before = path.read_bytes()
+                with self.assertRaisesRegex(
+                        ValueError, "format version; regenerate"):
                     analysis.load_report(path)
+                self.assertEqual(path.read_bytes(), before)
+        # Exercise the same loader with a nonempty independent inventory.
+        for side in ("original", "replayed"):
+            payload[side].update(event_count=2, event_counts={"ask": 2})
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        self.assertEqual(analysis.load_report(path), payload)
+        for side in ("original", "replayed"):
+            for missing in (True, False):
+                with self.subTest(side=side, missing_counts=missing):
+                    data = deepcopy(payload)
+                    if missing:
+                        del data[side]["event_counts"]
+                    else:
+                        data[side]["event_counts"] = {"ask": 3}
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    before = path.read_bytes()
+                    with self.assertRaisesRegex(
+                            ValueError,
+                            "independent event counts; regenerate"):
+                        analysis.load_report(path)
+                    self.assertEqual(path.read_bytes(), before)
 
     def test_receipts_validate_independent_generations(self):
         original = self.root / "example_original"

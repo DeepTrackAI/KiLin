@@ -6,7 +6,7 @@ creating or archiving a destination.
 
 Key Features
 ------------
-- Preserve unknown identities in older traces without reconstructing them.
+- Validate required metadata and retain genuinely unknown identities.
 - Compare captured identities at matching command boundaries.
 - Resolve historical and current plugin requirements before replay.
 
@@ -37,9 +37,11 @@ from .traces import TraceEvent
 
 __all__ = []
 
+_MISSING = object()
+
 
 def _observation(
-    event: TraceEvent, scope: str, kind: str, name: str, identity: object,
+    event: TraceEvent, scope: str, kind: str, name: object, identity: object,
 ) -> dict:
     """Decode an optional portable identity without consulting a catalog.
 
@@ -51,10 +53,10 @@ def _observation(
         Opening, turn, or tool execution boundary.
     kind: str
         Project type or tool identity category.
-    name: str
+    name: object
         Identifier recorded independently of the identity payload.
     identity: object
-        Optional identity payload. None represents unknown provenance.
+        Identity payload; None is unknown and _MISSING is a missing field.
 
     Returns
     -------
@@ -64,7 +66,14 @@ def _observation(
     """
 
     result = {"sequence": event.sequence, "scope": scope, "kind": kind,
-              "name": name, "status": "unknown", "identity": None}
+              "name": name if isinstance(name, str) else None,
+              "status": "unknown", "identity": None}
+    if not isinstance(name, str) or not name:
+        result.update(status="invalid", error="Missing plugin identifier.")
+        return result
+    if identity is _MISSING:
+        result.update(status="invalid", error="Missing plugin identity field.")
+        return result
     if identity is None:
         return result
     key = "type_id" if kind == "project_type" else "name"
@@ -94,9 +103,9 @@ def plugin_observations(events: tuple[TraceEvent, ...]) -> list[dict]:
     Returns
     -------
     list[dict]
-        Chronological observations. Legacy configurations retain known IDs
-        but explicitly unknown identities. Invalid optional provenance is
-        reported without pretending it is a verified identity.
+        Chronological observations. Required metadata must be present.
+        Explicitly unknown identities and unavailable turn identities are
+        retained without inferring them from an installed catalog.
 
     """
 
@@ -108,38 +117,41 @@ def plugin_observations(events: tuple[TraceEvent, ...]) -> list[dict]:
             name = (profile.get("type_id")
                     if isinstance(profile, dict) else None)
             tools = data.get("tools")
-            names = sorted({entry["name"] for entry in tools
-                            if isinstance(entry, dict)
-                            and isinstance(entry.get("name"), str)}) if (
-                                isinstance(tools, list)) else []
-            snapshot = data.get("plugins", {"project_type": None,
-                                            "tools": dict.fromkeys(names)})
-            if (not isinstance(snapshot, dict)
+            snapshot = data.get("plugins")
+            if (not isinstance(name, str) or not name
+                    or not isinstance(tools, list)
+                    or not all(isinstance(entry, dict)
+                               and isinstance(entry.get("name"), str)
+                               and entry["name"] for entry in tools)
+                    or not isinstance(snapshot, dict)
                     or set(snapshot) != {"project_type", "tools"}
                     or not isinstance(snapshot["tools"], dict)
-                    or set(snapshot["tools"]) != set(names)):
+                    or set(snapshot["tools"]) != {
+                        entry["name"] for entry in tools}):
                 result.append({"sequence": event.sequence, "scope": "open",
-                               "kind": "project_type", "name": name,
+                               "kind": "project_type",
+                               "name": (name if isinstance(name, str)
+                                        else None),
                                "status": "invalid", "identity": None,
-                               "error": "Invalid plugin snapshot."})
+                               "error": "Invalid or missing plugin snapshot."})
                 continue
-            if isinstance(name, str):
-                result.append(_observation(event, "open", "project_type",
-                                           name, snapshot["project_type"]))
-            for tool in names:
+            result.append(_observation(event, "open", "project_type",
+                                       name, snapshot["project_type"]))
+            for tool in sorted(snapshot["tools"]):
                 result.append(_observation(event, "open", "tool", tool,
                                            snapshot["tools"][tool]))
         elif event.event_type == "turn.settings.snapshot":
-            name = data.get("project_type_id")
-            if isinstance(name, str):
-                result.append(_observation(event, "turn", "project_type",
-                                           name, data.get(
-                                               "project_type_plugin")))
+            # The producer omits an unavailable project-type identity.
+            result.append(_observation(
+                event, "turn", "project_type", data.get("project_type_id"),
+                data.get("project_type_plugin"),
+            ))
         elif event.event_type == "tool.run.started":
-            name = data.get("name")
-            if isinstance(name, str):
-                result.append(_observation(event, "execution", "tool",
-                                           name, data.get("plugin")))
+            # Unlike turn settings, tool execution always records the key.
+            result.append(_observation(
+                event, "execution", "tool", data.get("name"),
+                data.get("plugin", _MISSING),
+            ))
     return result
 
 

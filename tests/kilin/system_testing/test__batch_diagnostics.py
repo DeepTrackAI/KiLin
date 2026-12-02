@@ -8,7 +8,8 @@ from copy import deepcopy
 import unittest
 
 from kilin.system_testing.analysis import (
-    batch_overview, event_inventory, question_explorer,
+    batch_overview, event_inventory, event_inventory_html,
+    question_explorer,
     _release_agreement_rows, _release_totals,
 )
 from kilin.system_testing.batch import (
@@ -95,6 +96,39 @@ class TestDiagnostics(unittest.TestCase):
         groups = group_issues(issues, data)
         group = next(g for g in groups if g["code"] == "capability.changed")
         self.assertEqual(group["question_number"], 1)
+
+    def test_missing_independent_counts_are_not_reconstructed(self):
+        data = report()
+        # The old reconstruction would accept these reconciled stage counts.
+        for side in ("original", "replayed"):
+            del data[side]["event_counts"]
+            data[side]["outside_commands"] = {"event_counts": {"close": 1}}
+        data["operations"] = [{"original_sequence": 1, "stages": [{
+            "event_type": "ask", "original": {"count": 1},
+            "replayed": {"count": 1}}]}]
+        before = deepcopy(data)
+        inventory = event_inventory(data)
+        self.assertFalse(inventory["complete"])
+        self.assertEqual(inventory["counts"], {"original": {}, "replayed": {}})
+        self.assertEqual(inventory["differences"], [])
+        self.assertIn("Regenerate", event_inventory_html(data))
+        self.assertIn("events.coverage", [i["code"] for i in
+                                          collect_issues(data, {})])
+        self.assertEqual(data, before)
+
+    def test_independent_inventory_requires_valid_counts_and_totals(self):
+        for counts, total in ((None, 2), ({"ask": True}, 1),
+                              ({"ask": -1}, -1), ({"ask": 2.0}, 2),
+                              ({1: 2}, 2), ({"ask": 2}, 1),
+                              ({"ask": 2}, 2.0), ({"ask": 1}, True)):
+            with self.subTest(counts=counts, total=total):
+                data = report()
+                data["replayed"].update(event_counts=counts,
+                                        event_count=total)
+                inventory = event_inventory(data)
+                self.assertFalse(inventory["complete"])
+                self.assertEqual(inventory["counts"]["original"], {"ask": 2})
+                self.assertEqual(inventory["differences"], [])
 
     def test_event_attribution_with_cancelling_counts(self):
         data = report()

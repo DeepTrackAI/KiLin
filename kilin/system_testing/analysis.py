@@ -585,7 +585,7 @@ def load_report(path: str | Path) -> dict:
     Raises
     ------
     ValueError
-        Unsupported schema or malformed top-level sections.
+        Unsupported schema, malformed sections or invalid event inventory.
     OSError
         Report cannot be read.
 
@@ -596,7 +596,8 @@ def load_report(path: str | Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     if type(_at(data, "format_version")) is not int or (
             data["format_version"] != COMPARISON_FORMAT_VERSION):
-        raise ValueError("Unsupported comparison report format version.")
+        raise ValueError("Unsupported comparison report format version; "
+                         "regenerate the comparison report.")
     for key in ("alignment", "summary", "original", "replayed", "files",
                 "final_state", "embedding_evaluation"):
         if not isinstance(data.get(key), dict):
@@ -609,6 +610,9 @@ def load_report(path: str | Path) -> dict:
     if data["alignment"].get("status") not in (
             "complete", "diverged", "invalid_recording"):
         raise ValueError("Unknown alignment status.")
+    if not event_inventory(data)["complete"]:
+        raise ValueError("Missing or invalid independent event counts; "
+                         "regenerate the comparison report.")
     return data
 
 
@@ -886,10 +890,11 @@ def overview(data: dict) -> str:
 
 
 def event_inventory(data: dict) -> dict:
-    """Count events in aligned commands and outside command boundaries.
+    """Check the independent event inventories recorded for both sides.
 
-    Prefer independent counts from PR5. Legacy reports require complete
-    alignment and reconciled totals before claiming full coverage.
+    Counts must reconcile with each recording's total independently of
+    alignment. Missing or malformed inventories cannot establish event
+    differences and are never reconstructed from aligned operations.
 
     Parameters
     ----------
@@ -899,47 +904,22 @@ def event_inventory(data: dict) -> dict:
     Returns
     -------
     dict
-        Count coverage, per-side inventories and event-type
-        differences.
+        Count coverage, per-side inventories and event-type differences.
 
     """
     counts = {side: Counter() for side in SIDES}
     expected = {side: _at(data, side, "event_count") for side in SIDES}
-    independent = all(isinstance(_at(data, s, "event_counts"), dict)
-                      for s in SIDES)
-    complete = independent or data["alignment"].get("status") == "complete"
+    complete = True
     for side in SIDES:
-        if independent:
-            raw = data[side]["event_counts"]
-            if all(isinstance(k, str) and type(v) is int and v >= 0
-                   for k, v in raw.items()):
-                counts[side].update(raw)
-            else:
-                complete = False
-            if sum(counts[side].values()) != expected[side]:
-                complete = False
-            continue
-        outside = _at(data, side, "outside_commands", "event_counts")
-        if not isinstance(outside, dict):
+        raw = _at(data, side, "event_counts")
+        if not isinstance(raw, dict) or not all(
+                isinstance(k, str) and type(v) is int and v >= 0
+                for k, v in raw.items()):
             complete = False
-        for name, count in _dict(outside).items():
-            if type(count) is int and count >= 0:
-                counts[side][name] += count
-            else:
-                complete = False
-        for op in data["operations"]:
-            for stage in _list(op.get("stages")):
-                record = stage.get(side)
-                if record is None:
-                    continue
-                name = stage.get("event_type")
-                count = _at(record, "count")
-                if (not isinstance(name, str) or type(count) is not int
-                        or count < 0):
-                    complete = False
-                    continue
-                counts[side][name] += count
-        if sum(counts[side].values()) != expected[side]:
+            continue
+        counts[side].update(raw)
+        if (type(expected[side]) is not int or
+                sum(counts[side].values()) != expected[side]):
             complete = False
     differences = []
     if complete:
@@ -1066,7 +1046,8 @@ def event_inventory_html(data: dict, *, original=None, replayed=None,
          sum(result["counts"][side].values())) for side in SIDES])
     if not result["complete"]:
         return _wrap(body + "<p>Complete event inventory unavailable; "
-                     "do not interpret partial counts as differences.</p>")
+                     "do not interpret partial counts as differences. "
+                     "Regenerate the comparison report.</p>")
     differences = result["differences"]
     if differences:
         body += _table(("Event type", "Original", "Replay", "Delta"), [
@@ -1118,7 +1099,7 @@ def _release_measurements(data: dict) -> dict:
     Parameters
     ----------
     data: dict
-        Native comparison snapshot, possibly a partial or older report.
+        Native comparison snapshot, possibly from an incomplete recording.
 
     Returns
     -------
@@ -2474,7 +2455,8 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
          sum(events["counts"][side].values())) for side in SIDES])
     if not events["complete"]:
         lines += ["Complete inventory unavailable; partial counts are not "
-                  "interpreted as differences.", ""]
+                  "interpreted as differences. Regenerate the comparison "
+                  "report.", ""]
     elif events["differences"]:
         lines += _md_table(("Event type", "Original", "Replay", "Delta"), [
             (r["event_type"], r["original"], r["replayed"], r["delta"])
