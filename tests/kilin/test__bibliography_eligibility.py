@@ -122,6 +122,22 @@ class TestBibliographyEligibility(unittest.TestCase):
         self.assertFalse(paper_request("Which papers are in refs.bbl?"))
         self.assertFalse(bibliography_lookup("Show refs.bib.txt"))
 
+    def test_paper_words_inside_source_filenames(self) -> None:
+        """Distinguish document names from paper-discovery requests."""
+
+        for question in (
+            "Describe manuscript.txt and supplement.txt.",
+            "Compare article.tex and SI.tex.",
+            "Read notes/article.tex.",
+            "Explain `paper.md`.",
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(paper_request(question))
+        self.assertTrue(paper_request(
+            "Which papers discuss the method in article.tex?"
+        ))
+        self.assertTrue(bibliography_lookup("Find refs.bib entries."))
+
     def test_fusion_and_reference_candidates_before_limits(self) -> None:
         """A bibliography cannot occupy a paper slot in any channel."""
 

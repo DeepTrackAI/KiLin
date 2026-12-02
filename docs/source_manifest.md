@@ -18,6 +18,13 @@ See [Retrieval](retrieval_pipeline.md#source-views-and-operation-snapshots),
 [GUI editing](../kilin/gui/README.md#source-organization), and
 [semantic replay](system_testing.md#semantic-source-organization).
 
+For an ordinary answer explicitly naming a dependent file, KíLín can use a
+restricted physical lookup instead of independent-document discovery. Naming
+both a manuscript and its supplement permits both named operands without
+creating a separate paper candidate or widening the search to unrelated
+files. A request naming only the manuscript continues to use its configured
+logical evidence group. Document-only tools retain their stricter policies.
+
 ## Ownership and initialization
 
 | Record | Owner and meaning |

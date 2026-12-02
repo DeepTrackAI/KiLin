@@ -866,6 +866,47 @@ class TestRouting(unittest.TestCase):
                     self.assertIn("set by the question's wording",
                                   decision.fallback)
 
+    def test_recorded_source_grounding_and_overview_requests(self) -> None:
+        """Preserve source-based drafting and ordinary evidence queries."""
+
+        cases = (
+            ("literature", "Summarize the acquisition and analysis "
+             "parameters reported in the new notes, with evidence for each.",
+             "question_answering", "question_answering"),
+            ("literature", "Summarize article.tex.",
+             "question_answering", "paper_overview"),
+            ("writing", "Write a concise abstract from study_a.txt. "
+             "Preserve the reported sample size, drift values and units; "
+             "identify the data as synthetic.", "writing", "grounded_writing"),
+            ("writing", "Suggest a clearer abstract for article.tex, keeping "
+             "its scientific meaning and LaTeX commands.",
+             "writing", "grounded_writing"),
+            ("writing", "Rewrite the paragraph about retrieval-augmented "
+             "generation in article.tex for clarity.",
+             "grounded_writing", "grounded_writing"),
+            ("writing", "Rewrite this abstract for clarity.",
+             "grounded_writing", "writing"),
+            ("creative_brainstorming", "Design a feasible first experiment "
+             "using the constraints in constraints.md and state a falsifying "
+             "result.", "develop_idea", "grounded_ideation"),
+            ("creative_brainstorming", "Invent three wild ideas from "
+             "imagination alone.", "open_ideation", "open_ideation"),
+        )
+        for kind, question, routed, expected in cases:
+            with self.subTest(kind=kind, question=question):
+                config = project_type(kind)
+                reply = json.dumps({"intent": routed, "standalone": True})
+                with patch.object(answering, "side_reply",
+                                  return_value=reply):
+                    decision = answering.route_question(
+                        object(), config, [], question,
+                    )
+                self.assertEqual(decision.intent, expected)
+                if expected in ("grounded_writing", "grounded_ideation"):
+                    self.assertEqual(
+                        config.intents[expected].retrieval_mode, "search",
+                    )
+
     def test_code_routing_cues_preserve_listing_and_generation(
         self,
     ) -> None:

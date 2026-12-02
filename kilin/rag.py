@@ -4957,12 +4957,19 @@ class RAGSession:
         named = named_paths(request.question, known, authors=True)
         if any(path not in selected for path in named):
             raise SourceViewConflict("Named source is no longer selected.")
-        if bibliography_lookup(request.question, named) or (
-            named and not paper_request(request.question)
-            and any(path not in project_view.targets for path in named)
-        ):
+        # An explicit physical operand may be a dependent file even in a
+        # paper-oriented question. Keep document discovery strict, but use
+        # physical lookup for the named operands of this ordinary answer.
+        if bibliography_lookup(request.question, named):
             policy = replace(policy, purpose="lookup", grouped=False)
             project_view = resolve_source_view(inspection, inventory, policy)
+        elif named and any(path not in project_view.targets for path in named):
+            policy = replace(policy, purpose="lookup", grouped=False,
+                             related_evidence=(), related_lookup=())
+            return resolve_source_view(
+                inspection, inventory, policy,
+                SourceScope("restricted", tuple(named)),
+            )
         scope, _ = document_scope(
             request, self._ask_router if route_scope else _all_documents,
             list(known), self._card_metadata(view=project_view),
@@ -4983,7 +4990,8 @@ class RAGSession:
                 and not paper_request(request.question)
                 and any(path not in project_view.targets for path in scope)):
             policy = replace(policy, purpose="lookup", grouped=False)
-        mode = "preferred" if compare and len(scope) == 1 else "restricted"
+        mode = ("preferred" if compare and len(scope) == 1
+                and policy.purpose == "document" else "restricted")
         return resolve_source_view(
             inspection, inventory, policy, SourceScope(mode, tuple(scope)),
         )

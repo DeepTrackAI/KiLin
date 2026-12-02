@@ -34,6 +34,7 @@ import re
 from typing import TYPE_CHECKING, Final, TypeAlias
 from unicodedata import normalize
 
+from kilin.source_eligibility import without_source_filenames
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY,
     TOOL_PROJECT_SUMMARY,
@@ -86,7 +87,9 @@ _PROJECT_SCOPE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:whole|entire)\s+(?:project|collection)|"
     r"(?:all|every)\s+(?:of\s+)?(?:the\s+)?"
     r"(?:papers|documents|articles)|"
-    r"project\s+report)\b", re.I,
+    r"(?:project|collection)\s+(?:report(?:\s+templates?)?|templates?)|"
+    r"summari[sz]e\s+(?:this|the|my|our)\s+(?:project|collection))\b",
+    re.I,
 )
 _DOCUMENT_SCOPE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:one|single|individual)\s+(?:paper|document|article)|"
@@ -524,7 +527,7 @@ def report_intent_override(
                 if intent.tool is not None and intent.tool.name == owner]
         for owner in _OWNERS
     }
-    action = without_report_references(question)
+    action = without_source_filenames(without_report_references(question))
     if LIST_TEMPLATES.search(action) or CHECK_TEMPLATE.search(action):
         # The existing inventory/check operation belongs to the document
         # tool but may describe both namespaces without running a report.

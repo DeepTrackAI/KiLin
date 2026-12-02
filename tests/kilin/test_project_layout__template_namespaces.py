@@ -152,6 +152,55 @@ class TestTemplateNamespaces(unittest.TestCase):
             f"use templates/{_PAPER}/shared_summary.md for study.pdf"
         ))
 
+    def test_recorded_report_requests_and_source_filename(self) -> None:
+        """Route whole-collection formats and leave source names alone."""
+
+        config = with_project_routing(project_type("literature"),
+                                      self.project.root)
+        for name in ("literature_table", "project_overview"):
+            question = (
+                f"Summarize this collection using the {name} project "
+                "template. Cover all three synthetic studies without "
+                "merging their numerical results."
+            )
+            for wording in (
+                question, f"Use the {name} template to summarize "
+                "this collection.",
+                f"Use templates/project_summary/{name}.md.",
+            ):
+                with self.subTest(wording=wording):
+                    self.assertEqual(_cued_intent(config, wording),
+                                     "templated_project_report")
+                    template = choose_project_template(
+                        wording, self.collection, "choose",
+                    )
+                    self.assertEqual(template.name, name)
+        for kind in ("literature", "writing"):
+            config = with_project_routing(project_type(kind),
+                                          self.project.root)
+            for question in (
+                "Which submission requirements come from "
+                "softwarex-osp-template.tex? Separate those instructions "
+                "from evidence about what the KíLín implementation does.",
+                "Check softwarex-osp-template.tex.",
+                "Explain the requirements from journal-template.md.",
+            ):
+                with self.subTest(kind=kind, question=question):
+                    self.assertNotIn(_cued_intent(config, question), (
+                        "templated_report", "templated_project_report",
+                    ))
+            for question in (
+                "Write a report using templates/generate_paper_summary/"
+                "technical_summary.md for study.txt.",
+                "Use the technical_summary template for study.txt.",
+                "Check template templates/generate_paper_summary/"
+                "technical_summary.md.",
+            ):
+                with self.subTest(kind=kind, question=question):
+                    self.assertIn(_cued_intent(config, question), (
+                        "technical_summary", "templated_report",
+                    ))
+
     def test_exact_qualified_names_in_both_namespaces(self) -> None:
         names = (
             "lab", "lab notes", "lab_notes", "lab-notes", "lab.v2", "_lab",

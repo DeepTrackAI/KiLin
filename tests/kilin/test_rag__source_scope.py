@@ -778,6 +778,36 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(view.operation.policy.purpose, "lookup")
         self.assertEqual(view.lookup, (self.si,))
 
+    def test_explicit_linked_sources_in_ordinary_answers(self):
+        """Rank only the named files, without creating paper candidates."""
+
+        intent = replace(_intent(), retrieval_strategy="source_first",
+                         related_evidence=("supplement_to",),
+                         related_lookup=("bibliography_for",))
+        for question in (
+            "Compare manuscript.md and supplement.md.",
+            "Compare the paper manuscript.md and supplement.md.",
+        ):
+            with self.subTest(question=question):
+                view = self.session._ordinary_source_view(
+                    ToolRequest(question, "memory"), intent, compare=True,
+                    route_scope=True,
+                )
+                self.assertEqual(view.operation.policy.purpose, "lookup")
+                self.assertEqual(view.operation.scope.mode, "restricted")
+                self.assertEqual(set(view.lookup), {self.a, self.si})
+                self.assertEqual(view.candidates, ())
+                result = self.retrieve(view, count=4)
+                self.assertEqual({item.path for item in result.passages},
+                                 {self.a, self.si})
+        # A document-only tool must still reject a dependent target.
+        with self.assertRaises(ValueError):
+            self.view(self.si)
+        view = self.session._ordinary_source_view(
+            ToolRequest("Explain manuscript.md", "memory"), intent,
+        )
+        self.assertEqual(set(view.evidence), {self.a, self.si})
+
     def test_explicit_lookup_operand_precedes_earlier_paper(self):
         view = self.session._ordinary_source_view(
             ToolRequest("Find refs.bib entries about this paper", "memory",

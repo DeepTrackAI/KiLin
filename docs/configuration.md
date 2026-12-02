@@ -153,7 +153,12 @@ with only a few relevant sources may return fewer passages. Writing
 uses larger evidence budgets for drafting, research, and verification;
 the two brainstorming types prioritize different behavior. Brainstorming (Creative)
 defaults to source-free ideation and searches when its
-selected intent calls for evidence. Brainstorming (Grounded) searches
+selected intent calls for evidence, including experiment design explicitly
+based on a named source. Writing requests explicitly drafting or revising
+from a named source use grounded writing; editing supplied prose alone
+can remain source-free. Report routing distinguishes ordinary source
+filenames containing "template" from report-format requests.
+Brainstorming (Grounded) searches
 the indexed project sources for every substantive ideation intent.
 Code Repository uses hybrid search and the saved project-profile
 `retrieval_count` instead of these source-first limits. Larger evidence
