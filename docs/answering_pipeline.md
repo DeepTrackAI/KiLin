@@ -129,14 +129,27 @@ to reconstruct missing activity data.
 ## Intent routing and fallback
 
 `answering.route_question()` takes the question, project type and compact
-representations of prior turns. First, a configured shortcut pattern can
-match without an additional LLM call. Otherwise a router model produces a
+representations of prior turns. If the active conversation has no eligible
+turn (including when all earlier turns are small talk or excluded by
+feedback), intents with `reuse` retrieval or a tool declaring
+`follows_up=True` are unavailable. They are omitted from the router prompt
+and cannot be selected through shortcuts, wording cues, repeated-question
+choices, or a retry or fallback. This restriction does not depend on
+whether other conversations in the project contain saved answers. Tools
+with only `follows_up_when` remain available: for example, a line rewrite
+can operate directly on a named document without a previous writing check.
+An eligible configured shortcut pattern can match without an additional
+LLM call. Otherwise a router model produces a
 structured decision (`RouteDecision`) with intent, standalone/follow-up
 judgment and related prior-turn identifiers. Parsed IDs are checked against
 available history and additional reference or distinctive-term heuristics;
 not every related ID proposed by the model is automatically accepted.
 Invalid or unusable router output falls back to the project's default
-intent rather than interpreting an arbitrary tool name.
+intent when eligible, rather than interpreting an arbitrary tool name.
+If the default is unavailable, a suitable allowed ordinary intent is used;
+if no valid choice or safe fallback exists, routing fails explicitly.
+The eligibility check does not require earlier source evidence: individual
+follow-up tools still validate whether the earlier result is usable.
 
 A question with the same normalized wording as an earlier question is
 recognized as a repeat; only case, Unicode compatibility, whitespace and
@@ -215,7 +228,7 @@ decision. `select_history()` applies the intent's policy:
 After the router call, two kinds of wording rules from the project type
 can change its intent; the router's related turns and standalone
 judgement are kept. An intent's `cues` are patterns searched in the
-question: the first intent, in the project type's order, whose cue
+question: the first eligible intent, in the project type's order, whose cue
 matches replaces the router's choice ("give me an overview of the Smith
 paper" is `paper_overview`, "how does X differ from Y" is
 `compare_sources`). Without a cue, the wording can rule out the router's
@@ -229,9 +242,10 @@ that it found no earlier answer. A question sent to such a tool always
 relates to an earlier turn (the last one that is not small talk, when the
 router names none); a tool with `follows_up_when` (`writing_check`, for
 "rephrase line 75") does so only for the questions it accepts, and is not
-ruled out for naming a file. The router is then asked once more with
-the ruled-out intents left out of the list; when that call fails or still
-names one of them, the default intent is used.
+ruled out for naming a file. When a router reply selects an unavailable
+or ruled-out intent, the router is asked once more with those intents
+left out of the list. If that call fails or still names one of them, an
+allowed ordinary fallback is used, preferring the default.
 
 Before routing, tools with a `routing` callback add cues and descriptions
 built from the project's own files (`with_project_routing`):
