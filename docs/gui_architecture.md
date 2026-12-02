@@ -161,8 +161,9 @@ settings or workspace files.
 
 An existing project's profile remains authoritative. `gui/model_settings.py`
 stores GUI-specific effort/search/router choices there rather than replacing
-them from current global defaults. Its controlled legacy import is not a
-general project migration. For changes to the saved source tree or resources,
+them from current global defaults. Only missing settings are initialized;
+obsolete sidecars are not read or removed. For changes to the saved source
+tree or resources,
 use the [workspace APIs](project_workspaces.md#creation-opening-and-explicit-updates).
 
 ## Operation lifecycle and answer display

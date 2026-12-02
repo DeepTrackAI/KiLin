@@ -229,8 +229,8 @@ may require controlled evaluation.
 `RAGSession` normally holds an answering chat session, embedding session and
 possibly a separate router session. The core loads the selected router ID
 from the project's `[router]` section (separately for MLX and PyTorch).
-When absent, it checks the legacy `effort_levels.json` router choice, then
-uses the packaged `DEFAULT_ROUTER_MODEL_*` for the selected backend. An
+When absent, it uses the packaged `DEFAULT_ROUTER_MODEL_*` for the selected
+backend, unless an initial choice is supplied to `read_router_model()`. An
 explicit `RAGSession(router_model=...)` overrides that choice for the
 session without changing `profile.ini`. Core callers do not need the GUI
 to read or update router configuration: use

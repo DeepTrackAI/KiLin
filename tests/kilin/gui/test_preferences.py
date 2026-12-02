@@ -128,7 +128,10 @@ class TestGUIPreferences(unittest.TestCase):
     def test_invalid_preferences_are_not_silently_replaced(self) -> None:
         """Preserve malformed data and identify the offending setting."""
 
+        old_levels = preferences.default_effort_levels("mlx")
+        old_levels[0]["retrieval"] = 5
         invalid = (
+            json.dumps({"effort_levels": {"mlx": old_levels}}),
             "not JSON",
             "[]",
             '{"unrecognized": true}',
@@ -160,6 +163,20 @@ class TestGUIPreferences(unittest.TestCase):
         with self.assertRaises(ValueError):
             preferences.write_defaults({"router_models": {"bad": "id"}})
         self.assertEqual(self.path.read_bytes(), original)
+        # A current preference update must not silently discard extra keys.
+        levels = preferences.default_effort_levels("mlx")
+        for record in (
+            {"name": "Light"},
+            dict(levels[0], retrieval=5),
+            dict(levels[0], unknown=True),
+            dict(levels[0], name="Light | deep"),
+        ):
+            with self.subTest(record=record):
+                with self.assertRaises(ValueError):
+                    preferences.write_defaults({
+                        "effort_levels": {"mlx": [record, *levels[1:]]},
+                    })
+                self.assertEqual(self.path.read_bytes(), original)
 
     def test_packaged_file_and_alias_cannot_be_write_targets(self) -> None:
         """Prevent direct and symbolic-link writes to shipped resources."""
