@@ -987,6 +987,9 @@ source-card-kind filter. Omitted `scope` is project-wide; `scope=()` is an
 empty restriction. `scope_mode` explicitly selects the scope, or defaults
 to preferred for a single comparison operand and restricted for other
 explicit operands. Use `request.source_scope` for the normalized record.
+The private retrieval entry point requires an explicit normalized scope
+mode; there is no separate implicit named-document ranking path. Source
+selection prioritizes operands within the already authorized rankings.
 The current coordinator validates explicit operands against the captured
 physical inventory and handles empty restrictions without querying models.
 Both strategies support nonempty restricted and preferred operands and

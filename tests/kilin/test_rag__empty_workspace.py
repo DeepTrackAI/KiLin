@@ -127,7 +127,11 @@ class TestEmptyWorkspaceRAG(unittest.TestCase):
                         self.assertEqual(session._unsearchable_sources([]),
                                          [])
                         count = len(embedding.queries)
-                        self.assertEqual(session._retrieve("diffusion"), ())
+                        self.assertEqual(
+                            session._retrieve(
+                                "diffusion", scope_mode="project",
+                            ), (),
+                        )
                         self.assertEqual(len(embedding.queries), count)
                         self.assertEqual(len(session.turns), 2)
                     finally:

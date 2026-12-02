@@ -2362,6 +2362,7 @@ class RAGSession:
                         request, intent, route_scope=True, compare=comparison,
                     )
                     scope = operation_view.operation.scope.paths
+                    scope_mode = operation_view.operation.scope.mode
                 else:
                     scope, _ = document_scope(
                         request, self._ask_router,
@@ -2375,6 +2376,11 @@ class RAGSession:
                             and asks_for_all_sources(question)
                             and len(scope) == 1):
                         scope = ()
+                    scope_mode = (
+                        "project" if not scope else
+                        "preferred" if comparison and len(scope) == 1 else
+                        "restricted"
+                    )
                 # The query embedding is shared by initial and wider
                 # hybrid retrieval. Source-first already selects passages
                 # within its full hard budget, so it never widens here.
@@ -2394,6 +2400,7 @@ class RAGSession:
                         ANSWER_PHASE_RETRIEVING, message=message
                     ),
                     scope=scope,
+                    scope_mode=scope_mode,
                     **({"view": operation_view} if operation_view is not None
                        else {}),
                     prefer_source_code=intent.prefer_source_code,
@@ -5100,7 +5107,7 @@ class RAGSession:
         include_bibliographies: bool | None = None,
         _query_vectors: dict[str, list[float]] | None = None,
         view: SourceView | None = None,
-        scope_mode: ScopeMode | None = None,
+        scope_mode: ScopeMode,
     ) -> tuple[Evidence, ...]:
         """Run hybrid retrieval and deterministic context expansion.
 
@@ -5119,10 +5126,9 @@ class RAGSession:
             Receives a short message before and after each search step, for
             progress display. Defaults to ``None``.
         scope: Sequence[pathlib.Path], optional
-            Preferred documents from ``document_scope``. A single path
-            supplies the initial passages when available, but cross-file
-            expansion remains allowed. Requested sources are prioritized
-            and evidence provenance is labeled. Defaults to ``()``.
+            Explicit operands of the normalized scope. Preferred operands
+            are ranked first; restricted operands limit physical membership
+            when no resolved view is supplied. Defaults to ``()``.
         prefer_source_code: bool, optional
             Let each channel rank ``SOURCE_SEARCH_DEPTH`` times deeper and
             keep its best source-code results (``prefer_source_results``),
@@ -5152,9 +5158,9 @@ class RAGSession:
             from independent-document discovery. Defaults to None.
         view: SourceView | None, optional
             Frozen operation. Only its ranked physical members participate.
-        scope_mode: ScopeMode | None, optional
-            Explicit physical scope for callers without a resolved view.
-            None preserves the private legacy preference convention.
+        scope_mode: ScopeMode
+            Normalized project, preferred or restricted mode. A resolved
+            view supplies the authoritative scope and physical membership.
         _query_vectors: dict[str, list[float]] | None, optional
             Request-local cache of embeddings for repeated retrieval of
             the exact same formatted question. Never persisted or reused
@@ -5173,12 +5179,12 @@ class RAGSession:
         apply after expansion; other strategies keep their prior expansion
         behavior. Trace details use previews and evidence keeps full text.
 
-        The semantic loop already scores every chunk. Retain that complete
-        ranking for related-passage scoring and for ``_rank_everything``
-        when focusing on one document, without an additional query embedding.
-        This keeps the document's best passages available even when outside
-        the project-wide top results. Query scores are local to this call;
-        they are never reused across different queries or indexes.
+        The semantic loop already scores every eligible chunk. Retain that
+        ranking for source selection and related-passage scoring. Preferred
+        scopes rank eligible passages before prioritizing their operands;
+        restricted scopes rank only authorized physical members. Query
+        scores are local to this call and are never reused across different
+        queries or indexes.
 
         """
 
@@ -5196,6 +5202,8 @@ class RAGSession:
             if status_callback is not None:
                 status_callback(message)
 
+        if scope_mode not in ("project", "preferred", "restricted"):
+            raise ValueError("Unknown source scope mode.")
         if source_first is not None and (
             type(source_first) is not tuple
             or len(source_first) != 2
@@ -5235,7 +5243,7 @@ class RAGSession:
                 metadata=source_report,
                 exhaustive=source_limits.coverage == COVERAGE_EXHAUSTIVE,
                 requested=requested_source_count(question),
-                scope_mode=scope_mode, view=view,
+                view=view,
             )
             report("No indexed group evidence; skipping retrieval")
             return ()
@@ -5354,8 +5362,8 @@ class RAGSession:
                 )
                 if _query_vectors is not None:
                     _query_vectors[query_text] = query_vector
-            # The loop scorer already ranks every chunk. Retain its scores
-            # for focused retrieval and expansion, without embedding again.
+            # Retain complete eligible semantic scores for source selection
+            # and context expansion, without embedding the query again.
             semantic_results = semantic_search(
                 scoped.semantic,
                 query_text,
@@ -5496,7 +5504,6 @@ class RAGSession:
 
         # Source-first ranking can prioritize one or several named files.
         named = list(scope)
-        sources_chosen = False
         chosen_source_paths: tuple[Path, ...] = ()
         source_metadata: dict[str, object] = {}
         selected_groups: tuple[SourceGroup, ...] = ()
@@ -5543,8 +5550,6 @@ class RAGSession:
                 ),
                 requested=requested_source_count(question),
                 include_bibliographies=include_bibliographies,
-                **({"scope_mode": scope_mode}
-                   if scope_mode is not None else {}),
                 **({"view": view} if grouped else {}),
             )
             chosen_source_paths = tuple(
@@ -5565,34 +5570,11 @@ class RAGSession:
                               if item.chunk.path in allowed]
                 chunks = [chunk for chunk in chunks if chunk.path in allowed]
                 graph = scoped_graph(graph, allowed)
-            if chosen or scope_mode is not None:
-                combined = chosen
-                sources_chosen = True
-                report(
-                    f"Selected {len(combined)} original passages from "
-                    f"{len({r.chunk.path for r in combined})} sources"
-                )
-        # A named document supplies the primary passages; expansion may
-        # still add useful context from elsewhere in the repository.
-        if len(named) == 1 and not sources_chosen and scope_mode is None:
-            focused = [
-                result
-                for result in self._rank_everything(
-                    question,
-                    trace_turn_id,
-                    semantic_results=semantic_results,
-                )
-                if result.chunk.path == named[0]
-            ][:count]
-            if focused:
-                combined = focused
-                report(f"Kept the passages of {named[0].name}")
-                trace.emit(
-                    "retrieval.named_file.focused",
-                    component="retrieval",
-                    data={"path": str(named[0]), "count": len(focused)},
-                    turn_id=trace_turn_id,
-                )
+            combined = chosen
+            report(
+                f"Selected {len(combined)} original passages from "
+                f"{len({r.chunk.path for r in combined})} sources"
+            )
 
         # Every fused candidate, not only the kept top results, may lead to
         # code: retrieved documentation, module headers, and tests.
@@ -5664,11 +5646,6 @@ class RAGSession:
             # anchors authorize their evidence members, not lookup text.
             if not grouped:
                 allowed = set(chosen_source_paths)
-            expanded = [chunk for chunk in expanded if chunk.path in allowed]
-        elif (scope_mode is None and source_first is not None
-              and len(named) > 1):
-            # Retain explicit scopes for direct calls without evidence limits.
-            allowed = set(named)
             expanded = [chunk for chunk in expanded if chunk.path in allowed]
         if allowed is not None:
             expanded = [chunk for chunk in expanded if chunk.path in allowed]
@@ -6614,7 +6591,6 @@ class RAGSession:
         exhaustive: bool = False,
         requested: int = 0,
         include_bibliographies: bool = False,
-        scope_mode: ScopeMode | None = None,
         view: SourceView | None = None,
     ) -> list[HybridResult]:
         """Select sources by four-channel RRF, then original passages.
@@ -6634,9 +6610,10 @@ class RAGSession:
         max_sources: int
             Maximum sources to consider, within the passage count.
         compare: bool
-            Whether a single named source may include additional sources.
+            Whether to target at least two relevant sources when available.
         scope: Sequence[pathlib.Path]
-            Explicit source selections; several form a strict restriction.
+            Explicit operands to prioritize within eligible ranked sources.
+            Physical membership has already been resolved by the caller.
         trace_turn_id: str | None
             Trace identifier for this retrieval turn.
         per_source: int, optional
@@ -6653,12 +6630,6 @@ class RAGSession:
         include_bibliographies: bool, optional
             Allow bibliography text in explicit lookup. Defaults to False.
 
-        scope_mode: ScopeMode | None, optional
-            When supplied, channel membership has already been restricted
-            by the host; named operands are prioritized, not used to drop
-            permitted supporting members. None keeps the private legacy
-            convention.
-
         view: SourceView | None, optional
             Grouped document operation. Returns the complete ranking of
             selected groups' original evidence for final budget allocation.
@@ -6667,11 +6638,10 @@ class RAGSession:
         -------
         list[HybridResult]
             Original chunks selected from independently ranked sources.
-            Unless ``exhaustive`` or several sources are named, only
-            sources the question is about are used (``relevant_sources``:
-            a passage among the first ``count``, a named source, or the
-            best card match), at least two for a comparison and at least
-            ``requested``.
+            Unless ``exhaustive``, use sources relevant to the question
+            (``relevant_sources``: a passage among the first ``count``, a
+            named source, or the best card match), targeting at least two
+            for a comparison and at least ``requested`` when available.
 
         Notes
         -----
@@ -6713,15 +6683,7 @@ class RAGSession:
         else:
             available = [item for item in ranked_sources
                          if item.path in indexed_paths]
-        if scope_mode is not None:
-            available.sort(key=lambda item: item.path not in named)
-        elif len(named) > 1:
-            allowed = set(named)
-            available = [item for item in available if item.path in allowed]
-        elif len(named) == 1:
-            target = [item for item in available if item.path == named[0]]
-            others = [item for item in available if item.path != named[0]]
-            available = [*target, *others] if compare else target
+        available.sort(key=lambda item: item.path not in named)
 
         full_passages = hybrid_search(
             semantic=semantic,
@@ -6730,7 +6692,7 @@ class RAGSession:
             count=max(len(self.chunks), 1),
         )
         unrelated: list[Path] = []
-        if not exhaustive and (scope_mode is not None or len(named) < 2):
+        if not exhaustive:
             relevant = relevant_sources(
                 available,
                 full_passages,

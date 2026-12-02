@@ -373,6 +373,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                          [Path("one.py"), Path("two.py")])
         self.assertEqual(mocks.retrieve.call_args.kwargs["scope"],
                          (Path("one.py"),))
+        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
+                         "restricted")
 
     def test_document_answer_keeps_document_metadata(self) -> None:
         """Retain selected-document provenance and answer parameters."""
