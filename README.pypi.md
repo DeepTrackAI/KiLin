@@ -3,8 +3,8 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)"
-            srcset="https://raw.githubusercontent.com/DeepTrackAI/KiLin/v0.1.0b1/assets/brand/11-lockup-horizontal-dark.svg">
-    <img src="https://raw.githubusercontent.com/DeepTrackAI/KiLin/v0.1.0b1/assets/brand/10-lockup-horizontal-light.svg"
+            srcset="https://raw.githubusercontent.com/DeepTrackAI/KiLin/v0.1.0b2/assets/brand/11-lockup-horizontal-dark.svg">
+    <img src="https://raw.githubusercontent.com/DeepTrackAI/KiLin/v0.1.0b2/assets/brand/10-lockup-horizontal-light.svg"
          alt="KíLín mosaic qilin mascot and wordmark" width="620">
   </picture>
 </p>
@@ -12,12 +12,12 @@
 <p align="center"><strong>Your AI. Your Knowledge. Your Control.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b1">
-    <img src="https://img.shields.io/badge/release-0.1.0b1%20beta-orange"
-         alt="0.1.0b1 beta release"></a>
+  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b2">
+    <img src="https://img.shields.io/badge/release-0.1.0b2%20beta-orange"
+         alt="0.1.0b2 beta release"></a>
   <img src="https://img.shields.io/badge/Python-3.12-blue"
        alt="Python 3.12">
-  <a href="https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/LICENSE">
+  <a href="https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/LICENSE">
     <img src="https://img.shields.io/badge/license-Apache--2.0-blue"
          alt="Apache License 2.0"></a>
 </p>
@@ -44,13 +44,13 @@ grounded brainstorming, creative brainstorming, and researcher-directed
 reviewing. Source-grounded responses reference project files for independent
 inspection.
 
-**Version `0.1.0b1` (beta):** This is the first public prerelease.
+**Version `0.1.0b2` (beta):** This is the second public beta.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
 ## Installation
 
-**KíLín `0.1.0b1` requires Python 3.12.** Supported platforms are
+**KíLín `0.1.0b2` requires Python 3.12.** Supported platforms are
 Apple Silicon macOS and Linux; Windows support is experimental. Language
 model inference runs locally. Package and model downloads require network
 access unless previously cached.
@@ -60,22 +60,22 @@ access unless previously cached.
 In a Python 3.12 environment, install the GUI and its model backend:
 
 ```sh
-python -m pip install "kilin[app]==0.1.0b1"
+python -m pip install "kilin[app]==0.1.0b2"
 kilin-gui
 ```
 
 The `app` extra installs the graphical interface and the computation backend
 appropriate to the platform (MLX on supported Apple Silicon Macs, PyTorch
-elsewhere). For the core without the GUI, use `kilin==0.1.0b1`; to select a
+elsewhere). For the core without the GUI, use `kilin==0.1.0b2`; to select a
 backend explicitly, see the
-[model-management guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/model_management.md).
+[model-management guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/model_management.md).
 
 ### Experimental desktop installers
 
-The [v0.1.0b1 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b1)
+The [v0.1.0b2 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b2)
 includes two experimental desktop installers built from that version's
-source: `KiLin-0.1.0b1-macos-arm64.dmg` for Apple Silicon Macs (macOS 14+)
-and `KiLin-Setup-0.1.0b1.exe` for 64-bit Windows 10 or 11.
+source: `KiLin-0.1.0b2-macos-arm64.dmg` for Apple Silicon Macs (macOS 14+)
+and `KiLin-Setup-0.1.0b2.exe` for 64-bit Windows 10 or 11.
 
 The macOS launcher downloads Python 3.12 and dependencies on first launch;
 the Windows installer downloads them during setup. Model weights are
@@ -84,7 +84,7 @@ notarized production distribution:** the macOS app is ad-hoc signed and
 not notarized, while the Windows EXE is unsigned. Gatekeeper or Windows
 SmartScreen may display security warnings or block installation. Verify
 the downloaded files against the release checksums and read the
-[native installer guidance](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/release.md) before using them.
+[native installer guidance](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/release.md) before using them.
 
 Because these installers are not signed, macOS and Windows show a
 security warning the first time you open KíLín. To open it anyway:
@@ -109,7 +109,13 @@ The GUI requires a **beta invitation passkey** on first launch for each
 user account. Contact the project maintainers to obtain one. This is a
 local client-side check, not a security boundary; the open-source
 Python API does not require a passkey. See the
-[GUI guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/kilin/gui/README.md) for details.
+[GUI guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/kilin/gui/README.md) for details.
+
+Check the application version with `kilin --version` or inspect the full
+component inventory with `kilin --versions` (`--versions --json` for
+structured output). In the desktop app, open **Settings → Versions**.
+The report may contain local paths and plugin diagnostics. Review it
+before sharing. See the [versioning policy](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/versioning.md).
 
 To run KíLín from a source checkout, on macOS or Linux:
 
@@ -126,7 +132,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File setup/setup.ps1
 
 Then run `uv run kilin --gui`. Select the checkout's `.venv` Python
 kernel when following the tutorials. The
-[development guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/development.md)
+[development guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/development.md)
 covers setup, dependency and test requirements.
 
 ## Tutorials and documentation
@@ -137,20 +143,20 @@ diagnostic traces, project types, conversation memory, custom tools, an
 end-to-end research assistant, and LLM-assisted plugin development.
 
 Begin with the
-[complete tutorial guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/tutorials/README.md),
+[complete tutorial guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/README.md),
 or start directly with
-[10 — Setup](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/tutorials/10_setup.ipynb),
-[20 — Hugging Face models](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/tutorials/20_huggingface_models.ipynb),
-and [140 — Project chat](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/tutorials/140_project_chat.ipynb).
+[10 — Setup](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/10_setup.ipynb),
+[20 — Hugging Face models](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/20_huggingface_models.ipynb),
+and [140 — Project chat](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/140_project_chat.ipynb).
 Some notebooks need previously downloaded models; others work offline with
 bundled examples.
 
-The [technical documentation](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/README.md)
+The [technical documentation](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/README.md)
 explains the architecture, configuration, sources, retrieval, model
 management, tools, GUI, testing, and release procedures. In particular,
-see [workspace ownership](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/project_workspaces.md),
-[conversation memory](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/conversation_memory.md),
-and [extension interfaces](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/extension_interfaces.md).
+see [workspace ownership](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/project_workspaces.md),
+[conversation memory](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/conversation_memory.md),
+and [extension interfaces](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/extension_interfaces.md).
 
 ## Privacy and limitations
 
@@ -162,8 +168,8 @@ scientific correctness. Never share a workspace or trace archive assuming
 it has been anonymized.
 
 Read the
-[security notes](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/security.md)
-and [trace-recording guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/trace_recording.md)
+[security notes](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/security.md)
+and [trace-recording guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/trace_recording.md)
 for the implemented guarantees and limitations.
 
 ## Development
@@ -176,9 +182,9 @@ uv run --no-sync black --check kilin setup tests
 uv run --no-sync ruff check kilin setup tests
 ```
 
-Use the [development guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/development.md)
+Use the [development guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/development.md)
 for the complete test matrix, style conventions, and release validation.
-The [README publication guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/docs/readme_publication.md) explains how
+The [README publication guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/readme_publication.md) explains how
 branch-relative GitHub links become tag-pinned links in PyPI metadata.
 Contributions and issue reports can be filed at
 [DeepTrackAI/KiLin](https://github.com/DeepTrackAI/KiLin).
@@ -186,19 +192,19 @@ Contributions and issue reports can be filed at
 ## Citation
 
 If KíLín contributes to your research, please cite the **specific version**
-used. The [CITATION.cff](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/CITATION.cff)
+used. The [CITATION.cff](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/CITATION.cff)
 file provides version-specific software citation metadata for Io̍k-uí
 Tiunn, Joana B. Pereira, Carlo Manzo, and Giovanni Volpe.
 
 ## License and attribution
 
 KíLín's software is available under the
-[Apache License 2.0](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/LICENSE).
+[Apache License 2.0](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/LICENSE).
 The KíLín name, wordmark, logos, mascot, and other brand artwork have
-[separate branding terms](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/kilin/gui/icons/BRAND_LICENSE.md).
+[separate branding terms](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/kilin/gui/icons/BRAND_LICENSE.md).
 They may accompany authentic, unmodified KíLín releases, while modified
 software must not imply official endorsement. See the
-[brand-asset notes](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/assets/brand/README.md)
+[brand-asset notes](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/assets/brand/README.md)
 for the current artwork and its use.
 Bundled KaTeX assets retain their
-[third-party license](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b1/kilin/gui/web/katex/LICENSE).
+[third-party license](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/kilin/gui/web/katex/LICENSE).

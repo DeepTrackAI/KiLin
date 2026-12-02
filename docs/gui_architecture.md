@@ -42,6 +42,14 @@ the same recorder that saves and traces them. Browser phase timers estimate
 in-flight durations but do not produce activity labels. A character-by-
 character answer reveal does not necessarily reflect backend token timing.
 
+The application banner reads `kilin.__version__` through the native bridge.
+The application-wide Versions section uses the same core `version_info()`
+inventory as the CLI and Python API, plus the active project's immutable
+creation provenance. Requests are correlated and stale replies discarded.
+The panel does not require an active project or a loaded model; its JSON
+copy action includes the whole snapshot, including pending plugin identities
+and diagnostics. See the [versioning policy](versioning.md#version-reporting).
+
 ## Initial setup and project selection
 
 Startup retrieves model choices, backend readiness, project types and

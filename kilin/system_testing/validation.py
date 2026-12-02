@@ -32,6 +32,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+import kilin
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.models import (
@@ -40,7 +41,7 @@ from kilin.conversation_memory.models import (
 )
 from kilin.project import _read_project
 from kilin.repository import _manifest_files
-from kilin.workspace import _read_records
+from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
 from ._filesystem import is_incidental_metadata
 from ._plugin_provenance import plugin_observations
@@ -459,7 +460,8 @@ class _SourceHistory:
             path = safe_path(self.root, "sources.json")
             if path.exists() or self.origins:
                 raw = read_json(self.root, "sources.json")
-                _require(type(raw.get("version")) is int,
+                _require(type(raw.get("version")) is int and
+                         raw["version"] == SOURCE_MANIFEST_VERSION,
                          "Invalid source manifest version.")
             records = _read_records(path)
             observed = {}
@@ -1438,7 +1440,8 @@ def _environment_warnings(recording: Recording) -> list[ValidationIssue]:
 
     """
     differences = set()
-    versions = {}
+    # The executing checkout may differ from installed distribution metadata.
+    versions: dict[str, str | None] = {"kilin": kilin.__version__}
     for event in recording.events:
         if event.event_type != "trace.started":
             continue

@@ -26,7 +26,8 @@ Key Features
 - **Validated profiles**
 
     Read backend, model, query-format, scan, chunk, retrieval, and generation
-    settings.
+    settings. Capture immutable creation provenance independently of the
+    editable profile.
 
 - **GUI-independent workspace layout**
 
@@ -55,9 +56,13 @@ Module Structure
 
     Settings loaded from one project's profile.ini.
 
+- ``ProjectCreationProvenance``
+
+    Immutable application and project-type identity captured at creation.
+
 - ``QAProject``
 
-    Resolved paths and settings for one KíLín project.
+    Resolved paths, settings, and creation provenance for one project.
 
 - ``initialize_project``
 
@@ -144,8 +149,10 @@ from kilin.model_defaults import (
     DEFAULT_EMBEDDING_MODEL_MLX,
     DEFAULT_EMBEDDING_MODEL_TORCH,
 )
+from kilin.plugins._versioning import _require_semver
 from kilin.project_type import (
     _ID_PATTERN, ProjectTypeId, load_project_types, project_type,
+    project_type_catalog,
 )
 from kilin.project_layout import (
     CORE_PROJECT_FOLDERS,
@@ -179,6 +186,7 @@ __all__ = [
     "PROJECT_TYPE_IDS",
     "ProjectTypeId",
     "ProjectProfile",
+    "ProjectCreationProvenance",
     "QAProject",
     "initialize_project",
     "ProjectAlreadyExistsError",
@@ -698,6 +706,37 @@ class ProjectProfile:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectCreationProvenance:
+    """Describe the immutable origin of a project, not its current settings.
+
+    Attributes
+    ----------
+    created_with_kilin: str
+        Application version of the executing runtime at creation.
+    created_with_project_type: ProjectTypeId
+        Identifier of the originating project type.
+    created_with_project_type_version: str
+        Implementation version of the captured project-type definition.
+    created_with_project_type_schema_version: int
+        Schema generation of the captured definition.
+    created_with_project_type_sha256: str
+        SHA-256 digest of the captured definition's exact JSON bytes.
+
+    Notes
+    -----
+    These fields are historical evidence, not a request to pin a plugin or
+    require compatibility with a particular runtime.
+
+    """
+
+    created_with_kilin: str
+    created_with_project_type: ProjectTypeId
+    created_with_project_type_version: str
+    created_with_project_type_schema_version: int
+    created_with_project_type_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class QAProject:
     """Resolved paths and settings for one KíLín project.
 
@@ -713,6 +752,9 @@ class QAProject:
         Folder containing persistent conversation records.
     profile: ProjectProfile
         Parsed project settings.
+    creation_provenance: ProjectCreationProvenance | None, optional
+        Recorded origin, or None for a project without creation metadata.
+        Defaults to None.
 
     Attributes
     ----------
@@ -726,6 +768,8 @@ class QAProject:
         Folder containing persistent conversation records.
     profile: ProjectProfile
         Parsed project settings.
+    creation_provenance: ProjectCreationProvenance | None
+        Recorded origin, independent of the editable profile.
 
     """
 
@@ -734,6 +778,7 @@ class QAProject:
     indexes: Path
     logs: Path
     profile: ProjectProfile
+    creation_provenance: ProjectCreationProvenance | None = None
 
 
 def initialize_project(
@@ -852,11 +897,46 @@ class _InitializationJournal:
                 continue
 
 
+def _creation_provenance(
+    type_id: ProjectTypeId,
+) -> ProjectCreationProvenance:
+    """Capture the executing application and selected catalog identity.
+
+    Parameters
+    ----------
+    type_id: ProjectTypeId
+        Available project type selected for creation.
+
+    Returns
+    -------
+    ProjectCreationProvenance
+        Complete origin of the new project.
+
+    Raises
+    ------
+    ValueError
+        If the application version is malformed or the catalog does not
+        provide a complete available identity.
+
+    """
+
+    import kilin
+
+    info = project_type_catalog().get(type_id)
+    if (info is None or not info.available or info.version is None
+            or info.schema_version is None or info.sha256 is None):
+        raise ValueError(f"Missing creation identity for {type_id!r}.")
+    app = _require_creation_application_version(kilin.__version__)
+    return ProjectCreationProvenance(
+        app, type_id, info.version, info.schema_version, info.sha256,
+    )
+
+
 def _prepared_profile(
     type_id: ProjectTypeId,
     source: str,
     settings: dict[str, object] | None,
-) -> tuple[str, ProjectProfile]:
+) -> tuple[str, ProjectProfile, ProjectCreationProvenance]:
     """Validate and render the complete profile before filesystem writes.
 
     Parameters
@@ -870,8 +950,8 @@ def _prepared_profile(
 
     Returns
     -------
-    tuple[str, ProjectProfile]
-        Final profile text and parsed settings.
+    tuple[str, ProjectProfile, ProjectCreationProvenance]
+        Final profile text, parsed settings, and captured creation identity.
 
     """
 
@@ -888,10 +968,14 @@ def _prepared_profile(
             if key == "extensions" and isinstance(value, (list, tuple)):
                 value = ", ".join(value)
             parser.set(section, option, str(value))
-        stream = StringIO()
-        parser.write(stream)
-        text = stream.getvalue()
-    return text, _read_profile(parser)
+    profile = _read_profile(parser)
+    provenance = _creation_provenance(type_id)
+    parser["metadata"] = {
+        key: str(value) for key, value in asdict(provenance).items()
+    }
+    stream = StringIO()
+    parser.write(stream)
+    return stream.getvalue(), profile, provenance
 
 
 @contextmanager
@@ -932,7 +1016,7 @@ def _preparing_project(
 
     """
 
-    text, profile = _prepared_profile(
+    text, profile, provenance = _prepared_profile(
         type_id, PROJECT_SOURCES_DIRECTORY, settings
     )
     layout = plan_project_layout(type_id)
@@ -956,6 +1040,7 @@ def _preparing_project(
                 indexes=root / "indexes",
                 logs=root / "logs",
                 profile=profile,
+                creation_provenance=provenance,
             )
             yield provisional, journal
             try:
@@ -1332,6 +1417,7 @@ def _read_project(
     profile = _read_profile(
         parser, require_registered_type=require_registered_type,
     )
+    provenance = _read_creation_provenance(parser)
     source = Path(profile.source).expanduser()
     if not source.is_absolute():
         source = root / source
@@ -1353,6 +1439,7 @@ def _read_project(
         indexes=indexes,
         logs=logs,
         profile=profile,
+        creation_provenance=provenance,
     )
 
 
@@ -1627,6 +1714,97 @@ def _read_profile(
             else _PROFILE_BLOCK_UNREQUESTED_CJK
         ),
     )
+
+
+def _require_creation_application_version(value: object) -> str:
+    """Validate the application release recorded in project provenance.
+
+    Parameters
+    ----------
+    value: object
+        Application version to capture or read from saved metadata.
+
+    Returns
+    -------
+    str
+        Original canonical release string, without normalization.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a supported canonical release spelling.
+
+    Notes
+    -----
+    Historical versions are not compared with the current runtime or the
+    native build limits. Only the canonical stable, beta and RC syntax
+    defined in the versioning policy is required.
+
+    """
+
+    number = r"(?:0|[1-9][0-9]*)"
+    pattern = rf"{number}\.{number}\.{number}(?:(?:b|rc)[1-9][0-9]*)?"
+    if not isinstance(value, str) or re.fullmatch(pattern, value) is None:
+        raise ValueError(
+            "Invalid metadata.created_with_kilin: "
+            f"{value!r} is not a canonical KíLín release version."
+        )
+    return value
+
+
+def _read_creation_provenance(
+    parser: ConfigParser,
+) -> ProjectCreationProvenance | None:
+    """Read historical creation metadata without consulting the catalog.
+
+    Parameters
+    ----------
+    parser: ConfigParser
+        Existing project profile, already read without modifying files.
+
+    Returns
+    -------
+    ProjectCreationProvenance | None
+        Complete recorded identity, or None when the section is absent.
+
+    Raises
+    ------
+    ValueError
+        If a present creation record is incomplete or malformed.
+
+    Notes
+    -----
+    Historical versions need not equal the currently supported versions.
+    An absent section is not backfilled, and invalid records are never
+    rewritten or replaced with the active identity.
+
+    """
+
+    section = "metadata"
+    if not parser.has_section(section):
+        return None
+    app = _require_creation_application_version(
+        _required(parser, section, "created_with_kilin"),
+    )
+    type_id = _required(parser, section, "created_with_project_type")
+    if _ID_PATTERN.fullmatch(type_id) is None:
+        raise ValueError("Invalid metadata.created_with_project_type.")
+    version = _require_semver(
+        _required(parser, section, "created_with_project_type_version"),
+        "metadata.created_with_project_type_version",
+    )
+    schema = _required(
+        parser, section, "created_with_project_type_schema_version",
+    )
+    if re.fullmatch(r"[1-9][0-9]*", schema) is None:
+        raise ValueError(
+            "Invalid metadata.created_with_project_type_schema_version."
+        )
+    digest = _required(parser, section, "created_with_project_type_sha256")
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("Invalid metadata.created_with_project_type_sha256.")
+    return ProjectCreationProvenance(app, type_id, version, int(schema),
+                                     digest)
 
 
 def _required(parser: ConfigParser, section: str, option: str) -> str:

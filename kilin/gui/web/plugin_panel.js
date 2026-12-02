@@ -226,7 +226,7 @@ class PluginPanel {
     entry.append(header);
     const details = kind === "tool"
       ? [`Version ${row.version ?? "unknown"}`, `API ${row.api_version ?? "unknown"}`]
-      : [`Schema ${row.schema_version ?? "unknown"}`];
+      : [`Version ${row.version ?? "unknown"}`, `Schema ${row.schema_version ?? "unknown"}`];
     if (row.sha256) details.push(`SHA-256 ${row.sha256.slice(0, 12)}…`);
     const identity = this.note(details.join(" · "));
     if (row.sha256) identity.title = row.sha256;
@@ -275,7 +275,11 @@ class PluginPanel {
         const line = document.createElement("div");
         line.className = "plugin-entry";
         line.append(this.note(`${row.action}: ${row.name} (${row.kind === "tool" ? "tool" : "project type"})`));
-        if (row.api_version !== null && row.api_version !== undefined) line.append(this.note(`API ${row.api_version}`));
+        if (row.action !== "remove") {
+          line.append(this.note(`Version ${row.version ?? "unknown"}`));
+          if (row.kind === "tool") line.append(this.note(`API ${row.api_version ?? "unknown"}`));
+          else line.append(this.note(`Schema ${row.schema_version ?? "unknown"}`));
+        }
         if (row.sha256) {
           const digest = this.note(`SHA-256 ${row.sha256.slice(0, 12)}…`);
           digest.title = row.sha256;
@@ -332,7 +336,7 @@ class PluginPanel {
       const structural = result.runtime_checked === false || result.bound === false;
       const identity = result.name !== undefined
         ? [result.name, `Version ${result.version ?? "unknown"}`, `API ${result.api_version ?? "unknown"}`]
-        : [result.type_id, `Schema ${result.schema_version ?? "unknown"}`];
+        : [result.type_id, `Version ${result.version ?? "unknown"}`, `Schema ${result.schema_version ?? "unknown"}`];
       if (result.sha256) identity.push(`SHA-256 ${result.sha256}`);
       const description = result.error || (structural
         ? (result.runtime_checked === false ? "Structure valid. Candidate Python was not executed." : "Structure valid. Required tools were not checked.")

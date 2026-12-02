@@ -39,7 +39,10 @@ class TestLLMPluginTutorials(unittest.TestCase):
     def test_reference_configuration(self) -> None:
         base = json.loads(BASE.read_text(encoding="utf-8"))
         extended = json.loads(CSV_TYPE.read_text(encoding="utf-8"))
+        self.assertEqual(base["version"], "0.1.0")
+        self.assertEqual(extended["version"], "0.1.0")
         self.assertEqual(base["schema_version"], 1)
+        self.assertEqual(extended["schema_version"], 1)
         self.assertEqual(base["default_intent"], "evidence")
         self.assertFalse(base["conversation_memory"]["enabled"])
         self.assertEqual(set(base["intents"]), {"evidence", "hypotheses"})

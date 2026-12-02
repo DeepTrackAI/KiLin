@@ -1,5 +1,8 @@
 # System testing: reference inspection, replay, and comparison
 
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
 The `kilin.system_testing` package inspects a closed, recorded project as a
 reference experiment. It reads the ordinary project and conversation traces,
 including archived conversations, and reconstructs the recorded user commands

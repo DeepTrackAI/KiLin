@@ -45,6 +45,8 @@ def _type_data() -> dict[str, object]:
     """
 
     return {
+        "version": "0.1.0",
+        "schema_version": 1,
         "display_name": "Experimental type",
         "description": "A local collection.",
         "extensions": [".TXT", ".md"],

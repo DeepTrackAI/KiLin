@@ -100,6 +100,7 @@ from .project import (
     project_type_ids,
     ProjectTypeId,
     ProjectProfile,
+    ProjectCreationProvenance,
     QAProject,
     initialize_project,
     ProjectAlreadyExistsError,
@@ -256,6 +257,7 @@ from .sources import (
     read_repository_files,
 )
 from .trace_logging import (
+    TRACE_FORMAT_VERSION,
     FAILURE_POLICY_CHOICES,
     FAILURE_POLICY_RAISE,
     FAILURE_POLICY_WARN,
@@ -291,6 +293,8 @@ from .workspace import (
     sync_project_sources,
 )
 
+from .versioning import version_info
+
 __all__ = [
     "project_type_ids",
     "tool_choices",
@@ -298,6 +302,7 @@ __all__ = [
     "get_settings_info",
     "get_tool_settings_info",
     "__version__",
+    "version_info",
     "ANSWER_PHASE_CHOICES",
     "ANSWER_PHASE_COMPLETED",
     "ANSWER_PHASE_EVIDENCE_READY",
@@ -353,6 +358,7 @@ __all__ = [
     "QUERY_FORMAT_QWEN3",
     "QueryFormat",
     "ProjectProfile",
+    "ProjectCreationProvenance",
     "ProgressCallback",
     "ProgressEvent",
     "QAProject",
@@ -364,6 +370,7 @@ __all__ = [
     "SemanticResult",
     "SourceFile",
     "SourceUnit",
+    "TRACE_FORMAT_VERSION",
     "TRACE_EVENT_ANSWER_ACTIVITY",
     "TRACE_EVENT_EMBEDDING_TOKENS_PREPARED",
     "TRACE_EVENT_LLM_CALL_INPUT",

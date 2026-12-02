@@ -1,5 +1,8 @@
 # Project-type JSON schema (version 1)
 
+The authoritative [versioning policy](versioning.md) governs release numbers,
+compatibility generations, and changelog maintenance.
+
 ## Identity and compatibility
 
 A project type is a single UTF-8 JSON object, not executable Python. It
@@ -13,9 +16,11 @@ Name the file `<type-id>.json`. Its stem is the stable type identifier saved
 in `profile.ini`. Type and intent IDs match `[a-z][a-z0-9_-]{0,31}`. Tool IDs
 instead match `[a-z][a-z0-9_]*` and must match a Python package directory and
 its `PLUGIN.name`. Distribution IDs take precedence over user conflicts.
-Use `schema_version: 1` in every new definition; omitted means legacy schema
-1. Unsupported versions, unknown fields and duplicate JSON object keys are
-errors. Booleans are not accepted as integers. Field names are case-sensitive.
+Every definition must explicitly declare an independent SemVer 2.0.0
+`version` (initially `"0.1.0"`) and integer `schema_version: 1`. Missing
+or malformed declarations, unsupported schema generations, unknown fields
+and duplicate JSON object keys are errors. Booleans are not accepted as
+integers. Field names are case-sensitive.
 The runtime parser, not a second schema implementation, is authoritative:
 see [project_type.py](../kilin/project_type.py). Schema generation is
 independent of the Python tool API and the application version.
@@ -24,6 +29,8 @@ independent of the Python tool API and the application version.
 
 | Field | Accepted value |
 | --- | --- |
+| `version` | Required independent implementation version, strict SemVer 2.0.0. |
+| `schema_version` | Required integer schema generation, currently 1. |
 | `display_name` | Nonblank text shown in the selector. |
 | `description` | Nonblank text about the project, shown to the router. |
 | `extensions` | Nonempty list of literal file suffixes starting with `.`; normalized to lowercase. A suffix does not implement a new source reader. |
@@ -51,7 +58,6 @@ retrieval. The memory object accepts exactly:
 
 | Field | Accepted values and defaults |
 | --- | --- |
-| `schema_version` | Integer 1 (legacy omission also means 1). |
 | `default_intent` | One of the defined intent IDs; defaults to the first intent. |
 | `answer_guidance` | Text; empty by default. |
 | `generation` | `thinking` (boolean) and/or `temperature` (finite nonnegative number). Omitted fields inherit packaged profile defaults. Applies to new projects only. |
@@ -135,6 +141,7 @@ are still necessary project-wide fields even for a deterministic tool.
 
 ```json
 {
+  "version": "0.1.0",
   "schema_version": 1,
   "display_name": "Text inventory",
   "description": "Inventory a collection of plain text notes.",

@@ -1,6 +1,6 @@
 [project]
 name = "kilin"
-version = "0.1.0b1"
+version = "0.1.0b2"
 authors = [
     {name = "Io̍k-uí Tiunn"},
     {name = "Joana B. Pereira"},
@@ -88,28 +88,31 @@ include = ["kilin*"]
     "settings_info.json",
     "repository_reason_codes.json",
     "project_types/*.json",
+    "project_types/*.CHANGELOG.md",
 ]
-"kilin.tools.project_inventory" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.scan_and_list" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.batch_classify" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.batch_review" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.filter_results" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.find_fact" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.find_passages" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.paper_overview" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.reference_check" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.show_source" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.suggest_reference" = ["README.md", "defaults.json", "settings_info.json"]
-"kilin.tools.writing_check" = ["README.md", "defaults.json", "settings_info.json"]
+"kilin.tools.project_inventory" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.scan_and_list" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.batch_classify" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.batch_review" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.filter_results" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.find_fact" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.find_passages" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.paper_overview" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.reference_check" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.show_source" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.suggest_reference" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
+"kilin.tools.writing_check" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
 "kilin.tools.project_summary" = [
     "README.md",
+    "CHANGELOG.md",
     "defaults.json",
     "settings_info.json",
     "templates/*.md",
 ]
-"kilin.tools.assistant_guide" = ["README.md", "defaults.json", "settings_info.json"]
+"kilin.tools.assistant_guide" = ["README.md", "CHANGELOG.md", "defaults.json", "settings_info.json"]
 "kilin.tools.generate_paper_summary" = [
     "README.md",
+    "CHANGELOG.md",
     "defaults.json",
     "settings_info.json",
     "templates/*.md",

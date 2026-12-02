@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from typing import Final
 from uuid import uuid4
 
 from kilin.atomic_writes import atomic_write_text
@@ -45,6 +46,7 @@ from kilin.plugins._lifecycle import (
     PluginManagementError, _directory, _gate, _linked, _try_lock,
 )
 from kilin.plugins._paths import _runtime_directory
+from kilin.plugins._versioning import _is_semver
 
 __all__ = [
     "InstalledPlugin", "PendingPluginChange", "PluginManagementError",
@@ -52,6 +54,9 @@ __all__ = [
     "update_project_type", "uninstall_project_type", "list_installed_plugins",
     "pending_changes", "cancel_pending_change",
 ]
+
+# The private journal is independent of the application and plugin API.
+PENDING_OPERATION_FORMAT_VERSION: Final[int] = 1
 
 _FOLDERS = {"tool": "tools", "project_type": "project_types"}
 _ACTIONS = ("install", "update", "remove")
@@ -95,6 +100,16 @@ class PendingPluginChange:
         Validated tool API generation, if applicable.
     error: str | None
         Most recent recoverable activation failure, if any.
+    version: str | None
+        Validated replacement implementation version; None for removal.
+    schema_version: int | None
+        Validated project-type schema generation, if applicable.
+
+    Notes
+    -----
+    A published install or update has a complete replacement identity
+    captured during candidate validation. Removal has no replacement
+    identity. These fields do not describe the still-active installation.
 
     """
 
@@ -104,6 +119,8 @@ class PendingPluginChange:
     sha256: str | None = None
     api_version: int | None = None
     error: str | None = None
+    version: str | None = None
+    schema_version: int | None = None
 
 
 def _check_name(kind: str, name: str) -> None:
@@ -291,28 +308,48 @@ def _validate_payload(change: PendingPluginChange,
     Returns
     -------
     PendingPluginChange
-        Validated digest and API generation.
+        Validated digest, implementation version, and compatibility
+        generation appropriate to the plugin kind.
 
     """
 
     from kilin.plugins import validate_project_type, validate_tool
+    from kilin.project_type import PROJECT_TYPE_SCHEMA_VERSION
     from kilin.tools import PLUGIN_API_VERSION
 
     if change.kind == "tool":
         info = validate_tool(payload, trusted=runtime)
         if info.error is not None:
             raise ValueError(info.error)
+        # Nonexecuting structural validation cannot inspect a Python
+        # descriptor. Reuse the trusted identity, bound to the same digest.
+        version = info.version if runtime else change.version
         api = info.api_version if runtime else change.api_version
-        if api != PLUGIN_API_VERSION:
+        schema = None
+        if type(api) is not int or api != PLUGIN_API_VERSION:
             raise ValueError("Staged tool API is no longer compatible.")
     else:
         info = validate_project_type(payload, bind_tools=False)
         if info.error is not None:
             raise ValueError(info.error)
+        version = info.version
         api = None
-    if change.sha256 is not None and info.sha256 != change.sha256:
-        raise ValueError("Staged plugin changed after validation.")
-    return replace(change, sha256=info.sha256, api_version=api)
+        schema = info.schema_version
+        if type(schema) is not int or schema != PROJECT_TYPE_SCHEMA_VERSION:
+            raise ValueError("Staged project-type schema is incompatible.")
+    if not _is_semver(version):
+        raise ValueError("Invalid staged implementation version.")
+    if (not isinstance(info.sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", info.sha256)):
+        raise ValueError("Invalid staged replacement digest.")
+    if change.sha256 is not None:
+        if info.sha256 != change.sha256:
+            raise ValueError("Staged plugin changed after validation.")
+        if (version, api, schema) != (change.version, change.api_version,
+                                     change.schema_version):
+            raise ValueError("Staged plugin identity differs from validation.")
+    return replace(change, sha256=info.sha256, version=version,
+                   api_version=api, schema_version=schema)
 
 
 def _stage(kind: str, name: str, action: str,
@@ -374,7 +411,8 @@ def _stage(kind: str, name: str, action: str,
             payload = _directory(operation / "payload") / source.name
             _copy_candidate(kind, source, payload)
             change = _validate_payload(change, payload, runtime=True)
-        manifest = {"format": 1, **asdict(change)}
+        manifest = {"format": PENDING_OPERATION_FORMAT_VERSION,
+                    **asdict(change)}
         (operation / "change.json").write_text(
             json.dumps(manifest, sort_keys=True), encoding="utf-8",
         )
@@ -426,10 +464,11 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
         data = json.loads(manifest.read_text(encoding="utf-8"),
                           object_pairs_hook=_unique_pairs)
         version = data.pop("format")
-        if type(version) is not int or version != 1:
+        if (type(version) is not int
+                or version != PENDING_OPERATION_FORMAT_VERSION):
             raise ValueError("Unsupported operation format.")
-        if set(data) != {"kind", "name", "action", "sha256",
-                         "api_version", "error"}:
+        if set(data) != {"kind", "name", "action", "sha256", "version",
+                         "api_version", "schema_version", "error"}:
             raise ValueError("Invalid operation fields.")
         change = PendingPluginChange(**data)
         _check_name(kind, operation.name)
@@ -437,14 +476,25 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
                 or change.action not in _ACTIONS or change.error is not None):
             raise ValueError("Operation does not match its queue location.")
         if change.action == "remove":
-            if change.sha256 is not None or change.api_version is not None:
+            if any(value is not None for value in (
+                change.sha256, change.version, change.api_version,
+                change.schema_version,
+            )):
                 raise ValueError("Unexpected removal identity.")
         elif (not isinstance(change.sha256, str)
               or not re.fullmatch(r"[0-9a-f]{64}", change.sha256)):
             raise ValueError("Invalid replacement digest.")
-        elif (kind == "tool" and type(change.api_version) is not int
-              or kind == "project_type" and change.api_version is not None):
-            raise ValueError("Invalid staged API generation.")
+        elif not _is_semver(change.version):
+            raise ValueError("Invalid staged implementation version.")
+        elif kind == "tool":
+            if (type(change.api_version) is not int
+                    or change.api_version < 1
+                    or change.schema_version is not None):
+                raise ValueError("Invalid staged API generation.")
+        elif (type(change.schema_version) is not int
+              or change.schema_version < 1
+              or change.api_version is not None):
+            raise ValueError("Invalid staged schema generation.")
         error = operation / "error.txt"
         if _present(error):
             if _linked(error) or not error.is_file():
@@ -836,8 +886,9 @@ def pending_changes() -> tuple[PendingPluginChange, ...]:
     Returns
     -------
     tuple[PendingPluginChange, ...]
-        Pending operations in deterministic order, including recoverable
-        activation errors. No plugin code is imported by this operation.
+        Pending operations in deterministic order, including validated
+        replacement identities and recoverable activation errors. No plugin
+        code is imported by this operation.
 
     """
 

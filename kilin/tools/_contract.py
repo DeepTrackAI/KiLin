@@ -511,11 +511,10 @@ class Tool:
     workspace_resources: Callable | None
         Optional declaration of packaged resources for a new project.
     version: str
-        Independent version of the tool. Declare it explicitly in a plugin;
-        the constructor default is ``"1.0.0"``.
+        Required independent implementation version (SemVer 2.0.0).
     api_version: int
-        Plugin API generation implemented by the tool. Defaults to
-        ``1``; this declaration is checked during registration.
+        Required integer API generation implemented by the tool,
+        validated against the supported generation during registration.
 
     """
 
@@ -532,8 +531,8 @@ class Tool:
     workspace_resources: (
         Callable[[object], tuple[WorkspaceResource, ...]] | None
     ) = None
-    version: str = field(default="1.0.0", kw_only=True)
-    api_version: int = field(default=1, kw_only=True)
+    version: str = field(kw_only=True)
+    api_version: int = field(kw_only=True)
 
     @property
     def resource_root(self) -> Path:

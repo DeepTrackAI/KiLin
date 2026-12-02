@@ -1,5 +1,8 @@
 # Authoring your own KíLín plugins
 
+The authoritative [versioning policy](versioning.md) governs release numbers,
+compatibility generations, and changelog maintenance.
+
 ## Choose the smallest extension
 
 A project type is declarative: use JSON alone to configure source types,
@@ -23,7 +26,8 @@ source distribution, not installed as executable tools in the wheel.
    of success, failure and cancellation before implementing.
 2. Choose a unique stable ID. Keep a draft directory outside the user plugin
    store. Write `__init__.py` exposing `PLUGIN = Tool(...)`, with an explicit
-   individual version and literal `api_version=1`. Keep package-local imports
+   SemVer 2.0.0 implementation version (initially `0.1.0`) and literal
+   `api_version=1`. Both are required. Keep package-local imports
    relative. A minimal tool needs no metadata files; more advanced tools can
    declare their own settings metadata, defaults and workspace resources.
 3. Use only supported `kilin.tools` imports and the supplied request/context
@@ -39,12 +43,16 @@ source distribution, not installed as executable tools in the wheel.
    synthetic inputs. Exercise invalid settings and missing sources/services,
    multiple selections, cancellation, repeat runs, and safe output naming.
    Validation alone does not run the tool or demonstrate its correctness.
-6. Validate the matching JSON structurally, install or update both artifacts
+6. Declare the project type's independent SemVer `version` and integer
+   `schema_version` explicitly, then validate the matching JSON structurally.
+   Install or update both artifacts
    with the core API or the desktop Plugins panel, then close every process
    using that store. Restart and check catalog diagnostics and tool binding.
    Use a disposable workspace before testing on valuable data.
-7. Increment the individual version when changing behavior or resources;
-   source digests also change even when a version is accidentally unchanged.
+7. Assess the individual version against the last published implementation
+   using the [versioning policy](versioning.md). Increment it when behavior
+   or the contract warrants a new release; source digests can also change
+   when the declared version remains unchanged.
    Review updates for compatibility with saved workspace settings. Never edit
    an installed package while a runtime is active.
 
@@ -73,8 +81,9 @@ Bounds: [maximum work, input size, token or output limits].
 Failure and cancellation behavior: [what must be preserved, what to report].
 
 Use a JSON-compatible settings dataclass and explicit validators. Declare
-api_version=1 and an individual version. No network access, package
-installation, subprocesses or filesystem writes at import time. Do not
+api_version=1 and version="0.1.0" (strict SemVer). The project-type JSON
+must also declare version="0.1.0" and schema_version=1. No network access,
+package installation, subprocesses or filesystem writes at import time. Do not
 introduce private host imports or dependencies on other plugins. Use safe
 workspace resource and output helpers. Do not invent evidence.
 
@@ -143,8 +152,9 @@ The headless equivalents are `plugins.install_tool(path, trusted=True)`,
 `plugins.install_project_type(path)`, the explicit `update_*` and
 `uninstall_*` operations, `plugins.pending_changes()` and
 `plugins.cancel_pending_change(kind, name)`. Paths and returned records are
-described in the [plugin API](PLUGIN_API.md). Dependencies must already be
-available in the active interpreter. The manager does not install wheels,
+described in the [plugin API](PLUGIN_API.md). The queued replacement identity
+is distinct from the active plugin's identity until activation. Dependencies
+must already be available in the active interpreter. The manager does not install wheels,
 PyPI packages or ZIP archives or resolve dependencies. Keep drafts and tests
 under version control separately from the active plugin store. Do not edit
 its private management journal.

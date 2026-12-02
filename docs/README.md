@@ -56,6 +56,10 @@ responsibility, not authority over the source implementation.
 | [System testing](system_testing.md) | Reference preparation, recording validation, chronological reconstruction, independent replay, and quantitative comparison. |
 | [Security](security.md) | Trust boundaries, sensitive data, deployment responsibilities and explicit non-guarantees. |
 | [Performance](performance.md) | Trace-derived measurements, reproducible workloads and limits of timing evidence. |
+| [Versioning](versioning.md) | Authoritative versioning policy, compatibility, changelogs and release obligations for humans and AI. |
+| [Tool API changelog](PLUGIN_API_CHANGELOG.md) | Tool API generation history. |
+| [Project-type schema changelog](PROJECT_TYPE_SCHEMA_CHANGELOG.md) | Project-type schema generation history. |
+| [Trace-format changelog](TRACE_FORMAT_CHANGELOG.md) | Trace-format generation history. |
 | [Development](development.md) | Coding/documentation process, test runners, packaging and PR verification. |
 | [README publication](readme_publication.md) | Branch-relative README links, generated PyPI metadata, release tags and checks. |
 | [macOS builds](release.md) | Ad-hoc development builds, native artifact checks, limitations and manual testing. |

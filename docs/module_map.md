@@ -65,6 +65,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/plugins/_management.py`](../kilin/plugins/_management.py) | Stage and recover validated user plugin changes before discovery. | [Plugin API](PLUGIN_API.md) | [Plugin management tests](../tests/kilin/test__plugin_management.py) |
 | [`kilin/plugins/_paths.py`](../kilin/plugins/_paths.py) | Resolve and capture user-level plugin storage. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
 | [`kilin/plugins/_validation.py`](../kilin/plugins/_validation.py) | Check candidate packages in a disposable interpreter. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
+| [`kilin/plugins/_versioning.py`](../kilin/plugins/_versioning.py) | Validate independent semantic versions without initializing plugin catalogs. | [Plugin API](PLUGIN_API.md) | [Plugin versioning tests](../tests/kilin/test__plugin_versioning.py) |
 | [`kilin/project.py`](../kilin/project.py) | Create and open project workspaces independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/project_files.py`](../kilin/project_files.py) | Manage project-owned outputs and templates independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/settings_info.py`](../kilin/settings_info.py) | Read and validate shared and tool-owned setting descriptions without GUI dependencies. | [Configuration](configuration.md) | [Metadata tests](../tests/kilin/test_settings_info.py) |
@@ -247,6 +248,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/trace_logging.py`](../kilin/trace_logging.py) | Record structured execution events and resumable conversation state. | [Trace recording](trace_recording.md) | [Core tests](../tests/kilin/) |
 | [`kilin/workspace.py`](../kilin/workspace.py) | Copy selected local sources into a managed multi-source workspace. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/workspace_resources.py`](../kilin/workspace_resources.py) | Represent packaged resources installed into a KíLín project workspace. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
+| [`kilin/versioning.py`](../kilin/versioning.py) | Collect the authoritative application, plugin and persistent-format version inventory. | [Versioning](versioning.md) | [Version inventory tests](../tests/kilin/test_versioning.py) |
 
 ## Module owner summary
 
@@ -260,7 +262,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 12 |
 | Model management | 8 |
 | Per-tool README | 59 |
-| Plugin API | 7 |
+| Plugin API | 8 |
 | Project workspaces | 6 |
 | Retrieval pipeline | 32 |
 | Source pipeline | 23 |
@@ -269,8 +271,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Tool packages | 2 |
 | Trace architecture | 2 |
 | Trace recording | 1 |
+| Versioning | 1 |
 
-**Total production Python modules: 225.**
+**Total production Python modules: 227.**
 
 ## Non-Python resources and UI assets
 

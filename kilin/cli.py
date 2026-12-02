@@ -1,6 +1,7 @@
-"""Launch KíLín's optional graphical interface from the command line.
+"""Launch KíLín or inspect its versions from the command line.
 
-``main`` parses the GUI and backend options. Without ``--gui`` it prints help.
+``main`` parses GUI, backend and version-reporting options. Without a
+selected command it prints help.
 Before a GUI launch it checks for the requested dependency modules and may
 run ``uv sync`` in a development checkout to install missing extras. This
 preparation may modify the environment and require network access.
@@ -54,8 +55,10 @@ from __future__ import annotations
 
 from argparse import ArgumentParser
 from collections.abc import Sequence
+from contextlib import redirect_stdout
 import importlib
 from importlib.util import find_spec
+import json
 from pathlib import Path
 import platform
 import shutil
@@ -152,8 +155,50 @@ def _ensure_gui_environment(backend: Backend) -> None:
     importlib.invalidate_caches()
 
 
+def _print_versions(info: dict) -> None:
+    """Display a readable version inventory without re-reading the runtime.
+
+    Parameters
+    ----------
+    info: dict
+        Structured snapshot from ``kilin.version_info()``.
+
+    """
+
+    print(f"KíLín {info['application']['version']}")
+    for title, key in (
+        ("Compatibility contracts", "contracts"),
+        ("Persistent formats", "persistent_formats"),
+    ):
+        print(f"\n{title}")
+        for name, value in info[key].items():
+            print(f"  {name}: {value}")
+    for title, key in (
+        ("Tools", "tools"), ("Project types", "project_types"),
+        ("Installed user plugins", "installed"),
+        ("Pending plugin changes", "pending"),
+    ):
+        print(f"\n{title}")
+        if not info[key]:
+            print("  None")
+        for record in info[key]:
+            name = record.get("name", record.get("type_id"))
+            print(f"  {name}")
+            for field, value in record.items():
+                if field in ("name", "type_id"):
+                    continue
+                if value is None:
+                    value = "unknown"
+                print(f"    {field}: {value}")
+    print(f"\nPlugin directory: {info['directory'] or 'unknown'}")
+    if info["errors"]:
+        print("\nInventory diagnostics")
+        for name, error in info["errors"].items():
+            print(f"  {name}: {error}")
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
-    """Launch the selected KíLín interface.
+    """Launch the selected KíLín interface or report versions.
 
     Parameters
     ----------
@@ -164,7 +209,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     Returns
     -------
     int
-        Interface exit code, or zero after displaying help.
+        Interface exit code, or zero after displaying help or versions.
 
     Notes
     -----
@@ -178,10 +223,26 @@ def main(arguments: Sequence[str] | None = None) -> int:
         prog="kilin",
         description="Run KíLín locally against your own project.",
     )
-    parser.add_argument(
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument(
         "--gui",
         action="store_true",
         help="open the desktop interface",
+    )
+    actions.add_argument(
+        "--version",
+        action="store_true",
+        help="show the application version without discovering plugins",
+    )
+    actions.add_argument(
+        "--versions",
+        action="store_true",
+        help="show application, plugin and persistent-format versions",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="write the complete --versions inventory as JSON",
     )
     parser.add_argument(
         "--backend",
@@ -190,6 +251,26 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="backend to prepare for the desktop interface",
     )
     options = parser.parse_args(arguments)
+    if options.json and not options.versions:
+        parser.error("--json requires --versions")
+    if options.version:
+        import kilin
+
+        print(f"KíLín {kilin.__version__}")
+        return 0
+    if options.versions:
+        import kilin
+
+        # A trusted installed plugin can print during ordinary discovery.
+        # Keep the machine-readable report separate from such messages.
+        with redirect_stdout(sys.stderr):
+            info = kilin.version_info()
+        if options.json:
+            # Escape paths and diagnostics for restrictive stream encodings.
+            print(json.dumps(info, ensure_ascii=True, indent=2))
+        else:
+            _print_versions(info)
+        return 0
     if not options.gui:
         parser.print_help()
         return 0

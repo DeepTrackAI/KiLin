@@ -18,6 +18,7 @@ from html import unescape
 import json
 from pathlib import Path
 import re
+import tomllib
 import unittest
 from urllib.parse import unquote, urlparse
 from xml.etree import ElementTree
@@ -236,7 +237,13 @@ class TestDocumentationAssets(unittest.TestCase):
         anchors = _heading_anchors(readme)
         for anchor in re.findall(r'<a href="#([^"]+)">', readme):
             self.assertIn(anchor, anchors)
-        self.assertIn("0.1.0b1", readme)
+        with (ROOT / "pyproject.toml").open("rb") as stream:
+            version = tomllib.load(stream)["project"]["version"]
+        self.assertIn(f"release-{version}", readme)
+        self.assertIn(f"kilin[app]=={version}", readme)
+        self.assertIn(f"/releases/tag/v{version}", readme)
+        self.assertIn(f"KiLin-{version}-macos-arm64.dmg", readme)
+        self.assertIn(f"KiLin-Setup-{version}.exe", readme)
         self.assertIn("https://github.com/DeepTrackAI/KiLin", readme)
 
     def test_svg_figures_are_valid_and_documented(self) -> None:

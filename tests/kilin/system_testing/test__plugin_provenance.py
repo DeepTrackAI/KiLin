@@ -56,6 +56,7 @@ PLUGIN = Tool(name="provenance_example", summary="Deterministic example",
 def _type_data():
     """Define a minimal user type that only invokes the test plugin."""
     return {
+        "version": "0.1.0",
         "schema_version": 1,
         "display_name": "Provenance example",
         "description": "A deterministic test project.",

@@ -1,5 +1,8 @@
 # Development, tests, packaging and repository maintenance
 
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
 ## Scope and supported environment
 
 This guide applies to developers working with the current KíLín codebase,
@@ -371,8 +374,8 @@ console.
 
 ### Public prerelease sequence
 
-The first public beta is `0.1.0b1`, then `0.1.0rc1`, then stable `0.1.0`.
-Use matching Git tags: `v0.1.0b1`, `v0.1.0rc1`, `v0.1.0`. If further
+The first published beta is `0.1.0b1`; beta 2 is `0.1.0b2`, followed by
+`0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
 beta or RC iterations are needed, increment their sequence numbers. Do
 not upload `0.1.0` to PyPI until it is the intended stable release.
 Public prereleases remain subject to the security and platform limits in
@@ -382,7 +385,10 @@ generated PyPI description and all tag-pinned documentation URLs.
 
 1. Prepare beta and RC versions on `develop`; prepare stable versions
    on `main` after merging the accepted release candidate. Update
-   `pyproject.toml`, `uv.lock` and `CITATION.cff` consistently. Keep
+   `pyproject.toml`, `uv.lock` and `CITATION.cff` consistently. Set the
+   citation release date only when the actual publication date is known.
+   Do not update unrelated locked dependencies for a version-only release.
+   Follow the [versioning policy](versioning.md#release-checklist). Keep
    repository-owned links relative in `README.md`; regenerate and
    commit `README.pypi.md` with:
 
@@ -396,7 +402,9 @@ generated PyPI description and all tag-pinned documentation URLs.
    current artwork's redistribution rights before publication.
 2. Run both complete test suites on Python 3.12, the formatting checks,
    documentation checks, and the package/installation CI workflows.
-   Check that the generated README matches before building. Build
+   Check `kilin --version`, `kilin --versions --json`, and the desktop
+   Versions section against the release manifest. Check that the generated
+   README matches before building. Build
    the distributions with `uv build`; review their contents and metadata.
    Install the wheel into a fresh Python 3.12 environment using
    `uv pip install "dist/kilin-<version>-py3-none-any.whl[app]"`, and open

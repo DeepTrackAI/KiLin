@@ -1,5 +1,8 @@
 # Python tool plugin API
 
+The authoritative [versioning policy](versioning.md) governs release numbers,
+compatibility generations, and changelog maintenance.
+
 ## Scope and compatibility
 
 For a complete development and testing workflow, including authoring with a
@@ -18,8 +21,9 @@ existing documented behavior within a generation.
 
 The runtime discovers distribution and user-level tool packages. Each
 bundled descriptor declares its individual version and API explicitly.
-New descriptors should do the same. Project types have a separate JSON
-`schema_version` and a runtime catalog retaining missing-tool diagnostics;
+Both declarations are required; missing fields are errors. Project types
+declare their own implementation `version` and separate JSON
+`schema_version`. Their runtime catalog retains missing-tool diagnostics;
 see [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md).
 
 Tool Python code is trusted, in-process code. An API check establishes
@@ -119,7 +123,7 @@ def run(
 PLUGIN = Tool(
     name="repeat_question",
     summary="Repeat a question a specified number of times.",
-    version="1.0.0",
+    version="0.1.0",
     api_version=1,
     parse_settings=parse_settings,
     run=run,
@@ -140,8 +144,8 @@ could appear compatible. The descriptor has the following fields:
 | --- | --- |
 | `name` | Stable, registered string identifier; use lowercase package-safe names. |
 | `summary` | Human-readable explanation of the operation. |
-| `version` | Individual tool version, independent of KíLín. |
-| `api_version` | Integer version of the host API implemented by the descriptor. |
+| `version` | Required individual tool version, strict SemVer 2.0.0, independent of KíLín. |
+| `api_version` | Required integer generation of the host API implemented by the descriptor. |
 | `parse_settings(data, where)` | Validate a configuration mapping; return a settings dataclass or raise `ValueError` with the field/location. |
 | `run(settings, request, context)` | Execute with validated settings and return `ToolResult`. |
 | `follows_up` | Whether the tool always operates on an earlier answer; defaults to false. |
@@ -341,6 +345,7 @@ the minimal tool above:
 
 ```json
 {
+  "version": "0.1.0",
   "schema_version": 1,
   "display_name": "Repetition",
   "description": "Repeat a question using a deterministic tool.",
@@ -440,7 +445,8 @@ plugins.install_tool(Path("drafts/repeat_question"), trusted=True)
 for entry in plugins.list_installed_plugins():
     print(entry.kind, entry.name, entry.path)
 for change in plugins.pending_changes():
-    print(change.kind, change.name, change.action, change.error)
+    print(change.kind, change.name, change.action, change.version,
+          change.api_version, change.schema_version, change.error)
 
 # Later, after the initial installation has activated:
 # plugins.update_tool(Path("drafts/repeat_question"), trusted=True)
@@ -454,8 +460,11 @@ The `InstalledPlugin` and `PendingPluginChange` records are immutable.
 `list_installed_plugins()` enumerates user entries without importing them,
 including broken packages and user entries conflicting with bundled IDs.
 `pending_changes()` lists complete queued operations, including activation
-errors. These queries do not initialize the active catalog or acquire a
-runtime lease. By contrast, `list_tools()` and `list_project_types()` inspect
+errors and each validated replacement's `version`, `sha256`, and applicable
+`api_version` (tool) or `schema_version` (project type). A removal has no
+replacement identity. The replacement may differ from the still-active
+catalog entry. These queries do not initialize the active catalog or
+acquire a runtime lease. By contrast, `list_tools()` and `list_project_types()` inspect
 the active catalogs and may start a runtime. Management raises a validation
 or filesystem error on an unsuccessful copy or candidate check; it does not
 publish an incomplete operation. A project-type JSON may be installed before
@@ -487,7 +496,13 @@ before discovering packages. Recoverable errors preserve the old entry and
 retain a diagnostic in the queue; cancel the operation or repair the cause
 and restart. Canceling a pending change never undoes a published installation.
 A corrupt or ambiguous private journal fails closed rather than overwriting
-an unknown entry. Do not edit the journal manually. The mechanism protects
+an unknown entry. Replacement identities are captured from staged content
+and verified against its digest before activation. The tool descriptor is
+not executed again merely to obtain its queued version. Project-type
+metadata is also rechecked during structural validation. Complete or cancel
+pending operations in an older prerelease checkout before switching to a
+checkout requiring the new journal fields; incomplete old records are not
+migrated or assigned guessed versions. Do not edit the journal manually. The mechanism protects
 against cooperating-process interruption, not sudden storage loss, malicious
 plugins, or manual edits to an active or pending installation. Use a local
 filesystem supporting the operating system's file locks and atomic renames.
@@ -501,8 +516,9 @@ Open **Settings > Plugins**, above the project-specific settings tabs. This
 application-level section is available before creating a workspace or loading
 models. The existing project Tools tab continues to edit the settings of tools
 used by that project, not the installed plugins. The Plugins section displays
-bundled and user entries separately, including unavailable definitions, API or
-schema versions, captured digests, required tools and diagnostics. Bundled
+bundled and user entries separately, including unavailable definitions,
+implementation versions, API or schema generations, captured digests,
+required tools and diagnostics. Bundled
 entries are read-only; a conflicting user copy is shown separately and can be
 removed. Refresh reads the current catalog and durable operation queue, not a
 hot-reloaded catalog.
@@ -520,7 +536,8 @@ copy, even if the original candidate was already validated.
 replacement with the same ID. **Remove** queues removal, including for broken
 entries; neither operation modifies workspaces. Structurally valid project
 types may be queued even when the current runtime lacks required tools. Pending
-changes and recovery errors are displayed separately from the active inventory;
+changes and recovery errors are displayed separately from the active inventory,
+with the replacement version, API/schema generation, and digest.
 Cancel pending change discards an uncommitted operation. The core retains final
 authority over paths, conflicts, validation and activation. No changes are
 silently applied on closing Settings, closing a project or restarting the
@@ -534,8 +551,8 @@ and the [frontend regression tests](../tests/kilin/gui/test__plugins_frontend.py
 
 ## Execution identity
 
-The immutable discovery records retain an origin, version (tool version and
-API generation, or project-type schema version), and SHA-256 digest. Tool
+The immutable discovery records retain an origin, implementation version,
+API or schema generation, and SHA-256 digest. Tool
 identity hashes sorted relative file names and contents, excluding bytecode
 and `__pycache__`; JSON identity hashes the captured definition bytes.
 These portable identities do not include absolute user paths. The trace's
