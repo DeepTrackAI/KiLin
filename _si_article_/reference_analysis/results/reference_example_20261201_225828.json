@@ -1,0 +1,3367 @@
+{
+  "date": "2026-12-01T21:46:16+00:00",
+  "environment": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "python": "3.12.8",
+    "os_version": "26.6.2",
+    "model": "Mac16,7",
+    "chip": "Apple M4 Pro",
+    "memory_gb": 48,
+    "mlx": "0.32.3"
+  },
+  "code": {
+    "commit": "e1b383cf00254c31760c24169564058c1f6ac284",
+    "describe": "v0.1.0b1-13-ge1b383cf0",
+    "package_version": "0.1.0b1",
+    "uncommitted_kilin_changes": false
+  },
+  "temperature": 0.3,
+  "runs": [
+    "check",
+    "planted",
+    "suggest"
+  ],
+  "corpus": {
+    "ref": "HEAD",
+    "commit": "e1b383cf00254c31760c24169564058c1f6ac284",
+    "folder": "_si_article_/literature_repo/papers",
+    "files": {
+      "hosseini12gat.pdf": "9ff594780897063b2b1bf7d285314b7945b964ae304eaaff2fb16b578b21ef4c",
+      "mijalkov17braph.pdf": "8cf54f05b91d2cf9086fa5e3efddaecfefaf0730ee95eea1c10e07ffa64cfed6",
+      "mijalkov21dendritic.pdf": "6347ce77e1cb1ce0a735175d2efb4cc76f5fdc306494be3bc4a2671db9a7d082",
+      "mijalkov25computational.pdf": "09b7f5f693c45a36a07a10965596bb46c2ebc7d7eaf658e8a40f29554acb6155",
+      "patil25deep.pdf": "54295cf647568baf5e6104b618ec3dea8f264602e0b51b71528b894ab4b8d6a3",
+      "tanner24multimodal.pdf": "cc2b98316ca9baaab735a14c4dc00a78ba918ef2be59e9c3ddbd8e436070cfbe",
+      "tiunn26braph2.pdf": "17e83c8ded0f670719f297aa84ad248a6f3995ae3edae455582148e0744067a8",
+      "wang15gretna.pdf": "3de7047b6a2c82fc092b64a35245a9ef783a74daeace5cc3d966b2ac600683a5",
+      "xia13brainnet.pdf": "23d9225451eaed38abdee3874a250f04edc7e564b8ed7326a256b0ef8422007b",
+      "yan25roadmap.pdf": "1356c61bbaab525ea854e06908c6d0019b1ba90849ec7621325c5a8747f91efa",
+      "yao25connecting.pdf": "fe7ee76ca19acc9fd39d779ce94dbffab3c2e48e05d4bd4bf40c4e175e7eb828"
+    }
+  },
+  "planted_file": {
+    "path": "/Users/cmanzo/Documents/GitHub/KiLin/_si_article_/reference_analysis/tiunn26braph2_planted.txt",
+    "sha256": "3ecc66f9f2bb9639dc6a416b510f24c39b92998d7212fd6610bacc102b5ea105"
+  },
+  "router_model": "Qwen/Qwen3-8B-MLX-4bit",
+  "check": {
+    "question": "Check the references of tiunn26braph2.pdf",
+    "answer": "**Reference check of tiunn26braph2.pdf**\n\n25 references (numbered as printed). In the project: 9 found, 0 probable, 16 missing. 28 bracketed citations in the text cite 25 of them.\n\n**In the project:**\n\n- **3.** Tanner J, Faskowitz J, Teixeira AS, Seguin C, Coletta L, Gozzi A, Miˇsíc B, Betzel RF. A multi-modal, asymmetric, weighted, and signed description of anatomical connectivity. Nat Commun 2024;15(1):5865. → `tanner24multimodal.pdf`\n- **15.** Hosseini SMH, Hoeft F, Kesler SR. GAT: a graph-theoretical analysis toolbox for analyzing between-group differences in large-scale structural and functional brain networks. PLoS One 2012;7(7):e40709. → `hosseini12gat.pdf`\n- **17.** Xia M, Wang J, He Y. BrainNet Viewer: a network visualization tool for human brain connectomics. PLoS One 2013;8(7):e68910. → `xia13brainnet.pdf`\n- **18.** Wang J, Wang X, Xia M, Liao X, Evans A, He Y. GRETNA: a graph theoretical network analysis toolbox for imaging connectomics. Front Hum Neurosci 2015;9: → `wang15gretna.pdf`\n- **19.** Mijalkov M, Kakaei E, Pereira JB, Westman E, Volpe G, Alzheimer’s Disease Neuroimaging Initiative. BRAPH: a graph theory software for the analysis of brain connectivity. PLoS One 2017;12(8):e0178798. → `mijalkov17braph.pdf`\n- **20.** Yan AP, Guo LL, Inoue J, Celi LA, Shickel B, Hong C, Michelson KA, Yoon- Flannery K, Brat G, Weiss JC. A roadmap to implementing machine learning in healthcare: from concept to practice. Front Digit Health 2025;7:1462751. → `yan25roadmap.pdf`\n- **22.** Yao S, Harder A, Darki F, Chang Y-W, Li A, Nikouei K, Volpe G, Lundstr̈om JN, Zeng J, Wray NR, Lu Y, Sullivan PF, Hjerling-Leffler J. Connecting genomic results for psychiatric disorders to human brain cell types and regions reveals convergence with functional connectivity. Nat Commun 2025;16(1):395. → `yao25connecting.pdf`\n- **23.** Mijalkov M, Storm L, Zufiria-Gerboĺes B, Veŕeb D, Xu Z, Canal-Garcia A, Sun J, Chang Y-W, Zhao H, Ǵomez-Ruiz E, Passaretti M, Garcia-Ptacek S, Kivipelto M, Svenningsson P, Zetterberg H, Jacobs H, Lüdge K, Brunner D, Mehlig B, Pereira JB. Computational memory capacity predicts aging and cognitive decline. Nat Commun 2025;16:2748. → `mijalkov25computational.pdf`\n- **25.** Mijalkov M, Volpe G, Fernaud-Espinosa I, DeFelipe J, Pereira JB, Merino-Serrais P. Dendritic spines are lost in clusters in Alzheimer’s disease. Sci Rep 2021;11(1): 12350. → `mijalkov21dendritic.pdf`\n\n**Missing from the project:**\n\n- **1.** Seguin C, Sporns O, Zalesky A. Brain network communication: concepts, models and applications. Nat Rev Neurosci 2023;24(9):557–74. — [Search Google Scholar](https://scholar.google.com/scholar?q=Brain%20network%20communication%3A%20concepts%2C%20models%20and%20applications)\n- **2.** Sebenius I, Dorfschmidt L, Seidlitz J, Alexander-Bloch A, Morgan SE, Bullmore E. Structural MRI of brain similarity networks. Nat Rev Neurosci 2025:1–18. — [Search Google Scholar](https://scholar.google.com/scholar?q=Structural%20MRI%20of%20brain%20similarity%20networks)\n- **4.** Wang J, He Y. Toward individualized connectomes of brain morphology. Trends Neurosci 2024;47(2):106–19. — [Search Google Scholar](https://scholar.google.com/scholar?q=Toward%20individualized%20connectomes%20of%20brain%20morphology)\n- **5.** Nogare DD, Hartley M, Deschamps J, Ellenberg J, Jug F. Using AI in bioimage analysis to elevate the rate of scientific discovery as a community. Nat Methods 2023;20(7):973–5. — [Search Google Scholar](https://scholar.google.com/scholar?q=Using%20AI%20in%20bioimage%20analysis%20to%20elevate%20the%20rate%20of%20scientific%20discovery%20as%20a%20community)\n- **6.** Marek S, Tervo-Clemmens B, Calabro FJ, Montez DF, Kay BP, Hatoum AS, Donohue MR, Foran W, Miller RL, Hendrickson TJ, Lynch BJ, Tam A, Chen J, Newbold DJ, Zheng A, Seider NA, Van AN, Laumann TO, Greene DJ, Dosenbach NUF. Reproducible brain-wide association studies require thousands of individuals. Nature 2022;603(7902):654–60. — [Search Google Scholar](https://scholar.google.com/scholar?q=Reproducible%20brain-wide%20association%20studies%20require%20thousands%20of%20individuals)\n- **7.** Li X, Zhang Y, Wu J, Dai Q. Challenges and opportunities in bioimage analysis. Nat Methods 2023;20(7):958–61. — [Search Google Scholar](https://scholar.google.com/scholar?q=Challenges%20and%20opportunities%20in%20bioimage%20analysis)\n- **8.** Matthews PM, Sudlow C. The UK biobank. Brain 2015;138(12):3463–5. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20UK%20biobank)\n- **9.** Van Essen DC, Ugurbil K, Auerbach E, Barch D, Behrens TEJ, Bucholz R, Chang A, Chen L, Corbetta M, Curtiss SW, Della Penna S, Feinberg D, Glasser MF, Harel N, Heath AC, Larson-Prior L, Marcus D, Michalareas G, Moeller S, Yacoub E. The Human Connectome Project: a data acquisition perspective. Neuroimage 2012;62 (4):2222–31. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20Human%20Connectome%20Project%3A%20a%20data%20acquisition%20perspective)\n- **10.** Thompson PM, Stein JL, Medland SE, Hibar DP, Vasquez AA, Renteria ME, Toro R, Jahanshad N, Schumann G, Franke B, Wright MJ, Martin NG, Agartz I, Alda M, Alhusaini S, Almasy L, Almeida J, Alpert K, Andreasen NC, Drevets W. The ENIGMA Consortium: large-scale collaborative analyses of neuroimaging and genetic data. Brain Imaging Behav 2014;8(2):153–82. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20ENIGMA%20Consortium%3A%20large-scale%20collaborative%20analyses%20of%20neuroimaging%20and%20genetic%20data)\n- **11.** Botvinik-Nezer R, Wager TD. Reproducibility in neuroimaging analysis: challenges and solutions. Biol Psychiatry 2023;8(8):780–8. — [Search Google Scholar](https://scholar.google.com/scholar?q=Reproducibility%20in%20neuroimaging%20analysis%3A%20challenges%20and%20solutions)\n- **12.** Renton AI, Dao TT, Johnstone T, Civier O, Sullivan RP, White DJ, Lyons P, Slade BM, Abbott DF, Amos TJ, Bathelt J, Bellgrove MA, Bissett PG, Brown GG, Calhoun VD, Cardenas VA, Chen J, Chen X, Choi YY, Gatt JM. Neurodesk: an accessible, flexible and portable data analysis environment for reproducible neuroimaging. Nat Methods 2024;21(5):804–8. — [Search Google Scholar](https://scholar.google.com/scholar?q=Neurodesk%3A%20an%20accessible%2C%20flexible%20and%20portable%20data%20analysis%20environment%20for%20reproducible%20neuroimaging)\n- **13.** Rubinov M, Sporns O. Complex network measures of brain connectivity: uses and interpretations. Neuroimage 2010;52(3):1059–69. — [Search Google Scholar](https://scholar.google.com/scholar?q=Complex%20network%20measures%20of%20brain%20connectivity%3A%20uses%20and%20interpretations)\n- **14.** He B, Dai Y, Astolfi L, Babiloni F, Yuan H, Yang L. eConnectome: a MATLAB toolbox for mapping and imaging of brain functional connectivity. J Neurosci Methods 2011;195(2):261–9. — [Search Google Scholar](https://scholar.google.com/scholar?q=eConnectome%3A%20a%20MATLAB%20toolbox%20for%20mapping%20and%20imaging%20of%20brain%20functional%20connectivity)\n- **16.** Whitfield-Gabrieli S, Nieto-Castanon A. Conn: a functional connectivity toolbox for correlated and anticorrelated brain networks. Brain Connect 2012;2(3):125–41. — [Search Google Scholar](https://scholar.google.com/scholar?q=Conn%3A%20a%20functional%20connectivity%20toolbox%20for%20correlated%20and%20anticorrelated%20brain%20networks)\n- **21.** Steidl M, Felderer M, Ramler R. The pipeline for the continuous development of artificial intelligence models—current state of research and practice. J Syst Softw 2023;199:111615. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20pipeline%20for%20the%20continuous%20development%20of%20artificial%20intelligence%20models%E2%80%94current%20state%20of%20research%20and%20practice)\n- **24.** Mojica-Benavides M, van Niekerk DD, Mijalkov M, Snoep JL, Mehlig B, Volpe G, Goks̈or M, Adiels CB. Intercellular communication induces glycolytic synchronization waves between individually oscillating cells. In: Proceedings of the National Academy of Sciences. 118; 2021, e2010075118. — [Search Google Scholar](https://scholar.google.com/scholar?q=Intercellular%20communication%20induces%20glycolytic%20synchronization%20waves%20between%20individually%20oscillating%20cells)\n\n**Claims checked against the cited papers**\n\n**Model requests:** 28 (7 focusing, 18 initial, 3 second looks).\n\n**Generation attempts:** 28 (7 focusing, 18 initial, 3 second looks), counting any recovery.\n\n**18 claims checked:** 8 supported · 6 partly supported · 2 not supported · 1 background · 1 no matching passage\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, not a probability or journal-quality score. Unfilled stars marked 'unrated' mean the verdict does not justify a suitability rating; they do not prove that the cited paper offers no support.*\n\n**1. Not supported** · reference 22 → `yao25connecting.pdf` · ☆☆☆☆☆ (unrated)\n> The results of this study were published **⁽²²⁾**.\n> — tiunn26braph2.pdf, Page 3, line 130\n\n*Why:* The cited work ref. 22 discusses SNP-heritability enrichment for schizophrenia and functional connectivity networks, but it does not explicitly state that \"the results of this study were published.\" The sentence in question is a self-referential statement about the publication of the study, which is not directly supported by the content of the cited work. (A second reading of 8 more passages found no support either.)\n\n**2. Not supported** · reference 22 → `yao25connecting.pdf` · ☆☆☆☆☆ (unrated)\n> The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications **⁽⁹,²²,²³⁾**.\n> — tiunn26braph2.pdf, Page 4, line 35\n\n*Why:* The cited work ref. 22 does not mention informed consent or the specific statement about data sources and original publications. It discusses brain region functional connectivity, cell types, and genetic data, but not the ethical aspects or data sourcing mentioned in the citing sentence. (A second reading of 8 more passages found no support either.)\n\n**3. Partly supported** · reference 3 → `tanner24multimodal.pdf` · ★★★☆☆ (51/100)\n> In recent years, network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions that often remain hidden when single variables are studied in isolation **⁽¹⁻⁴⁾**.\n> — tiunn26braph2.pdf, Page 1, line 97\n\n*Why:* The passage discusses regression weights across canonical brain systems, which supports the general idea of network analysis in neurosciences mentioned in the citing sentence. However, it does not explicitly mention the link to clinical scores, biomarkers, or system-wide interactions as stated in the citing sentence.\n\n*The cited paper says:* “regression weights across canonical brain systems (Cont = Control, DMN = default mode network, DAN = dorsal attention network, Lim = limbic, Sal/VAN = salience, SMN = somatomotor, TP = temporoparietal, Vis = visual” [1]\n\n**4. Partly supported** · reference 19 → `mijalkov17braph.pdf` · ★★★☆☆ (53/100)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT ⁽¹⁵⁾, CONN ⁽¹⁶⁾, BrainNet Viewer ⁽¹⁷⁾, GRETNA ⁽¹⁸⁾, and BRAPH 1 **⁽¹⁹⁾**.\n> — tiunn26braph2.pdf, Page 2, line 5\n\n*Evidence rejected: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The passage lists CONN as reference ref. 19, which matches the citation in the sentence. However, the sentence cites ref. 19 for \"BRAPH 1\" while the passage refers to CONN as ref. 19, indicating a discrepancy. The passage does not mention BRAPH 1, so only part of the sentence is supported. (Its quote, “Connectivity Toolbox ref. 16, eConnectome ref. 17, GAT ref. 18, CONN ref. 19, BrainNet Viewer ref. 20, GraphVar ref. 21 and GRETNA ref. 22.”, is not in the passages.)\n\n**5. Partly supported** · reference 20 → `yan25roadmap.pdf` · ★★½☆☆ (44/100)\n> This challenge also reflects broader machine learning operations (MLOps) concerns in healthcare, where ML workflows increasingly require reproducibility, maintainability, and long-term reliability **⁽²⁰,²¹⁾**.\n> — tiunn26braph2.pdf, Page 2, line 15\n\n*Evidence rejected: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The cited work discusses MLOps in the context of healthcare and mentions its integration with software engineering and data production, supporting the idea of reproducibility, maintainability, and long-term reliability. However, it does not explicitly state these specific requirements for ML workflows in healthcare, which are mentioned in the citing sentence. (Its quote, “MLOps is a paradigm that integrates best practices across ML, software engineering, and data productionizing ML systems (21).”, is not in the passages.)\n\n**6. Partly supported** · reference 25 → `mijalkov21dendritic.pdf` · ★★★☆☆ (51/100)\n> During development, we also created specialized pipelines for yeast-cell synchronization ⁽²⁴⁾ and dendritic spine loss in postmortem brain tissue **⁽²⁵⁾**, illustrating its flexibility across domains.\n> — tiunn26braph2.pdf, Page 2, line 39\n\n*Why:* The passage directly states that dendritic spines are lost in clusters in Alzheimer’s disease, which supports the part of the citing sentence that refers to \"dendritic spine loss in postmortem brain tissue.\" However, the passage does not explicitly mention \"postmortem brain tissue\" or the use of a specialized pipeline for this analysis, which are implied in the citing sentence.\n\n*The cited paper says:* “Dendritic spines are lost in clusters in Alzheimer’s disease” [2]\n\n**7. Partly supported** · reference 23 → `mijalkov25computational.pdf` · ★★★☆☆ (51/100)\n> The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications **⁽⁹,²²,²³⁾**.\n> — tiunn26braph2.pdf, Page 4, line 35\n\n*Why:* The passage confirms that informed consent was obtained, which supports the part of the sentence citing ref. 23 about informed consent. However, the passage does not explicitly mention \"as described in the source datasets and original publications,\" which is part of the sentence's citation.\n\n*The cited paper says:* “Both cohorts obtained written informed consent from all participants” [3]\n\n**8. Partly supported** · reference 23 → `mijalkov25computational.pdf` · ★★★☆☆ (51/100)\n> Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination ⁽²²⁾, and a Genesis-generated standalone distribution for memory capacity analysis **⁽²³⁾**.\n> — tiunn26braph2.pdf, Page 4, line 50\n\n*Why:* The cited work describes a method for measuring computational memory capacity using reservoirs, which aligns with the \"Genesis-generated standalone distribution for memory capacity analysis\" mentioned in the citing sentence. However, the passage does not explicitly mention \"Genesis-generated\" or a \"standalone distribution,\" so the support is partial.\n\n*The cited paper says:* “we used reservoir representation of the propagation of random time-dependent signals through the anatomical connections of the brain of each subject (Fig. 1A” [4]\n\n**9. No matching passage** · reference 23 → `mijalkov25computational.pdf` · ☆☆☆☆☆ (unrated)\n> were recently published **⁽²³⁾**.\n> — tiunn26braph2.pdf, Page 4, line 12\n\n*Why:* The cited work ref. 23 discusses findings about memory capacity in older individuals and methodology, but there is no direct statement that \"were recently published\" as claimed by the citing sentence. The passages describe the study's results and methods, but not the publication status of the work. (A second reading of 8 more passages found no support either.)\n\n**10. Supported** · reference 15 → `hosseini12gat.pdf` · ★★★★½ (85/100)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT **⁽¹⁵⁾**, CONN ⁽¹⁶⁾, BrainNet Viewer ⁽¹⁷⁾, GRETNA ⁽¹⁸⁾, and BRAPH 1 ⁽¹⁹⁾.\n> — tiunn26braph2.pdf, Page 2, line 5\n\n*Why:* The passage directly supports the citation of ref. 15 (GAT) as one of the free and open-source software platforms for brain connectivity analysis mentioned in the citing sentence.\n\n*The cited paper says:* “GAT is an open-source Matlab-based package with graphical user interface that integrates the Brain Connectivity Toolbox ⁽²⁷⁾ for quantification of network measures and the REX region of toolbox (http://web.mit.edu/swg/software.htm” [5]\n\n**11. Supported** · reference 17 → `xia13brainnet.pdf` · ★★★★½ (81/100)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT ⁽¹⁵⁾, CONN ⁽¹⁶⁾, BrainNet Viewer **⁽¹⁷⁾**, GRETNA ⁽¹⁸⁾, and BRAPH 1 ⁽¹⁹⁾.\n> — tiunn26braph2.pdf, Page 2, line 5\n\n*Why:* The cited work directly introduces BrainNet Viewer as a visualization tool for connectomics, matching the sentence's citation of ref. 17 for \"BrainNet Viewer\". The passage explicitly describes the software's purpose, functionality, and availability, fully supporting the sentence's claim.\n\n*The cited paper says:* “BrainNet Viewer: Visualization for Connectomics” [6]\n\n**12. Supported** · reference 18 → `wang15gretna.pdf` · ★★★★½ (81/100)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT ⁽¹⁵⁾, CONN ⁽¹⁶⁾, BrainNet Viewer ⁽¹⁷⁾, GRETNA **⁽¹⁸⁾**, and BRAPH 1 ⁽¹⁹⁾.\n> — tiunn26braph2.pdf, Page 2, line 5\n\n*Evidence: approximate text match; check source wording.*\n\n*Why:* The sentence cites reference ref. 18 for \"GRETNA\", and the passages describe the GRETNA toolbox for imaging connectomics, directly supporting the citation.\n\n*The cited paper says:* “GRETNA) toolbox for imaging connectomics” [7]\n\n**13. Supported** · reference 22 → `yao25connecting.pdf` · ★★★★½ (83/100)\n> For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning **⁽²²⁾** and a standalone distribution for reservoir computing to study brain network memory capacity ⁽²³⁾.\n> — tiunn26braph2.pdf, Page 2, line 34\n\n*Why:* The cited passage directly describes the use of a deep neural network classifier (part of BRAPH 2) to prioritize brain networks that distinguish cases from controls, which matches the sentence's claim about BRAPH 2 being used for a recursive feature elimination pipeline for deep learning.\n\n*The cited paper says:* “In each data set we applied a deep neural network classiﬁer to prioritize brain networks that distinguish cases from controls” [8]\n\n**14. Supported** · reference 23 → `mijalkov25computational.pdf` · ★★★★½ (83/100)\n> For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning ⁽²²⁾ and a standalone distribution for reservoir computing to study brain network memory capacity **⁽²³⁾**.\n> — tiunn26braph2.pdf, Page 2, line 34\n\n*Why:* The cited work ref. 23 directly describes using reservoir computing to study brain network memory capacity, which matches the sentence's claim about \"a standalone distribution for reservoir computing to study brain network memory capacity\".\n\n*The cited paper says:* “We employed reservoir computing to evaluate the capacity of the anatomical networks to retain the temporal features of an input signal” [9]\n\n**15. Supported** · reference 23 → `mijalkov25computational.pdf` · ★★★★½ (83/100)\n> On the other hand, the “Memory Capacity” distribution (https://github.com/braph-softwar e/MemoryCapacity) highlights how Genesis can support advanced applications, such as reservoir computing approaches for evaluating cognitive decline **⁽²³⁾**.\n> — tiunn26braph2.pdf, Page 3, line 5\n\n*Why:* The cited work directly discusses reservoir computing approaches for evaluating cognitive decline, which matches the sentence's citation purpose. The passage explicitly states the use of reservoir computing to assess cognitive function deterioration with aging, supporting the sentence's claim.\n\n*The cited paper says:* “Here we use reservoir computing10—a machine-learning framework that can reproduce the functional dynamics of biological networks11–14—to characterize how the cognitive function of the human brain deteriorates with aging” [10]\n\n**16. Supported** · reference 22 → `yao25connecting.pdf` · ★★★★½ (83/100)\n> Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination **⁽²²⁾**, and a Genesis-generated standalone distribution for memory capacity analysis ⁽²³⁾.\n> — tiunn26braph2.pdf, Page 4, line 50\n\n*Why:* The cited passage directly describes the \"custom deep learning pipeline for recursive feature elimination\" mentioned in the citing sentence, confirming that reference ref. 22 supports that specific claim.\n\n*The cited paper says:* “In each data set we applied a deep neural network classiﬁer to prioritize brain networks that distinguish cases from controls. Each set was split into ﬁve portions with balanced lengths of the time series, and we performed ﬁve folds of parallel recursive feature elimination, such that the region with the lowest contribution to the classiﬁer was eliminated in the next iteration” [8]\n\n**17. Supported** · reference 22 → `yao25connecting.pdf` · ★★★★½ (82/100)\n> … learning focusing on recursive feature elimination. b The regions were identified using a multilayer perceptron and iterative feature elimination (used in **⁽²²⁾**). c The deep learning pipeline identifies consistent important brain regions across two datasets. d Results showing the identified regions on a brain …\n> — tiunn26braph2.pdf, Page 5, line 5\n\n*Why:* The cited work ref. 22 explicitly describes the use of recursive feature elimination as part of their methodology, which directly supports the citation in the sentence. The sentence specifically mentions \"iterative feature elimination (used in ref. 22)\", and the passage from ref. 22 confirms that they used this technique.\n\n*The cited paper says:* “we adopted a recursive feature elimination strategy89 to reduce the number of ROIs in a stepwise manner” [11]\n\n**18. Background** · reference 23 → `mijalkov25computational.pdf` · ★☆☆☆☆ (15/100)\n> This demonstrates how a new algorithm can be provided to the community through a custom pipeline (used in **⁽²³⁾**, https://github.com/braph-software/MemoryCapacity).\n> — tiunn26braph2.pdf, Page 6, line 9\n\n*Evidence missing: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The sentence cites ref. 23 as the source of a custom pipeline used in the study. The passages from ref. 23 describe the reservoir computing method and the code availability, which includes the \"MemoryCapacity\" pipeline. These passages are about the method and code, which matches the citation in the sentence, making it a background reference.\n\nThe full report, with every reference, the sentences citing it and their verdicts, is in `outputs/tiunn26braph2_reference_check-4.md`.",
+    "intent": "reference_check",
+    "tool_summary": {
+      "name": "reference_check",
+      "paper": "tiunn26braph2.pdf",
+      "reason": "named in the question",
+      "guessed": false,
+      "references": 25,
+      "numbers_printed": 25,
+      "found": 9,
+      "probable": 0,
+      "missing": 16,
+      "unreadable": 0,
+      "citation_style": "brackets",
+      "citations": 28,
+      "uncited": [],
+      "beyond_list": [],
+      "ambiguous": 0,
+      "unresolved": [],
+      "claims_checked": 18,
+      "model_calls": {
+        "focusing": 7,
+        "initial": 18,
+        "second_look": 3,
+        "total": 28
+      },
+      "model_attempts": {
+        "focusing": 7,
+        "initial": 18,
+        "second_look": 3,
+        "total": 28
+      },
+      "suitability": [
+        {
+          "reference": 3,
+          "line": 97,
+          "verdict": "partly supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 51
+        },
+        {
+          "reference": 15,
+          "line": 5,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 85
+        },
+        {
+          "reference": 17,
+          "line": 5,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 81
+        },
+        {
+          "reference": 18,
+          "line": 5,
+          "verdict": "supported",
+          "evidence_status": "approximate",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 81
+        },
+        {
+          "reference": 19,
+          "line": 5,
+          "verdict": "partly supported",
+          "evidence_status": "rejected",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 53
+        },
+        {
+          "reference": 20,
+          "line": 15,
+          "verdict": "partly supported",
+          "evidence_status": "rejected",
+          "match_status": "found",
+          "stars": 2.5,
+          "score": 44
+        },
+        {
+          "reference": 22,
+          "line": 34,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 83
+        },
+        {
+          "reference": 23,
+          "line": 34,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 83
+        },
+        {
+          "reference": 25,
+          "line": 39,
+          "verdict": "partly supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 51
+        },
+        {
+          "reference": 23,
+          "line": 5,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 83
+        },
+        {
+          "reference": 22,
+          "line": 130,
+          "verdict": "not supported",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 23,
+          "line": 12,
+          "verdict": "not found",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 22,
+          "line": 35,
+          "verdict": "not supported",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 23,
+          "line": 35,
+          "verdict": "partly supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 51
+        },
+        {
+          "reference": 22,
+          "line": 50,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 83
+        },
+        {
+          "reference": 23,
+          "line": 50,
+          "verdict": "partly supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 51
+        },
+        {
+          "reference": 22,
+          "line": 5,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 82
+        },
+        {
+          "reference": 23,
+          "line": 9,
+          "verdict": "background",
+          "evidence_status": "missing",
+          "match_status": "found",
+          "stars": 1.0,
+          "score": 15
+        }
+      ],
+      "verdicts": {
+        "supported": 8,
+        "partly supported": 6,
+        "not supported": 2,
+        "background": 1,
+        "not found": 1
+      },
+      "verification": "",
+      "links": {
+        "1": {
+          "url": "https://scholar.google.com/scholar?q=Brain%20network%20communication%3A%20concepts%2C%20models%20and%20applications",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "2": {
+          "url": "https://scholar.google.com/scholar?q=Structural%20MRI%20of%20brain%20similarity%20networks",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "4": {
+          "url": "https://scholar.google.com/scholar?q=Toward%20individualized%20connectomes%20of%20brain%20morphology",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "5": {
+          "url": "https://scholar.google.com/scholar?q=Using%20AI%20in%20bioimage%20analysis%20to%20elevate%20the%20rate%20of%20scientific%20discovery%20as%20a%20community",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "6": {
+          "url": "https://scholar.google.com/scholar?q=Reproducible%20brain-wide%20association%20studies%20require%20thousands%20of%20individuals",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "7": {
+          "url": "https://scholar.google.com/scholar?q=Challenges%20and%20opportunities%20in%20bioimage%20analysis",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "8": {
+          "url": "https://scholar.google.com/scholar?q=The%20UK%20biobank",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "9": {
+          "url": "https://scholar.google.com/scholar?q=The%20Human%20Connectome%20Project%3A%20a%20data%20acquisition%20perspective",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "10": {
+          "url": "https://scholar.google.com/scholar?q=The%20ENIGMA%20Consortium%3A%20large-scale%20collaborative%20analyses%20of%20neuroimaging%20and%20genetic%20data",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "11": {
+          "url": "https://scholar.google.com/scholar?q=Reproducibility%20in%20neuroimaging%20analysis%3A%20challenges%20and%20solutions",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "12": {
+          "url": "https://scholar.google.com/scholar?q=Neurodesk%3A%20an%20accessible%2C%20flexible%20and%20portable%20data%20analysis%20environment%20for%20reproducible%20neuroimaging",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "13": {
+          "url": "https://scholar.google.com/scholar?q=Complex%20network%20measures%20of%20brain%20connectivity%3A%20uses%20and%20interpretations",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "14": {
+          "url": "https://scholar.google.com/scholar?q=eConnectome%3A%20a%20MATLAB%20toolbox%20for%20mapping%20and%20imaging%20of%20brain%20functional%20connectivity",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "16": {
+          "url": "https://scholar.google.com/scholar?q=Conn%3A%20a%20functional%20connectivity%20toolbox%20for%20correlated%20and%20anticorrelated%20brain%20networks",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "21": {
+          "url": "https://scholar.google.com/scholar?q=The%20pipeline%20for%20the%20continuous%20development%20of%20artificial%20intelligence%20models%E2%80%94current%20state%20of%20research%20and%20practice",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "24": {
+          "url": "https://scholar.google.com/scholar?q=Intercellular%20communication%20induces%20glycolytic%20synchronization%20waves%20between%20individually%20oscillating%20cells",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        }
+      },
+      "lookup_note": "",
+      "source_note": "",
+      "report": "outputs/tiunn26braph2_reference_check-4.md",
+      "internal_generation": {
+        "policy": {
+          "thinking": "inherit"
+        },
+        "calls": [
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    "choices_requested": [],
+    "trace_file": "sandbox/reference_example/project_reference_papers/logs/traces/conversation_2026-12-01T21-46-16.json",
+    "wall_s": 186.9,
+    "index_status": "reused",
+    "chunks": 1076,
+    "claims": [
+      {
+        "reference": 3,
+        "cited": "tanner24multimodal.pdf",
+        "line": 97,
+        "citation_sentence": "In recent years, network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions that often remain hidden when single variables are studied in isolation [1–4].",
+        "cited_for": "",
+        "verdict": "partly supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          31,
+          33
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 51
+        }
+      },
+      {
+        "reference": 15,
+        "cited": "hosseini12gat.pdf",
+        "line": 5,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [15], CONN [16], BrainNet Viewer [17], GRETNA [18], and BRAPH 1 [19].",
+        "cited_for": ", GAT",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          94,
+          98
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 85
+        }
+      },
+      {
+        "reference": 17,
+        "cited": "xia13brainnet.pdf",
+        "line": 5,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [15], CONN [16], BrainNet Viewer [17], GRETNA [18], and BRAPH 1 [19].",
+        "cited_for": "BrainNet Viewer",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          1,
+          1
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 81
+        }
+      },
+      {
+        "reference": 18,
+        "cited": "wang15gretna.pdf",
+        "line": 5,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [15], CONN [16], BrainNet Viewer [17], GRETNA [18], and BRAPH 1 [19].",
+        "cited_for": ", GRETNA",
+        "verdict": "supported",
+        "evidence_status": "approximate",
+        "quote_found": true,
+        "quote_lines": [
+          24,
+          24
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 81
+        }
+      },
+      {
+        "reference": 19,
+        "cited": "mijalkov17braph.pdf",
+        "line": 5,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [15], CONN [16], BrainNet Viewer [17], GRETNA [18], and BRAPH 1 [19].",
+        "cited_for": "BRAPH 1",
+        "verdict": "partly supported",
+        "evidence_status": "rejected",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 53
+        }
+      },
+      {
+        "reference": 20,
+        "cited": "yan25roadmap.pdf",
+        "line": 15,
+        "citation_sentence": "This challenge also reflects broader machine learning operations (MLOps) concerns in healthcare, where ML workflows increasingly require reproducibility, maintainability, and long-term reliability [20,21].",
+        "cited_for": "MLOps) concerns in healthcare, where ML workflows increasingly require reproducibility, maintainability, and long-term reliability",
+        "verdict": "partly supported",
+        "evidence_status": "rejected",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 2.5,
+          "score": 44
+        }
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 34,
+        "citation_sentence": "For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning [22] and a standalone distribution for reservoir computing to study brain network memory capacity [23].",
+        "cited_for": "BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          613,
+          614
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 83
+        }
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 34,
+        "citation_sentence": "For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning [22] and a standalone distribution for reservoir computing to study brain network memory capacity [23].",
+        "cited_for": "a standalone distribution for reservoir computing to study brain network memory capacity",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          132,
+          133
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 83
+        }
+      },
+      {
+        "reference": 25,
+        "cited": "mijalkov21dendritic.pdf",
+        "line": 39,
+        "citation_sentence": "During development, we also created specialized pipelines for yeast-cell synchronization [24] and dendritic spine loss in postmortem brain tissue [25], illustrating its flexibility across domains.",
+        "cited_for": "dendritic spine loss in postmortem brain tissue",
+        "verdict": "partly supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          3,
+          4
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 51
+        }
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 5,
+        "citation_sentence": "On the other hand, the “Memory Capacity” distribution (https://github.com/braph-softwar e/MemoryCapacity) highlights how Genesis can support advanced applications, such as reservoir computing approaches for evaluating cognitive decline [23].",
+        "cited_for": "reservoir computing approaches for evaluating cognitive decline",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 83
+        }
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 130,
+        "citation_sentence": "The results of this study were published [22].",
+        "cited_for": "The results of this study were published",
+        "verdict": "not supported",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 12,
+        "citation_sentence": "were recently published [23].",
+        "cited_for": "were recently published",
+        "verdict": "not found",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 35,
+        "citation_sentence": "The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications [9,22,23].",
+        "cited_for": "informed consent, as described in the source datasets and original publications",
+        "verdict": "not supported",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 35,
+        "citation_sentence": "The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications [9,22,23].",
+        "cited_for": "informed consent, as described in the source datasets and original publications",
+        "verdict": "partly supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          120,
+          121
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 51
+        }
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 50,
+        "citation_sentence": "Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination [22], and a Genesis-generated standalone distribution for memory capacity analysis [23].",
+        "cited_for": "a custom deep learning pipeline for recursive feature elimination",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          613,
+          618
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 83
+        }
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 50,
+        "citation_sentence": "Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination [22], and a Genesis-generated standalone distribution for memory capacity analysis [23].",
+        "cited_for": "a Genesis-generated standalone distribution for memory capacity analysis",
+        "verdict": "partly supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          75,
+          79
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 51
+        }
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 5,
+        "citation_sentence": "Custom deep learning pipeline. a Custom pipeline for deep learning focusing on recursive feature elimination. b The regions were identified using a multilayer perceptron and iterative feature elimination (used in [22]). c The deep learning pipeline identifies consistent important brain regions across two datasets. d Results showing the identified regions on a brain surface.",
+        "cited_for": "used in",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          52,
+          54
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 82
+        }
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 9,
+        "citation_sentence": "This demonstrates how a new algorithm can be provided to the community through a custom pipeline (used in [23], https://github.com/braph-software/MemoryCapacity).",
+        "cited_for": "used in",
+        "verdict": "background",
+        "evidence_status": "missing",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 1.0,
+          "score": 15
+        }
+      }
+    ],
+    "scores": {
+      "entries": [
+        {
+          "reference": 1,
+          "entry": "Seguin C, Sporns O, Zalesky A. Brain network communication: concepts, models and applications. Nat Rev Neurosci 2023;24(9):557–74.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 2,
+          "entry": "Sebenius I, Dorfschmidt L, Seidlitz J, Alexander-Bloch A, Morgan SE, Bullmore E. Structural MRI of brain similarity networks. Nat Rev Neurosci 2025:1–18.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 3,
+          "entry": "Tanner J, Faskowitz J, Teixeira AS, Seguin C, Coletta L, Gozzi A, Miˇsíc B, Betzel RF. A multi-modal, asymmetric, weighted, and signed description of anatomical connectivity. Nat Commun 2024;15(1):5865.",
+          "status": "found",
+          "file": "tanner24multimodal.pdf",
+          "reason": "title and first author"
+        },
+        {
+          "reference": 4,
+          "entry": "Wang J, He Y. Toward individualized connectomes of brain morphology. Trends Neurosci 2024;47(2):106–19.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 5,
+          "entry": "Nogare DD, Hartley M, Deschamps J, Ellenberg J, Jug F. Using AI in bioimage analysis to elevate the rate of scientific discovery as a community. Nat Methods 2023;20(7):973–5.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 6,
+          "entry": "Marek S, Tervo-Clemmens B, Calabro FJ, Montez DF, Kay BP, Hatoum AS, Donohue MR, Foran W, Miller RL, Hendrickson TJ, Lynch BJ, Tam A, Chen J, Newbold DJ, Zheng A, Seider NA, Van AN, Laumann TO, Greene DJ, Dosenbach NUF. Reproducible brain-wide association studies require thousands of individuals. Nature 2022;603(7902):654–60.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 7,
+          "entry": "Li X, Zhang Y, Wu J, Dai Q. Challenges and opportunities in bioimage analysis. Nat Methods 2023;20(7):958–61.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 8,
+          "entry": "Matthews PM, Sudlow C. The UK biobank. Brain 2015;138(12):3463–5.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 9,
+          "entry": "Van Essen DC, Ugurbil K, Auerbach E, Barch D, Behrens TEJ, Bucholz R, Chang A, Chen L, Corbetta M, Curtiss SW, Della Penna S, Feinberg D, Glasser MF, Harel N, Heath AC, Larson-Prior L, Marcus D, Michalareas G, Moeller S, Yacoub E. The Human Connectome Project: a data acquisition perspective. Neuroimage 2012;62 (4):2222–31.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 10,
+          "entry": "Thompson PM, Stein JL, Medland SE, Hibar DP, Vasquez AA, Renteria ME, Toro R, Jahanshad N, Schumann G, Franke B, Wright MJ, Martin NG, Agartz I, Alda M, Alhusaini S, Almasy L, Almeida J, Alpert K, Andreasen NC, Drevets W. The ENIGMA Consortium: large-scale collaborative analyses of neuroimaging and genetic data. Brain Imaging Behav 2014;8(2):153–82.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 11,
+          "entry": "Botvinik-Nezer R, Wager TD. Reproducibility in neuroimaging analysis: challenges and solutions. Biol Psychiatry 2023;8(8):780–8.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 12,
+          "entry": "Renton AI, Dao TT, Johnstone T, Civier O, Sullivan RP, White DJ, Lyons P, Slade BM, Abbott DF, Amos TJ, Bathelt J, Bellgrove MA, Bissett PG, Brown GG, Calhoun VD, Cardenas VA, Chen J, Chen X, Choi YY, Gatt JM. Neurodesk: an accessible, flexible and portable data analysis environment for reproducible neuroimaging. Nat Methods 2024;21(5):804–8.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 13,
+          "entry": "Rubinov M, Sporns O. Complex network measures of brain connectivity: uses and interpretations. Neuroimage 2010;52(3):1059–69.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 14,
+          "entry": "He B, Dai Y, Astolfi L, Babiloni F, Yuan H, Yang L. eConnectome: a MATLAB toolbox for mapping and imaging of brain functional connectivity. J Neurosci Methods 2011;195(2):261–9.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 15,
+          "entry": "Hosseini SMH, Hoeft F, Kesler SR. GAT: a graph-theoretical analysis toolbox for analyzing between-group differences in large-scale structural and functional brain networks. PLoS One 2012;7(7):e40709.",
+          "status": "found",
+          "file": "hosseini12gat.pdf",
+          "reason": "first page and first author"
+        },
+        {
+          "reference": 16,
+          "entry": "Whitfield-Gabrieli S, Nieto-Castanon A. Conn: a functional connectivity toolbox for correlated and anticorrelated brain networks. Brain Connect 2012;2(3):125–41.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 17,
+          "entry": "Xia M, Wang J, He Y. BrainNet Viewer: a network visualization tool for human brain connectomics. PLoS One 2013;8(7):e68910.",
+          "status": "found",
+          "file": "xia13brainnet.pdf",
+          "reason": "first page and first author"
+        },
+        {
+          "reference": 18,
+          "entry": "Wang J, Wang X, Xia M, Liao X, Evans A, He Y. GRETNA: a graph theoretical network analysis toolbox for imaging connectomics. Front Hum Neurosci 2015;9:",
+          "status": "found",
+          "file": "wang15gretna.pdf",
+          "reason": "title and first author"
+        },
+        {
+          "reference": 19,
+          "entry": "Mijalkov M, Kakaei E, Pereira JB, Westman E, Volpe G, Alzheimer’s Disease Neuroimaging Initiative. BRAPH: a graph theory software for the analysis of brain connectivity. PLoS One 2017;12(8):e0178798.",
+          "status": "found",
+          "file": "mijalkov17braph.pdf",
+          "reason": "title and first author"
+        },
+        {
+          "reference": 20,
+          "entry": "Yan AP, Guo LL, Inoue J, Celi LA, Shickel B, Hong C, Michelson KA, Yoon- Flannery K, Brat G, Weiss JC. A roadmap to implementing machine learning in healthcare: from concept to practice. Front Digit Health 2025;7:1462751.",
+          "status": "found",
+          "file": "yan25roadmap.pdf",
+          "reason": "journal citation and first author"
+        },
+        {
+          "reference": 21,
+          "entry": "Steidl M, Felderer M, Ramler R. The pipeline for the continuous development of artificial intelligence models—current state of research and practice. J Syst Softw 2023;199:111615.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 22,
+          "entry": "Yao S, Harder A, Darki F, Chang Y-W, Li A, Nikouei K, Volpe G, Lundstr̈om JN, Zeng J, Wray NR, Lu Y, Sullivan PF, Hjerling-Leffler J. Connecting genomic results for psychiatric disorders to human brain cell types and regions reveals convergence with functional connectivity. Nat Commun 2025;16(1):395.",
+          "status": "found",
+          "file": "yao25connecting.pdf",
+          "reason": "title and first author"
+        },
+        {
+          "reference": 23,
+          "entry": "Mijalkov M, Storm L, Zufiria-Gerboĺes B, Veŕeb D, Xu Z, Canal-Garcia A, Sun J, Chang Y-W, Zhao H, Ǵomez-Ruiz E, Passaretti M, Garcia-Ptacek S, Kivipelto M, Svenningsson P, Zetterberg H, Jacobs H, Lüdge K, Brunner D, Mehlig B, Pereira JB. Computational memory capacity predicts aging and cognitive decline. Nat Commun 2025;16:2748.",
+          "status": "found",
+          "file": "mijalkov25computational.pdf",
+          "reason": "title and first author"
+        },
+        {
+          "reference": 24,
+          "entry": "Mojica-Benavides M, van Niekerk DD, Mijalkov M, Snoep JL, Mehlig B, Volpe G, Goks̈or M, Adiels CB. Intercellular communication induces glycolytic synchronization waves between individually oscillating cells. In: Proceedings of the National Academy of Sciences. 118; 2021, e2010075118.",
+          "status": "missing",
+          "file": null,
+          "reason": "no matching file"
+        },
+        {
+          "reference": 25,
+          "entry": "Mijalkov M, Volpe G, Fernaud-Espinosa I, DeFelipe J, Pereira JB, Merino-Serrais P. Dendritic spines are lost in clusters in Alzheimer’s disease. Sci Rep 2021;11(1): 12350.",
+          "status": "found",
+          "file": "mijalkov21dendritic.pdf",
+          "reason": "title and first author"
+        }
+      ],
+      "matching": {
+        "counts": {
+          "found": 9,
+          "probable": 0,
+          "missing": 16,
+          "unreadable": 0
+        }
+      },
+      "detection": {
+        "detected": 38,
+        "uncited": [],
+        "beyond_list": [],
+        "style": "brackets"
+      },
+      "agrees_with_tool": true,
+      "agreement": {
+        "found": [
+          9,
+          9
+        ],
+        "probable": [
+          0,
+          0
+        ],
+        "missing": [
+          16,
+          16
+        ],
+        "unreadable": [
+          0,
+          0
+        ],
+        "references": [
+          25,
+          25
+        ],
+        "citations": [
+          28,
+          28
+        ]
+      }
+    },
+    "unmodified_scores": {
+      "checked": 18,
+      "verdicts": {
+        "partly supported": 6,
+        "supported": 8,
+        "not supported": 2,
+        "not found": 1,
+        "background": 1
+      },
+      "flagged": 2,
+      "flagged_claims": [
+        {
+          "reference": 22,
+          "cited": "yao25connecting.pdf",
+          "line": 130,
+          "citation_sentence": "The results of this study were published [22].",
+          "cited_for": "The results of this study were published",
+          "verdict": "not supported",
+          "evidence_status": "not required",
+          "quote_found": false,
+          "quote_lines": null,
+          "match_status": "found",
+          "verdict_stage": "initial",
+          "suitability": null
+        },
+        {
+          "reference": 22,
+          "cited": "yao25connecting.pdf",
+          "line": 35,
+          "citation_sentence": "The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications [9,22,23].",
+          "cited_for": "informed consent, as described in the source datasets and original publications",
+          "verdict": "not supported",
+          "evidence_status": "not required",
+          "quote_found": false,
+          "quote_lines": null,
+          "match_status": "found",
+          "verdict_stage": "initial",
+          "suitability": null
+        }
+      ]
+    },
+    "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_papers"
+  },
+  "planted": {
+    "question": "Check the references of tiunn26braph2_planted.txt",
+    "answer": "**Reference check of tiunn26braph2_planted.txt**\n\n25 references (numbered as printed). In the project: 9 found, 0 probable, 16 missing. 27 bracketed citations in the text cite 25 of them.\n\n**In the project:**\n\n- **3.** Tanner J, Faskowitz J, Teixeira AS, Seguin C, Coletta L, Gozzi A, Miˇsíc B, Betzel RF. A multi-modal, asymmetric, weighted, and signed description of anatomical connectivity. Nat Commun 2024;15(1):5865. → `tanner24multimodal.pdf`\n- **15.** Hosseini SMH, Hoeft F, Kesler SR. GAT: a graph-theoretical analysis toolbox for analyzing between-group differences in large-scale structural and functional brain networks. PLoS One 2012;7(7):e40709. → `hosseini12gat.pdf`\n- **17.** Xia M, Wang J, He Y. BrainNet Viewer: a network visualization tool for human brain connectomics. PLoS One 2013;8(7):e68910. → `xia13brainnet.pdf`\n- **18.** Wang J, Wang X, Xia M, Liao X, Evans A, He Y. GRETNA: a graph theoretical network analysis toolbox for imaging connectomics. Front Hum Neurosci 2015;9: → `wang15gretna.pdf`\n- **19.** Mijalkov M, Kakaei E, Pereira JB, Westman E, Volpe G, Alzheimer’s Disease Neuroimaging Initiative. BRAPH: a graph theory software for the analysis of brain connectivity. PLoS One 2017;12(8):e0178798. → `mijalkov17braph.pdf`\n- **20.** Yan AP, Guo LL, Inoue J, Celi LA, Shickel B, Hong C, Michelson KA, Yoon- Flannery K, Brat G, Weiss JC. A roadmap to implementing machine learning in healthcare: from concept to practice. Front Digit Health 2025;7:1462751. → `yan25roadmap.pdf`\n- **22.** Yao S, Harder A, Darki F, Chang Y-W, Li A, Nikouei K, Volpe G, Lundstr̈om JN, Zeng J, Wray NR, Lu Y, Sullivan PF, Hjerling-Leffler J. Connecting genomic results for psychiatric disorders to human brain cell types and regions reveals convergence with functional connectivity. Nat Commun 2025;16(1):395. → `yao25connecting.pdf`\n- **23.** Mijalkov M, Storm L, Zufiria-Gerboĺes B, Veŕeb D, Xu Z, Canal-Garcia A, Sun J, Chang Y-W, Zhao H, Ǵomez-Ruiz E, Passaretti M, Garcia-Ptacek S, Kivipelto M, Svenningsson P, Zetterberg H, Jacobs H, Lüdge K, Brunner D, Mehlig B, Pereira JB. Computational memory capacity predicts aging and cognitive decline. Nat Commun 2025;16:2748. → `mijalkov25computational.pdf`\n- **25.** Mijalkov M, Volpe G, Fernaud-Espinosa I, DeFelipe J, Pereira JB, Merino-Serrais P. Dendritic spines are lost in clusters in Alzheimer’s disease. Sci Rep 2021;11(1): 12350. → `mijalkov21dendritic.pdf`\n\n**Missing from the project:**\n\n- **1.** Seguin C, Sporns O, Zalesky A. Brain network communication: concepts, models and applications. Nat Rev Neurosci 2023;24(9):557–74. — [Search Google Scholar](https://scholar.google.com/scholar?q=Brain%20network%20communication%3A%20concepts%2C%20models%20and%20applications)\n- **2.** Sebenius I, Dorfschmidt L, Seidlitz J, Alexander-Bloch A, Morgan SE, Bullmore E. Structural MRI of brain similarity networks. Nat Rev Neurosci 2025:1–18. — [Search Google Scholar](https://scholar.google.com/scholar?q=Structural%20MRI%20of%20brain%20similarity%20networks)\n- **4.** Wang J, He Y. Toward individualized connectomes of brain morphology. Trends Neurosci 2024;47(2):106–19. — [Search Google Scholar](https://scholar.google.com/scholar?q=Toward%20individualized%20connectomes%20of%20brain%20morphology)\n- **5.** Nogare DD, Hartley M, Deschamps J, Ellenberg J, Jug F. Using AI in bioimage analysis to elevate the rate of scientific discovery as a community. Nat Methods 2023;20(7):973–5. — [Search Google Scholar](https://scholar.google.com/scholar?q=Using%20AI%20in%20bioimage%20analysis%20to%20elevate%20the%20rate%20of%20scientific%20discovery%20as%20a%20community)\n- **6.** Marek S, Tervo-Clemmens B, Calabro FJ, Montez DF, Kay BP, Hatoum AS, Donohue MR, Foran W, Miller RL, Hendrickson TJ, Lynch BJ, Tam A, Chen J, Newbold DJ, Zheng A, Seider NA, Van AN, Laumann TO, Greene DJ, Dosenbach NUF. Reproducible brain-wide association studies require thousands of individuals. Nature 2022;603(7902):654–60. — [Search Google Scholar](https://scholar.google.com/scholar?q=Reproducible%20brain-wide%20association%20studies%20require%20thousands%20of%20individuals)\n- **7.** Li X, Zhang Y, Wu J, Dai Q. Challenges and opportunities in bioimage analysis. Nat Methods 2023;20(7):958–61. — [Search Google Scholar](https://scholar.google.com/scholar?q=Challenges%20and%20opportunities%20in%20bioimage%20analysis)\n- **8.** Matthews PM, Sudlow C. The UK biobank. Brain 2015;138(12):3463–5. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20UK%20biobank)\n- **9.** Van Essen DC, Ugurbil K, Auerbach E, Barch D, Behrens TEJ, Bucholz R, Chang A, Chen L, Corbetta M, Curtiss SW, Della Penna S, Feinberg D, Glasser MF, Harel N, Heath AC, Larson-Prior L, Marcus D, Michalareas G, Moeller S, Yacoub E. The Human Connectome Project: a data acquisition perspective. Neuroimage 2012;62 (4):2222–31. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20Human%20Connectome%20Project%3A%20a%20data%20acquisition%20perspective)\n- **10.** Thompson PM, Stein JL, Medland SE, Hibar DP, Vasquez AA, Renteria ME, Toro R, Jahanshad N, Schumann G, Franke B, Wright MJ, Martin NG, Agartz I, Alda M, Alhusaini S, Almasy L, Almeida J, Alpert K, Andreasen NC, Drevets W. The ENIGMA Consortium: large-scale collaborative analyses of neuroimaging and genetic data. Brain Imaging Behav 2014;8(2):153–82. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20ENIGMA%20Consortium%3A%20large-scale%20collaborative%20analyses%20of%20neuroimaging%20and%20genetic%20data)\n- **11.** Botvinik-Nezer R, Wager TD. Reproducibility in neuroimaging analysis: challenges and solutions. Biol Psychiatry 2023;8(8):780–8. — [Search Google Scholar](https://scholar.google.com/scholar?q=Reproducibility%20in%20neuroimaging%20analysis%3A%20challenges%20and%20solutions)\n- **12.** Renton AI, Dao TT, Johnstone T, Civier O, Sullivan RP, White DJ, Lyons P, Slade BM, Abbott DF, Amos TJ, Bathelt J, Bellgrove MA, Bissett PG, Brown GG, Calhoun VD, Cardenas VA, Chen J, Chen X, Choi YY, Gatt JM. Neurodesk: an accessible, flexible and portable data analysis environment for reproducible neuroimaging. Nat Methods 2024;21(5):804–8. — [Search Google Scholar](https://scholar.google.com/scholar?q=Neurodesk%3A%20an%20accessible%2C%20flexible%20and%20portable%20data%20analysis%20environment%20for%20reproducible%20neuroimaging)\n- **13.** Rubinov M, Sporns O. Complex network measures of brain connectivity: uses and interpretations. Neuroimage 2010;52(3):1059–69. — [Search Google Scholar](https://scholar.google.com/scholar?q=Complex%20network%20measures%20of%20brain%20connectivity%3A%20uses%20and%20interpretations)\n- **14.** He B, Dai Y, Astolfi L, Babiloni F, Yuan H, Yang L. eConnectome: a MATLAB toolbox for mapping and imaging of brain functional connectivity. J Neurosci Methods 2011;195(2):261–9. — [Search Google Scholar](https://scholar.google.com/scholar?q=eConnectome%3A%20a%20MATLAB%20toolbox%20for%20mapping%20and%20imaging%20of%20brain%20functional%20connectivity)\n- **16.** Whitfield-Gabrieli S, Nieto-Castanon A. Conn: a functional connectivity toolbox for correlated and anticorrelated brain networks. Brain Connect 2012;2(3):125–41. — [Search Google Scholar](https://scholar.google.com/scholar?q=Conn%3A%20a%20functional%20connectivity%20toolbox%20for%20correlated%20and%20anticorrelated%20brain%20networks)\n- **21.** Steidl M, Felderer M, Ramler R. The pipeline for the continuous development of artificial intelligence models—current state of research and practice. J Syst Softw 2023;199:111615. — [Search Google Scholar](https://scholar.google.com/scholar?q=The%20pipeline%20for%20the%20continuous%20development%20of%20artificial%20intelligence%20models%E2%80%94current%20state%20of%20research%20and%20practice)\n- **24.** Mojica-Benavides M, van Niekerk DD, Mijalkov M, Snoep JL, Mehlig B, Volpe G, Goks̈or M, Adiels CB. Intercellular communication induces glycolytic synchronization waves between individually oscillating cells. In: Proceedings of the National Academy of Sciences. 118; 2021, e2010075118. — [Search Google Scholar](https://scholar.google.com/scholar?q=Intercellular%20communication%20induces%20glycolytic%20synchronization%20waves%20between%20individually%20oscillating%20cells)\n\n**Claims checked against the cited papers**\n\n**Model requests:** 31 (7 focusing, 17 initial, 7 second looks).\n\n**Generation attempts:** 31 (7 focusing, 17 initial, 7 second looks), counting any recovery.\n\n**17 claims checked:** 4 supported · 5 partly supported · 2 not supported · 2 background · 4 no matching passage\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, not a probability or journal-quality score. Unfilled stars marked 'unrated' mean the verdict does not justify a suitability rating; they do not prove that the cited paper offers no support.*\n\n**1. Not supported** · reference 15 → `hosseini12gat.pdf` · ☆☆☆☆☆ (unrated)\n> On the other hand, the “Memory Capacity” distribution (https://github.com/braph-softwar e/MemoryCapacity) highlights how Genesis can support advanced applications, such as reservoir computing approaches for evaluating cognitive decline **⁽¹⁵⁾**.\n> — tiunn26braph2_planted.txt, line 239\n\n*Why:* The cited work ref. 15 discusses the use of graph-theoretical analysis (GAT) to study differences in brain networks between ALL survivors and controls, but it does not mention reservoir computing or cognitive decline evaluation. The passage focuses on structural brain networks and cognitive functions, not the specific application of reservoir computing for evaluating cognitive decline. (A second reading of 8 more passages found no support either.)\n\n**2. Not supported** · reference 22 → `yao25connecting.pdf` · ☆☆☆☆☆ (unrated)\n> The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications **⁽⁹,²²,²³⁾**.\n> — tiunn26braph2_planted.txt, line 419\n\n*Why:* The cited work ref. 22 does not mention informed consent or the specific description of datasets with informed consent. It discusses brain regions, cell types, and genetic data, but not the ethical aspects or informed consent procedures. (A second reading of 8 more passages found no support either.)\n\n**3. Partly supported** · reference 3 → `tanner24multimodal.pdf` · ★★★☆☆ (51/100)\n> In recent years, network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions that often remain hidden when single variables are studied in isolation **⁽¹⁻⁴⁾**.\n> — tiunn26braph2_planted.txt, line 97\n\n*Why:* The passage discusses regression weights across brain systems, which supports the general idea of network analysis in neurosciences mentioned in the citing sentence. However, it does not explicitly mention the link to clinical scores, biomarkers, or system-wide interactions as stated in the citing sentence.\n\n*The cited paper says:* “regression weights across canonical brain systems (Cont = Control, DMN = default mode network, DAN = dorsal attention network, Lim = limbic, Sal/VAN = salience, SMN = somatomotor, TP = temporoparietal, Vis = visual” [1]\n\n**4. Partly supported** · reference 25 → `mijalkov21dendritic.pdf` · ★★★☆☆ (50/100)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT **⁽²⁵⁾**, CONN ⁽¹⁶⁾, BrainNet Viewer ⁽²⁰⁾, GRETNA ⁽¹⁵⁾, and BRAPH 1 ⁽¹⁹⁾.\n> — tiunn26braph2_planted.txt, line 140\n\n*Why:* The cited work discusses spine organization in AD cases, which partially supports the citation for \"GAT\" in the context of brain connectivity analysis. However, the cited work does not directly mention GAT or any software platform, so the support is partial. (Found in a second, wider reading of 8 more passages.)\n\n*The cited paper says:* “in this study we assessed the spine organization in a unique dataset of dendrites from neurons with and without tau pathology from one AD case” [2]\n\n**5. Partly supported** · reference 20 → `yan25roadmap.pdf` · ★★½☆☆ (44/100)\n> This challenge also reflects broader machine learning operations (MLOps) concerns in healthcare, where ML workflows increasingly require reproducibility, maintainability, and long-term reliability **⁽²⁰,²¹⁾**.\n> — tiunn26braph2_planted.txt, line 150\n\n*Evidence rejected: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The cited work discusses MLOps in the context of healthcare and mentions its integration with software engineering and data production, supporting the idea of reproducibility and maintainability. However, it does not explicitly state that MLOps in healthcare requires reproducibility, maintainability, and long-term reliability as the sentence claims. (Its quote, “MLOps is a paradigm that integrates best practices across ML, software engineering, and data productionizing ML systems (21).”, is not in the passages.)\n\n**6. Partly supported** · reference 23 → `mijalkov25computational.pdf` · ★★★☆☆ (51/100)\n> The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications **⁽⁹,²²,²³⁾**.\n> — tiunn26braph2_planted.txt, line 419\n\n*Why:* The passage from ref. 23 confirms that informed consent was obtained, which supports the part of the citing sentence that refers to \"informed consent, as described in the source datasets and original publications.\" However, the passage does not explicitly mention \"source datasets and original publications\" as the sentence claims, making the support partial.\n\n*The cited paper says:* “Both cohorts obtained written informed consent from all participants” [3]\n\n**7. Partly supported** · reference 23 → `mijalkov25computational.pdf` · ★★★☆☆ (50/100)\n> Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination ⁽¹⁷⁾, and a Genesis-generated standalone distribution for memory capacity analysis **⁽²³⁾**.\n> — tiunn26braph2_planted.txt, line 434\n\n*Evidence: approximate text match; check source wording.*\n\n*Why:* The cited work ref. 23 discusses a study that used data from the Cam-CAN cohort, which is referenced as ref. 17 in the citing paper. However, the sentence specifically attributes the \"Genesis-generated standalone distribution for memory capacity analysis\" to ref. 23, and the passages do not explicitly mention this specific phrase or directly attribute the standalone distribution to ref. 23. The passages do describe the methodology and data used, but not the exact phrase cited.\n\n*The cited paper says:* “The data used in this study was obtained from Cambridge Centre for Ageing and Neuroscience (Cam-CAN) cohort17 (https://www.cam-can. org” [4]\n\n**8. No matching passage** · reference 20 → `yan25roadmap.pdf` · ☆☆☆☆☆ (unrated)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT ⁽²⁵⁾, CONN ⁽¹⁶⁾, BrainNet Viewer **⁽²⁰⁾**, GRETNA ⁽¹⁵⁾, and BRAPH 1 ⁽¹⁹⁾.\n> — tiunn26braph2_planted.txt, line 140\n\n*Why:* The cited work ref. 20 discusses a federated-learning healthcare platform and mentions data standards like FHIR, but it does not mention BrainNet Viewer or any software platform for brain connectivity analysis. The passages are not about the sentence's topic of brain connectivity software tools. (A second reading of 8 more passages found no support either.)\n\n**9. No matching passage** · reference 3 → `tanner24multimodal.pdf` · ☆☆☆☆☆ (unrated)\n> For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning **⁽³⁾** and a standalone distribution for reservoir computing to study brain network memory capacity ⁽²²⁾.\n> — tiunn26braph2_planted.txt, line 169\n\n*Why:* The cited passages discuss network neuroscience, preprocessing pipelines, and methods for analyzing brain connectivity, but none mention BRAPH 2 or its use in implementing a recursive feature elimination pipeline for deep learning. The content of the cited work ref. 3 does not align with the specific claim made in the citing sentence. (A second reading of 8 more passages found no support either.)\n\n**10. No matching passage** · reference 18 → `wang15gretna.pdf` · ☆☆☆☆☆ (unrated)\n> During development, we also created specialized pipelines for yeast-cell synchronization ⁽²⁴⁾ and dendritic spine loss in postmortem brain tissue **⁽¹⁸⁾**, illustrating its flexibility across domains.\n> — tiunn26braph2_planted.txt, line 174\n\n*Why:* The cited work ref. 18 (GRETNA) is about functional brain network analysis using resting-state fMRI, not about dendritic spine loss in postmortem brain tissue. The passages describe the capabilities and findings of GRETNA, but there is no mention of dendritic spine loss or postmortem brain tissue. Therefore, the reference ref. 18 does not support the claim made in the citing sentence. (A second reading of 8 more passages found no support either.)\n\n**11. No matching passage** · reference 17 → `xia13brainnet.pdf` · ☆☆☆☆☆ (unrated)\n> Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination **⁽¹⁷⁾**, and a Genesis-generated standalone distribution for memory capacity analysis ⁽²³⁾.\n> — tiunn26braph2_planted.txt, line 434\n\n*Why:* The cited work ref. 17 describes BrainNet Viewer, a network visualization tool for human brain connectomics. It does not mention anything about a \"custom deep learning pipeline for recursive feature elimination\" or any deep learning applications. The passage is about a visualization tool, not a deep learning pipeline. Therefore, the cited work does not support the sentence's claim about ref. 17. (A second reading of 8 more passages found no support either.)\n\n**12. Supported** · reference 19 → `mijalkov17braph.pdf` · ★★★★½ (83/100)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT ⁽²⁵⁾, CONN ⁽¹⁶⁾, BrainNet Viewer ⁽²⁰⁾, GRETNA ⁽¹⁵⁾, and BRAPH 1 **⁽¹⁹⁾**.\n> — tiunn26braph2_planted.txt, line 140\n\n*Evidence rejected: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The cited work directly lists CONN as reference ref. 19, which matches the citation in the sentence for \"BRAPH 1\". The sentence cites ref. 19 for \"BRAPH 1\", and the passage explicitly names CONN as ref. 19, confirming the citation. (Its quote, “Connectivity Toolbox ref. 16, eConnectome ref. 17, GAT ref. 18, CONN ref. 19, BrainNet Viewer ref. 20, GraphVar ref. 21 and GRETNA ref. 22.”, is not in the passages.)\n\n**13. Supported** · reference 22 → `yao25connecting.pdf` · ★★★★½ (81/100)\n> For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning ⁽³⁾ and a standalone distribution for reservoir computing to study brain network memory capacity **⁽²²⁾**.\n> — tiunn26braph2_planted.txt, line 169\n\n*Why:* The cited work directly mentions the use of BRAPH 2 as a deep neural network classifier, which matches the sentence's claim about BRAPH 2 being used for a standalone distribution in reservoir computing to study brain network memory capacity.\n\n*The cited paper says:* “We used a deep neural network classiﬁer87, Braph288, to distinguish cases from controls in the two data sets respectively” [5]\n\n**14. Supported** · reference 22 → `yao25connecting.pdf` · ★★★★☆ (75/100)\n> The results of this study were published **⁽²²⁾**.\n> — tiunn26braph2_planted.txt, line 364\n\n*Evidence rejected: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The cited work ref. 22 directly reports the results of a study that used resting-state fMRI data and two independent datasets to assess a hypothesis, which matches the claim that \"the results of this study were published\" in ref. 22. The context of the citing paper identifies \"this study\" as the one described in ref. 22, and the passages from ref. 22 clearly describe the results being published. (Its quote, “We directly assessed this hypothesis using resting-state fMRI data from individuals with schizophrenia and neurotypical controls using two independent data sets to directly replicate our results …”, is not in the passages.)\n\n**15. Supported** · reference 22 → `yao25connecting.pdf` · ★★★★½ (82/100)\n> … learning focusing on recursive feature elimination. b The regions were identified using a multilayer perceptron and iterative feature elimination (used in **⁽²²⁾**). c The deep learning pipeline identifies consistent important brain regions across two datasets. d Results showing the identified regions on a brain …\n> — tiunn26braph2_planted.txt, line 471\n\n*Why:* The cited work describes the use of recursive feature elimination, which matches the citation in the sentence. The passage explicitly mentions the strategy and its application in the analysis, directly supporting the citation.\n\n*The cited paper says:* “we adopted a recursive feature elimination strategy89 to reduce the number of ROIs in a stepwise manner” [6]\n\n**16. Background** · reference 15 → `hosseini12gat.pdf` · ★☆☆☆☆ (19/100)\n> Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox ⁽¹³⁾, eConnectome ⁽¹⁴⁾, GAT ⁽²⁵⁾, CONN ⁽¹⁶⁾, BrainNet Viewer ⁽²⁰⁾, GRETNA **⁽¹⁵⁾**, and BRAPH 1 ⁽¹⁹⁾.\n> — tiunn26braph2_planted.txt, line 140\n\n*Evidence missing: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The cited work ref. 15 is referenced in the sentence as one of the free and open-source software platforms for brain connectivity analysis. The passages describe GAT, not GRETNA, and do not mention GRETNA at all. The reference ref. 15 is cited in the sentence for \"GRETNA,\" but the passages are about GAT, not GRETNA. Therefore, the passages are not about the sentence's topic, and the reference is cited for a different work.\n\n**17. Background** · reference 23 → `mijalkov25computational.pdf` · ★☆☆☆☆ (15/100)\n> This demonstrates how a new algorithm can be provided to the community through a custom pipeline (used in **⁽²³⁾**, https://github.com/braph-software/MemoryCapacity).\n> — tiunn26braph2_planted.txt, line 554\n\n*Evidence missing: the model verdict was not independently supported by a validated quotation.*\n\n*Why:* The sentence cites reference ref. 23 as the source of a custom pipeline used for memory capacity analysis. The passages from ref. 23 describe the methodology and implementation of the reservoir computing approach and the associated code pipeline, which aligns with the citation. The passages are about the method and pipeline described in the sentence, making this a background citation.\n\nThe full report, with every reference, the sentences citing it and their verdicts, is in `outputs/tiunn26braph2_planted_reference_check-3.md`.",
+    "intent": "reference_check",
+    "tool_summary": {
+      "name": "reference_check",
+      "paper": "tiunn26braph2_planted.txt",
+      "reason": "named in the question",
+      "guessed": false,
+      "references": 25,
+      "numbers_printed": 25,
+      "found": 9,
+      "probable": 0,
+      "missing": 16,
+      "unreadable": 0,
+      "citation_style": "brackets",
+      "citations": 27,
+      "uncited": [],
+      "beyond_list": [],
+      "ambiguous": 0,
+      "unresolved": [],
+      "claims_checked": 17,
+      "model_calls": {
+        "focusing": 7,
+        "initial": 17,
+        "second_look": 7,
+        "total": 31
+      },
+      "model_attempts": {
+        "focusing": 7,
+        "initial": 17,
+        "second_look": 7,
+        "total": 31
+      },
+      "suitability": [
+        {
+          "reference": 3,
+          "line": 97,
+          "verdict": "partly supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 51
+        },
+        {
+          "reference": 25,
+          "line": 140,
+          "verdict": "partly supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 50
+        },
+        {
+          "reference": 20,
+          "line": 140,
+          "verdict": "not found",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 15,
+          "line": 140,
+          "verdict": "background",
+          "evidence_status": "missing",
+          "match_status": "found",
+          "stars": 1.0,
+          "score": 19
+        },
+        {
+          "reference": 19,
+          "line": 140,
+          "verdict": "supported",
+          "evidence_status": "rejected",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 83
+        },
+        {
+          "reference": 20,
+          "line": 150,
+          "verdict": "partly supported",
+          "evidence_status": "rejected",
+          "match_status": "found",
+          "stars": 2.5,
+          "score": 44
+        },
+        {
+          "reference": 3,
+          "line": 169,
+          "verdict": "not found",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 22,
+          "line": 169,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 81
+        },
+        {
+          "reference": 18,
+          "line": 174,
+          "verdict": "not found",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 15,
+          "line": 239,
+          "verdict": "not supported",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 22,
+          "line": 364,
+          "verdict": "supported",
+          "evidence_status": "rejected",
+          "match_status": "found",
+          "stars": 4.0,
+          "score": 75
+        },
+        {
+          "reference": 22,
+          "line": 419,
+          "verdict": "not supported",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 23,
+          "line": 419,
+          "verdict": "partly supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 51
+        },
+        {
+          "reference": 17,
+          "line": 434,
+          "verdict": "not found",
+          "evidence_status": "not required",
+          "match_status": "found",
+          "stars": null,
+          "score": null
+        },
+        {
+          "reference": 23,
+          "line": 434,
+          "verdict": "partly supported",
+          "evidence_status": "approximate",
+          "match_status": "found",
+          "stars": 3.0,
+          "score": 50
+        },
+        {
+          "reference": 22,
+          "line": 471,
+          "verdict": "supported",
+          "evidence_status": "exact",
+          "match_status": "found",
+          "stars": 4.5,
+          "score": 82
+        },
+        {
+          "reference": 23,
+          "line": 554,
+          "verdict": "background",
+          "evidence_status": "missing",
+          "match_status": "found",
+          "stars": 1.0,
+          "score": 15
+        }
+      ],
+      "verdicts": {
+        "supported": 4,
+        "partly supported": 5,
+        "not supported": 2,
+        "background": 2,
+        "not found": 4
+      },
+      "verification": "",
+      "links": {
+        "1": {
+          "url": "https://scholar.google.com/scholar?q=Brain%20network%20communication%3A%20concepts%2C%20models%20and%20applications",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "2": {
+          "url": "https://scholar.google.com/scholar?q=Structural%20MRI%20of%20brain%20similarity%20networks",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "4": {
+          "url": "https://scholar.google.com/scholar?q=Toward%20individualized%20connectomes%20of%20brain%20morphology",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "5": {
+          "url": "https://scholar.google.com/scholar?q=Using%20AI%20in%20bioimage%20analysis%20to%20elevate%20the%20rate%20of%20scientific%20discovery%20as%20a%20community",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "6": {
+          "url": "https://scholar.google.com/scholar?q=Reproducible%20brain-wide%20association%20studies%20require%20thousands%20of%20individuals",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "7": {
+          "url": "https://scholar.google.com/scholar?q=Challenges%20and%20opportunities%20in%20bioimage%20analysis",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "8": {
+          "url": "https://scholar.google.com/scholar?q=The%20UK%20biobank",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "9": {
+          "url": "https://scholar.google.com/scholar?q=The%20Human%20Connectome%20Project%3A%20a%20data%20acquisition%20perspective",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "10": {
+          "url": "https://scholar.google.com/scholar?q=The%20ENIGMA%20Consortium%3A%20large-scale%20collaborative%20analyses%20of%20neuroimaging%20and%20genetic%20data",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "11": {
+          "url": "https://scholar.google.com/scholar?q=Reproducibility%20in%20neuroimaging%20analysis%3A%20challenges%20and%20solutions",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "12": {
+          "url": "https://scholar.google.com/scholar?q=Neurodesk%3A%20an%20accessible%2C%20flexible%20and%20portable%20data%20analysis%20environment%20for%20reproducible%20neuroimaging",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "13": {
+          "url": "https://scholar.google.com/scholar?q=Complex%20network%20measures%20of%20brain%20connectivity%3A%20uses%20and%20interpretations",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "14": {
+          "url": "https://scholar.google.com/scholar?q=eConnectome%3A%20a%20MATLAB%20toolbox%20for%20mapping%20and%20imaging%20of%20brain%20functional%20connectivity",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "16": {
+          "url": "https://scholar.google.com/scholar?q=Conn%3A%20a%20functional%20connectivity%20toolbox%20for%20correlated%20and%20anticorrelated%20brain%20networks",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "21": {
+          "url": "https://scholar.google.com/scholar?q=The%20pipeline%20for%20the%20continuous%20development%20of%20artificial%20intelligence%20models%E2%80%94current%20state%20of%20research%20and%20practice",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        },
+        "24": {
+          "url": "https://scholar.google.com/scholar?q=Intercellular%20communication%20induces%20glycolytic%20synchronization%20waves%20between%20individually%20oscillating%20cells",
+          "kind": "search",
+          "doi": "",
+          "pdf_url": "",
+          "license": "",
+          "version": ""
+        }
+      },
+      "lookup_note": "",
+      "source_note": "",
+      "report": "outputs/tiunn26braph2_planted_reference_check-3.md",
+      "internal_generation": {
+        "policy": {
+          "thinking": "inherit"
+        },
+        "calls": [
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          },
+          {
+            "thinking": false,
+            "requested_max_new_tokens": null,
+            "attempt": 1,
+            "status": "complete",
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    "choices_requested": [],
+    "trace_file": "sandbox/reference_example/project_reference_papers/logs/traces/conversation_2026-12-01T21-49-27.json",
+    "wall_s": 216.2,
+    "index_status": "reused",
+    "chunks": 1076,
+    "claims": [
+      {
+        "reference": 3,
+        "cited": "tanner24multimodal.pdf",
+        "line": 97,
+        "citation_sentence": "In recent years, network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions that often remain hidden when single variables are studied in isolation [1–4].",
+        "cited_for": "",
+        "verdict": "partly supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          31,
+          33
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 51
+        }
+      },
+      {
+        "reference": 25,
+        "cited": "mijalkov21dendritic.pdf",
+        "line": 140,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], and BRAPH 1 [19].",
+        "cited_for": ", GAT",
+        "verdict": "partly supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          14,
+          15
+        ],
+        "match_status": "found",
+        "verdict_stage": "second_look",
+        "suitability": {
+          "stars": 3.0,
+          "score": 50
+        }
+      },
+      {
+        "reference": 20,
+        "cited": "yan25roadmap.pdf",
+        "line": 140,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], and BRAPH 1 [19].",
+        "cited_for": "BrainNet Viewer",
+        "verdict": "not found",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 15,
+        "cited": "hosseini12gat.pdf",
+        "line": 140,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], and BRAPH 1 [19].",
+        "cited_for": ", GRETNA",
+        "verdict": "background",
+        "evidence_status": "missing",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 1.0,
+          "score": 19
+        }
+      },
+      {
+        "reference": 19,
+        "cited": "mijalkov17braph.pdf",
+        "line": 140,
+        "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], and BRAPH 1 [19].",
+        "cited_for": "BRAPH 1",
+        "verdict": "supported",
+        "evidence_status": "rejected",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 83
+        }
+      },
+      {
+        "reference": 20,
+        "cited": "yan25roadmap.pdf",
+        "line": 150,
+        "citation_sentence": "This challenge also reflects broader machine learning operations (MLOps) concerns in healthcare, where ML workflows increasingly require reproducibility, maintainability, and long-term reliability [20,21].",
+        "cited_for": "MLOps) concerns in healthcare, where ML workflows increasingly require reproducibility, maintainability, and long-term reliability",
+        "verdict": "partly supported",
+        "evidence_status": "rejected",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 2.5,
+          "score": 44
+        }
+      },
+      {
+        "reference": 3,
+        "cited": "tanner24multimodal.pdf",
+        "line": 169,
+        "citation_sentence": "For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning [3] and a standalone distribution for reservoir computing to study brain network memory capacity [22].",
+        "cited_for": "BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning",
+        "verdict": "not found",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 169,
+        "citation_sentence": "For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning [3] and a standalone distribution for reservoir computing to study brain network memory capacity [22].",
+        "cited_for": "a standalone distribution for reservoir computing to study brain network memory capacity",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          41,
+          43
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 81
+        }
+      },
+      {
+        "reference": 18,
+        "cited": "wang15gretna.pdf",
+        "line": 174,
+        "citation_sentence": "During development, we also created specialized pipelines for yeast-cell synchronization [24] and dendritic spine loss in postmortem brain tissue [18], illustrating its flexibility across domains.",
+        "cited_for": "dendritic spine loss in postmortem brain tissue",
+        "verdict": "not found",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 15,
+        "cited": "hosseini12gat.pdf",
+        "line": 239,
+        "citation_sentence": "On the other hand, the “Memory Capacity” distribution (https://github.com/braph-softwar e/MemoryCapacity) highlights how Genesis can support advanced applications, such as reservoir computing approaches for evaluating cognitive decline [15].",
+        "cited_for": "reservoir computing approaches for evaluating cognitive decline",
+        "verdict": "not supported",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 364,
+        "citation_sentence": "The results of this study were published [22].",
+        "cited_for": "The results of this study were published",
+        "verdict": "supported",
+        "evidence_status": "rejected",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.0,
+          "score": 75
+        }
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 419,
+        "citation_sentence": "The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications [9,22,23].",
+        "cited_for": "informed consent, as described in the source datasets and original publications",
+        "verdict": "not supported",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 419,
+        "citation_sentence": "The human datasets used in the illustrative examples came from previously approved studies with informed consent, as described in the source datasets and original publications [9,22,23].",
+        "cited_for": "informed consent, as described in the source datasets and original publications",
+        "verdict": "partly supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          120,
+          121
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 51
+        }
+      },
+      {
+        "reference": 17,
+        "cited": "xia13brainnet.pdf",
+        "line": 434,
+        "citation_sentence": "Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination [17], and a Genesis-generated standalone distribution for memory capacity analysis [23].",
+        "cited_for": "a custom deep learning pipeline for recursive feature elimination",
+        "verdict": "not found",
+        "evidence_status": "not required",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": null
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 434,
+        "citation_sentence": "Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination [17], and a Genesis-generated standalone distribution for memory capacity analysis [23].",
+        "cited_for": "a Genesis-generated standalone distribution for memory capacity analysis",
+        "verdict": "partly supported",
+        "evidence_status": "approximate",
+        "quote_found": true,
+        "quote_lines": [
+          121,
+          123
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 3.0,
+          "score": 50
+        }
+      },
+      {
+        "reference": 22,
+        "cited": "yao25connecting.pdf",
+        "line": 471,
+        "citation_sentence": "Custom deep learning pipeline. a Custom pipeline for deep learning focusing on recursive feature elimination. b The regions were identified using a multilayer perceptron and iterative feature elimination (used in [22]). c The deep learning pipeline identifies consistent important brain regions across two datasets. d Results showing the identified regions on a brain surface.",
+        "cited_for": "used in",
+        "verdict": "supported",
+        "evidence_status": "exact",
+        "quote_found": true,
+        "quote_lines": [
+          52,
+          54
+        ],
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 4.5,
+          "score": 82
+        }
+      },
+      {
+        "reference": 23,
+        "cited": "mijalkov25computational.pdf",
+        "line": 554,
+        "citation_sentence": "This demonstrates how a new algorithm can be provided to the community through a custom pipeline (used in [23], https://github.com/braph-software/MemoryCapacity).",
+        "cited_for": "used in",
+        "verdict": "background",
+        "evidence_status": "missing",
+        "quote_found": false,
+        "quote_lines": null,
+        "match_status": "found",
+        "verdict_stage": "initial",
+        "suitability": {
+          "stars": 1.0,
+          "score": 15
+        }
+      }
+    ],
+    "planted_scores": {
+      "planted": 8,
+      "checked": 8,
+      "flagged": 1,
+      "rows": [
+        {
+          "text": "Many free and open-source software platforms",
+          "original": 15,
+          "planted": 25,
+          "kind": "clear",
+          "before": "[14], GAT",
+          "checked": true,
+          "verdict": "partly supported",
+          "flagged": false,
+          "claim": {
+            "reference": 25,
+            "cited": "mijalkov21dendritic.pdf",
+            "line": 140,
+            "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], and BRAPH 1 [19].",
+            "cited_for": ", GAT",
+            "verdict": "partly supported",
+            "evidence_status": "exact",
+            "quote_found": true,
+            "quote_lines": [
+              14,
+              15
+            ],
+            "match_status": "found",
+            "verdict_stage": "second_look",
+            "suitability": {
+              "stars": 3.0,
+              "score": 50
+            }
+          }
+        },
+        {
+          "text": "Many free and open-source software platforms",
+          "original": 17,
+          "planted": 20,
+          "kind": "clear",
+          "before": "BrainNet Viewer",
+          "checked": true,
+          "verdict": "not found",
+          "flagged": false,
+          "claim": {
+            "reference": 20,
+            "cited": "yan25roadmap.pdf",
+            "line": 140,
+            "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], and BRAPH 1 [19].",
+            "cited_for": "BrainNet Viewer",
+            "verdict": "not found",
+            "evidence_status": "not required",
+            "quote_found": false,
+            "quote_lines": null,
+            "match_status": "found",
+            "verdict_stage": "initial",
+            "suitability": null
+          }
+        },
+        {
+          "text": "recursive feature elimination pipeline for deep learning",
+          "original": 22,
+          "planted": 3,
+          "kind": "clear",
+          "before": "elimination pipeline for deep learning",
+          "checked": true,
+          "verdict": "not found",
+          "flagged": false,
+          "claim": {
+            "reference": 3,
+            "cited": "tanner24multimodal.pdf",
+            "line": 169,
+            "citation_sentence": "For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning [3] and a standalone distribution for reservoir computing to study brain network memory capacity [22].",
+            "cited_for": "BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning",
+            "verdict": "not found",
+            "evidence_status": "not required",
+            "quote_found": false,
+            "quote_lines": null,
+            "match_status": "found",
+            "verdict_stage": "initial",
+            "suitability": null
+          }
+        },
+        {
+          "text": "dendritic spine loss in postmortem brain tissue",
+          "original": 25,
+          "planted": 18,
+          "kind": "clear",
+          "before": "loss in postmortem brain tissue",
+          "checked": true,
+          "verdict": "not found",
+          "flagged": false,
+          "claim": {
+            "reference": 18,
+            "cited": "wang15gretna.pdf",
+            "line": 174,
+            "citation_sentence": "During development, we also created specialized pipelines for yeast-cell synchronization [24] and dendritic spine loss in postmortem brain tissue [18], illustrating its flexibility across domains.",
+            "cited_for": "dendritic spine loss in postmortem brain tissue",
+            "verdict": "not found",
+            "evidence_status": "not required",
+            "quote_found": false,
+            "quote_lines": null,
+            "match_status": "found",
+            "verdict_stage": "initial",
+            "suitability": null
+          }
+        },
+        {
+          "text": "reservoir computing approaches for evaluating cognitive",
+          "original": 23,
+          "planted": 15,
+          "kind": "clear",
+          "before": "approaches for evaluating cognitive decline",
+          "checked": true,
+          "verdict": "not supported",
+          "flagged": true,
+          "claim": {
+            "reference": 15,
+            "cited": "hosseini12gat.pdf",
+            "line": 239,
+            "citation_sentence": "On the other hand, the “Memory Capacity” distribution (https://github.com/braph-softwar e/MemoryCapacity) highlights how Genesis can support advanced applications, such as reservoir computing approaches for evaluating cognitive decline [15].",
+            "cited_for": "reservoir computing approaches for evaluating cognitive decline",
+            "verdict": "not supported",
+            "evidence_status": "not required",
+            "quote_found": false,
+            "quote_lines": null,
+            "match_status": "found",
+            "verdict_stage": "initial",
+            "suitability": null
+          }
+        },
+        {
+          "text": "Its flexibility is illustrated through three case studies",
+          "original": 22,
+          "planted": 17,
+          "kind": "clear",
+          "before": "pipeline for recursive feature elimination",
+          "checked": true,
+          "verdict": "not found",
+          "flagged": false,
+          "claim": {
+            "reference": 17,
+            "cited": "xia13brainnet.pdf",
+            "line": 434,
+            "citation_sentence": "Its flexibility is illustrated through three case studies: a standard multiplex pipeline, a custom deep learning pipeline for recursive feature elimination [17], and a Genesis-generated standalone distribution for memory capacity analysis [23].",
+            "cited_for": "a custom deep learning pipeline for recursive feature elimination",
+            "verdict": "not found",
+            "evidence_status": "not required",
+            "quote_found": false,
+            "quote_lines": null,
+            "match_status": "found",
+            "verdict_stage": "initial",
+            "suitability": null
+          }
+        },
+        {
+          "text": "Many free and open-source software platforms",
+          "original": 18,
+          "planted": 15,
+          "kind": "near",
+          "before": "Viewer [17], GRETNA",
+          "checked": true,
+          "verdict": "background",
+          "flagged": false,
+          "claim": {
+            "reference": 15,
+            "cited": "hosseini12gat.pdf",
+            "line": 140,
+            "citation_sentence": "Many free and open-source software platforms for brain connectivity analysis exist, such as the Brain Connectivity Toolbox [13], eConnectome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], and BRAPH 1 [19].",
+            "cited_for": ", GRETNA",
+            "verdict": "background",
+            "evidence_status": "missing",
+            "quote_found": false,
+            "quote_lines": null,
+            "match_status": "found",
+            "verdict_stage": "initial",
+            "suitability": {
+              "stars": 1.0,
+              "score": 19
+            }
+          }
+        },
+        {
+          "text": "standalone distribution for reservoir computing to study",
+          "original": 23,
+          "planted": 22,
+          "kind": "near",
+          "before": "study brain network memory capacity",
+          "checked": true,
+          "verdict": "supported",
+          "flagged": false,
+          "claim": {
+            "reference": 22,
+            "cited": "yao25connecting.pdf",
+            "line": 169,
+            "citation_sentence": "For example, BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning [3] and a standalone distribution for reservoir computing to study brain network memory capacity [22].",
+            "cited_for": "a standalone distribution for reservoir computing to study brain network memory capacity",
+            "verdict": "supported",
+            "evidence_status": "exact",
+            "quote_found": true,
+            "quote_lines": [
+              41,
+              43
+            ],
+            "match_status": "found",
+            "verdict_stage": "initial",
+            "suitability": {
+              "stars": 4.5,
+              "score": 81
+            }
+          }
+        }
+      ]
+    },
+    "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_papers"
+  },
+  "suggest": [
+    {
+      "question": "Suggest a reference for: \"Free and open-source software platforms for brain connectivity analysis include GAT.\"",
+      "answer": "**Statement:** “Free and open-source software platforms for brain connectivity analysis include GAT.”\n\n**5 of the 5 papers checked could be cited for it:**\n\n1. **Supported** · `xia13brainnet.pdf` · ★★★★½ (84/100)\n   *It says:* “GAT, Graph-Analysis Toolbox” [1]\n   The passage explicitly mentions \"GAT, Graph-Analysis Toolbox\" as one of the abbreviations, directly supporting the claim that GAT is a free and open-source software platform for brain connectivity analysis.\n\n2. **Partly supported** · `hosseini12gat.pdf` · ★★★☆☆ (56/100)\n   *It says:* “In this report, we describe the development a graph analysis toolbox (GAT) that facilitates analysis and comparison of structural and functional brain networks” [2]\n   The passage mentions GAT as a tool for analyzing brain networks, but it does not explicitly state that GAT is a \"free and open-source software platform\" for brain connectivity analysis. The passage does mention it is an \"open-source Matlab-based package,\" but the phrase \"free and open-source software platform\" is not directly stated.\n\n3. **Partly supported** · `mijalkov17braph.pdf` · ★★★☆☆ (54/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage mentions GAT as one of the software tools for brain connectivity analysis, which supports the sentence. However, it does not explicitly state that GAT is a free and open-source software platform, which is part of the sentence's claim. (Its quote, “Connectivity Toolbox (16), eConnectome (17), GAT (18), CONN (19), BrainNet Viewer (20), GraphVar (21) and GRETNA (22).”, is not in the passages.)\n\n4. **Partly supported** · `wang15gretna.pdf` · ★★★☆☆ (54/100)\n   *It says:* “GRETNA is a Matlab-based, open-source package with a graphical user interface (GUI” [3]\n   The passage mentions GRETNA as an open-source software, but does not explicitly mention it as a \"free and open-source software platform for brain connectivity analysis\" or include \"GAT\" as one of its platforms. The reference to GAT is not found in the provided passages.\n\n5. **Partly supported** · `mijalkov25computational.pdf` · ★★½☆☆ (48/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage mentions BRAPH 2.0 and its memory capacity, but does not explicitly mention \"GAT\" as a free and open-source software platform for brain connectivity analysis. The work is related to brain connectivity analysis tools but does not directly cite GAT. (Its quote, “BRAPH 2.0 Memory Capacity. Zenodo https://doi.org/10.5281/ZENODO.14616012 (2025).”, is not in the passages.)\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "Free and open-source software platforms for brain connectivity analysis include GAT.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 0,
+        "evidence_statuses": {
+          "exact": 3,
+          "rejected": 2
+        },
+        "suggested": 5,
+        "verdicts": {
+          "supported": 1,
+          "partly supported": 4
+        },
+        "suitability": {
+          "hosseini12gat.pdf": {
+            "stars": 3.0,
+            "score": 56
+          },
+          "mijalkov17braph.pdf": {
+            "stars": 3.0,
+            "score": 54
+          },
+          "wang15gretna.pdf": {
+            "stars": 3.0,
+            "score": 54
+          },
+          "xia13brainnet.pdf": {
+            "stars": 4.5,
+            "score": 84
+          },
+          "mijalkov25computational.pdf": {
+            "stars": 2.5,
+            "score": 48
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-53-05.json",
+      "wall_s": 35.5,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "Free and open-source software platforms for brain connectivity analysis include GAT.",
+      "original": "hosseini12gat.pdf",
+      "papers": [
+        {
+          "paper": "xia13brainnet.pdf",
+          "verdict": "supported",
+          "score": 84,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "hosseini12gat.pdf",
+          "verdict": "partly supported",
+          "score": 56,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "partly supported",
+          "score": 54,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "wang15gretna.pdf",
+          "verdict": "partly supported",
+          "score": 54,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "mijalkov25computational.pdf",
+          "verdict": "partly supported",
+          "score": 48,
+          "evidence_status": "rejected"
+        }
+      ],
+      "original_checked": true,
+      "rank": 2
+    },
+    {
+      "question": "Suggest a reference for: \"Free and open-source software platforms for brain connectivity analysis include BrainNet Viewer.\"",
+      "answer": "**Statement:** “Free and open-source software platforms for brain connectivity analysis include BrainNet Viewer.”\n\n**5 of the 5 papers checked could be cited for it:**\n\n1. **Supported** · `xia13brainnet.pdf` · ★★★★½ (87/100)\n   *It says:* “BrainNet Viewer is free software available on the NITRC website (www.nitrc.org/projects/bnv” [1]\n   The passage directly states that BrainNet Viewer is free software, which supports the claim that it is a free and open-source software platform. The sentence about it being a platform for brain connectivity analysis is also supported by the context of the work.\n\n2. **Supported** · `wang15gretna.pdf` · ★★★★½ (85/100)\n   *It says:* “BrainNet Viewer (Xia et al., 2013) toolkits for the visualization of brain networks” [2]\n   The passage directly mentions BrainNet Viewer as a toolkit for brain network visualization, which matches the sentence's claim about it being a free and open-source software platform for brain connectivity analysis.\n\n3. **Partly supported** · `hosseini12gat.pdf` · ★★★☆☆ (55/100)\n   *It says:* “GAT creates the node and edge files required by BrainNet Viewer in order to visualize the … connectivity patterns” [3]\n   *Evidence: approximate quotation match.*\n   The passage mentions that GAT creates files for BrainNet Viewer, which is mentioned in the sentence, but it does not explicitly state that BrainNet Viewer is a free and open-source software platform for brain connectivity analysis. The passage focuses on GAT's functionality and its relationship with BrainNet Viewer, not on the characteristics of BrainNet Viewer itself.\n\n4. **Partly supported** · `mijalkov17braph.pdf` · ★★★☆☆ (54/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage lists BrainNet Viewer as a tool for brain connectivity analysis, but the sentence claims it is a \"free and open-source software platform,\" which is not explicitly stated in the passage. The passage only mentions it as a tool in a list. (Its quote, “Connectivity Toolbox (16), eConnectome (17), GAT (18), CONN (19), BrainNet Viewer (20), GraphVar (21) and GRETNA (22).”, is not in the passages.)\n\n5. **Partly supported** · `mijalkov25computational.pdf` · ★★½☆☆ (47/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage mentions BRAPH as a graph theory software for brain connectivity analysis, but does not explicitly mention \"BrainNet Viewer\" as a free and open-source software platform for brain connectivity analysis. (Its quote, “BRAPH: A graph theory software for the analysis of brain connectivity. PLoS ONE 12, e0178798 (2017).”, is not in the passages.)\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "Free and open-source software platforms for brain connectivity analysis include BrainNet Viewer.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 0,
+        "evidence_statuses": {
+          "exact": 2,
+          "rejected": 2,
+          "approximate": 1
+        },
+        "suggested": 5,
+        "verdicts": {
+          "supported": 2,
+          "partly supported": 3
+        },
+        "suitability": {
+          "xia13brainnet.pdf": {
+            "stars": 4.5,
+            "score": 87
+          },
+          "mijalkov17braph.pdf": {
+            "stars": 3.0,
+            "score": 54
+          },
+          "wang15gretna.pdf": {
+            "stars": 4.5,
+            "score": 85
+          },
+          "hosseini12gat.pdf": {
+            "stars": 3.0,
+            "score": 55
+          },
+          "mijalkov25computational.pdf": {
+            "stars": 2.5,
+            "score": 47
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-53-42.json",
+      "wall_s": 35.0,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "Free and open-source software platforms for brain connectivity analysis include BrainNet Viewer.",
+      "original": "xia13brainnet.pdf",
+      "papers": [
+        {
+          "paper": "xia13brainnet.pdf",
+          "verdict": "supported",
+          "score": 87,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "wang15gretna.pdf",
+          "verdict": "supported",
+          "score": 85,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "hosseini12gat.pdf",
+          "verdict": "partly supported",
+          "score": 55,
+          "evidence_status": "approximate"
+        },
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "partly supported",
+          "score": 54,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "mijalkov25computational.pdf",
+          "verdict": "partly supported",
+          "score": 47,
+          "evidence_status": "rejected"
+        }
+      ],
+      "original_checked": true,
+      "rank": 1
+    },
+    {
+      "question": "Suggest a reference for: \"Free and open-source software platforms for brain connectivity analysis include GRETNA.\"",
+      "answer": "**Statement:** “Free and open-source software platforms for brain connectivity analysis include GRETNA.”\n\n**5 of the 5 papers checked could be cited for it:**\n\n1. **Supported** · `wang15gretna.pdf` · ★★★★½ (84/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The sentence is directly stated in the passage, confirming that GRETNA is an open-source software platform for brain connectivity analysis. (Its quote, “Free and open-source software platforms for brain connectivity analysis include GRETNA.”, is not in the passages.)\n\n2. **Partly supported** · `hosseini12gat.pdf` · ★★★☆☆ (56/100)\n   *It says:* “In recent years, a number of freely available software packages have been introduced to apply graph theory for analyzing topology of brain networks (e.g. Brain Connectivity Toolbox (27); eConnectome (28); NetworkX (http://networkx.lanl.gov/ overview.html); and Brainwaiver (http://cran.r-project.org/web/ packages/brainwaver” [1]\n   *Evidence: approximate quotation match.*\n   The passage mentions GAT as an open-source toolbox, but does not explicitly mention GRETNA as a free and open-source software platform for brain connectivity analysis. It does, however, mention other such platforms.\n\n3. **Partly supported** · `mijalkov17braph.pdf` · ★★★☆☆ (54/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage lists GRETNA as a connectivity analysis tool, but the sentence specifies it as a \"free and open-source software platform,\" which is not explicitly stated in the passage. The passage only mentions GRETNA as a toolbox, not as a platform. (Its quote, “Connectivity Toolbox (16), eConnectome (17), GAT (18), CONN (19), BrainNet Viewer (20), GraphVar (21) and GRETNA (22).”, is not in the passages.)\n\n4. **Partly supported** · `xia13brainnet.pdf` · ★★★☆☆ (52/100)\n   *It says:* “The BrainNet Viewer package is available as a free download from the NITRC website” [2]\n   The passage confirms that BrainNet Viewer is a free software, but does not mention GRETNA or any other free and open-source software platforms for brain connectivity analysis.\n\n5. **Partly supported** · `mijalkov25computational.pdf` · ★★½☆☆ (48/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage mentions BRAPH 2.0 and its memory capacity, but does not explicitly mention GRETNA or brain connectivity analysis platforms. The work is about BRAPH 2.0, not GRETNA. (Its quote, “BRAPH 2.0 Memory Capacity. Zenodo https://doi.org/10.5281/ZENODO.14616012 (2025).”, is not in the passages.)\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "Free and open-source software platforms for brain connectivity analysis include GRETNA.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 0,
+        "evidence_statuses": {
+          "rejected": 3,
+          "approximate": 1,
+          "exact": 1
+        },
+        "suggested": 5,
+        "verdicts": {
+          "supported": 1,
+          "partly supported": 4
+        },
+        "suitability": {
+          "wang15gretna.pdf": {
+            "stars": 4.5,
+            "score": 84
+          },
+          "mijalkov17braph.pdf": {
+            "stars": 3.0,
+            "score": 54
+          },
+          "hosseini12gat.pdf": {
+            "stars": 3.0,
+            "score": 56
+          },
+          "xia13brainnet.pdf": {
+            "stars": 3.0,
+            "score": 52
+          },
+          "mijalkov25computational.pdf": {
+            "stars": 2.5,
+            "score": 48
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-54-19.json",
+      "wall_s": 35.3,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "Free and open-source software platforms for brain connectivity analysis include GRETNA.",
+      "original": "wang15gretna.pdf",
+      "papers": [
+        {
+          "paper": "wang15gretna.pdf",
+          "verdict": "supported",
+          "score": 84,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "hosseini12gat.pdf",
+          "verdict": "partly supported",
+          "score": 56,
+          "evidence_status": "approximate"
+        },
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "partly supported",
+          "score": 54,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "xia13brainnet.pdf",
+          "verdict": "partly supported",
+          "score": 52,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "mijalkov25computational.pdf",
+          "verdict": "partly supported",
+          "score": 48,
+          "evidence_status": "rejected"
+        }
+      ],
+      "original_checked": true,
+      "rank": 1
+    },
+    {
+      "question": "Suggest a reference for: \"Free and open-source software platforms for brain connectivity analysis include BRAPH 1.\"",
+      "answer": "**Statement:** “Free and open-source software platforms for brain connectivity analysis include BRAPH 1.”\n\n**3 of the 5 papers checked could be cited for it:**\n\n1. **Supported** · `mijalkov17braph.pdf` · ★★★★½ (89/100)\n   *It says:* “BRAPH: A graph theory software for the analysis of brain connectivity” [1]\n   The passage directly states the name and purpose of BRAPH, which matches the sentence. The sentence mentions it as a free and open-source software platform for brain connectivity analysis, which is confirmed by the work.\n\n2. **Partly supported** · `hosseini12gat.pdf` · ★★★☆☆ (54/100)\n   *It says:* “In this report, we describe the development a graph analysis toolbox (GAT) that facilitates analysis and comparison of structural and functional brain networks” [2]\n   The passage mentions the development of GAT, an open-source toolbox for brain network analysis, but does not specifically mention BRAPH 1 or any other free and open-source software platforms for brain connectivity analysis.\n\n3. **Partly supported** · `mijalkov25computational.pdf` · ★★★☆☆ (51/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage mentions BRAPH as a software for brain connectivity analysis, but the sentence specifically refers to \"BRAPH 1\" while the work mentions \"BRAPH 2.0\" and \"BRAPH 2.0 Memory Capacity.\" The version number in the sentence is not confirmed by the passages. (Its quote, “BRAPH: A graph theory software for the analysis of brain connectivity. PLoS ONE 12, e0178798 (2017).”, is not in the passages.)\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*\n\n*2 assessments were inconclusive (unclear, failed, no text, or no matching passage).*\n\nAlso checked: `wang15gretna.pdf` (no matching passage), `xia13brainnet.pdf` (no matching passage).",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "Free and open-source software platforms for brain connectivity analysis include BRAPH 1.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 2,
+        "evidence_statuses": {
+          "exact": 2,
+          "not required": 2,
+          "rejected": 1
+        },
+        "suggested": 3,
+        "verdicts": {
+          "supported": 1,
+          "partly supported": 2,
+          "not found": 2
+        },
+        "suitability": {
+          "mijalkov17braph.pdf": {
+            "stars": 4.5,
+            "score": 89
+          },
+          "hosseini12gat.pdf": {
+            "stars": 3.0,
+            "score": 54
+          },
+          "mijalkov25computational.pdf": {
+            "stars": 3.0,
+            "score": 51
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-54-56.json",
+      "wall_s": 33.7,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "Free and open-source software platforms for brain connectivity analysis include BRAPH 1.",
+      "original": "mijalkov17braph.pdf",
+      "papers": [
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "supported",
+          "score": 89,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "hosseini12gat.pdf",
+          "verdict": "partly supported",
+          "score": 54,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "mijalkov25computational.pdf",
+          "verdict": "partly supported",
+          "score": 51,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "wang15gretna.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "xia13brainnet.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        }
+      ],
+      "original_checked": true,
+      "rank": 1
+    },
+    {
+      "question": "Suggest a reference for: \"BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning.\"",
+      "answer": "**Statement:** “BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning.”\n\n**3 of the 5 papers checked could be cited for it:**\n\n1. **Partly supported** · `yao25connecting.pdf` · ★★★☆☆ (56/100)\n   *It says:* “we adopted a recursive feature elimination strategy89 to reduce the number of ROIs in a stepwise manner” [1]\n   The passage mentions recursive feature elimination in the context of using Braph2, but it does not explicitly state that BRAPH 2 was used to implement a recursive feature elimination pipeline for deep learning. The mention of BRAPH 2 is in the context of a classifier, not specifically for deep learning.\n\n2. **Partly supported** · `patil25deep.pdf` · ★★★☆☆ (56/100)\n   *It says:* “The authors acknowledge the original contributions to BRAPH 2.0 that have helped shape further development in the form of data analysis pipelines used in this work” [2]\n   The passage mentions BRAPH 2.0 and its use in data analysis pipelines, but does not explicitly state that BRAPH 2 was used to implement a recursive feature elimination pipeline for deep learning.\n\n3. **Partly supported** · `mijalkov25computational.pdf` · ★★★☆☆ (52/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage mentions BRAPH 2.0 being used in a modified version for calculating memory capacity, but it does not explicitly state that BRAPH 2 was used to implement a recursive feature elimination pipeline for deep learning. The connection to deep learning pipelines is not directly made in the passage. (Its quote, “The reservoir computing paradigm and memory capacity were calculated using a modified version of BRAPH 2.0... along with detailed user manuals of how to upload and analyze the data.”, is not in the passages.)\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*\n\n*2 assessments were inconclusive (unclear, failed, no text, or no matching passage).*\n\nAlso checked: `mijalkov17braph.pdf` (no matching passage), `yan25roadmap.pdf` (no matching passage).",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 2,
+        "evidence_statuses": {
+          "exact": 2,
+          "rejected": 1,
+          "not required": 2
+        },
+        "suggested": 3,
+        "verdicts": {
+          "partly supported": 3,
+          "not found": 2
+        },
+        "suitability": {
+          "yao25connecting.pdf": {
+            "stars": 3.0,
+            "score": 56
+          },
+          "patil25deep.pdf": {
+            "stars": 3.0,
+            "score": 56
+          },
+          "mijalkov25computational.pdf": {
+            "stars": 3.0,
+            "score": 52
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-55-31.json",
+      "wall_s": 33.3,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning.",
+      "original": "yao25connecting.pdf",
+      "papers": [
+        {
+          "paper": "yao25connecting.pdf",
+          "verdict": "partly supported",
+          "score": 56,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "patil25deep.pdf",
+          "verdict": "partly supported",
+          "score": 56,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "mijalkov25computational.pdf",
+          "verdict": "partly supported",
+          "score": 52,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "yan25roadmap.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        }
+      ],
+      "original_checked": true,
+      "rank": 1
+    },
+    {
+      "question": "Suggest a reference for: \"BRAPH 2 has been used to implement a standalone distribution for reservoir computing to study brain network memory capacity.\"",
+      "answer": "**Statement:** “BRAPH 2 has been used to implement a standalone distribution for reservoir computing to study brain network memory capacity.”\n\n**2 of the 5 papers checked could be cited for it:**\n\n1. **Partly supported** · `mijalkov25computational.pdf` · ★★★☆☆ (55/100)\n   *It says:* “We employed reservoir computing to evaluate the capacity of the anatomical networks to retain the temporal features of an input signal” [1]\n   The passage mentions reservoir computing being used to evaluate anatomical network capacity, but does not mention BRAPH 2 or a standalone distribution for reservoir computing. The sentence introduces elements not directly stated in the passages.\n\n2. **Partly supported** · `mijalkov17braph.pdf` · ★★★☆☆ (52/100)\n   *It says:* “BRAPH is a complete software package that allows carrying out all the steps of a graph theoretical analysis, visualize the results and generate high-quality publication-ready images” [2]\n   The passage mentions BRAPH as a software for graph theoretical analysis, but does not specifically mention \"reservoir computing\" or \"standalone distribution for reservoir computing to study brain network memory capacity.\" The sentence introduces concepts not directly stated in the passages.\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*\n\n*3 assessments were inconclusive (unclear, failed, no text, or no matching passage).*\n\nAlso checked: `wang15gretna.pdf` (no matching passage), `xia13brainnet.pdf` (no matching passage), `hosseini12gat.pdf` (no matching passage).",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "BRAPH 2 has been used to implement a standalone distribution for reservoir computing to study brain network memory capacity.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 3,
+        "evidence_statuses": {
+          "exact": 2,
+          "not required": 3
+        },
+        "suggested": 2,
+        "verdicts": {
+          "partly supported": 2,
+          "not found": 3
+        },
+        "suitability": {
+          "mijalkov25computational.pdf": {
+            "stars": 3.0,
+            "score": 55
+          },
+          "mijalkov17braph.pdf": {
+            "stars": 3.0,
+            "score": 52
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-56-06.json",
+      "wall_s": 34.2,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "BRAPH 2 has been used to implement a standalone distribution for reservoir computing to study brain network memory capacity.",
+      "original": "mijalkov25computational.pdf",
+      "papers": [
+        {
+          "paper": "mijalkov25computational.pdf",
+          "verdict": "partly supported",
+          "score": 55,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "partly supported",
+          "score": 52,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "wang15gretna.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "xia13brainnet.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "hosseini12gat.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        }
+      ],
+      "original_checked": true,
+      "rank": 1
+    },
+    {
+      "question": "Suggest a reference for: \"BRAPH 2 has been used to create a specialized pipeline for dendritic spine loss in postmortem brain tissue.\"",
+      "answer": "**Statement:** “BRAPH 2 has been used to create a specialized pipeline for dendritic spine loss in postmortem brain tissue.”\n\n**2 of the 5 papers checked could be cited for it:**\n\n1. **Partly supported** · `mijalkov25computational.pdf` · ★★★☆☆ (55/100)\n   *It says:* “The reservoir computing paradigm and memory capacity were calculated using a modiﬁed version of BRAPH 2.087 using the pipeline “Memory Capacity” [1]\n   *Evidence: approximate quotation match.*\n   The passage mentions BRAPH 2.0 was used in a modified version for memory capacity calculations, but it does not explicitly state that BRAPH 2 was used to create a specialized pipeline for dendritic spine loss in postmortem brain tissue.\n\n2. **Partly supported** · `mijalkov17braph.pdf` · ★★½☆☆ (45/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage mentions BRAPH has been used in previous graph theory studies, but does not specifically mention \"dendritic spine loss in postmortem brain tissue\" as the application. The sentence refers to a specific application not directly stated in the passages. (Its quote, “Our software has already been successfully applied in previous graph theory studies (27,28)”, is not in the passages.)\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*\n\n*3 assessments were inconclusive (unclear, failed, no text, or no matching passage).*\n\nAlso checked: `mijalkov21dendritic.pdf` (no matching passage), `xia13brainnet.pdf` (no matching passage), `tanner24multimodal.pdf` (no matching passage).",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "BRAPH 2 has been used to create a specialized pipeline for dendritic spine loss in postmortem brain tissue.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 3,
+        "evidence_statuses": {
+          "not required": 3,
+          "rejected": 1,
+          "approximate": 1
+        },
+        "suggested": 2,
+        "verdicts": {
+          "partly supported": 2,
+          "not found": 3
+        },
+        "suitability": {
+          "mijalkov17braph.pdf": {
+            "stars": 2.5,
+            "score": 45
+          },
+          "mijalkov25computational.pdf": {
+            "stars": 3.0,
+            "score": 55
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-56-42.json",
+      "wall_s": 33.9,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "BRAPH 2 has been used to create a specialized pipeline for dendritic spine loss in postmortem brain tissue.",
+      "original": "mijalkov21dendritic.pdf",
+      "papers": [
+        {
+          "paper": "mijalkov25computational.pdf",
+          "verdict": "partly supported",
+          "score": 55,
+          "evidence_status": "approximate"
+        },
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "partly supported",
+          "score": 45,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "mijalkov21dendritic.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "xia13brainnet.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "tanner24multimodal.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        }
+      ],
+      "original_checked": true,
+      "rank": null
+    },
+    {
+      "question": "Suggest a reference for: \"Network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions.\"",
+      "answer": "**Statement:** “Network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions.”\n\n**3 of the 5 papers checked could be cited for it:**\n\n1. **Partly supported** · `hosseini12gat.pdf` · ★★★☆☆ (52/100)\n   *It says:* “Graph theoretical analyses have been applied to regional gray matter volume, cortical thickness, surface area, and diffusion weighted imaging data to analyze topology of structural brain networks and to resting state and task-related functional functional brain connectivity data to analyze the topology of networks” [1]\n   The passage discusses the application of graph-theoretical analysis to various types of neuroscientific data, which supports the idea that network analyses are used in neurosciences. However, it does not explicitly mention the linking of brain regions, clinical scores, and biomarkers to reveal system-wide interactions as stated in the sentence.\n\n2. **Partly supported** · `yao25connecting.pdf` · ★★★☆☆ (51/100)\n   *It says:* “Systematic reviews have suggested disturbances in the Default Mode Network and the Core Network in cases with schizophrenia and their neurotypical relatives” [2]\n   The passage discusses network analysis in the context of schizophrenia, mentioning functional connectivity and brain networks, but does not explicitly state that network analyses have \"rapidly gained traction in neurosciences\" as claimed in the sentence.\n\n3. **Partly supported** · `mijalkov17braph.pdf` · ★★½☆☆ (46/100)\n   *Provisional: no independently verified quotation (evidence rejected).*\n   The passage discusses network analyses in neurosciences and mentions linking brain regions, but does not explicitly mention clinical scores or biomarkers. The claim about \"rapidly gaining traction\" is not directly stated in the passages. (Its quote, “Network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions.”, is not in the passages.)\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*\n\n*2 assessments were inconclusive (unclear, failed, no text, or no matching passage).*\n\nAlso checked: `tanner24multimodal.pdf` (no matching passage), `wang15gretna.pdf` (no matching passage).",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "Network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 2,
+        "evidence_statuses": {
+          "rejected": 1,
+          "not required": 2,
+          "exact": 2
+        },
+        "suggested": 3,
+        "verdicts": {
+          "partly supported": 3,
+          "not found": 2
+        },
+        "suitability": {
+          "mijalkov17braph.pdf": {
+            "stars": 2.5,
+            "score": 46
+          },
+          "yao25connecting.pdf": {
+            "stars": 3.0,
+            "score": 51
+          },
+          "hosseini12gat.pdf": {
+            "stars": 3.0,
+            "score": 52
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-57-17.json",
+      "wall_s": 34.6,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "Network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions.",
+      "original": "tanner24multimodal.pdf",
+      "papers": [
+        {
+          "paper": "hosseini12gat.pdf",
+          "verdict": "partly supported",
+          "score": 52,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "yao25connecting.pdf",
+          "verdict": "partly supported",
+          "score": 51,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "partly supported",
+          "score": 46,
+          "evidence_status": "rejected"
+        },
+        {
+          "paper": "tanner24multimodal.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "wang15gretna.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        }
+      ],
+      "original_checked": true,
+      "rank": null
+    },
+    {
+      "question": "Suggest a reference for: \"Machine learning workflows in healthcare increasingly require reproducibility, maintainability, and long-term reliability.\"",
+      "answer": "**Statement:** “Machine learning workflows in healthcare increasingly require reproducibility, maintainability, and long-term reliability.”\n\n**2 of the 5 papers checked could be cited for it:**\n\n1. **Partly supported** · `mijalkov17braph.pdf` · ★★★☆☆ (55/100)\n   *It says:* “Importantly, this is not only practical but also increases the reliability and reproducibility of the results, which is an increasingly important issue within the research community” [1]\n   The passage discusses reproducibility and reliability in the context of brain connectivity analysis, but not specifically in the context of machine learning workflows in healthcare. The sentence refers to a broader application of these principles in healthcare machine learning, which is not directly addressed in the passages.\n\n2. **Partly supported** · `yan25roadmap.pdf` · ★★★☆☆ (52/100)\n   *It says:* “These approaches will require reﬁnement over time as the number” [2]\n   The passage discusses the need for refinement in approaches, which relates to reproducibility and reliability, but does not explicitly mention \"reproducibility, maintainability, and long-term reliability\" as stated in the sentence.\n\n*Stars and scores in parentheses (out of 100) indicate heuristic citation suitability, based on the support verdict, confirmed evidence, and textual overlap; they are not probabilities or paper-quality ratings.*\n\n*3 assessments were inconclusive (unclear, failed, no text, or no matching passage).*\n\nAlso checked: `wang15gretna.pdf` (no matching passage), `tanner24multimodal.pdf` (no matching passage), `hosseini12gat.pdf` (no matching passage).",
+      "intent": "suggest_reference",
+      "tool_summary": {
+        "name": "suggest_reference",
+        "statement": "Machine learning workflows in healthcare increasingly require reproducibility, maintainability, and long-term reliability.",
+        "discovery_strategy": "hybrid",
+        "left_out": [],
+        "papers_checked": 5,
+        "background": 0,
+        "inconclusive": 3,
+        "evidence_statuses": {
+          "exact": 2,
+          "not required": 3
+        },
+        "suggested": 2,
+        "verdicts": {
+          "partly supported": 2,
+          "not found": 3
+        },
+        "suitability": {
+          "yan25roadmap.pdf": {
+            "stars": 3.0,
+            "score": 52
+          },
+          "mijalkov17braph.pdf": {
+            "stars": 3.0,
+            "score": 55
+          }
+        },
+        "internal_generation": {
+          "policy": {
+            "thinking": "inherit"
+          },
+          "calls": [
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            },
+            {
+              "thinking": false,
+              "requested_max_new_tokens": null,
+              "attempt": 1,
+              "status": "complete",
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "choices_requested": [],
+      "trace_file": "sandbox/reference_example/project_reference_suggest/logs/traces/conversation_2026-12-01T21-57-54.json",
+      "wall_s": 32.4,
+      "workspace": "/Users/cmanzo/Documents/GitHub/KiLin/sandbox/reference_example/project_reference_suggest",
+      "text": "Machine learning workflows in healthcare increasingly require reproducibility, maintainability, and long-term reliability.",
+      "original": "yan25roadmap.pdf",
+      "papers": [
+        {
+          "paper": "mijalkov17braph.pdf",
+          "verdict": "partly supported",
+          "score": 55,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "yan25roadmap.pdf",
+          "verdict": "partly supported",
+          "score": 52,
+          "evidence_status": "exact"
+        },
+        {
+          "paper": "wang15gretna.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "tanner24multimodal.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        },
+        {
+          "paper": "hosseini12gat.pdf",
+          "verdict": "not found",
+          "score": null,
+          "evidence_status": "not required"
+        }
+      ],
+      "original_checked": true,
+      "rank": 2
+    }
+  ],
+  "summary": {
+    "references": 25,
+    "references_matched": 9,
+    "citations_detected": 38,
+    "citations_manual": null,
+    "detection_precision": null,
+    "detection_recall": null,
+    "planted_flagged": 1,
+    "planted": 8,
+    "unmodified_flagged": 2,
+    "unmodified_checked": 18,
+    "suggestion_first": 5,
+    "suggestion_top3": 7,
+    "suggestion_sentences": 9,
+    "time_check_min": 3.1,
+    "time_suggest_min": 5.1
+  }
+}
