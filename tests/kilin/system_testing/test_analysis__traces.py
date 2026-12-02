@@ -215,8 +215,10 @@ class TestLocalTraceInspection(unittest.TestCase):
         self.assertEqual(local["events"], [])
 
     def test_malformed_trace_errors_are_not_silently_discarded(self):
-        invalid = self.path.parent / "<broken>.json"
-        invalid.write_text('{"duplicate": 1, "duplicate": 2}', "utf-8")
+        # Use a portable filename while exercising HTML escaping of both
+        # the path and the JSON decoder's error message.
+        invalid = self.path.parent / "broken&trace.json"
+        invalid.write_text('{"<duplicate>": 1, "<duplicate>": 2}', "utf-8")
         local = analysis._local_events(self.root, {sources.SCAN})
         self.assertEqual(len(local["events"]), 2)
         self.assertTrue(any("trace.invalid" in error
@@ -230,8 +232,10 @@ class TestLocalTraceInspection(unittest.TestCase):
         html = analysis.event_inventory_html(data, original=self.root,
                                              include_details=True)
         self.assertIn("trace.invalid", html)
-        self.assertIn("&lt;broken&gt;.json", html)
-        self.assertNotIn("<broken>.json", html)
+        self.assertIn("broken&amp;trace.json", html)
+        self.assertNotIn("broken&trace.json", html)
+        self.assertIn("&lt;duplicate&gt;", html)
+        self.assertNotIn("<duplicate>", html)
         self.assertEqual(data, before)
 
     def test_linked_root_or_trace_is_rejected_with_visible_issue(self):
