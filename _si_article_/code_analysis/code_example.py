@@ -369,7 +369,11 @@ def write_worksheet(path: Path, results: dict, questions: Sequence[dict]):
             "**Facts (tick those the answer states correctly):**",
             "",
         ]
-        lines += [f"- [ ] {fact}" for fact in item["facts"]]
+        core = set(item.get("core_facts", ()))
+        lines += [
+            f"- [ ] {'(core) ' if number in core else ''}{fact}"
+            for number, fact in enumerate(item["facts"], start=1)
+        ]
         lines += [
             "",
             "**Errors or unsupported statements:** ",
