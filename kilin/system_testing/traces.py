@@ -33,7 +33,7 @@ from pathlib import Path, PureWindowsPath
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
-    CONFIGURATION_REFERENCE,
+    configuration_content_bytes,
     resolve_configuration_reference,
 )
 from kilin._trace_project import TRACE_FORMAT_VERSION
@@ -503,7 +503,7 @@ def _resolve_configurations(recording: Recording) -> None:
     Notes
     -----
     Track the most recent full project configuration, not the most recent
-    reference. Legacy full observations pass through unchanged. A reference
+    reference. Complete full observations pass through unchanged. A reference
     must belong to the same project trace and cannot target a later event,
     a different event type, an earlier superseded snapshot, or another
     reference.
@@ -512,8 +512,7 @@ def _resolve_configurations(recording: Recording) -> None:
 
     latest = None
     for index, event in enumerate(recording.events):
-        compact = (CONFIGURATION_REFERENCE in event.details
-                   or CONFIGURATION_CONTENT_REFERENCE in event.details)
+        compact = CONFIGURATION_CONTENT_REFERENCE in event.details
         if event.event_type != CONFIGURATION_EVENT:
             if compact:
                 recording.issue(
@@ -535,6 +534,10 @@ def _resolve_configurations(recording: Recording) -> None:
                     if (not duplicate
                             and event.metadata.get("status") == "completed"
                             and "turn_id" not in event.metadata):
+                        # An invalid full observation (including obsolete
+                        # compact payloads) cannot supply historical state.
+                        latest = None
+                        configuration_content_bytes(event.details)
                         latest = (event.sequence, event.details)
                     else:
                         latest = None

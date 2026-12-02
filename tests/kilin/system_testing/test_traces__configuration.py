@@ -5,6 +5,7 @@
 # pylint: disable=C0103:invalid-name
 
 from copy import deepcopy
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -16,12 +17,10 @@ from kilin import rag
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
-    CONFIGURATION_REFERENCE,
-    configuration_bytes,
     configuration_content_bytes,
     configuration_content_reference,
-    configuration_reference,
 )
+from kilin._trace_snapshots import snapshot_bytes
 from kilin.gui.engine import ChatEngine
 from kilin.gui.preferences import DEFAULTS_ENVIRONMENT
 from kilin.system_testing import Experiment, InvalidRecordingError
@@ -123,13 +122,14 @@ class TestConfigurationInspection(unittest.TestCase):
     def _write(self, payload):
         self.path.write_text(json.dumps(payload, ensure_ascii=False), "utf-8")
 
-    def test_compact_and_legacy_full_observations_are_equivalent(self):
+    def test_compact_and_full_observations_are_equivalent(self):
         payload = self._raw()
         nodes = _nodes(payload)
         self.assertEqual(len(nodes), 3)
         full = nodes[0]["details"]
-        expected = configuration_reference(
-            nodes[0]["event"]["sequence"], configuration_bytes(full)
+        expected = configuration_content_reference(
+            nodes[0]["event"]["sequence"],
+            configuration_content_bytes(full), full["behavior"]["project"],
         )
         self.assertEqual([node["details"] for node in nodes[1:]],
                          [expected, expected])
@@ -148,11 +148,11 @@ class TestConfigurationInspection(unittest.TestCase):
         for node in nodes[1:]:
             node["details"] = deepcopy(full)
         self._write(payload)
-        legacy_before = _snapshot(self.workspace)
-        legacy = self.experiment.validate()
-        self.assertTrue(legacy.valid, legacy.issues)
-        self.assertEqual(report, legacy)
-        self.assertEqual(legacy_before, _snapshot(self.workspace))
+        full_before = _snapshot(self.workspace)
+        expanded = self.experiment.validate()
+        self.assertTrue(expanded.valid, expanded.issues)
+        self.assertEqual(report, expanded)
+        self.assertEqual(full_before, _snapshot(self.workspace))
 
     def test_workspace_replay_preserves_openings(self):
         before = _snapshot(self.workspace)
@@ -278,7 +278,7 @@ class TestConfigurationInspection(unittest.TestCase):
             with self.subTest(case=case):
                 payload = deepcopy(original)
                 first, second, third = _nodes(payload)
-                reference = third["details"][CONFIGURATION_REFERENCE]
+                reference = third["details"][CONFIGURATION_CONTENT_REFERENCE]
                 if case == "missing":
                     reference["sequence"] = 0
                 elif case == "forward":
@@ -294,7 +294,9 @@ class TestConfigurationInspection(unittest.TestCase):
                 elif case == "bool":
                     reference["sequence"] = True
                 elif case == "wrong_type":
-                    third["details"][CONFIGURATION_REFERENCE] = "invalid"
+                    third["details"][CONFIGURATION_CONTENT_REFERENCE] = (
+                        "invalid"
+                    )
                 elif case == "wrong_event":
                     reference["sequence"] = first["event"]["sequence"] - 1
                 elif case == "superseded":
@@ -326,12 +328,30 @@ class TestConfigurationInspection(unittest.TestCase):
                 self.assertFalse(self.target.exists())
                 self.assertEqual(before, _snapshot(self.workspace))
 
+    def test_obsolete_reference_blocks_validation_and_replay(self):
+        payload = self._raw()
+        first, second, _ = _nodes(payload)
+        second["details"] = {"configuration_reference": {
+            "sequence": first["event"]["sequence"],
+            "sha256": sha256(snapshot_bytes(first["details"])).hexdigest(),
+        }}
+        self._write(payload)
+        before = _snapshot(self.workspace)
+        report = self.experiment.validate()
+        self.assertFalse(report.valid)
+        self.assertIn("configuration.reference",
+                      {issue.code for issue in report.issues})
+        with self.assertRaises(InvalidRecordingError):
+            self.experiment.replay(self.target)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(before, _snapshot(self.workspace))
+
     def test_missing_target_does_not_use_current_settings(self):
         payload = self._raw()
         first, _, _ = _nodes(payload)
-        first["details"] = {CONFIGURATION_REFERENCE: {
+        first["details"] = {CONFIGURATION_CONTENT_REFERENCE: {
             "sequence": 1, "sha256": "0" * 64,
-        }}
+        }, "project": str(self.workspace)}
         self._write(payload)
         recording = read_recording(self.workspace)
         self.assertEqual(sum(issue.code == "configuration.reference"
@@ -446,7 +466,7 @@ class TestConfigurationContentResolution(unittest.TestCase):
                 elif case == "missing_path":
                     third["details"].pop("project")
                 elif case == "mixed_references":
-                    third["details"][CONFIGURATION_REFERENCE] = reference
+                    third["details"]["configuration_reference"] = reference
                 self.path.write_text(json.dumps(payload), encoding="utf-8")
                 before = self.path.read_bytes()
                 recording = read_recording(self.fixture.root)

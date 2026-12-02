@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from kilin._trace_configuration import (
-    CONFIGURATION_EVENT, CONFIGURATION_REFERENCE,
+    CONFIGURATION_EVENT, CONFIGURATION_CONTENT_REFERENCE,
 )
 from kilin.system_testing import analysis
 from kilin.system_testing.traces import read_recording
@@ -106,7 +106,7 @@ class TestLocalTraceInspection(unittest.TestCase):
         node = sources.observations(payload, sources.SCAN)[-1]
         # Configuration validation rejects this reserved marker on a scan;
         # the independent source decoder can still resolve the valid group.
-        node["details"][CONFIGURATION_REFERENCE] = {
+        node["details"][CONFIGURATION_CONTENT_REFERENCE] = {
             "sequence": 1, "sha256": "0" * 64,
         }
         self._write(payload)

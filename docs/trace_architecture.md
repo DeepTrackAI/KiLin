@@ -184,25 +184,9 @@ A failed diagnostic snapshot is recorded explicitly. Subsequent saved profile,
 model, tool, behavior and card settings changes are traced in the project.
 
 Each activation retains its own configuration event and global sequence
-number. The first complete configuration retains all seven settings groups.
-An unchanged configuration records a direct reference to the most recent
-complete observation:
-
-```json
-{
-  "configuration_reference": {
-    "sequence": 124,
-    "sha256": "<64 lowercase hexadecimal characters>"
-  }
-}
-```
-
-The digest is SHA-256 of the referenced complete payload encoded as UTF-8
-JSON with sorted object keys, compact separators, unescaped Unicode, and no
-nonfinite numbers. Array ordering and scalar representations are significant.
-The complete-payload digest includes the historical workspace path in
-`behavior.project`. When only that path changes, a distinct reference shares
-all other configuration content and retains the exact current path inline:
+number. The first complete configuration retains all settings groups and
+additional fields. When all settings other than the observed project path
+match the most recent complete observation, store one direct reference:
 
 ```json
 {
@@ -214,20 +198,22 @@ all other configuration content and retains the exact current path inline:
 }
 ```
 
-This digest uses the same encoding with only `behavior.project` removed.
-Inspection restores that field from `project`, without normalizing its
-spelling or consulting the current filesystem. An explicit null path is
-preserved; an absent path is ineligible for this representation. All other
-behavior values, unknown fields, scalar types and list ordering still affect
-equality. A relocation reference is written only when it is smaller than the
-full payload. Both reference fields are reserved and cannot be mixed with
-each other or full settings groups.
+This is the only compact configuration representation, whether the workspace
+path is unchanged or has moved. The digest is SHA-256 of the referenced
+payload with only `behavior.project` removed, encoded as UTF-8 JSON with
+sorted object keys, compact separators, unescaped Unicode, and no nonfinite
+numbers. Array ordering and scalar representations are significant.
+Inspection restores `behavior.project` from `project`, without normalizing
+its spelling or consulting the current filesystem. An explicit null value is
+preserved; an absent project field is ineligible for compaction. All other
+behavior values and unknown fields remain significant. A reference is written
+only when it is smaller than the full payload. The reserved reference field
+cannot be mixed with full settings groups.
 
 Changed settings require a new full observation. Restoring settings after a
-different full observation also writes a new full observation. Both kinds of
-reference point directly to the latest full snapshot; they never form chains
-or skip newer full snapshots. Ordinary exact references remain available when
-the complete payload, including the historical path, matches that snapshot.
+different full observation also writes a new full observation. References
+point directly to the latest full snapshot, never to another reference or a
+superseded snapshot.
 
 Compact configuration and source observations select their payloads and
 reserve their sequences under the project publication lease. Each uses the
@@ -245,9 +231,10 @@ copies of the complete payload to validation, timeline reconstruction, replay
 and comparison. Publication receipts fingerprint these decoded payloads, so a
 full configuration and its compact representation have the same trace-prefix
 digest. Invalid references are blocking recording issues. Original
-files are not rewritten. Existing full-snapshot recordings remain readable
-without migration; older readers need the updated inspector to interpret new
-compact recordings. The trace hierarchy and counter format remain unchanged.
+files are not rewritten. Full observations remain part of the current
+format. The earlier prerelease `configuration_reference` payload is no longer
+supported; regenerate recordings that use it. The trace hierarchy and
+counter format remain unchanged.
 
 ### Repeated source snapshots
 
