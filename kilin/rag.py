@@ -181,7 +181,6 @@ from kilin.conversation_memory.retrieval import (
 )
 from kilin.conversation_memory.models import (
     new_turn_uuid,
-    require_saved_turn_ids,
     require_turn_uuid,
 )
 from kilin.answer_timeline import (
@@ -218,7 +217,12 @@ from kilin.chat import (
 )
 from kilin.chunking import Chunk, chunk_source_units
 from kilin.embeddings import EmbeddingSession
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+    validate_conversation_state,
+    validate_conversation_turn,
+)
 from kilin.conversation_ownership import (
     ConversationFileLock,
     conversation_write_ownership,
@@ -832,8 +836,8 @@ class Evidence:
     context_role: "direct" | "related" | "alternative" | None, optional
         Retrieval provenance: a requested target, supporting context, or an
         unresolved name-match alternative. ``None`` denotes unclassified
-        evidence, including records saved before this field was added.
-        Defaults to ``None``.
+        evidence. Persisted records explicitly store this field, including
+        a null value for unclassified evidence. Defaults to ``None``.
 
     Attributes
     ----------
@@ -1286,6 +1290,9 @@ class RAGSession:
             ownership = ConversationFileLock(self.conversation_path)
             ownership.acquire()
             self._conversation_ownership = ownership
+        # Reject invalid persisted state under ownership before project
+        # diagnostics, index preparation, or inference model construction.
+        messages, turns, checkpoint_id = self._load_conversation()
         if project_trace is not None:
             if project_trace.enabled != self.trace.enabled:
                 raise ValueError(
@@ -1398,9 +1405,8 @@ class RAGSession:
             self._emit_progress(
                 "loading_conversation",
                 97.0,
-                "Loading saved conversation...",
+                "Restoring saved conversation...",
             )
-            messages, turns, checkpoint_id = self._load_conversation()
             self._checkpoint_id = checkpoint_id
             self.trace.emit(
                 "conversation.restored",
@@ -3186,8 +3192,9 @@ class RAGSession:
         -----
         Loaded models and indexes are reused. The target file's exclusive
         ownership is validated or acquired before releasing the old path.
-        A failed acquisition or JSON read leaves the active session unchanged.
-        Later model/history reconfiguration is not fully transactional.
+        Failed acquisition, JSON reads, or persisted schema/checkpoint
+        validation leave the active session unchanged. Later model/history
+        reconfiguration is not fully transactional.
         Generation settings come from the last saved turn or profile defaults.
         Switching preserves the shared project sink and its ownership.
         A tracing mismatch is rejected before resolving the target path
@@ -7831,24 +7838,27 @@ class RAGSession:
         Notes
         -----
         Reads only the canonical grouped conversation record. The caller
-        holds file ownership while restoring or staging a switch. This does
-        not validate that saved turns, evidence, profile, and indexes are
-        mutually consistent.
+        holds file ownership while restoring or staging a switch. Validation
+        checks the saved structure and checkpoint content digest, without
+        resolving historical evidence against current sources or indexes.
 
         """
 
         path = self.conversation_path if path is None else path
-        if not path.is_file():
+        if not path.exists():
             return [], [], None
+        if not path.is_file():
+            raise ValueError("The saved conversation must be a regular file.")
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            conversation = conversation_state(payload)
-            saved_turns = conversation.get("turns", [])
-            require_saved_turn_ids(saved_turns)
-            turns = [_turn_from_data(item) for item in saved_turns]
-            system_prompt = str(
-                conversation.get("system_prompt", _SYSTEM_PROMPT)
+            payload = read_conversation_json(
+                path.read_text(encoding="utf-8")
             )
+            conversation = conversation_state(payload)
+            if "turns" not in conversation:
+                return [], [], None
+            turns = [_turn_from_data(item)
+                     for item in conversation["turns"]]
+            system_prompt = conversation["system_prompt"]
             messages = [{"role": SYSTEM_ROLE, "content": system_prompt}]
             # Earlier evidence stays with its turn; history is Q/A only.
             messages.extend(
@@ -7860,10 +7870,7 @@ class RAGSession:
             )
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError("The saved conversation is invalid.") from error
-        checkpoint_id = conversation.get("checkpoint_id")
-        if not isinstance(checkpoint_id, str) or not checkpoint_id:
-            checkpoint_id = None
-        return messages, turns, checkpoint_id
+        return messages, turns, conversation.get("checkpoint_id")
 
     def _save_conversation(
         self,
@@ -7949,6 +7956,7 @@ class RAGSession:
             "checkpoint_id": checkpoint_id,
             "checkpoint": checkpoint_state,
         }
+        validate_conversation_state(saved_state)
         if self.trace.enabled:
             self.trace.update_conversation(saved_state)
         else:
@@ -7956,12 +7964,17 @@ class RAGSession:
                 path, ownership=self._active_conversation_lock()
             ):
                 payload: dict[str, object] = {"sessions": {}}
-                if path.is_file():
-                    loaded = json.loads(path.read_text(encoding="utf-8"))
-                    if not isinstance(loaded, dict):
-                        raise ValueError("The saved conversation is invalid.")
-                    payload = loaded
+                if path.exists():
+                    if not path.is_file():
+                        raise ValueError(
+                            "The saved conversation must be a regular file."
+                        )
+                    payload = read_conversation_json(
+                        path.read_text(encoding="utf-8")
+                    )
                 stored = conversation_state(payload, create=True)
+                candidate = {**stored, **saved_state}
+                validate_conversation_state(candidate)
                 stored.update(saved_state)
                 _write_json(path, payload)
         # The checkpoint write is the commit boundary. Diagnostic events
@@ -8815,95 +8828,55 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
 
 
 def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
-    """Restore one conversation turn from JSON data.
+    """Restore one strictly validated conversation turn from JSON data.
 
     Parameters
     ----------
     data: dict[str, object]
-        Dictionary decoded from or prepared for persisted conversation JSON.
+        Complete current turn record decoded from persisted conversation JSON.
 
     Returns
     -------
     ConversationTurn
-        Reconstructed ConversationTurn with evidence, copied parameters,
-        and the validated optional execution timeline.
+        Reconstructed turn with evidence, copied parameters, and an optional
+        execution timeline represented explicitly in the saved record.
 
     Raises
     ------
     ValueError
-        If evidence, parameters, or timeline data has an invalid structure,
-        or numeric conversion fails.
-    KeyError
-        If required turn/evidence fields are absent.
-    TypeError
-        If a saved value cannot be converted as expected.
+        If a required field is absent or a stored value violates the current
+        turn, evidence, parameter, or timeline schema.
 
     Notes
     -----
-    This is structural reconstruction and coercion, not validation of the
-    original answer or current source content.
+    Values are validated without scalar coercion. Historical evidence is not
+    resolved against the current filesystem and may name removed sources.
 
     """
 
-    evidence_data = data["evidence"]
-    if not isinstance(evidence_data, list):
-        raise ValueError("Saved evidence must be a list.")
+    validate_conversation_turn(data)
     evidence = tuple(
         Evidence(
-            citation=int(item["citation"]),
-            path=Path(str(item["path"])),
-            start_line=int(item["start_line"]),
-            end_line=int(item["end_line"]),
-            symbol=(
-                str(item["symbol"]) if item["symbol"] is not None else None
-            ),
-            text=str(item["text"]),
-            cell=(int(item["cell"]) if item.get("cell") is not None else None),
-            context_role=_evidence_context_role(item.get("context_role")),
+            citation=item["citation"],
+            path=Path(item["path"]),
+            start_line=item["start_line"],
+            end_line=item["end_line"],
+            symbol=item["symbol"],
+            text=item["text"],
+            cell=item["cell"],
+            context_role=item["context_role"],
         )
-        for item in evidence_data
+        for item in data["evidence"]
     )
-    parameters = data["parameters"]
-    if not isinstance(parameters, dict):
-        raise ValueError("Saved parameters must be a mapping.")
     return ConversationTurn(
-        conversation_turn_uuid=require_turn_uuid(
-            data["conversation_turn_uuid"]
-        ),
-        timestamp=str(data["timestamp"]),
-        question=str(data["question"]),
-        answer=str(data["answer"]),
+        conversation_turn_uuid=data["conversation_turn_uuid"],
+        timestamp=data["timestamp"],
+        question=data["question"],
+        answer=data["answer"],
         evidence=evidence,
-        parameters=parameters,
-        timeline=_timeline_from_data(data.get("timeline")),
+        parameters=dict(data["parameters"]),
+        timeline=_timeline_from_data(data["timeline"]),
     )
-
-
-def _evidence_context_role(
-    value: object,
-) -> Literal["direct", "related", "alternative"] | None:
-    """Validate optional evidence provenance when restoring saved turns.
-
-    Parameters
-    ----------
-    value: object
-        Stored context role, or ``None`` for older evidence records.
-
-    Returns
-    -------
-    "direct" | "related" | "alternative" | None
-        Recognized provenance category.
-
-    Raises
-    ------
-    ValueError
-        If the saved category is unknown.
-
-    """
-
-    if value is None or value in ("direct", "related", "alternative"):
-        return value
-    raise ValueError("Saved evidence has an invalid context_role.")
 
 
 def _resume_checkpoint_id(snapshot: dict[str, object]) -> str:

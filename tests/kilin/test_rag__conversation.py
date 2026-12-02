@@ -34,6 +34,8 @@ from tests.kilin._rag_support import (
     _turn,
 )
 
+from tests.kilin._conversation_support import checkpoint_state
+
 
 class TestRAGLifecycle(unittest.TestCase):
     """Test model ownership, switching, refresh, and token bookkeeping."""
@@ -763,11 +765,10 @@ class TestRAGConversationPersistence(unittest.TestCase):
         """Restore chat messages and turns from canonical saved records."""
         session = self.session
         data = {"sessions": {CONVERSATION_SESSION_KEY:
-                             new_conversation_session({
-            "system_prompt": "Saved system prompt",
-            "turns": [rag._turn_to_data(_turn())],
-            "checkpoint_id": "checkpoint_previous",
-        })}}
+                             new_conversation_session(checkpoint_state(
+            "checkpoint_previous", [rag._turn_to_data(_turn())],
+            system_prompt="Saved system prompt",
+        ))}}
         session.conversation_path.write_text(
             json.dumps(data), encoding="utf-8"
         )
@@ -810,7 +811,9 @@ class TestRAGConversationPersistence(unittest.TestCase):
         for items in invalid:
             with self.subTest(items=items):
                 payload = {"sessions": {CONVERSATION_SESSION_KEY:
-                           new_conversation_session({"turns": items})}}
+                           new_conversation_session({
+                               "system_prompt": "Saved", "turns": items,
+                           })}}
                 self.session.conversation_path.write_text(
                     json.dumps(payload), encoding="utf-8"
                 )
@@ -853,22 +856,28 @@ class TestRAGConversationPersistence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid"):
                     session._load_conversation()
 
-    def test_load_conversation_ignores_invalid_checkpoint(self) -> None:
-        """Ignore invalid checkpoint identifiers while restoring turns."""
+    def test_load_conversation_rejects_invalid_checkpoint(self) -> None:
+        """Reject malformed present checkpoints without changing the file."""
         session = self.session
+        state = checkpoint_state()
+        state["checkpoint_id"] = 100
         session.conversation_path.write_text(json.dumps({
             "sessions": {CONVERSATION_SESSION_KEY:
-                         new_conversation_session({
-                "turns": [], "checkpoint_id": 100,
-            })},
+                         new_conversation_session(state)},
         }), encoding="utf-8")
-        self.assertIsNone(session._load_conversation()[2])
+        before = session.conversation_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "checkpoint ID"):
+            session._load_conversation()
+        self.assertEqual(session.conversation_path.read_bytes(), before)
 
     def test_save_preserves_existing_unrelated_sessions(self) -> None:
         """Keep unrelated trace sessions when saving without tracing."""
         session = self.session
         session.conversation_path.write_text(json.dumps({
-            "sessions": {"custom": {"title": "Keep"}},
+            "sessions": {
+                "custom": {"title": "Keep"},
+                CONVERSATION_SESSION_KEY: new_conversation_session(),
+            },
         }), encoding="utf-8")
         session._save_conversation()
         payload = json.loads(
@@ -1001,10 +1010,9 @@ class TestRAGConversationPersistence(unittest.TestCase):
         })
         target.write_text(json.dumps({
             "sessions": {CONVERSATION_SESSION_KEY:
-                         new_conversation_session({
-                "turns": [rag._turn_to_data(earlier)],
-                "checkpoint_id": "restored",
-            })},
+                         new_conversation_session(checkpoint_state(
+                "restored", [rag._turn_to_data(earlier)],
+            ))},
         }), encoding="utf-8")
         old_chat = session.chat_session
         turns = session.switch_conversation(target, trace=NullTraceLogger())

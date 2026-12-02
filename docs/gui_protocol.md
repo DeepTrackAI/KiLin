@@ -79,6 +79,17 @@ maintains only display estimates while an answer is in flight; the
 completed summary and activity durations come exclusively from the core.
 There is no `save_answer_timeline` command or companion timing file.
 
+Every saved completed turn must contain `timeline`; explicit `null` means
+the answer was untimed. Missing fields, coercible scalar values, and
+inconsistent checkpoints are rejected under the
+[shared conversation schema](conversation_ownership.md#current-persisted-schema).
+Qt's file reader does not display invalid records as empty chats. Project
+usage totals exclude invalid records and accept token counts only as exact
+nonnegative integers. Branch copies are counted once by their durable turn
+UUID; separate answers with identical question text and timestamps remain
+separate uses. Valid state-only and metadata-only records remain
+supported without diagnostic events.
+
 ## Project-type identifiers
 
 Project selection uses `type_id` in `startup`, `projects`, `saved_project`,

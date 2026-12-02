@@ -27,6 +27,7 @@ from kilin.project import initialize_project
 from kilin.repository import _MANIFEST_VERSION
 from kilin.source_manifest import read_source_manifest
 from kilin.workspace import SOURCE_MANIFEST_VERSION
+from tests.kilin._conversation_support import resumable_state, saved_turn
 
 
 class TestEngineSourceOwnership(unittest.TestCase):
@@ -352,9 +353,9 @@ class TestEngineSourceOwnership(unittest.TestCase):
         conversation = store.ensure()
         path = store.state_path(conversation)
         value = json.loads(path.read_text())
-        conversation_state(value)["turns"] = [
-            {"question": "Saved question", "answer": "Saved answer"},
-        ]
+        conversation_state(value).update(resumable_state([
+            saved_turn("Saved question", "Saved answer"),
+        ]))
         path.write_text(json.dumps(value))
         saved = read_source_manifest(self.project)
         self.ownership("conflict")

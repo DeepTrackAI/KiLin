@@ -50,6 +50,7 @@ class TestFeedbackStore(unittest.TestCase):
     def _set_turns(self, conversation_id, turns):
         path = self.conversations.state_path(conversation_id)
         payload = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(payload)["system_prompt"] = "Use project sources."
         conversation_state(payload)["turns"] = [
             _turn_to_data(turn) for turn in turns
         ]

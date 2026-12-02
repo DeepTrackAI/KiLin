@@ -55,6 +55,7 @@ class TestEngineConversationMemory(unittest.TestCase):
         )
         path = self.store.state_path(self.conversation)
         saved = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(saved)["system_prompt"] = "Use project sources."
         conversation_state(saved)["turns"] = [
             rag._turn_to_data(self.turn)
         ]

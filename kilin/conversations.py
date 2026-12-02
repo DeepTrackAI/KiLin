@@ -62,6 +62,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -74,16 +75,16 @@ from kilin.conversation_ownership import (
 )
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
-    conversation_state,
+    decode_conversation_json,
     new_conversation_session,
+    validate_conversation_metadata,
+    validate_conversation_payload,
+    validate_conversation_state,
 )
 
 __all__ = ["ConversationInfo", "ConversationStore"]
 
-# Accept existing opaque IDs as well as generated ``conversation_<hex>`` IDs.
-# Do not constrain loaded IDs to the generated UUID format: older records and
-# imported conversations may use other alphanumeric identifiers.
-_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_LOGGER = logging.getLogger(__name__)
 
 # A branch's name, "Branch: <name>" or "Branch 2: <name>", starts with this.
 _BRANCH_PREFIX_PATTERN = re.compile(r"Branch(?: \d+)?: ")
@@ -124,7 +125,7 @@ class ConversationInfo:
         Last metadata-update timestamp as an ISO 8601 UTC string.
     origin_turn_count: int | None
         Number of the parent's turns a branch kept, or None for a new
-        independent conversation and records saved before branch points.
+        independent conversation. The field is always persisted explicitly.
 
     Attributes
     ----------
@@ -146,7 +147,7 @@ class ConversationInfo:
         Last metadata-update timestamp as an ISO 8601 UTC string.
     origin_turn_count: int | None
         Number of the parent's turns a branch kept, or None for a new
-        independent conversation and records saved before branch points.
+        independent conversation. The field is always persisted explicitly.
 
     """
 
@@ -203,6 +204,8 @@ class ConversationStore:
         Resolve the registered file path of a conversation.
     contains_turn(conversation_id, turn_uuid)
         Check whether an active saved conversation contains a turn.
+    discovery_errors()
+        Return rejected paths and their validation errors from the last scan.
 
     Notes
     -----
@@ -229,6 +232,7 @@ class ConversationStore:
         self._items: dict[str, ConversationInfo] = {}
         self._paths: dict[str, Path] = {}
         self._active_id: str | None = None
+        self._discovery_errors: dict[Path, str] = {}
 
     def ensure(self) -> ConversationInfo:
         """Scan conversation files and select the most recently updated one.
@@ -242,23 +246,36 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the traces directory itself is a symbolic link.
+            If the traces directory is a symbolic link, or existing invalid
+            records leave no valid registered conversation to select.
         OSError
             If storage cannot be created, scanned, or written.
 
         Notes
         -----
         Discovery skips invalid records and duplicate identifiers after their
-        first discovered path. Existing records are ordered by updated
-        timestamp and identifier when selecting the active one.
+        first discovered path, retaining their errors for inspection. Invalid
+        files never trigger an automatic empty replacement. Valid core-only
+        files do not register a name and remain independent of this catalog.
+        Existing records are ordered by updated timestamp and identifier
+        when selecting the active one.
 
         """
 
         self.root.mkdir(parents=True, exist_ok=True)
         if self.root.is_symlink():
             raise ValueError("The traces folder must not be a link.")
+        previous_items = dict(self._items)
+        previous_paths = dict(self._paths)
         self._scan()
         if not self._items:
+            if self._discovery_errors:
+                self._items = previous_items
+                self._paths = previous_paths
+                raise ValueError(
+                    "Existing saved conversations are invalid; no empty "
+                    "conversation was created."
+                )
             return self.create()
         newest = max(
             self._items.values(),
@@ -328,6 +345,7 @@ class ConversationStore:
         """
 
         item = self._require(conversation_id)
+        self._registered_state(item)
         self._active_id = item.conversation_id
         return item
 
@@ -409,15 +427,9 @@ class ConversationStore:
             with conversation_write_ownership(
                 parent_path, ownership=ownership
             ):
-                saved = conversation_state(_read_json(parent_path))
+                saved = self._registered_state(parent)
                 checkpoint = saved.get("checkpoint_id")
-                checkpoint = (
-                    checkpoint
-                    if isinstance(checkpoint, str) and checkpoint
-                    else None
-                )
                 turns = saved.get("turns", [])
-                require_saved_turn_ids(turns)
                 kept = len(turns) if turn_count is None else turn_count
                 if (
                     isinstance(kept, bool)
@@ -442,6 +454,8 @@ class ConversationStore:
             item = replace(
                 item, origin_checkpoint_id=checkpoint, origin_turn_count=kept
             )
+        candidate = {**asdict(item), **copied_state}
+        validate_conversation_state(candidate)
         with conversation_write_ownership(path):
             if path.exists():
                 raise FileExistsError(
@@ -452,7 +466,7 @@ class ConversationStore:
                 {
                     "sessions": {
                         CONVERSATION_SESSION_KEY: new_conversation_session(
-                            {**asdict(item), **copied_state}
+                            candidate
                         )
                     }
                 },
@@ -582,12 +596,8 @@ class ConversationStore:
         """
 
         item = self._require(conversation_id)
-        record = conversation_state(_read_json(self.state_path(item)))
-        turns = record.get("turns", [])
-        if not isinstance(turns, list):
-            raise ValueError("The saved conversation is invalid.")
-
-        return not turns
+        record = self._registered_state(item)
+        return not record.get("turns", [])
 
     def archive(
         self,
@@ -640,7 +650,6 @@ class ConversationStore:
         item = self._require(conversation_id)
         source = self.state_path(item)
         deleted = self.root / ".deleted"
-        deleted.mkdir(parents=True, exist_ok=True)
         if deleted.is_symlink():
             raise ValueError(
                 "The deleted-conversations folder must not be a link."
@@ -649,6 +658,9 @@ class ConversationStore:
         with conversation_write_ownership(
             source, ownership=ownership
         ):
+            source.stat()
+            self._registered_state(item)
+            deleted.mkdir(parents=True, exist_ok=True)
             destination = deleted / source.name
             number = 2
             while destination.exists():
@@ -702,12 +714,31 @@ class ConversationStore:
 
         """
 
+        known_path = self._paths.get(conversation_id)
+        if known_path is not None and known_path.exists():
+            saved = self._registered_state(self._items[conversation_id])
+            return turn_uuid in require_saved_turn_ids(saved.get("turns", []))
         self._scan()
         if conversation_id not in self._items:
+            if known_path in self._discovery_errors:
+                raise ValueError(self._discovery_errors[known_path])
             return False
-        path = self._paths[conversation_id]
-        saved = conversation_state(_read_json(path))
+        saved = self._registered_state(self._items[conversation_id])
         return turn_uuid in require_saved_turn_ids(saved.get("turns", []))
+
+    def discovery_errors(self) -> dict[Path, str]:
+        """Return validation errors for paths excluded by the last scan.
+
+        Returns
+        -------
+        dict[pathlib.Path, str]
+            Independent mapping of rejected regular files and duplicate IDs
+            to their error messages. Valid unregistered core records are not
+            errors. Calling this method performs no filesystem access.
+
+        """
+
+        return dict(self._discovery_errors)
 
     def state_path(self, conversation: ConversationInfo | str) -> Path:
         """Resolve the registered file path of a conversation.
@@ -741,27 +772,70 @@ class ConversationStore:
     def _scan(self) -> None:
         """Rebuild the registry from recognizable conversation files.
 
-        Symbolic links, non-files, malformed JSON/state, missing metadata, and
-        duplicate identifiers after the first are skipped. Persisted metadata
-        is validated before records enter the registry.
+        Symbolic links, non-files, and valid core-only records are ignored.
+        Invalid saved state and duplicate identifiers after the first are
+        reported and skipped. Whole records are validated before registration.
 
         """
 
+        previous_errors = self._discovery_errors
         self._items.clear()
         self._paths.clear()
+        self._discovery_errors = {}
         for path in sorted(self.root.glob("conversation_*.json")):
             if path.is_symlink() or not path.is_file():
                 continue
             try:
-                record = conversation_state(_read_json(path))
+                record = validate_conversation_payload(_read_json(path))
                 if not isinstance(record, dict):
+                    raise ValueError("The saved conversation is invalid.")
+                if "conversation_id" not in record:
+                    # A valid core-only record has no named registration.
                     continue
                 item = _validated_metadata(record)
-            except (KeyError, TypeError, ValueError):
+                if item.conversation_id in self._items:
+                    raise ValueError(
+                        "The saved conversation ID duplicates another file."
+                    )
+            except (KeyError, TypeError, ValueError) as error:
+                message = str(error)
+                self._discovery_errors[path] = message
+                if previous_errors.get(path) != message:
+                    _LOGGER.warning("Skipping conversation %s: %s",
+                                    path.name, message)
                 continue
-            if item.conversation_id not in self._items:
-                self._items[item.conversation_id] = item
-                self._paths[item.conversation_id] = path
+            self._items[item.conversation_id] = item
+            self._paths[item.conversation_id] = path
+
+    def _registered_state(
+        self, item: ConversationInfo,
+    ) -> dict[str, object]:
+        """Validate a registered file before selection or mutation.
+
+        Parameters
+        ----------
+        item: ConversationInfo
+            Cached metadata identifying the intended file.
+
+        Returns
+        -------
+        dict[str, object]
+            Complete validated saved state for this registration.
+
+        Raises
+        ------
+        ValueError
+            If the file is invalid or its identity changed after discovery.
+
+        """
+
+        state = validate_conversation_payload(
+            _read_json(self._paths[item.conversation_id])
+        )
+        saved = _validated_metadata(state)
+        if saved.conversation_id != item.conversation_id:
+            raise ValueError("The saved conversation registration is invalid.")
+        return state
 
     def _update_metadata(
         self,
@@ -806,8 +880,14 @@ class ConversationStore:
             )
         with conversation_write_ownership(path, ownership=ownership):
             payload = _read_json(path)
-            conversation = conversation_state(payload, create=True)
+            conversation = validate_conversation_payload(payload)
+            saved = _validated_metadata(conversation)
+            if saved.conversation_id != item.conversation_id:
+                raise ValueError(
+                    "The saved conversation registration is invalid."
+                )
             changes = asdict(item)
+            validate_conversation_state({**conversation, **changes})
             if state_writer is None:
                 conversation.update(changes)
                 _write_json(path, payload)
@@ -912,8 +992,7 @@ class ConversationStore:
         Returns
         -------
         str | None
-            Nonempty checkpoint string, or None if the field is absent or
-            invalid.
+            Nonempty checkpoint string, or None if the pair is absent.
 
         Raises
         ------
@@ -922,9 +1001,8 @@ class ConversationStore:
 
         """
 
-        record = conversation_state(_read_json(path))
-        value = record.get("checkpoint_id")
-        return value if isinstance(value, str) and value else None
+        record = validate_conversation_payload(_read_json(path))
+        return record.get("checkpoint_id")
 
 
 def _utc_datetime(value: object) -> datetime:
@@ -982,63 +1060,13 @@ def _validated_metadata(record: dict[str, object]) -> ConversationInfo:
     Notes
     -----
     Extra fields belong to saved RAG state and are retained in the JSON.
-    Records saved before branch points have no ``origin_turn_count``.
+    Every registration field, including nullable branch identity, is required.
     Validation never rewrites, repairs, or deletes an invalid file. Discovery
     skips invalid records so other conversations remain accessible.
 
     """
 
-    try:
-        metadata = {
-            field: record[field]
-            for field in ConversationInfo.__dataclass_fields__
-            if field != "origin_turn_count"
-        }
-    except KeyError as error:
-        raise ValueError(
-            "The saved conversation metadata is incomplete."
-        ) from error
-
-    identifier = metadata["conversation_id"]
-    if (
-        not isinstance(identifier, str)
-        or _ID_PATTERN.fullmatch(identifier) is None
-    ):
-        raise ValueError("The saved conversation ID is invalid.")
-
-    name = metadata["name"]
-    if (
-        not isinstance(name, str)
-        or not name.strip()
-        or len(name) > 80
-    ):
-        raise ValueError("The saved conversation name is invalid.")
-
-    parent = metadata["parent_conversation_id"]
-    if (
-        parent is not None
-        and (
-            not isinstance(parent, str)
-            or _ID_PATTERN.fullmatch(parent) is None
-        )
-    ):
-        raise ValueError("The saved conversation parent ID is invalid.")
-
-    origin = metadata["origin_checkpoint_id"]
-    if origin is not None and (not isinstance(origin, str) or not origin):
-        raise ValueError("The saved conversation checkpoint is invalid.")
-
-    turn_count = record.get("origin_turn_count")
-    if turn_count is not None and (
-        isinstance(turn_count, bool)
-        or not isinstance(turn_count, int)
-        or turn_count < 0
-    ):
-        raise ValueError("The saved conversation branch point is invalid.")
-
-    _utc_datetime(metadata["created_at_utc"])
-    _utc_datetime(metadata["updated_at_utc"])
-    return ConversationInfo(**metadata, origin_turn_count=turn_count)
+    return ConversationInfo(**validate_conversation_metadata(record))
 
 
 def _read_json(path: Path) -> dict[str, object]:
@@ -1063,8 +1091,8 @@ def _read_json(path: Path) -> dict[str, object]:
     """
 
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        payload = decode_conversation_json(path.read_text(encoding="utf-8"))
+    except OSError as error:
         raise ValueError("The saved conversation is invalid.") from error
     if not isinstance(payload, dict):
         raise ValueError("The saved conversation is invalid.")
@@ -1100,7 +1128,9 @@ def _write_json(path: Path, payload: object) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
-        path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        path, json.dumps(
+            payload, indent=2, ensure_ascii=False, allow_nan=False,
+        ) + "\n"
     )
 
 

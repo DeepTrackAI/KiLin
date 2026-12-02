@@ -18,6 +18,9 @@ from kilin.trace_logging import (
     TraceConfig,
     TraceLogger,
 )
+from tests.kilin._conversation_support import (
+    conversation_metadata,
+)
 
 
 def _event_numbers(value):
@@ -169,7 +172,7 @@ class TestProjectTraceLogger(unittest.TestCase):
                 TRACE_EVENT_PROGRESS_UPDATED, component="tests",
                 data={"stage": "embedding", "percent": 50.0},
             )
-        logger.update_conversation({"name": "Saved"})
+        logger.update_conversation(conversation_metadata(name="Saved"))
         self.assertEqual(len(self._numbers("conversation_c.json")), 2)
         before = logger.readable_path.read_bytes()
         with patch.object(

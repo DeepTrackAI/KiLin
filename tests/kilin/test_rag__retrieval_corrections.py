@@ -208,7 +208,7 @@ class TestFocusedAndAlternativeEvidence(unittest.TestCase):
                 self.assertEqual(reused[0].context_role, expected)
                 self.assertEqual(turn.evidence[0].context_role, old)
 
-    def test_new_provenance_roundtrips_and_old_records_still_load(self):
+    def test_provenance_roundtrips_and_requires_explicit_null(self):
         for role in (None, "direct", "related", "alternative"):
             with self.subTest(role=role):
                 evidence = replace(fixtures._evidence(), context_role=role)
@@ -216,6 +216,9 @@ class TestFocusedAndAlternativeEvidence(unittest.TestCase):
                 saved = rag._turn_to_data(turn)
                 self.assertEqual(rag._turn_from_data(saved), turn)
                 del saved["evidence"][0]["context_role"]
+                with self.assertRaisesRegex(ValueError, "evidence fields"):
+                    rag._turn_from_data(saved)
+                saved["evidence"][0]["context_role"] = None
                 restored = rag._turn_from_data(saved)
                 self.assertIsNone(restored.evidence[0].context_role)
                 self.assertEqual(restored.evidence[0].text, evidence.text)

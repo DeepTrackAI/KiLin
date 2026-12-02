@@ -41,6 +41,11 @@ from kilin.trace_logging import (
     create_trace_logger,
     trace_text_preview,
 )
+from tests.kilin._conversation_support import (
+    checkpoint_state,
+    resumable_state,
+    saved_turn,
+)
 
 
 def _payload(path: Path) -> dict[str, object]:
@@ -712,15 +717,15 @@ class TestTracePersistence(unittest.TestCase):
     def test_conversation_update_merges_state_and_uses_same_file(self) -> None:
         """Write resumable conversation data into the grouped trace file."""
         logger = self._open()
-        logger.update_conversation({"turns": [{"question": "first"}]})
-        logger.update_conversation({"checkpoint_id": "checkpoint_1"})
+        turns = [saved_turn("first")]
+        logger.update_conversation(resumable_state(turns))
+        expected = checkpoint_state("checkpoint_1", turns)
+        logger.update_conversation({
+            "checkpoint_id": expected["checkpoint_id"],
+            "checkpoint": expected["checkpoint"],
+        })
         session = _payload(self.path)["sessions"][CONVERSATION_SESSION_KEY]
-        self.assertEqual(
-            session["resume_state"], {
-                "turns": [{"question": "first"}],
-                "checkpoint_id": "checkpoint_1",
-            },
-        )
+        self.assertEqual(session["resume_state"], expected)
         self.assertEqual(session["operations"], {})
         self.assertFalse(self.path.with_suffix(".json.tmp").exists())
 
@@ -731,14 +736,14 @@ class TestTracePersistence(unittest.TestCase):
             "turn.started", component="rag", turn_id="turn-reused",
             data={"question": "First"},
         )
-        first.update_conversation({"checkpoint_id": "first"})
+        first.update_conversation(checkpoint_state("first"))
         first.close()
         second = self._open()
         second.emit(
             "turn.started", component="rag", turn_id="turn-reused",
             data={"question": "Second"},
         )
-        second.update_conversation({"checkpoint_id": "second"})
+        second.update_conversation(checkpoint_state("second"))
         second.close()
         payload = _payload(self.path)
         turns = _turns(payload)
@@ -818,14 +823,14 @@ class TestTracePersistence(unittest.TestCase):
         first = self._open()
         first.emit("project.ready", component="project")
         first.emit("turn.started", component="rag", turn_id="old")
-        first.update_conversation({"checkpoint_id": "old"})
+        first.update_conversation(checkpoint_state("old"))
         first.close()
         second = self._open()
         second.emit("turn.started", component="rag", turn_id="discard")
         second.reset_conversation_state()
         second.emit("conversation.reset", component="rag")
         second.emit("turn.started", component="rag", turn_id="fresh")
-        second.update_conversation({"checkpoint_id": "fresh"})
+        second.update_conversation(checkpoint_state("fresh"))
         payload = _payload(self.path)
         self.assertEqual(list(_turns(payload)), ["turn_0001"])
         self.assertEqual(
@@ -926,10 +931,9 @@ class TestTraceWriteFailures(unittest.TestCase):
     ) -> None:
         """Roll back attempted state even when logging subsequently works."""
         logger = self._logger(FAILURE_POLICY_WARN)
-        logger.update_conversation({
-            "checkpoint_id": "committed",
-            "turns": [{"question": "Earlier"}],
-        })
+        logger.update_conversation(checkpoint_state(
+            "committed", [saved_turn("Earlier")],
+        ))
         before = _payload(self.path)["sessions"][
             CONVERSATION_SESSION_KEY
         ]["resume_state"]
@@ -937,10 +941,9 @@ class TestTraceWriteFailures(unittest.TestCase):
             logger, "_write_readable_trace", side_effect=OSError("full")
         ):
             with self.assertRaisesRegex(OSError, "full"):
-                logger.update_conversation({
-                    "checkpoint_id": "uncommitted",
-                    "turns": [{"question": "Unsaved"}],
-                })
+                logger.update_conversation(checkpoint_state(
+                    "uncommitted", [saved_turn("Unsaved")],
+                ))
         self.assertEqual(logger._conversation, before)
         logger.emit("after.failed.checkpoint", component="test")
         actual = _payload(self.path)["sessions"][
@@ -948,7 +951,9 @@ class TestTraceWriteFailures(unittest.TestCase):
         ]["resume_state"]
         self.assertEqual(actual, before)
         self.assertFalse(logger._failed)
-        logger.update_conversation({"checkpoint_id": "next"})
+        logger.update_conversation(checkpoint_state(
+            "next", before["turns"],
+        ))
         actual = _payload(self.path)["sessions"][
             CONVERSATION_SESSION_KEY
         ]["resume_state"]
@@ -958,12 +963,12 @@ class TestTraceWriteFailures(unittest.TestCase):
     def test_failed_rename_preserves_saved_resume_state(self) -> None:
         """Leave an earlier checkpoint intact when atomic rename fails."""
         logger = self._logger(FAILURE_POLICY_WARN)
-        logger.update_conversation({"checkpoint_id": "committed"})
+        logger.update_conversation(checkpoint_state("committed"))
         with patch.object(
             Path, "replace", side_effect=OSError("rename refused")
         ):
             with self.assertRaisesRegex(OSError, "rename refused"):
-                logger.update_conversation({"checkpoint_id": "unsaved"})
+                logger.update_conversation(checkpoint_state("unsaved"))
         logger.emit("after.rename.failure", component="test")
         self.assertEqual(
             _payload(self.path)["sessions"][CONVERSATION_SESSION_KEY][
@@ -979,7 +984,7 @@ class TestTraceWriteFailures(unittest.TestCase):
             logger, "_write_readable_trace", side_effect=OSError("full")
         ):
             with self.assertRaisesRegex(OSError, "full"):
-                logger.update_conversation({"checkpoint_id": "next"})
+                logger.update_conversation(checkpoint_state("next"))
 
 
 class TestTraceFactoryAndNull(unittest.TestCase):

@@ -208,6 +208,15 @@ reports unsupported traces without decoding their events. Existing numbered
 and descriptive retrieval, source-card, and settings format identifiers
 retain their own declarations and meanings.
 
+The persisted project profile and standalone conversation resume state are
+unnumbered current schemas. Required fields are enforced directly; a missing
+field is not a request for an older-version default. This prerelease cleanup
+does not add migration paths or invent historical format generations.
+Conversation state embedded in a trace follows the same strict validation
+while the pre-stable trace contract remains generation 1 under the policy
+above. The schema and legitimate lifecycle states are documented in
+[conversation-file ownership](conversation_ownership.md#current-persisted-schema).
+
 ## Project creation provenance
 
 A new project records immutable origin metadata in `profile.ini` at the

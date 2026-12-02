@@ -80,6 +80,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
     def _write(self, info, turns):
         path = self.store.state_path(info)
         data = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(data)["system_prompt"] = "Use project sources."
         conversation_state(data)["turns"] = [
             rag._turn_to_data(turn) for turn in turns
         ]

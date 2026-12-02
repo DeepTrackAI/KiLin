@@ -43,9 +43,10 @@ from kilin._trace_snapshots import (
     resolve_semantic_reference, resolve_source_reference,
     semantic_snapshot, source_snapshot,
 )
-from kilin.conversation_format import conversation_state
-from kilin.conversations import _validated_metadata
-from kilin.conversation_memory.models import require_saved_turn_ids
+from kilin.conversation_format import (
+    validate_conversation_metadata,
+    validate_conversation_payload,
+)
 
 __all__ = ["TraceEvent", "ValidationIssue", "Recording", "read_recording"]
 
@@ -402,9 +403,8 @@ def _document(recording: Recording, path: str, payload: dict) -> None:
                         path)
     if not project:
         try:
-            state = conversation_state(payload)
-            _validated_metadata(state)
-            require_saved_turn_ids(state.get("turns", []))
+            state = validate_conversation_payload(payload)
+            validate_conversation_metadata(state)
             recording.states[path] = state
         except (ValueError, TypeError) as error:
             recording.issue("conversation.invalid", str(error), path)

@@ -85,7 +85,10 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QWidget
 
 from kilin._project_creation import cleanup_stopped_creation
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+)
 from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.gui._paths import (
     default_workspace_directory,
@@ -1681,17 +1684,13 @@ def saved_conversation_turns(
             continue
         try:
             state = conversation_state(
-                json.loads(path.read_text(encoding="utf-8"))
+                read_conversation_json(path.read_text(encoding="utf-8"))
             )
         except (OSError, ValueError):
             continue
         turns = state.get("turns", [])
         if state.get("conversation_id") != conversation_id:
             continue
-        if not isinstance(turns, list):
-            return None
-        if not all(isinstance(turn, dict) for turn in turns):
-            return None
         return turns
     return None
 

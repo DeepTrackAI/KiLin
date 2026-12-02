@@ -58,7 +58,10 @@ import re
 from typing import Final
 
 from kilin.answering import strip_thinking
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+)
 from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
 from kilin.conversation_memory.models import require_saved_turn_ids
 from kilin.conversation_memory.persistence import (
@@ -80,9 +83,10 @@ _MAX_CONVERSATION_BYTES: Final[int] = 128 * 1024 * 1024
 _MAX_MESSAGE_CHARS: Final[int] = 12_000
 _BATCH_SIZE: Final[int] = 24
 _WORDS: Final[re.Pattern[str]] = re.compile(r"\s+")
-# A diagnostics-only checkpoint edit changes file metadata but not memory.
-# Cache only that verified observation, never records or source text. A new
-# process may recheck once; no persistent sidecar or index rewrite is needed.
+# Validate each observed conversation snapshot in this process, including a
+# snapshot matching an index built before current schema enforcement. Cache
+# only that verified observation, never records or source text. Diagnostic
+# edits can then reuse vectors without rewriting an otherwise current index.
 _OBSERVED_MANIFESTS: OrderedDict[
     tuple[str, str], tuple[
         tuple[tuple[str, int, int], ...], str, str, tuple[int, int]
@@ -336,7 +340,7 @@ def _read_records(
     ] = {}
     for name, _, _ in manifest:
         path = root / "logs" / "traces" / name
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = read_conversation_json(path.read_text(encoding="utf-8"))
         record = conversation_state(payload)
         turns = record.get("turns", [])
         ids = require_saved_turn_ids(turns)
@@ -344,15 +348,9 @@ def _read_records(
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError("The conversation identifier is invalid.")
         for number, (turn, turn_uuid) in enumerate(zip(turns, ids), 1):
-            if not isinstance(turn, dict):
-                raise ValueError("The saved conversation turn is invalid.")
-            params = turn.get("parameters", {})
-            if not isinstance(params, dict):
-                raise ValueError("The saved memory parameters are invalid.")
+            params = turn["parameters"]
             intent = params.get("intent")
-            timestamp = turn.get("timestamp")
-            if not isinstance(timestamp, str) or not timestamp:
-                raise ValueError("The saved memory timestamp is invalid.")
+            timestamp = turn["timestamp"]
             for role, field in (("user", "question"),
                                 ("assistant", "answer")):
                 if role == "assistant" and params.get("completion"):
@@ -362,9 +360,7 @@ def _read_records(
                 )
                 if not eligible:
                     continue
-                raw_text = turn.get(field)
-                if not isinstance(raw_text, str):
-                    raise ValueError("The saved memory text is invalid.")
+                raw_text = turn[field]
                 text = (
                     strip_thinking(raw_text) if role == "assistant"
                     else raw_text
@@ -547,13 +543,6 @@ def synchronize_memory(
         if index_stat is not None else (-1, -1)
     )
     if (
-        saved is not None and previous is not None
-        and saved["manifest"] == [list(item) for item in manifest]
-        and saved["policy_digest"] == digest
-        and saved["feedback_revision"] == feedback.revision
-    ):
-        return previous
-    if (
         previous is not None
         and _OBSERVED_MANIFESTS.get(cache_key) == (
             manifest, digest, feedback.revision, index_signature
@@ -639,6 +628,14 @@ def synchronize_memory(
         "vectors": {key: list(value) for key, value in vectors.items()},
     }
     write_memory_index(path, content)
+    written_stat = path.stat()
+    _OBSERVED_MANIFESTS[cache_key] = (
+        manifest, digest, feedback.revision,
+        (written_stat.st_size, written_stat.st_mtime_ns),
+    )
+    _OBSERVED_MANIFESTS.move_to_end(cache_key)
+    if len(_OBSERVED_MANIFESTS) > _MAX_OBSERVED_PROJECTS:
+        _OBSERVED_MANIFESTS.popitem(last=False)
     return MemoryIndex(
         model_identity, records, vectors, changed=True,
         embedded_count=len(missing),

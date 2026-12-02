@@ -30,6 +30,8 @@ from tests.kilin._rag_support import (
 )
 from tests.kilin.test__conversation_memory_index import FakeEmbedding
 
+from tests.kilin._conversation_support import resumable_state
+
 
 class TestRAGConversationMemory(unittest.TestCase):
     def setUp(self):
@@ -46,7 +48,9 @@ class TestRAGConversationMemory(unittest.TestCase):
         )
         path = self.store.state_path(earlier)
         data = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(data)["turns"] = [rag._turn_to_data(history)]
+        conversation_state(data).update(resumable_state(
+            [rag._turn_to_data(history)]
+        ))
         path.write_text(json.dumps(data), encoding="utf-8")
         current = self.store.create()
         self.session = _session(self.root)

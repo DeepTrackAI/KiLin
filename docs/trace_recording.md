@@ -93,6 +93,14 @@ The current prerelease trace format does not support the earlier compact
 configuration or file-artifact representations. Regenerate system-test
 recordings using the current writer and reader.
 
+The [current conversation schema](conversation_ownership.md#current-persisted-schema)
+is validated before a logger appends `trace.started` to an existing record.
+Required checkpoint writes validate the complete merged candidate, including
+turns, evidence, explicit nullable timing, and checkpoint content hashes.
+Optional diagnostic failure policy cannot suppress a schema error or convert
+invalid persisted history into a new empty conversation. State-only records
+and valid incomplete diagnostic attempts remain supported.
+
 Managed workspaces use shared event numbering across conversation and project
 traces. Initialization, source operations, indexing and configuration are
 recorded in `project.json`. An enabled RAG session creates its own project

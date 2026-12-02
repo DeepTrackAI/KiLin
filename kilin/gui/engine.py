@@ -175,7 +175,10 @@ from kilin.project_files import (
     remove_project_files,
     replace_project_file,
 )
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+)
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.inspection import (
     inspect_memory_messages,
@@ -4259,7 +4262,7 @@ class ChatEngine:
 
         """
 
-        def add(total: dict[str, int], parameters: object) -> None:
+        def add(total: dict[str, int], parameters: object) -> bool:
             """Accumulate token counts and answer count from a usage record.
 
             Parameters
@@ -4269,6 +4272,11 @@ class ChatEngine:
             parameters: object
                 Model usage record, expected to contain a usage dictionary.
 
+            Returns
+            -------
+            bool
+                True when a complete valid usage record was accumulated.
+
             """
 
             usage = (
@@ -4277,9 +4285,17 @@ class ChatEngine:
                 else None
             )
             if isinstance(usage, dict):
-                total["input_tokens"] += int(usage.get("input_tokens", 0))
-                total["output_tokens"] += int(usage.get("output_tokens", 0))
+                counts = [usage.get(key) for key in (
+                    "input_tokens", "output_tokens",
+                )]
+                if any(type(value) is not int or value < 0
+                       for value in counts):
+                    return False
+                total["input_tokens"] += counts[0]
+                total["output_tokens"] += counts[1]
                 total["answers"] += 1
+                return True
+            return False
 
         empty = {"input_tokens": 0, "output_tokens": 0, "answers": 0}
         chat = dict(empty)
@@ -4288,22 +4304,19 @@ class ChatEngine:
             return {"chat": chat, "project": project}
         for turn in self.session.turns:
             add(chat, getattr(turn, "parameters", None))
-        seen: set[tuple[str, str]] = set()
+        seen: set[str] = set()
         traces = self.session.project.root / "logs" / "traces"
         for path in sorted(traces.rglob("conversation_*.json")):
             try:
                 state = conversation_state(
-                    json.loads(path.read_text(encoding="utf-8"))
+                    read_conversation_json(path.read_text(encoding="utf-8"))
                 )
             except (OSError, ValueError):
                 continue  # An unreadable file is left out of the total.
-            for turn in state.get("turns", []) or []:
-                if not isinstance(turn, dict):
-                    continue
-                key = (str(turn.get("timestamp")), str(turn.get("question")))
-                if key not in seen:
+            for turn in state.get("turns", []):
+                key = turn["conversation_turn_uuid"]
+                if key not in seen and add(project, turn["parameters"]):
                     seen.add(key)
-                    add(project, turn.get("parameters"))
         return {"chat": chat, "project": project}
 
     def _confirm_plan(self, plan: ToolPlan) -> PlanChoice:

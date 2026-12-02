@@ -36,13 +36,13 @@ Examples
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 from pathlib import Path
 
 from kilin.answering import strip_thinking
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     conversation_state,
+    read_conversation_json,
 )
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import _eligible, _manifest
@@ -125,7 +125,7 @@ def inspect_memory_messages(
     originals: dict[tuple[str, str], tuple[str, str]] = {}
     for name, _, _ in _manifest(root):
         path = root / "logs" / "traces" / name
-        record = conversation_state(json.loads(
+        record = conversation_state(read_conversation_json(
             path.read_text(encoding="utf-8")
         ))
         conversation_id = record.get("conversation_id", path.stem)
@@ -138,18 +138,13 @@ def inspect_memory_messages(
         for number, (turn, identifier) in enumerate(
             zip(turns, identities), start=1
         ):
-            params = turn.get("parameters", {})
-            timestamp = turn.get("timestamp")
-            if (not isinstance(params, dict)
-                    or not isinstance(timestamp, str) or not timestamp):
-                raise ValueError("The saved memory turn is invalid.")
+            params = turn["parameters"]
+            timestamp = turn["timestamp"]
             for role, field in (("user", "question"),
                                 ("assistant", "answer")):
                 if role == "assistant" and params.get("completion"):
                     continue
-                text = turn.get(field)
-                if not isinstance(text, str):
-                    raise ValueError("The saved memory text is invalid.")
+                text = turn[field]
                 text = (
                     strip_thinking(text) if role == "assistant" else text
                 ).strip()
@@ -283,7 +278,7 @@ def read_memory_summaries(
     -----
     A trace is read on every invocation, without embedding or model calls.
     Inherited branch checkpoints can lack the original diagnostic operation;
-    the saved compact representation then provides a legacy fallback.
+    the saved compact representation then supplies the available summary.
     No summary is written to message provenance or another cache.
 
     """
@@ -323,7 +318,7 @@ def read_memory_summaries(
                 if path.is_symlink() or not path.is_file():
                     snapshots[name] = None
                 else:
-                    snapshots[name] = json.loads(
+                    snapshots[name] = read_conversation_json(
                         path.read_text(encoding="utf-8")
                     )
             payload = snapshots[name]
@@ -336,19 +331,14 @@ def read_memory_summaries(
                 continue
             turn = turns[number - 1]
             if role == "user":
-                question = turn.get("question")
-                if isinstance(question, str):
-                    current = question
-                    break
+                current = turn["question"]
+                break
             else:
                 current = _trace_answer_summary(payload, number)
                 if current is not None:
                     break
-                params = turn.get("parameters", {})
-                representation = (
-                    params.get("representation", {})
-                    if isinstance(params, dict) else {}
-                )
+                params = turn["parameters"]
+                representation = params.get("representation", {})
                 if isinstance(representation, dict):
                     value = representation.get("summary")
                     if isinstance(value, str) and value:

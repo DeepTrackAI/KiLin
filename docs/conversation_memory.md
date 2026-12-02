@@ -196,6 +196,16 @@ may require one new verification. Actual turn, feedback or policy changes
 invalidate this observation and are re-evaluated. Disabled memory does not
 read or embed prior conversation content.
 
+Every newly observed conversation snapshot first passes the shared
+[current conversation schema](conversation_ownership.md#current-persisted-schema),
+even when an existing derived index has matching file signatures. This
+prevents a cache built by a permissive reader from bypassing current
+validation. Subsequent unchanged reads reuse the verified observation;
+valid diagnostic-only changes still avoid embedding and index rewrites.
+Invalid saved turns, registration groups, evidence, timing, and checkpoint
+hashes fail before embedding or modifying the derived index. The read-only
+message inspector and summary reader apply the same complete validation.
+
 ## Strictly separate answer-prompt channels
 
 `RAGSession.ask()` retrieves memory only when the project has enabled it,

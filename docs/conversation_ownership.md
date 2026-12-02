@@ -6,6 +6,103 @@ The session's checkpoint and callback lifecycles distinguish committed turns
 from unsuccessful operations. This document describes how KíLín keeps
 individual conversation files consistent across components and processes.
 
+## Current persisted schema
+
+`kilin/conversation_format.py` owns the shared validation contract used by
+RAG, tracing, the named conversation store, conversation memory, GUI readers,
+and system-test inspection. Resumable state exists only in
+`sessions["05_conversations"]["resume_state"]`. The session's separate
+`turns` mapping contains diagnostics; `resume_state.turns` is the list of
+completed, durable question/answer records. Diagnostics cannot supply
+missing resumable fields.
+
+Registration and resumable history are independent groups. An absent group
+is valid; a partially present group is invalid. Fixed records reject unknown
+fields. Required nullable fields must be present as JSON `null` when unused.
+Readers reject duplicate JSON keys, incorrect scalar types, and unsupported
+state fields without coercion, repair, or file rewriting. Resumable-state
+parameters contain only finite JSON values. The diagnostic writer's existing
+nonfinite-number representation remains readable outside resumable state;
+diagnostic numeric values do not prevent restoring valid history. Recording
+inspection retains its separate, stricter diagnostic-data requirements.
+
+| Lifecycle state | Required content |
+| --- | --- |
+| New trace before any completed answer | Empty `resume_state` is valid. |
+| Named conversation before any answer | All seven registration fields; no history required. |
+| Core-only conversation | `system_prompt` and `turns`; no named-store registration required. |
+| Registered conversation with history | Complete registration and history groups. |
+| Full branch | Copies completed turns and any applicable checkpoint. |
+| Truncated branch | Keeps `system_prompt` and the selected prefix of `turns`; omits both checkpoint fields. |
+| Interrupted attempt | Retains the previous completed state; an unfinished diagnostic turn does not become saved history. |
+
+A missing conversation file means a new in-memory history. Existing invalid
+files never mean an empty history. The named store retains accessible valid
+records, reports invalid candidates through logging and `discovery_errors()`,
+and refuses to silently create an empty replacement if every registered
+candidate is invalid. Valid core-only files remain outside the named catalog
+and are retained when a separate named conversation is created.
+
+### Registration fields
+
+Every registered conversation contains `conversation_id`, `name`,
+`created_at_utc`, `updated_at_utc`, `parent_conversation_id`,
+`origin_checkpoint_id`, and `origin_turn_count`. Identifiers remain safe,
+opaque strings; they need not follow the generated identifier's spelling.
+Names are nonblank strings of at most 80 characters. Metadata timestamps
+are valid UTC dates and times, accepting both `Z` and `+00:00`.
+
+Parent and origin checkpoint identifiers are explicitly nullable.
+`origin_turn_count` is an exact nonnegative integer or `null`; a Boolean is
+not an integer here. Absence of this field is not interpreted as `null`.
+
+### Completed turns and evidence
+
+Every completed turn contains these seven fields:
+
+| Field | Current value |
+| --- | --- |
+| `conversation_turn_uuid` | Unique, lowercase, hyphen-free UUID4 string. |
+| `timestamp` | Saved timestamp string, retained without rewriting. |
+| `question`, `answer` | Strings, including valid empty strings. |
+| `evidence` | List of complete evidence records; an empty list is valid. |
+| `parameters` | JSON mapping whose keys vary by answering path. |
+| `timeline` | Valid timing record or explicit `null` for an untimed answer. |
+
+Each evidence record requires `citation`, `path`, `start_line`, `end_line`,
+`symbol`, `text`, `cell`, and `context_role`. Citation and line numbers are
+positive exact integers, with `end_line >= start_line`. `cell` is a positive
+exact integer or `null`; `symbol` is a string or `null`; `context_role` is
+`"direct"`, `"related"`, `"alternative"`, or `null`. Text is a string and
+the saved path is a nonempty, NUL-free string. Historical evidence is read
+without resolving or requiring the source file to exist. These references
+grant no filesystem access.
+
+A timeline requires `elapsed_ms` and `steps`; every step requires `phase`,
+`label`, and `ms`. Durations are nonnegative exact integers, step durations
+sum to elapsed time, and phase and label are nonblank strings. The existing
+timeline parser owns those duration rules. Missing timing and explicit
+`null` timing have different meanings: only the latter is an untimed turn.
+
+### Checkpoint consistency
+
+The outer `checkpoint_id` and `checkpoint` object are optional together.
+When present, the checkpoint requires `checkpoint_id`,
+`parent_checkpoint_id`, `conversation_sha256`, `index_fingerprint`, and
+`turn_count`. The two checkpoint identifiers must agree, the exact integer
+count must match the saved turn list, and the SHA256 must match the existing
+writer's sorted, UTF-8 JSON serialization of `system_prompt` and `turns`.
+The parent identifier is explicitly nullable and the index fingerprint is
+a string. Checkpoint identifiers are not recomputed using current models,
+project locations, or index settings: the original full snapshot includes
+runtime information absent from this persisted checkpoint summary.
+
+All writers validate the complete candidate after merging an update. A
+partial metadata update is allowed only when the resulting full record is
+valid. Rejected candidates leave both saved bytes and active in-memory state
+unchanged. Conversation initialization validates existing data under its
+ownership lease before diagnostic writes or model initialization.
+
 ## The ownership contract
 
 ![TraceLogger or a session owns a companion lock before validated state is atomically checkpointed to conversation JSON; conflicting writers fail.](figures/conversation-ownership.svg)
