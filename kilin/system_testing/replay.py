@@ -344,7 +344,7 @@ def _plugin_differences(
     Returns
     -------
     list[ReplayDifference]
-        Known differences in the common command prefix. Missing historical
+        Known differences in the common command prefix. Unavailable
         identities are not inferred differences; comparison reports retain
         their explicit unknown status.
 

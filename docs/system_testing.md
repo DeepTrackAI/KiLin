@@ -325,15 +325,15 @@ while the changed provenance remains observable. `comparison.complete`
 means the full valid command histories align, not that their outputs match
 or that every metric is available.
 
-`comparison.data` is a JSON-compatible snapshot with `format_version`,
-`original`, `replayed`, `alignment`, `summary`, `operations`, `final_state`,
-`embedding_evaluation`, `files`, and `report_issues`. The workspace sections
-include validation issues, recorded model/environment provenance, command
-counts, final catalogs, and token coverage. Alignment includes the mapped
-conversation IDs and turn UUIDs and any unmatched command suffixes. Each
-operation retains intermediate stage observations, source manifests and
-settings differences. Each matched committed question is counted once,
-including when its turn is inherited in multiple branches.
+`comparison.data` is a JSON-compatible snapshot with `format_version`
+(currently 2), `original`, `replayed`, `alignment`, `summary`, `operations`,
+`final_state`, `embedding_evaluation`, `files`, and `report_issues`. The
+workspace sections include validation issues, recorded model/environment
+provenance, command counts, final catalogs, and token coverage. Alignment
+includes the mapped conversation IDs and turn UUIDs and any unmatched
+command suffixes. Each operation retains intermediate stage observations,
+source manifests and settings differences. Each matched committed question
+is counted once, including when its turn is inherited in multiple branches.
 
 ### Metrics and coverage
 
@@ -391,14 +391,18 @@ unverified or changed inputs. Unlocalized changes and unavailable metrics
 remain explicit. Later changed question numbers are possible downstream
 observations, not evidence of causality. Unmatched operations, timing and
 final file inventories are covered by the existing independent diagnostics.
-Older reports remain readable without this optional field.
+Supported-format reports remain readable without this optional field.
 
 ### Context, tool coverage and independent inspection
 
 Each side's independent event inventory and saved-question observations are
-retained even without alignment. Unverified saved text from an invalid
-recording is labeled as such; unmatched questions do not contribute to paired
-metrics. Aligned history selections resolve branch-local turn numbers through
+retained even without alignment. Comparison report format 2 requires
+independent event counts reconciling with each side's event total. These
+counts are not inferred from aligned stages or outside-command observations.
+Regenerate unsupported or incomplete reports using the current comparison
+implementation; older reports are not migrated in place. Unverified saved
+text from an invalid recording is labeled as such; unmatched questions do
+not contribute to paired metrics. Aligned history selections resolve branch-local turn numbers through
 validated saved prefixes and the reconstructed identity map. Memory inventories
 compare mapped turn/role identities and origins without regard to inventory
 order; retrieval order, content fingerprints, priorities and scores remain
@@ -406,13 +410,13 @@ separate. Missing observations and unknown identities are unavailable, not
 empty selections.
 
 In addition to raw rendered prompts, structured-input comparisons normalize
-only corroborated memory headers in the final user message. Legacy headers
-must agree with the selected-memory record's label, role, UUID and origins;
-current headers must agree with its label, role and deterministic turn label.
-Both formats are mapped to the same recorded identity for diagnostics.
-Ordinary question text and memory content remain unchanged. Ambiguous or
-uncorroborated headers are unavailable. Neither model input nor trace data
-are changed; raw rendered-prompt comparison still uses the actual input.
+only corroborated memory headers in the final user message. Headers must
+agree with the selected-memory record's label, role and deterministic
+prompt-local turn label. The label is mapped to the recorded identity for
+diagnostics. Ordinary question text and memory content remain unchanged.
+Obsolete, ambiguous or uncorroborated headers are unavailable. Neither model
+input nor trace data are changed; raw rendered-prompt comparison still uses
+the actual input.
 
 Functional tool-summary comparisons separate known elapsed-time and plan-time
 fields. Explicit incomplete or invalid outcomes remain visible even when
