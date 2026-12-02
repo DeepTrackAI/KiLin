@@ -151,7 +151,7 @@ class TestPluginProtocol(unittest.TestCase):
             env = dict(
                 os.environ, KILIN_PLUGINS_DIR=str(root / "plugins"),
                 KILIN_WORKSPACES_DIR=str(root / "workspaces"),
-                KILIN_DEFAULTS_FILE=str(root / "preferences.json"),
+                KILIN_PREFERENCES_FILE=str(root / "preferences.json"),
             )
             source = root / "example"
             source.mkdir()

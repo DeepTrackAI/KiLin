@@ -320,7 +320,7 @@ class TestCachedDownloadCompleteness(unittest.TestCase):
 
         with patch.dict(
             "os.environ",
-            {"KILIN_DEFAULTS_FILE": str(self.root / "preferences.json")},
+            {"KILIN_PREFERENCES_FILE": str(self.root / "preferences.json")},
         ):
             model_id = required_models("torch")[0]
             entry = self._snapshot(model_id, {

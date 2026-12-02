@@ -65,7 +65,7 @@ class TestActivationRecord(unittest.TestCase):
     def test_record_sits_beside_preferences(self) -> None:
         preferences = self.folder / "custom" / "preferences.json"
         with patch.dict(
-            "os.environ", {"KILIN_DEFAULTS_FILE": str(preferences)}
+            "os.environ", {"KILIN_PREFERENCES_FILE": str(preferences)}
         ):
             self.assertEqual(
                 activation_record(), preferences.with_name("activation.json")

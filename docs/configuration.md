@@ -620,7 +620,7 @@ Missing user preferences are normal on first run. Invalid values are
 reported, not silently substituted with unknown settings.
 
 By default GUI preferences live in a per-user configuration directory;
-`KILIN_DEFAULTS_FILE` is an explicit **absolute-path** override for that
+`KILIN_PREFERENCES_FILE` is an explicit **absolute-path** override for that
 user preferences file (despite its historic name). It does **not** point to
 the immutable shipped defaults during normal use.
 

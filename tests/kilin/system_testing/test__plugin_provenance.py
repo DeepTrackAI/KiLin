@@ -274,7 +274,7 @@ class TestPluginProvenance(unittest.TestCase):
             definition = definitions / (_TYPE + ".json")
             definition.write_text(json.dumps(_type_data()), encoding="utf-8")
             env = dict(os.environ, KILIN_PLUGINS_DIR=str(plugins),
-                       KILIN_DEFAULTS_FILE=str(root / "preferences.json"))
+                       KILIN_PREFERENCES_FILE=str(root / "preferences.json"))
             env["PYTHONPATH"] = str(_ROOT)
             self._child(root, env, "_record")
             # Replacing code without bumping its declared version must

@@ -90,7 +90,7 @@ class TestVersionProtocol(unittest.TestCase):
     def test_real_protocol_without_models(self):
         env = dict(
             os.environ, KILIN_PLUGINS_DIR=str(self.root / "plugins"),
-            KILIN_DEFAULTS_FILE=str(self.root / "defaults.json"),
+            KILIN_PREFERENCES_FILE=str(self.root / "defaults.json"),
             PYTHONPATH=str(Path(kilin.__file__).resolve().parents[1]),
             PYTHONIOENCODING="utf-8",
         )

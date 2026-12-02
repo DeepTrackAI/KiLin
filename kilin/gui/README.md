@@ -605,7 +605,7 @@ the shipped defaults. The file is not created just to read defaults.
 - Linux: `${XDG_CONFIG_HOME:-~/.config}/kilin/preferences.json`
 - Windows: `%APPDATA%/kilin/preferences.json` (with a home fallback)
 
-`KILIN_DEFAULTS_FILE` explicitly overrides the **writable preferences
+`KILIN_PREFERENCES_FILE` explicitly overrides the **writable preferences
 file**, not the packaged defaults. The override must be an absolute path (or
 a home-expanded `~/...` path). Existing complete settings files at that
 path are accepted and written as sparse overrides on the next update. Invalid

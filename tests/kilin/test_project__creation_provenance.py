@@ -176,7 +176,7 @@ class TestProjectCreationProvenance(unittest.TestCase):
         definition.write_text(json.dumps(raw), encoding="utf-8")
         original_digest = sha256(definition.read_bytes()).hexdigest()
         env = dict(os.environ, KILIN_PLUGINS_DIR=str(plugins),
-                   KILIN_DEFAULTS_FILE=str(self.root / "defaults.json"),
+                   KILIN_PREFERENCES_FILE=str(self.root / "defaults.json"),
                    PYTHONPATH=str(Path(kilin.__file__).resolve().parents[1]))
         script = """
 from dataclasses import asdict

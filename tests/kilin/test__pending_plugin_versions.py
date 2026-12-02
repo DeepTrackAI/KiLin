@@ -63,7 +63,7 @@ class TestPendingPluginVersions(unittest.TestCase):
         self.import_log = self.root / "imports.txt"
         self.env = dict(
             os.environ, KILIN_PLUGINS_DIR=str(self.plugins),
-            KILIN_DEFAULTS_FILE=str(self.root / "defaults.json"),
+            KILIN_PREFERENCES_FILE=str(self.root / "defaults.json"),
             KILIN_TEST_IMPORT_LOG=str(self.import_log),
             PYTHONPATH=str(Path(kilin.__file__).resolve().parents[1]),
         )

@@ -155,7 +155,7 @@ class TestGUIPaths(unittest.TestCase):
         with patch.dict(
             "os.environ",
             {
-                "KILIN_DEFAULTS_FILE": str(self.root / "prefs.json"),
+                "KILIN_PREFERENCES_FILE": str(self.root / "prefs.json"),
                 "KILIN_WORKSPACES_DIR": str(self.root / "workspaces"),
             },
         ):
@@ -167,6 +167,24 @@ class TestGUIPaths(unittest.TestCase):
                 self.root / "workspaces",
             )
 
+    def test_retired_preferences_environment_is_ignored(self) -> None:
+        """Do not retain an alias for the retired override name."""
+
+        old = self.root / "old.json"
+        new = self.root / "new.json"
+        with (
+            patch.object(_paths.sys, "platform", "linux"),
+            patch.dict("os.environ", {"KILIN_DEFAULTS_FILE": str(old)}),
+        ):
+            self.assertEqual(
+                _paths.preferences_path(),
+                self.home / ".config/kilin/preferences.json",
+            )
+            with patch.dict(
+                "os.environ", {"KILIN_PREFERENCES_FILE": str(new)}
+            ):
+                self.assertEqual(_paths.preferences_path(), new)
+
     def test_projects_folder_from_settings_is_remembered(self) -> None:
         """Use the chosen folder while it exists; otherwise the standard."""
 
@@ -177,7 +195,7 @@ class TestGUIPaths(unittest.TestCase):
             json.dumps({"workspace_folder": str(chosen)}), encoding="utf-8"
         )
         standard = self.home / "Documents/KíLín"
-        environment = {"KILIN_DEFAULTS_FILE": str(preferences)}
+        environment = {"KILIN_PREFERENCES_FILE": str(preferences)}
         with (
             patch.dict("os.environ", environment),
             patch.object(_paths.sys, "platform", "darwin"),
@@ -206,7 +224,7 @@ class TestGUIPaths(unittest.TestCase):
         """Avoid silently writing relative paths under site-packages."""
 
         with patch.dict(
-            "os.environ", {"KILIN_DEFAULTS_FILE": "preferences.json"}
+            "os.environ", {"KILIN_PREFERENCES_FILE": "preferences.json"}
         ):
             with self.assertRaisesRegex(ValueError, "absolute path"):
                 _paths.preferences_path()

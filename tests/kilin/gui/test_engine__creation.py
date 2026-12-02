@@ -215,7 +215,7 @@ class TestEngineCreation(unittest.TestCase):
         settings = self.root / "preferences.json"
         target = self.root / "custom-router"
         with patch.dict(
-            os.environ, {"KILIN_DEFAULTS_FILE": str(settings)}
+            os.environ, {"KILIN_PREFERENCES_FILE": str(settings)}
         ):
             write_defaults({
                 "router_models": {"mlx": "example/preferred-router"},
