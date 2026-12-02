@@ -171,7 +171,14 @@ class TestVisualIdentity(unittest.TestCase):
         self.assertIn("background: var(--logo-image)", css)
         self.assertIn(".sidebar-logo { display: flex;", css)
         self.assertIn("justify-content: center;", css)
-        self.assertIn(".sidebar-logo-wordmark { display: none; }", css)
+        self.assertNotIn(".sidebar-logo-wordmark", css)
+        html = (_WEB / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("sidebar-logo-wordmark", html)
+        self.assertIn(
+            '<span class="sidebar-logo-mark" aria-hidden="true"></span>'
+            '<span class="application-version" data-kilin-version></span>',
+            html,
+        )
 
     def test_light_dark_and_system_theme_use_matching_assets(self):
         """Theme choice changes both wordmark and mascot in pure CSS."""
