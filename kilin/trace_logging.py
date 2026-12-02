@@ -484,7 +484,6 @@ class TraceLogger:
         self.output_path = _trace_path(
             config.output_path,
             Path(default_directory),
-            self.trace_id,
         )
         directory = project_trace_directory(
             self.output_path, project_directory
@@ -1883,7 +1882,6 @@ def _project_trace_logger(
 def _trace_path(
     configured: str | Path | None,
     default_directory: Path,
-    trace_id: str,
 ) -> Path:
     """Resolve a configured trace path or choose a timestamped JSON filename.
 
@@ -1894,9 +1892,6 @@ def _trace_path(
     default_directory: pathlib.Path
         Fallback output directory when the configuration does not name an exact
         JSON file.
-    trace_id: str
-        Logger correlation identifier. This parameter is retained by the helper
-        signature but is not used to construct the path.
 
     Returns
     -------
@@ -1908,7 +1903,7 @@ def _trace_path(
     -----
     Directory-based names use a UTC timestamp with microseconds. The helper
     neither checks for collisions nor reserves the file. An exact .json path
-    may already exist. The trace_id argument does not participate in naming.
+    may already exist.
 
     """
 

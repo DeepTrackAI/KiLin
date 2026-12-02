@@ -472,7 +472,6 @@ def run(
             request.question,
             quick_by_file,
             texts,
-            settings,
             context,
             whole=False,
             failures=failures,
@@ -518,7 +517,6 @@ def run(
             request.question,
             in_budget,
             texts,
-            settings,
             context,
             whole=True,
             failures=failures,
@@ -627,7 +625,6 @@ def _notes(
     question: str,
     parts_by_file: Sequence[tuple[Path, list[list[int]]]],
     texts: Sequence[str],
-    settings: FactSettings,
     context: ToolContext,
     *,
     whole: bool,
@@ -646,8 +643,6 @@ def _notes(
         Selected text parts grouped by source file.
     texts: Sequence[str]
         Text passages or fields to inspect.
-    settings: FactSettings
-        Settings used to configure the operation.
     context: ToolContext
         Tool context for the current request.
     whole: bool

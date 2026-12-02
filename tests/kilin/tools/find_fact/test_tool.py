@@ -20,7 +20,10 @@ from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.tools import ToolRequest
 from kilin.tools import find_fact as tool
 from kilin.tools.find_fact.tool import _cited
-from kilin.tools._shared.planning import PLAN_CHOICE_QUICK
+from kilin.tools._shared.planning import (
+    PLAN_CHOICE_CONTINUE,
+    PLAN_CHOICE_QUICK,
+)
 
 from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
@@ -181,6 +184,37 @@ class TestFindFact(unittest.TestCase):
         plan = context.confirm.call_args.args[0]
         self.assertEqual(plan.quick_label, "Quick answer")
         self.assertIn("No passage mentions", plan.quick_note)
+
+    def test_notes_follow_selected_reading_plan(self) -> None:
+        """Read exact-term passages or all passages through real notes."""
+
+        passages = [
+            chunk("a", "Implemented in MATLAB with C++.", path="a.md"),
+            chunk("b", "Additional implementation details.", path="a.md"),
+        ]
+        question = "How is MATLAB used?"
+        for choice, expected_count in ((PLAN_CHOICE_QUICK, 1),
+                                       (PLAN_CHOICE_CONTINUE, 2)):
+            with self.subTest(choice=choice):
+                context = _quick_context(passages, ["MATLAB"])
+                context.confirm.return_value = choice
+                context.ask_model = Mock(return_value="- MATLAB and C++ [1]")
+                result = tool.run(
+                    tool.FactSettings(confirmation="always"),
+                    ToolRequest(question, question), context,
+                )
+                context.ask_model.assert_called_once()
+                prompt = context.ask_model.call_args.args[1]
+                self.assertIn("[1] Implemented in MATLAB", prompt)
+                self.assertEqual("[2] Additional implementation" in prompt,
+                                 choice == PLAN_CHOICE_CONTINUE)
+                self.assertEqual(result.summary["passages_read"],
+                                 expected_count)
+                self.assertEqual(result.summary["choice"], choice)
+                context.write.assert_called_once()
+                self.assertIn("- MATLAB and C++ [1]",
+                              context.write.call_args.args[1])
+                self.assertEqual([e["citation"] for e in result.evidence], [1])
 
     def test_quick_plan_estimates_optional_extra_page(self) -> None:
         """Show a worst-case passage count before the user confirms."""

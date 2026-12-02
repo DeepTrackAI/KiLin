@@ -844,14 +844,7 @@ class ChatSession:
             turn_id=trace_turn_id,
         ):
             if self.backend == BACKEND_MLX:
-                if self.trace.enabled:
-                    answer = self._mlx_reply(
-                        tokens,
-                        token_budget,
-                        trace_turn_id=trace_turn_id,
-                        token_callback=token_callback,
-                    )
-                elif token_callback is not None:
+                if token_callback is not None:
                     answer = self._mlx_reply(
                         tokens, token_budget, token_callback=token_callback
                     )
@@ -1010,7 +1003,6 @@ class ChatSession:
         tokens: list[int],
         token_budget: int,
         *,
-        trace_turn_id: str | None = None,
         token_callback: Callable[[str], None] | None = None,
     ) -> str:
         """Generate one decoded reply through MLX.
@@ -1021,10 +1013,6 @@ class ChatSession:
             Tokenized and formatted conversation prompt.
         token_budget: int
             Maximum number of new tokens to generate.
-        trace_turn_id: str | None, optional
-            Reserved trace identifier for parity with backend generation
-            helpers. The current MLX generation path does not use it directly.
-            Defaults to ``None``.
         token_callback: Callable[[str], None] | None, optional
             Receives each decoded text piece as it is generated. Defaults to
             ``None``.

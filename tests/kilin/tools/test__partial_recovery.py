@@ -278,7 +278,7 @@ class TestIndependentRecovery(unittest.TestCase):
         material = fact_tool._notes(
             "Task", [(Path("failed.md"), [[0]]), (Path("valid.md"), [[1]]),
                      (Path("empty.md"), [[2]])],
-            ["one", "two", "three"], fact_tool.FactSettings(), context,
+            ["one", "two", "three"], context,
             whole=True, failures=failures,
         )
         self.assertEqual(material,
