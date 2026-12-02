@@ -279,7 +279,7 @@ may use an explicit smaller cap, never exceeding the user's maximum.
 Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
 forces thinking and bypasses local short-response caps. Restart after editing
 cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, the retained exceptions, and migration of obsolete keys.
+for precedence, output-limit exceptions, and configuration validation.
 
 ## Partial completion
 

@@ -186,11 +186,10 @@ creates it. A chosen folder that is missing or not mounted is skipped with
 a note, and setup asks again. Changing it restarts the engine, so it is
 offered only on the start screen. Existing projects are never moved.
 
-Browse can explicitly select any existing projects folder, including a folder
-used by an earlier installation. KíLín does not search former default
-locations or migrate their project files. Projects must satisfy the current
-profile and workspace format. A saved choice (or `KILIN_WORKSPACES_DIR`)
-remains authoritative.
+Browse can explicitly select any existing projects folder. Projects must
+satisfy the current profile and workspace format. KíLín does not search
+other locations or automatically convert project files. A saved choice
+(or `KILIN_WORKSPACES_DIR`) remains authoritative.
 Cancelling Browse and failures when choosing a folder return to setup so the
 user can choose again.
 
@@ -293,14 +292,15 @@ to use their existing physical workflows.
 
 ## Project types
 
-Project types live in `kilin/project_types/`, one JSON file per type
-(currently `code.json`, `creative_brainstorming.json`,
+The six bundled project types live in `kilin/project_types/`, one JSON
+file per type (`code.json`, `creative_brainstorming.json`,
 `grounded_brainstorming.json`, `literature.json`, `reviewing.json`,
-and `writing.json`). The filename is the type ID; types
-are listed in filename order. After renaming the creative type to
-`creative_brainstorming`, `code` is the first (new-project default) type.
-Legacy saved creative projects need the explicit migration described in
-[Project workspaces](../../docs/project_workspaces.md). Each file sets the display name shown in the
+and `writing.json`). The filename stem is the type ID. The desktop app
+lists available types in catalog order and initially selects the first
+one. Saved projects retain their configured type ID; unknown or
+unavailable types are reported without modifying the workspace. See
+[Project workspaces](../../docs/project_workspaces.md) for the workspace
+contract. Each definition sets the display name shown in the
 type menu, a one-line description (shown to the router), default file
 suffixes and size limit for new projects, the retrieval instruction added
 to Qwen3-format embedding queries, the base system prompt, the answer
@@ -323,8 +323,10 @@ the router model, which subsequent empty chats reuse. Source phrases must
 occur in the indexed files, and document-oriented project types prioritize
 documents when source files contain both documents and code. Custom welcome
 prompts and suggested questions saved in the project settings always take
-precedence over generated text. Existing saved pools from older formats
-are generated again when explicitly needed.
+precedence over generated text. Saved pools are reused only when their
+format and dependency fingerprint match. Missing, invalid or outdated
+pools are regenerated when explicitly requested and a model and indexed
+sources are available.
 
 Each intent has a description, a system prompt added to the base prompt, an
 optional answer guidance that replaces the type's (and always applies, also
@@ -573,11 +575,11 @@ settings remain authoritative: later changes to packaged defaults or user
 preferences affect new projects, not existing ones. To change an existing
 project's choices, use Settings rather than deleting its saved profile.
 
-Historical `effort_levels.json` and `model_choices.json` files are ignored
-and left untouched. Back up these files and transfer any desired old choices
-explicitly through Settings. An effort-level record contains only `name` and
-`model`; retrieval depth is configured separately. Changing a language
-model does not rebuild the index;
+Saved project effort levels and model choices are read from `profile.ini`.
+Any `effort_levels.json` or `model_choices.json` files are left untouched;
+use Settings to enter desired values from other files. An effort-level
+record contains only `name` and `model`; retrieval depth is configured
+separately. Changing a language model does not rebuild the index;
 changing the embedding model (also a dropdown of cached embedding models)
 or query format requires confirmation and rebuilds it. A note above the
 levels appears only when the selected backend's packages are not installed.
@@ -613,9 +615,9 @@ JSON, unsupported keys, and invalid values produce errors; the file is not
 silently reset. Updates use atomic replacement, and no package files are
 modified. When working from a source checkout, edits made directly to the
 shipped `defaults.json` remain readable as checkout defaults but are not
-copied into the user-preferences file. Before reinstalling an earlier KíLín
-version with edited installed defaults, manually preserve those edits.
-KíLín does not automatically migrate edits to installed package resources.
+copied into the user-preferences file. Preserve any manual edits to
+installed defaults before replacing the package. KíLín does not transfer
+edits to package resources into user preferences.
 
 **Generation defaults** for new projects are core-owned. Each bundled
 project type defines a nonzero `temperature` and `thinking=false` in its
@@ -670,8 +672,8 @@ switching chats keeps them, and another project loads its own values.
 The completed-turn model line is formatted by the core and includes the
 model ID, effective thinking mode (when recorded), temperature (`T=`),
 and maximum output tokens. The GUI reuses this saved description and
-falls back to saved fields for older conversations. A
-question never silently commits unconfirmed settings; it must wait until
+falls back to saved fields when the description is absent. A question never
+silently commits unconfirmed settings; it must wait until
 the corresponding profile save has been acknowledged.
 
 An ordinary answer intent can override thinking for that reply without
@@ -742,7 +744,7 @@ can share feedback and provide another active memory origin.
 Clicking an answer selects its evidence when the side panels are visible;
 selecting text does not change the current reference. The References panel
 identifies the selected answer as ``Turn N`` followed by its full saved
-router summary; older turns without a summary show a short question excerpt.
+router summary; turns without a summary show a short question excerpt.
 When fewer passages are cited than were read, the citation count appears on a
 separate line below the summary. Answers without evidence retain their
 no-sources notice. No additional model call is made for this display.

@@ -59,8 +59,7 @@ User packages follow the same descriptor contract; see the
 storage, validation, trust boundary and restart requirements.
 Use relative imports for package-local modules. The
 [public plugin API](PLUGIN_API.md) defines the descriptor and optional files. Use
-their documented package exports; obsolete flat-file import paths have no
-compatibility aliases.
+their documented package exports.
 
 ## Generated output safety
 
@@ -272,24 +271,23 @@ and `internal_generation.calls` with requested thinking, caps, attempts and
 completion status; model traces record the effective allowance. See
 [trace records](trace_recording.md#recorded-data) for diagnostic ownership.
 
-### Compatibility notes for customized tool configuration
+### Validation of customized tool configuration
 
-Customized intent tool objects must not retain `answer_tokens`,
-`note_tokens` or `section_tokens`. The corresponding packaged `SETTINGS`
-keys `ANSWER_TOKENS`, `NOTE_TOKENS` and `SECTION_TOKENS` are not accepted.
-Unknown settings fail validation rather than overriding the user allowance
-or becoming ineffective settings. In `reference_check` only, rename a
-customized `max_model_calls` override to `max_checked_claims`; other tools
-retain their own `max_model_calls` settings.
+Use the documented tool-specific `SETTINGS` keys for customized intent
+settings. Output allowances inherit the active session as described above;
+`answer_tokens`, `note_tokens` and `section_tokens` are not accepted as
+intent settings, nor are their uppercase equivalents in packaged
+`SETTINGS`. Unknown or invalid settings fail validation.
 
-`MODEL_CALLS` accepts only `THINKING`; remove `SHORT_REPLY_THINKING` and
-`SHORT_REPLY_MAX_TOKENS` from older customized files. The old selection caps
-`find_passages.JUDGE_REPLY_TOKENS`, `filter_results.REPLY_TOKENS` and
-`batch_classify.REPLY_TOKEN_LIMIT_PER_ITEM` must also be removed from
-customized estimate groups; their validators no longer accept those keys.
-Use the current validated defaults and restart the process/kernel after
-edits. These settings changes require neither source reindexing nor
-rewriting historical answers.
+`reference_check` accepts `max_checked_claims` as its claim limit, not
+`max_model_calls`. Other tools may define their own `max_model_calls`
+settings; consult each tool's configuration documentation.
+
+`MODEL_CALLS` accepts only `THINKING`. Internal estimate groups must match
+the owning tool's validated defaults. They do not set generation limits;
+use the active session settings and the documented output-limit policy.
+Restart the process/kernel after editing packaged defaults. These settings
+changes require neither source reindexing nor rewriting saved answers.
 
 ## Partial tool completion
 

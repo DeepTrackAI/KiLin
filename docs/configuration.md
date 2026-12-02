@@ -251,15 +251,15 @@ functions, which use the project's `[router]` section. Independently,
 model and parameters in `[source_card_generation]`. These are core settings,
 not a way to change active answering or routing sessions. The GUI maintains
 effort levels and search-depth steps in the same `profile.ini` through
-`kilin.gui.model_settings`; it no longer owns router persistence. These
-settings are initialized from effective application preferences only when
+`kilin.gui.model_settings`. These settings are initialized from effective
+application preferences only when
 missing, including when a valid core-created project is first opened in the
 GUI. Saved settings take precedence and invalid present values are rejected.
 Each effort-level record in GUI settings must have exactly `name` and `model`;
-search-depth steps are separate. Historical `effort_levels.json` and
-`model_choices.json` sidecars are neither read nor deleted. To retain their
-old choices, back up the files and transfer the desired values explicitly
-through Settings.
+search-depth steps are separate. Saved project effort levels and model
+choices come from `profile.ini`; any `effort_levels.json` or
+`model_choices.json` files are left untouched. Use Settings to enter desired
+values from other files.
 
 ### Required saved profile fields
 
@@ -562,7 +562,7 @@ cannot be made non-thinking by this setting; no model fallback or output
 filter is added. Restart after editing a packaged project-type JSON because
 validated types are cached. Existing workspaces use the updated intent policy
 on subsequent requests after restart; saved answers are not rewritten and no
-profile migration or reindexing is needed.
+profile update or reindexing is needed.
 
 Saved turn parameters keep `thinking` as the configured value used to restore
 a conversation. Direct model answers additionally record `thinking_effective`
@@ -580,9 +580,8 @@ The JSON filename stem is the type ID. The catalog can be empty, but an
 unavailable type cannot be opened or used to create a project. Saved
 workspaces remain intact. Catalogs are captured for the process; use the
 [managed plugin workflow](PLUGIN_AUTHORING.md) rather than editing active
-files. Callers of the removed `PROJECT_TYPE_ID_CODE` and
-`PROJECT_TYPE_ID_LITERATURE` constants should use the corresponding `"code"`
-and `"literature"` identifiers, or query the registry for generic selection.
+files. Use the identifiers `"code"` and `"literature"` for those specific
+project types, or query `kilin.project_type_ids()` for generic selection.
 
 The current representations are:
 
@@ -595,20 +594,20 @@ The current representations are:
 | Index settings, turn parameters and intent trace metadata | `project_type_id` |
 | Project-type JSON files | Filename stem; no duplicate ID field |
 
-Former Python project-kind names and old profile/protocol/metadata keys
-have no compatibility aliases or migration readers. Workspaces using that
-previous profile schema must be recreated; old index or trace metadata
-must not be assumed to match this schema. Alternative source-folder names
-are also rejected; current profiles must select the real `sources/`
-directory. The unrelated `kind` fields on source entities and chunks retain
-their meaning.
+Use the canonical identifiers and field names above. Profiles must satisfy
+the current schema and select the real `sources/` directory. Unsupported
+profiles and layouts are rejected without automatic conversion; preserve the
+original workspace and create a new project from its sources if necessary.
+Reuse index or trace data only when it satisfies the applicable format and
+validation contracts. The `kind` fields on source entities and chunks are
+separate from project-type identifiers.
 
 ### Project source convention
 
 Source-folder ownership is fixed by the core, not a project-type setting.
 See the [source-directory convention](project_workspaces.md#source-directory-convention)
-for the required layout in both core and GUI. Unsupported earlier layouts
-are preserved without automatic conversion.
+for the required layout in both core and GUI. Unsupported layouts are
+preserved without automatic conversion.
 
 ## GUI defaults and writable preferences
 
@@ -637,8 +636,8 @@ synchronized by iCloud, OneDrive or another external service; users needing
 strictly local project storage should choose a non-synchronized path.
 
 Choose any existing projects folder explicitly using Browse. KíLín does
-not search former default locations. Selecting a folder records a preference
-without moving or rewriting its projects, which must satisfy the current
+not search other locations automatically. Selecting a folder records a
+preference without moving or rewriting its projects, which must satisfy the current
 project format. See [GUI architecture](gui_architecture.md) and
 [GUI README](../kilin/gui/README.md).
 
@@ -686,8 +685,8 @@ types or bounds fail rather than being silently ignored.
 `MODEL_CALLS`, `ESTIMATES`, `HEURISTICS` and other non-`SETTINGS` sections are
 internal packaged configuration, not per-intent or saved project overrides.
 They are not offered by the tool-settings API. The exact thinking policy,
-output-limit resolution, retained short-response exceptions and customized
-configuration compatibility notes belong to
+output-limit resolution, short-response exceptions and customized
+configuration validation belong to
 [Generation settings for tools](tool_packages.md#generation-settings-for-tools).
 
 Packaged files are cached; restart the application or notebook kernel after
@@ -734,7 +733,7 @@ new packaged JSON resource.
 The separation of creation defaults, saved settings and per-call policy is
 what makes a reopened project reproducible. A configuration edit must identify
 which lifetime it affects, whether a restart is needed, and whether index
-identity changes. Do not treat a new default as an implicit migration.
+identity changes. New defaults do not implicitly update saved settings.
 
 Inspect the owning validator and every profile/GUI consumer together. Test
 [project defaults and profiles](../tests/kilin/test_project.py),

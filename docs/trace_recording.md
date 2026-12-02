@@ -89,9 +89,9 @@ does not remove this state. `trace.started` records the scope, output path,
 embedding-vector policy and runtime environment; it has no tracing-mode
 field. Exact diagnostic artifacts are stored inline, not loaded from separate
 files. Previously stored events are not retroactively filtered or rewritten.
-The current prerelease trace format does not support the earlier compact
-configuration or file-artifact representations. Regenerate system-test
-recordings using the current writer and reader.
+Use the current trace configuration and recording format. A declared
+unsupported trace version is rejected without modifying the original file.
+Generate system-test recordings using the current writer and reader.
 
 The [current conversation schema](conversation_ownership.md#current-persisted-schema)
 is validated before a logger appends `trace.started` to an existing record.
@@ -120,8 +120,9 @@ in both `thinking` and `chat_template.enable_thinking`, matching prompt
 rendering and tokenization. Turn parameters instead retain `thinking` as
 the configured session value used on reopening and record
 `thinking_effective` separately. The latter is absent on tool-written
-answers and older turns. These values describe the requested template
-policy, not proof that a particular model complied. No extra event or
+answers and may be absent from saved turns. These values describe the
+requested template policy, not proof that a particular model complied.
+No extra event or
 checkpoint is introduced for an intent override.
 
 Completed-turn parameters also include a core-formatted `model_summary`
@@ -129,7 +130,7 @@ with the active chat model ID, recorded temperature, thinking setting
 (effective per-intent value for direct answers) and maximum output tokens.
 This describes the chat session's settings; tool-owned internal model
 calls may use different generation parameters. The GUI shows the stored
-summary, with a field-based fallback for older turns.
+summary, with a field-based fallback when the summary is absent.
 
 Every tool run is recorded as a `tool.run` span in the turn: its `name`, the
 `settings` it ran with (including any the project changed in Settings →
@@ -143,7 +144,7 @@ values.
 
 The [identifier schema](configuration.md#canonical-identifiers-and-schemas)
 distinguishes profile `type_id` from qualified `project_type_id` in turn and
-intent metadata; former project-kind keys are not emitted. An empty source collection reports
+intent metadata. An empty source collection reports
 `index.empty` and index status `empty` without fabricating passages or
 saving a retrieval bundle. Source-entity `kind` metadata is unchanged.
 
@@ -208,15 +209,6 @@ saved, with an answer explaining that no reliable result was produced and
 the details under its `completion` parameter. The
 [completion contract](answering_pipeline.md#model-output-completion-and-bounded-recovery)
 owns incomplete versus partial outcomes and their use in later history.
-
-## Migration from earlier trace configurations
-
-Remove any `mode=...` argument from `TraceConfig` construction and any imports
-of `TraceMode`, `TRACE_MODE_STANDARD`, `TRACE_MODE_FORENSIC`,
-`TRACE_MODE_CHOICES`, or `DEFAULT_TRACE_MODE`. These options are no longer
-part of KíLín's Python API. The `TRACE.DEFAULT_MODE` entry is also removed
-from `kilin_defaults.json`; no replacement setting is needed. The change
-does not migrate, rewrite, or delete older conversation files.
 
 ## Privacy, storage, and deletion
 
