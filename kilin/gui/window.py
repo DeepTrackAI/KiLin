@@ -88,7 +88,6 @@ from kilin._project_creation import cleanup_stopped_creation
 from kilin.conversation_format import conversation_state
 from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.gui._paths import (
-    available_legacy_workspace_directory,
     default_workspace_directory,
     saved_workspace_folder,
     standard_workspace_directory,
@@ -177,8 +176,6 @@ class ChatBridge(QObject):
         Choose the folder where KíLín keeps its projects.
     useDefaultProjectsFolder()
         Choose the standard projects folder.
-    useLegacyProjectsFolder()
-        Reuse the previous installed-app folder, without moving projects.
     confirmProjectsFolder()
         Confirm the projects folder in use, as KíLín setup asks.
     acceptTerms(version)
@@ -490,29 +487,6 @@ class ChatBridge(QObject):
         self.projectsFolderChosen.emit(folder)
 
     @Slot()
-    def useLegacyProjectsFolder(self) -> None:
-        """Reuse an existing legacy projects folder, without moving data.
-
-        Notes
-        -----
-        Resolve and validate the candidate again when clicked; the folder
-        may have changed since the frontend received its suggestion.
-
-        """
-
-        folder = available_legacy_workspace_directory()
-        if folder is None:
-            self.event.emit(json.dumps({
-                "event": "projects_folder_failed",
-                "message": (
-                    "The previous projects folder is no longer available. "
-                    "Choose a folder with Browse instead."
-                ),
-            }))
-            return
-        self.projectsFolderChosen.emit(str(folder))
-
-    @Slot()
     def confirmProjectsFolder(self) -> None:
         """Confirm the projects folder in use, as KíLín setup asks."""
 
@@ -580,8 +554,7 @@ class ChatBridge(QObject):
         Notes
         -----
         Sends ``projects_folder`` with the effective, standard, and saved
-        folders; ``missing`` reports an unavailable saved folder, while
-        ``legacy`` offers an existing old installed-app directory. No
+        folders; ``missing`` reports an unavailable saved folder. No
         project is moved or selected without user confirmation.
 
         """
@@ -595,7 +568,6 @@ class ChatBridge(QObject):
             )
             return
         saved = saved_workspace_folder()
-        legacy = available_legacy_workspace_directory()
         self.event.emit(
             json.dumps(
                 {
@@ -603,7 +575,6 @@ class ChatBridge(QObject):
                     "folder": folder,
                     "standard": standard,
                     "saved": saved,
-                    "legacy": str(legacy) if legacy else "",
                     "missing": bool(saved)
                     and not Path(saved).expanduser().is_dir(),
                 }

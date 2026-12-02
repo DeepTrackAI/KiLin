@@ -85,11 +85,13 @@ are recorded without mode-based filtering.
 A grouped `conversation_*.json` file holds diagnostic events and resumable
 conversation state. The latter stores the question, answer, evidence, history,
 and checkpoint identity needed to reopen the conversation. Disabling tracing
-does not remove this state. A legacy `"mode": "forensic"` string is still
-emitted in the `trace.started` event for readers of older files; this is a
-fixed historical metadata value, not a configuration option. Existing JSON
-files with a `"standard"` or `"forensic"` marker remain readable. Previously
-stored events are preserved when reopening, without retroactive filtering.
+does not remove this state. `trace.started` records the scope, output path,
+embedding-vector policy and runtime environment; it has no tracing-mode
+field. Exact diagnostic artifacts are stored inline, not loaded from separate
+files. Previously stored events are not retroactively filtered or rewritten.
+The current prerelease trace format does not support the earlier compact
+configuration or file-artifact representations. Regenerate system-test
+recordings using the current writer and reader.
 
 Managed workspaces use shared event numbering across conversation and project
 traces. Initialization, source operations, indexing and configuration are
@@ -270,7 +272,9 @@ include the same `rename_id`, `source_directory`, `destination_directory`,
 and `conversation_id`. Paths are historical provenance. Neither a span nor
 an owned trace file is held across the filesystem move. Failed renames do not
 emit a successful completion, even if the old workspace is reopened during
-recovery. A no-op rename emits neither marker.
+recovery. A no-op rename emits neither marker. System-test validation requires
+both matching markers for every successful internal reopening; independent
+path observations alone cannot substitute for a recorded rename command.
 
 Shared trace publication uses atomic UTF-8 replacement. Transient Windows
 access-denied or sharing/lock violations during replacement receive a bounded

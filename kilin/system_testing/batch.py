@@ -555,8 +555,7 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
                              ("validation_warnings", "review")):
             for issue in workspace.get(field, []):
                 severity = ("info" if issue.get("code") in (
-                    "recording.limit", "relocation.inferred",
-                    "environment.difference") else level)
+                    "recording.limit", "environment.difference") else level)
                 add(severity, f'{side}.{issue.get("code")}',
                     issue.get("message"), issue.get("sequence"), side=side)
     for issue in data.get("report_issues", []):

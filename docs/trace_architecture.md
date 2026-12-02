@@ -20,6 +20,22 @@ project-trace writer replaces only its own hierarchical session projection;
 other writers' sessions are preserved. No workspace-wide session lock is
 introduced. A project trace does not own a conversation checkpoint.
 
+### Readable JSON layout
+
+Project and conversation traces share the private `_trace_json` formatter.
+Arrays containing at least sixteen integers use sixteen values per line;
+other values retain the standard two-space JSON layout. This reduces token
+array whitespace without removing events, changing values or adding a storage
+format. Booleans, floating-point values and mixed arrays retain their original
+layout. The standard JSON encoder still owns escaping and validation.
+
+This layout changes only whitespace outside JSON strings. Event identities,
+token identifiers, Unicode text, scalar types, mapping and array order, and
+conversation resume state are unchanged. Canonical event fingerprints and
+reference receipts therefore remain identical. The writers retain their
+existing atomic replacement, ownership and failure policies. Existing files
+are not proactively reformatted; ordinary future writes use the shared layout.
+
 ## Event identity
 
 Each newly recorded event in a managed project receives a positive project-wide
@@ -111,9 +127,9 @@ Explicit [semantic source-manifest mutations](source_manifest.md) emit
 and committed revision/digest and the state under `source_organization`.
 Lifecycle reconciliation emits `source_organization.reconciled` with the
 same identity and state fields on a changed manifest. Neither is the physical
-`source_manifest` field of index events. Replay validates complete semantic
-command and lifecycle chains when the engine recording protocol is present;
-older histories retain default-only additive validation. See
+`source_manifest` field of index events. Replay requires complete semantic
+command and lifecycle chains, including creation and opening observations,
+regardless of whether any roles or relationships were edited. See
 [semantic replay](system_testing.md#semantic-source-organization).
 
 The headless engine records explicit source-organization commands in the
@@ -168,30 +184,41 @@ A failed diagnostic snapshot is recorded explicitly. Subsequent saved profile,
 model, tool, behavior and card settings changes are traced in the project.
 
 Each activation retains its own configuration event and global sequence
-number. The first complete configuration, and any configuration that differs
-from the most recent complete observation, retains all seven settings groups.
-An unchanged configuration instead records a direct reference:
+number. The first complete configuration retains all settings groups and
+additional fields. When all settings other than the observed project path
+match the most recent complete observation, store one direct reference:
 
 ```json
 {
-  "configuration_reference": {
+  "configuration_content_reference": {
     "sequence": 124,
     "sha256": "<64 lowercase hexadecimal characters>"
-  }
+  },
+  "project": "/exact/recorded/workspace/path"
 }
 ```
 
-The digest is SHA-256 of the referenced complete payload encoded as UTF-8
-JSON with sorted object keys, compact separators, unescaped Unicode, and no
-nonfinite numbers. Array ordering and scalar representations are significant.
-The historical workspace path in `behavior.project` is included, so a
-workspace rename creates a new full observation. Restoring an earlier
-configuration after a different full observation also creates a new full
-observation; references never form chains or skip a newer full snapshot.
+This is the only compact configuration representation, whether the workspace
+path is unchanged or has moved. The digest is SHA-256 of the referenced
+payload with only `behavior.project` removed, encoded as UTF-8 JSON with
+sorted object keys, compact separators, unescaped Unicode, and no nonfinite
+numbers. Array ordering and scalar representations are significant.
+Inspection restores `behavior.project` from `project`, without normalizing
+its spelling or consulting the current filesystem. An explicit null value is
+preserved; an absent project field is ineligible for compaction. All other
+behavior values and unknown fields remain significant. A reference is written
+only when it is smaller than the full payload. The reserved reference field
+cannot be mixed with full settings groups.
 
-The configuration event alone selects its payload and reserves its sequence
-under the project publication lease. It uses the project trace already read
-for that publication and requires no separate persistent index or cache.
+Changed settings require a new full observation. Restoring settings after a
+different full observation also writes a new full observation. References
+point directly to the latest full snapshot, never to another reference or a
+superseded snapshot.
+
+Compact configuration and source observations select their payloads and
+reserve their sequences under the project publication lease. Each uses the
+project trace already read for that publication and requires no separate
+persistent index or cache.
 The lock order is project publication lease, then short sequence lease;
 ordinary events release the sequence lease before taking the publication
 lease. A failed publication releases the project lease before applying the
@@ -201,10 +228,93 @@ multi-file atomic transaction. Do not mix older and newer concurrent writers.
 System-testing inspection resolves references in global sequence order,
 checks their digest and latest-full-snapshot identity, and supplies independent
 copies of the complete payload to validation, timeline reconstruction, replay
-and comparison. Invalid references are blocking recording issues. Original
-files are not rewritten. Existing full-snapshot recordings remain readable
-without migration; older readers need the updated inspector to interpret new
-compact recordings. The trace hierarchy and counter format remain unchanged.
+and comparison. Publication receipts fingerprint these decoded payloads, so a
+full configuration and its compact representation have the same trace-prefix
+digest. Invalid references are blocking recording issues. Original
+files are not rewritten. Full observations remain part of the current
+format. The earlier prerelease `configuration_reference` payload is no longer
+supported; regenerate recordings that use it. The trace hierarchy and
+counter format remain unchanged.
+
+### Repeated source snapshots
+
+The same direct-reference mechanism reduces repeated project-level source
+payloads without eliding operations. For completed non-turn observations the
+following fixed groups can be replaced by `source_snapshot_reference`:
+
+| Event | Snapshot fields |
+| --- | --- |
+| `source.scan.completed` | `selected_files`, `entries` |
+| `index.check.completed` | `source_manifest`, `expected_metadata`, `saved_metadata` |
+| `gui.source_organization.observed` | `source_organization`, `selected`, `pending`, `pending_roles`, `retained_versions` |
+
+The top-level `source_snapshot_reference` field is reserved for this format.
+The reference has the same `sequence` and `sha256` structure as the
+configuration reference. Its digest covers exactly the omitted fields as a
+canonical JSON object. Other details (including historical paths, completeness,
+index reuse decisions, semantic revision/digest, and lifecycle outcomes) stay
+inline. A changed group is stored in full. A complete scan is required, and
+failed or incomplete full observations do not become reference targets. The
+next complete observation is retained in full after such an observation.
+These group references are local to one project trace and one event type,
+and are used only when the canonical compact representation is smaller.
+Empty-index and conversation events keep their existing formats. Semantic
+commits and completed applications additionally support the independent
+manifest representation below. Historical event values are not compacted
+retroactively.
+
+The inspector expands source snapshots before validation, replay, comparison,
+and publication-receipt fingerprinting, checking that the target is the latest
+preceding full observation of the same event type. Missing, ambiguous, forward,
+chained, superseded, mixed full/reference, and digest-mismatched references are
+blocking recording issues. A compact observation is never reconstructed from
+the current source files or manifest. Older full-snapshot recordings remain
+readable; direct JSON readers must understand the new reference field.
+
+Local analysis details also use the recording reader, so references have the
+same meaning in event inventories and exact-text lookup as in replay and
+comparison. Decoder issues are shown alongside partial local diagnostics.
+Invalid event payloads remain available as explicitly labelled unverified
+details, which may contain independently decoded fields. They are not claimed
+to be raw or fully verified, and current workspace state never repairs them.
+Raw hierarchy inspection remains available independently; exact model text
+must additionally match its saved comparison-report digest.
+
+### Shared semantic manifests
+
+`source_organization.committed`, `source_organization.reconciled`, and
+`gui.source_organization.apply.completed` can replace an unchanged top-level
+`source_organization` field with `semantic_snapshot_reference`. This reference
+contains a sequence number and SHA-256 digest of the canonical JSON object
+`{"source_organization": <exact original manifest>}`. The manifest's own
+recorded revision and file digest remain separate and unchanged.
+
+The target is the latest preceding raw full semantic observation among these
+three event types and `gui.source_organization.observed`, in the same project
+trace. Mapping order is immaterial; scalar types, array order, and all manifest
+fields remain significant. References are direct, digest-checked and emitted
+only when smaller. An incomplete or failed full semantic observation requires
+fresh full evidence. A reference never becomes a target, including an opening
+observation using `source_snapshot_reference`.
+
+Opening observations continue to use their existing complete source-group
+compaction; they supply full manifest targets but do not emit semantic-only
+references. This preserves savings across repeated GUI openings and avoids
+making a later source-group reference depend indirectly on a semantic
+reference. A first opening after a semantic change may therefore retain one
+additional full manifest as its source-group target.
+
+All event identities, sequencing, span and command correlations, requests,
+revision chains, errors, refresh results and nested inspection data stay
+intact. In particular, an inspection result is not assumed to equal the
+earlier committed state. Shared manifests resolve before source groups, so
+validation, replay, comparison, analysis and receipt hashes see the original
+full details. Malformed, ambiguous, wrong-scope, mixed, forward, chained,
+superseded and digest-invalid references are blocking recording issues.
+Resolution never consults the workspace's current semantic manifest.
+
+### Session closure
+
 `gui.project.closed` records the selected conversation when the GUI releases
 the project. A standalone RAG session similarly records its initialization and
 closure in its project sink; switching its conversation does not change that

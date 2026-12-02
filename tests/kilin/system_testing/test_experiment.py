@@ -15,6 +15,7 @@ from shutil import copytree
 import unittest
 from unittest.mock import patch
 
+from kilin._trace_configuration import CONFIGURATION_CONTENT_REFERENCE
 from kilin.project import open_project
 from kilin.source_manifest import (
     RoleEdit, apply_source_manifest, preview_source_manifest,
@@ -280,6 +281,130 @@ class TestExperiment(unittest.TestCase):
             for issue in report.issues
         ))
 
+    def test_default_only_history_requires_semantic_creation(self):
+        """Reject complete physical traces without semantic observations."""
+        self.engine.close()
+        for name, sources in (("legacy_empty", []), ("legacy_default", [
+                str(self.fixture.root / "source.txt")])):
+            with self.subTest(name=name):
+                root = self.fixture.root / name
+                with patch.object(self.engine, "_record_source_organization"):
+                    self.engine.open_project(sources, "writing", str(root))
+                    self.assertEqual(self.fixture.events[-1]["event"],
+                                     "opened")
+                    self.engine.close()
+                experiment = Experiment(root)
+                before = _snapshot(root)
+                report = self.assertInvalid(
+                    "source.organization.unsupported", experiment
+                )
+                self.assertFalse(any(e.event_type.startswith(
+                    "gui.source_organization.") for e in report.events))
+                self.assertEqual({issue.code for issue in report.issues},
+                                 {"source.organization.unsupported"})
+                self.assertEqual(before, _snapshot(root))
+                # Even without the saved manifest, missing history is an
+                # error rather than an accepted pre-organization recording.
+                (root / "source_manifest.json").unlink()
+                self.assertInvalid("source.organization.unsupported",
+                                   experiment)
+
+    def test_additive_history_requires_semantic_creation(self):
+        """Core reconciliations alone cannot establish a creation state."""
+        self.engine.close()
+        root = self.fixture.root / "legacy_additive"
+        source = self.fixture.root / "extra.txt"
+        source.write_text("Additional source", encoding="utf-8")
+        with patch.object(self.engine, "_record_source_organization"):
+            self.engine.open_project([str(self.fixture.root / "source.txt")],
+                                     "writing", str(root))
+            self.engine.add_project_sources([str(source)])
+            self.engine.close()
+        experiment = Experiment(root)
+        before = _snapshot(root)
+        report = self.assertInvalid("source.organization.unsupported",
+                                    experiment)
+        self.assertTrue(any(e.event_type == "source_organization.reconciled"
+                            for e in report.events))
+        self.assertEqual({issue.code for issue in report.issues},
+                         {"source.organization.unsupported"})
+        target = root.with_name("legacy_additive_replay")
+        with self.assertRaises(InvalidRecordingError):
+            experiment.replay(target)
+        self.assertFalse(target.exists())
+        self.assertEqual(before, _snapshot(root))
+
+    def test_missing_saved_semantic_manifest_is_rejected(self):
+        """A complete event history still requires the durable manifest."""
+        self.engine.close()
+        self.assertValid()
+        (self.root / "source_manifest.json").unlink()
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_missing_reopen_semantic_observation_is_rejected(self):
+        """Do not borrow a previous opening's semantic observation."""
+        self.engine.close()
+        self.assertValid()
+        with patch.object(self.engine, "_record_source_organization"):
+            self.engine.resume_project(str(self.root))
+            self.engine.close()
+        report = self.assertInvalid("source.organization.unsupported")
+        self.assertTrue(any("Missing semantic opening observation" in
+                            issue.message for issue in report.issues))
+
+    def test_missing_question_semantic_identity_is_rejected(self):
+        """Require an explicit semantic identity at every question."""
+        self.fixture._ask("Inspect the source")
+        self.engine.close()
+        report = self.assertValid()
+        ask = next(op for op in report.operations if op.kind == "ask")
+
+        def remove_identity(node):
+            node["details"].pop("source_organization_revision")
+            node["details"].pop("source_organization_sha256")
+
+        self._change(self.root / ask.events[0].path,
+                     "gui.question.request.started", remove_identity)
+        self.assertInvalid("source.organization.unsupported")
+
+    def test_missing_opening_plugin_snapshot_blocks_replay(self):
+        self.engine.close()
+        self.assertValid()
+        path = self.root / "logs/traces/project.json"
+        self._change(path, "gui.project.configuration.effective", lambda node:
+                     node["details"].pop("plugins"))
+        before = _snapshot(self.root)
+        report = self.assertInvalid("plugin.provenance")
+        self.assertTrue(any("plugin snapshot" in issue.message
+                            for issue in report.issues))
+        target = self.root.with_name("missing_plugin_snapshot_replay")
+        with self.assertRaises(InvalidRecordingError):
+            self.experiment.replay(target)
+        self.assertFalse(target.exists())
+        self.assertEqual(before, _snapshot(self.root))
+
+    def test_missing_tool_identity_field_blocks_replay(self):
+        self.fixture.commands.extend([
+            {"action": "plan_choice", "choice": "quick"},
+            {"action": "plan_choice", "choice": "option:0"},
+        ])
+        self.fixture._ask("Inspect the source", tool=True)
+        self.engine.close()
+        report = self.assertValid()
+        event = next(event for event in report.events
+                     if event.event_type == "tool.run.started")
+        self._change(self.root / event.path, event.event_type, lambda node:
+                     node["details"].pop("plugin"))
+        before = _snapshot(self.root)
+        report = self.assertInvalid("plugin.provenance")
+        self.assertTrue(any("Missing plugin identity field" in issue.message
+                            for issue in report.issues))
+        target = self.root.with_name("missing_tool_identity_replay")
+        with self.assertRaises(InvalidRecordingError):
+            self.experiment.replay(target)
+        self.assertFalse(target.exists())
+        self.assertEqual(before, _snapshot(self.root))
+
     def test_blank_reference(self):
         self.engine.close()
         root = self.fixture.root / "blank"
@@ -346,40 +471,50 @@ class TestExperiment(unittest.TestCase):
         self.assertEqual([m["destination_directory"] for m in moves],
                          [str(middle), str(self.root)])
         self.assertNotEqual(moves[0]["rename_id"], moves[1]["rename_id"])
-        self.assertNotIn("relocation.inferred", {w.code for w in
-                                                 report.warnings})
+        for terminal in ("requested", "completed"):
+            self.assertEqual(sum(e.event_type == "gui.project.rename." +
+                                 terminal for e in report.events), 2)
         self.assertEqual(before, _snapshot(self.root))
 
-    def _rename_without_markers(self, *, completion_only=False):
-        """Simulate an older producer or a missing completion marker."""
+    def _rename_without_markers(self, *, missing=("requested", "completed")):
+        """Simulate a recording missing one or both explicit markers."""
         emit = TraceLogger.emit
 
-        def legacy(logger, event_type, **options):
-            if event_type == "gui.project.rename.completed" or (
-                    not completion_only and
-                    event_type == "gui.project.rename.requested"):
+        def omit(logger, event_type, **options):
+            if event_type in {"gui.project.rename." + suffix
+                              for suffix in missing}:
                 return None
             return emit(logger, event_type, **options)
 
-        with patch.object(TraceLogger, "emit", legacy):
+        with patch.object(TraceLogger, "emit", omit):
             self._rename("renamed")
         self.engine.close()
 
-    def test_legacy_rename_is_inferred_with_warning(self):
-        """Accept an already-recorded move only with independent paths."""
-        self.fixture._ask("Before legacy rename")
+    def test_rename_without_markers_is_rejected(self):
+        """Independent paths cannot replace an explicit rename command."""
+        self.fixture._ask("Before rename")
         self._rename_without_markers()
-        report = self.assertValid()
+        before = _snapshot(self.root)
+        report = self.assertInvalid("relocation.history")
         reopening = next(op for op in report.operations
                          if op.kind == "open_project")
-        self.assertEqual(reopening.request["relocation"]["provenance"],
-                         "inferred")
-        self.assertIn("relocation.inferred", {w.code for w in report.warnings})
+        self.assertNotIn("relocation", reopening.request)
         self.assertFalse(any(e.event_type.startswith("gui.project.rename.")
                              for e in report.events))
+        self.assertEqual({issue.code for issue in report.issues},
+                         {"relocation.history"})
+        target = self.root.with_name("renamed_replay")
+        with self.assertRaises(InvalidRecordingError):
+            self.experiment.replay(target)
+        self.assertFalse(target.exists())
+        self.assertEqual(before, _snapshot(self.root))
 
-    def test_incomplete_rename_markers_do_not_use_legacy_fallback(self):
-        self._rename_without_markers(completion_only=True)
+    def test_missing_rename_completion_is_rejected(self):
+        self._rename_without_markers(missing=("completed",))
+        self.assertInvalid("relocation.history")
+
+    def test_missing_rename_request_is_rejected(self):
+        self._rename_without_markers(missing=("requested",))
         self.assertInvalid("relocation.history")
 
     def test_mismatched_rename_markers(self):
@@ -390,13 +525,27 @@ class TestExperiment(unittest.TestCase):
                          "details"].update(rename_id="different"))
         self.assertInvalid("relocation.history")
 
-    def test_legacy_rename_requires_independent_path_corroboration(self):
-        self._rename_without_markers()
+    def test_rename_requires_independent_path_corroboration(self):
+        self._rename("renamed")
+        self.engine.close()
+        self.assertValid()
+
+        def change_project(node):
+            """Corrupt the same historical path in either representation."""
+
+            details = node["details"]
+            value = str(self.root.with_name("other"))
+            if "behavior" in details:
+                details["behavior"]["project"] = value
+            else:
+                self.assertIn(CONFIGURATION_CONTENT_REFERENCE, details)
+                details["project"] = value
+
         self._change(self.root / "logs/traces/project.json",
-                     "gui.project.configuration.effective", lambda node: node[
-                         "details"]["behavior"].update(
-                             project=str(self.root.with_name("other"))))
-        self.assertInvalid("relocation.history")
+                     "gui.project.configuration.effective", change_project)
+        report = self.assertInvalid("relocation.history")
+        self.assertTrue(any("Relocation trace identity differs" in
+                            issue.message for issue in report.issues))
 
     def test_unrelated_same_directory_internal_reopen_is_rejected(self):
         active = self.engine.active_conversation.conversation_id

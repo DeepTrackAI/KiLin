@@ -402,12 +402,10 @@ Explicit directory validation remains strict.
 Python paths. `parse_tool(where, data)` resolves a configured ID and validates
 settings; `run_tool(use, request, context)` dispatches a validated `ToolUse`.
 
-The older `TOOL_CHOICES`, `TOOL_REGISTRY`, and `PROJECT_TYPE_IDS` exports still
-resolve on access for existing callers. The legacy registry dictionary remains
-mutable for compatibility; do not mutate it from plugins. Use the explicit
-read-only accessor for new code. Likewise, importing a legacy tool-specific
-convenience export loads the corresponding executable package. Do not rely on
-those exports or private modules when implementing independent plugins.
+Use the explicit catalog accessors rather than mutable registry dictionaries
+or import-time snapshots. Tool-specific settings, constants and helpers belong
+to their owning tool packages, not the shared authoring facade. Independent
+plugins should use the documented shared interfaces, not private modules.
 
 ## User storage, discovery and validation
 
@@ -678,12 +676,12 @@ API or schema generation, and SHA-256 digest. Tool
 identity hashes sorted relative file names and contents, excluding bytecode
 and `__pycache__`; JSON identity hashes the captured definition bytes.
 These portable identities do not include absolute user paths. The trace's
-`turn.settings.snapshot` includes `project_type_plugin`, and the selected
-`tool.run` span includes `plugin`. Persisted turn parameters include the
+`turn.settings.snapshot` includes `project_type_plugin` when available,
+and the selected `tool.run` span always includes `plugin` (null if the
+identity is unavailable). Persisted turn parameters include the
 selected identities as `project_type_plugin` and `tool_plugin` when known.
 These describe the package bytes captured during registration, not a proof
-of the behavior of arbitrary code or external dependencies. Historical
-records need not contain them.
+of the behavior of arbitrary code or external dependencies.
 
 ## System-testing provenance and replay
 
@@ -700,10 +698,13 @@ selected implementation, not just the set of available plugins.
 fresh execution. Validation, comparison, and retained-replay receipt reading
 use the recorded identities without importing installed plugin packages or
 requiring the original project type to exist. The saved profile still must
-satisfy its syntax, value, filesystem and recorded-state contracts. Missing
-older identities are explicitly `unknown`; a malformed supplied identity is
-a recording diagnostic. A difference in identity alone is not a change to
-persistent workspace settings and does not invalidate a recording.
+satisfy its syntax, value, filesystem and recorded-state contracts. Every
+opening configuration requires the complete plugin snapshot, and every tool
+execution requires its plugin field. Missing required metadata or malformed
+identities block recording validation. Null identities and unavailable
+turn identities are `unknown`; no historical identity is inferred. A difference
+in identity alone is not a change to persistent workspace settings and does
+not invalidate a recording.
 
 Fresh replay preflight resolves the current project type and all tools
 required by its definition, the historical configuration, or historical
@@ -717,7 +718,7 @@ plugin locations are included in this receipt field.
 
 Comparison JSON contains per-workspace and per-aligned-operation
 `plugin_provenance` observations. Markdown and notebook reports distinguish
-known changes, unknown older identities and one-sided observations (for
+known changes, unknown identities and one-sided observations (for
 example, a different routed tool); only known changes become plugin identity
 differences in `ReplayResult.differences`. Batch reports flag these as
 environment changes for review, not answer-quality verdicts. A missing

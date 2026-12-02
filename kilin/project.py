@@ -44,9 +44,9 @@ Key Features
 Module Structure
 ----------------
 
-- ``project_type_ids`` and ``PROJECT_TYPE_IDS``
+- ``project_type_ids``
 
-    All packaged type IDs in deterministic filename order, not an enum.
+    Available project-type IDs in catalog order, not an enum.
 
 - ``ProjectTypeId``
 
@@ -110,7 +110,7 @@ Access submodule-only configuration helpers through their actual namespace:
 
 >>> import kilin.project
 >>> profile = kilin.project.default_project_profile(
-...     kilin.PROJECT_TYPE_IDS[0]
+...     kilin.project_type_ids()[0]
 ... )
 
 """
@@ -188,7 +188,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "project_type_ids",
-    "PROJECT_TYPE_IDS",
     "ProjectTypeId",
     "ProjectProfile",
     "ProjectCreationProvenance",
@@ -369,31 +368,6 @@ def project_type_ids() -> tuple[ProjectTypeId, ...]:
     return tuple(load_project_types())
 
 
-def __getattr__(name: str) -> object:
-    """Resolve the legacy project identifier export on demand.
-
-    Parameters
-    ----------
-    name: str
-        Requested module attribute.
-
-    Returns
-    -------
-    object
-        The requested deferred export.
-
-    Raises
-    ------
-    AttributeError
-        If the module does not provide the requested attribute.
-
-    """
-
-    if name == "PROJECT_TYPE_IDS":
-        return project_type_ids()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def _require_project_type(type_id: ProjectTypeId, field: str) -> None:
     """Reject unknown or unavailable types before touching a workspace.
 
@@ -425,7 +399,7 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
     Parameters
     ----------
     type_id: ProjectTypeId
-        Registered project-type identifier from ``PROJECT_TYPE_IDS``.
+        Registered project-type identifier from ``project_type_ids()``.
 
     Returns
     -------
@@ -435,7 +409,7 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
     Raises
     ------
     ValueError
-        If ``type_id`` is not one of ``PROJECT_TYPE_IDS``.
+        If ``type_id`` is not one of ``project_type_ids()``.
 
     Notes
     -----

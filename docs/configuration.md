@@ -252,9 +252,14 @@ model and parameters in `[source_card_generation]`. These are core settings,
 not a way to change active answering or routing sessions. The GUI maintains
 effort levels and search-depth steps in the same `profile.ini` through
 `kilin.gui.model_settings`; it no longer owns router persistence. These
-settings are not a separate active `effort_levels.json` database. The GUI
-still supports controlled migration of recognized older files on first use;
-moving or deleting files outside that migration is not authorized.
+settings are initialized from effective application preferences only when
+missing, including when a valid core-created project is first opened in the
+GUI. Saved settings take precedence and invalid present values are rejected.
+Each effort-level record in GUI settings must have exactly `name` and `model`;
+search-depth steps are separate. Historical `effort_levels.json` and
+`model_choices.json` sidecars are neither read nor deleted. To retain their
+old choices, back up the files and transfer the desired values explicitly
+through Settings.
 
 ### Source-card indexing policy
 
@@ -603,12 +608,11 @@ location for conversations, workspaces or preferences. Documents may be
 synchronized by iCloud, OneDrive or another external service; users needing
 strictly local project storage should choose a non-synchronized path.
 
-If the previous installed-app `workspaces/` data directory contains project
-profiles, GUI setup offers to reuse that folder. Choosing it records a
-folder preference without moving or rewriting any project files. Otherwise
-KíLín keeps the proposed Documents folder. An existing confirmed choice or
-environment override is never silently replaced by legacy detection. See
-[GUI architecture](gui_architecture.md) and [GUI README](../kilin/gui/README.md).
+Choose any existing projects folder explicitly using Browse. KíLín does
+not search former default locations. Selecting a folder records a preference
+without moving or rewriting its projects, which must satisfy the current
+project format. See [GUI architecture](gui_architecture.md) and
+[GUI README](../kilin/gui/README.md).
 
 ### Saved project settings take precedence
 

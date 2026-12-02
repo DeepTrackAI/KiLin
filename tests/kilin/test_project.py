@@ -159,17 +159,6 @@ class ProjectFixture(unittest.TestCase):
 class TestProjectTypeIds(ProjectFixture):
     """Check the mapping from type definitions to project defaults."""
 
-    def test_registry_identifiers_are_not_a_builtin_allowlist(self) -> None:
-        """Expose configured types without type-specific Python constants."""
-
-        current = load_project_types()
-        self.assertEqual(project.PROJECT_TYPE_IDS, tuple(current))
-        self.assertTrue(project.PROJECT_TYPE_IDS)
-        self.assertFalse(hasattr(project, "_check_built_in_kinds"))
-        self.assertFalse(
-            any(name.startswith("PROJECT_TYPE_ID_") for name in vars(project))
-        )
-
     def test_default_profiles_match_loaded_packaged_definitions(self) -> None:
         """File filters and size limits follow data, not hard-coded values."""
 
@@ -194,7 +183,7 @@ class TestProjectTypeIds(ProjectFixture):
     def test_default_profiles_use_canonical_model_defaults(self) -> None:
         """Resolve chat and embedding settings for each selected backend."""
 
-        for type_id in project.PROJECT_TYPE_IDS:
+        for type_id in project.project_type_ids():
             with self.subTest(type_id=type_id):
                 item = project.default_project_profile(type_id)
                 self.assertEqual(item.chat_mlx, DEFAULT_CHAT_MODEL_MLX)
@@ -233,7 +222,7 @@ class TestProjectInitialization(ProjectFixture):
     ) -> None:
         """Initialize every packaged type and preserve existing data."""
 
-        for type_id in project.PROJECT_TYPE_IDS:
+        for type_id in project.project_type_ids():
             with self.subTest(type_id=type_id):
                 directory = self._folder(type_id)
                 original = self._write(
@@ -300,7 +289,7 @@ class TestProjectInitialization(ProjectFixture):
 
         original = self._folder("original")
         self._write(original, "notes.md", "text")
-        for type_id in project.PROJECT_TYPE_IDS:
+        for type_id in project.project_type_ids():
             with self.subTest(type_id=type_id):
                 created = (
                     project.initialize_project(
@@ -417,7 +406,7 @@ class TestProjectProfileValidation(ProjectFixture):
     def test_default_template_round_trip(self) -> None:
         """Parse the canonical INI format without changing its contents."""
 
-        for type_id in project.PROJECT_TYPE_IDS:
+        for type_id in project.project_type_ids():
             with self.subTest(type_id=type_id):
                 root = self._profile(f"roundtrip-{type_id}", type_id=type_id)
                 parsed = project.open_project(root)

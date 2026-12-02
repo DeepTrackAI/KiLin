@@ -106,8 +106,8 @@ assert loaded <= expected, loaded
                     + "\n" + assertions
                 )
 
-    def test_one_registry_with_legacy_accessors(self) -> None:
-        """Resolve the same bundled entries from all public access paths."""
+    def test_one_registry_with_canonical_accessors(self) -> None:
+        """Resolve one read-only registry and preserve tool choice order."""
 
         self._fresh('''
 import sys
@@ -119,34 +119,61 @@ from kilin.tools import _registry, registered_tools, tool_choices, ToolName
 from kilin.project import project_type_ids
 assert ToolName is str
 assert _registry._registry is None
+import importlib
+from kilin import tools, project
+for owner, names in (
+    (kilin, ("PROJECT_TYPE_IDS", "TOOL_CHOICES")),
+    (project, ("PROJECT_TYPE_IDS",)),
+    (_registry, ("TOOL_REGISTRY", "TOOL_CHOICES")),
+    (tools, ("TOOL_REGISTRY", "TOOL_CHOICES", "CANDIDATE_CHOICES",
+             "CANDIDATES_MENTIONS", "UNCLEAR", "CandidateSource",
+             "ClassifySettings", "Label", "MAX_TERMS", "Mention",
+             "MentionScan", "ScanSettings", "scan_mentions")),
+):
+    for name in names:
+        assert name not in owner.__all__, (owner, name)
+        assert not hasattr(owner, name), (owner, name)
+assert _registry._registry is None
+assert importlib.import_module(
+    "kilin.project_type").load_project_types.cache_info().currsize == 0
+assert "kilin.tools.batch_classify" not in sys.modules
+assert "kilin.tools.scan_and_list" not in sys.modules
 with patch.object(_registry, "_build_tool_registry",
                   wraps=_registry._build_tool_registry) as build:
     with ThreadPoolExecutor(max_workers=8) as pool:
         catalogs = list(pool.map(lambda _: registered_tools(), range(16)))
     assert build.call_count == 1
-from kilin.tools import TOOL_REGISTRY, TOOL_CHOICES
-from kilin.tools._registry import TOOL_REGISTRY as old_registry
-assert TOOL_REGISTRY is old_registry
-assert len(TOOL_REGISTRY) == 15
-assert TOOL_CHOICES == tool_choices() == kilin.TOOL_CHOICES
-assert set(TOOL_CHOICES) == set(TOOL_REGISTRY)
-assert all(catalog == TOOL_REGISTRY for catalog in catalogs)
-assert all(catalogs[0][name] is tool
-           for name, tool in TOOL_REGISTRY.items())
+catalog = registered_tools()
+assert len(catalog) == 15
+assert tool_choices() == kilin.tool_choices() == (
+    "project_inventory", "scan_and_list", "batch_classify", "batch_review",
+    "filter_results", "find_fact", "find_passages", "generate_paper_summary",
+    "paper_overview", "reference_check", "show_source", "suggest_reference",
+    "writing_check", "project_summary", "assistant_guide",
+)
+assert set(tool_choices()) == set(catalog)
+assert all(view == catalog for view in catalogs)
+assert all(view[name] is tool for view in catalogs
+           for name, tool in catalog.items())
 try:
     catalogs[0]["new"] = None
 except TypeError:
     pass
 else:
     raise AssertionError("Catalog view accepted a write")
-assert kilin.PROJECT_TYPE_IDS == project_type_ids() == (
+assert kilin.project_type_ids() == project_type_ids() == (
     "code", "creative_brainstorming", "grounded_brainstorming",
     "literature", "reviewing", "writing",
 )
-from kilin.tools import ClassifySettings, ScanSettings
-from kilin.tools.batch_classify import ClassifySettings as Classify
-from kilin.tools.scan_and_list import ScanSettings as Scan
-assert ClassifySettings is Classify and ScanSettings is Scan
+for module, names in (
+    ("batch_classify", ("CANDIDATE_CHOICES", "CANDIDATES_MENTIONS", "UNCLEAR",
+                        "CandidateSource", "ClassifySettings", "Label")),
+    ("scan_and_list", ("MAX_TERMS", "Mention", "MentionScan", "ScanSettings",
+                       "scan_mentions")),
+):
+    owner = importlib.import_module("kilin.tools." + module)
+    for name in names:
+        assert name in owner.__all__ and hasattr(owner, name), (owner, name)
 ''')
 
     def test_incompatible_api_does_not_publish_registry(self) -> None:

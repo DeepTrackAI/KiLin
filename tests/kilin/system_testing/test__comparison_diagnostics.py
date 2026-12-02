@@ -70,15 +70,13 @@ class TestDiagnostics(unittest.TestCase):
         self.assertIsNone(row["original"])
         self.assertTrue(row["issues"])
 
-    def _prompt(self, record, *, text="    Saved text", stamp=None):
-        """Create the producer's memory header and selection record."""
-        origins = ", ".join(f"{o['conversation_id']} turn {o['turn_number']}"
-                            for o in record["origins"])
-        timestamp = stamp or "2026-11-01T09:00:00+00:00"
+    def _prompt(self, record, *, text="    Saved text", header=None):
+        """Create the current memory header and selection record."""
+        if header is None:
+            header = f"Memory {record['label']} | {record['role']} | Turn T1"
         content = ("Question: What?\n\nCONVERSATION MEMORY (previous "
                    "discussion, NOT source evidence):\n\n"
-                   f"Memory M1 | user | UUID {record['turn_uuid']} | "
-                   f"{timestamp} | {origins}\n{text}")
+                   f"{header}\n{text}")
         event = _event(2, "llm.call.input", {}, exact={
             "01_structured_messages": {"value": [
                 {"role": "user", "content": content}]}})
@@ -88,18 +86,21 @@ class TestDiagnostics(unittest.TestCase):
 
     def test_prompt_only_normalizes_corroborated_metadata(self):
         a, before = self._prompt(self.old)
-        b, after = self._prompt(self.new, stamp="2026-11-02T09:00:00+00:00")
+        b, after = self._prompt(self.new)
         left = structured_prompt(a, before, {"a": "a"},
                                  {"old": "old", "branch": "branch"})
         right = structured_prompt(b, after, {"b": "a"},
                                   {"new": "old", "fork": "branch"})
-        self.assertNotEqual(left["raw"], right["raw"])
+        self.assertEqual(left["raw"], right["raw"])
+        self.assertIsNotNone(left["normalized"])
         self.assertEqual(left["normalized"], right["normalized"])
+        self.assertEqual(left["headers"], 1)
         b, after = self._prompt(self.new, text="    Changed content")
         right = structured_prompt(b, after, {"b": "a"},
                                   {"new": "old", "fork": "branch"})
+        self.assertNotEqual(left["raw"], right["raw"])
         self.assertNotEqual(left["normalized"], right["normalized"])
-        b, after = self._prompt(self.new, stamp="invalid")
+        b, after = self._prompt(self.new, header="invalid header")
         right = structured_prompt(b, after, {"b": "a"},
                                   {"new": "old", "fork": "branch"})
         self.assertIsNone(right["normalized"])
@@ -107,29 +108,44 @@ class TestDiagnostics(unittest.TestCase):
         self.assertIsNone(structured_prompt(
             a, _op("old", a), {"a": "a"}, {"old": "old"})["normalized"])
 
-    def test_local_memory_header_and_legacy_header_normalize_equally(self):
+    def test_legacy_memory_header_is_not_normalized(self):
         a, before = self._prompt(self.old)
-        b, after = self._prompt(self.new)
-        messages = b.exact_content["01_structured_messages"]["value"]
-        text = messages[0]["content"]
-        start = text.index("Memory M1 |")
-        end = text.index("\n", start)
-        messages[0]["content"] = (
-            text[:start] + "Memory M1 | user | Turn T1" + text[end:]
-        )
+        origins = ", ".join(f"{o['conversation_id']} turn {o['turn_number']}"
+                            for o in self.new["origins"])
+        header = (f"Memory M1 | user | UUID {self.new['turn_uuid']} | "
+                  f"2026-11-02T09:00:00+00:00 | {origins}")
+        b, after = self._prompt(self.new, header=header)
+        original = deepcopy(b.exact_content)
         left = structured_prompt(a, before, {"a": "a"},
                                  {"old": "old", "branch": "branch"})
         right = structured_prompt(b, after, {"b": "a"},
                                   {"new": "old", "fork": "branch"})
-        self.assertEqual(left["normalized"], right["normalized"])
+        self.assertIsNotNone(left["normalized"])
+        self.assertIsNone(right["normalized"])
+        self.assertIn("recorded format", right["issue"])
+        self.assertIn(header, right["raw"])
         self.assertNotEqual(left["raw"], right["raw"])
-        messages[0]["content"] = messages[0]["content"].replace(
-            "Turn T1", "Turn T2"
-        )
-        bad = structured_prompt(b, after, {"b": "a"},
-                                {"new": "old", "fork": "branch"})
-        self.assertIsNone(bad["normalized"])
-        self.assertTrue(bad["issue"])
+        self.assertEqual(original, b.exact_content)
+        for header in ("Memory M1 | user | Turn T2",
+                       "Memory M2 | user | Turn T1",
+                       "Memory M1 | assistant | Turn T1"):
+            with self.subTest(header=header):
+                b, after = self._prompt(self.new, header=header)
+                bad = structured_prompt(b, after, {"b": "a"},
+                                        {"new": "old", "fork": "branch"})
+                self.assertIsNone(bad["normalized"])
+                self.assertTrue(bad["issue"])
+
+    def test_equal_local_headers_do_not_erase_distinct_memory_identities(self):
+        a, before = self._prompt(self.old)
+        b, after = self._prompt(self.new)
+        left = structured_prompt(a, before, {"a": "a"},
+                                 {"old": "old", "branch": "branch"})
+        right = structured_prompt(b, after, {"b": "other"},
+                                  {"new": "old", "fork": "branch"})
+        self.assertEqual(left["raw"], right["raw"])
+        self.assertIsNotNone(right["normalized"])
+        self.assertNotEqual(left["normalized"], right["normalized"])
 
     def test_timing_only_and_equal_failure(self):
         a = {"name": "summary", "status": "incomplete", "valid": False,

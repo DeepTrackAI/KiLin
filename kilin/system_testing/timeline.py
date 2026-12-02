@@ -198,12 +198,11 @@ def _relocations(recording: Recording,
 
     Notes
     -----
-    New recordings require matching rename markers when either marker is
-    present. Older recordings can establish a sibling rename through the
-    preceding and following opening configurations and independently
-    recorded trace paths, a complete close/open boundary, and unchanged
-    conversation identity. Persistent settings and source manifests are
-    checked separately by validation. Historical paths are never opened.
+    Require a matching request and completion for every internal reopen.
+    Corroborate their paths and conversation identity with independent
+    opening configurations, trace paths and close/open boundaries.
+    Persistent settings and source manifests are checked separately by
+    validation. Historical paths are never opened.
 
     """
     events = recording.events
@@ -267,29 +266,27 @@ def _relocations(recording: Recording,
                              or (e.event_type ==
                                  "gui.project.rename.completed"
                                  and op.end_sequence < e.sequence < upper))]
+            request = one(relevant, "gui.project.rename.requested")
+            result = one(relevant, "gui.project.rename.completed")
+            identity = request.details.get("rename_id")
+            if (not isinstance(identity, str) or not identity or
+                    identity in identities or
+                    request.path != _PROJECT or result.path != _PROJECT or
+                    not lower < request.sequence < close.start_sequence <
+                    op.start_sequence <= op.end_sequence <
+                    result.sequence < upper or
+                    request.details != result.details or
+                    request.details.get("conversation_id") != active or
+                    _historical_directory(request.details.get(
+                        "source_directory")) != source or
+                    _historical_directory(request.details.get(
+                        "destination_directory")) != destination):
+                raise ValueError("Uncorrelated project rename markers.")
+            consumed.update((request.sequence, result.sequence))
+            identities.add(identity)
             relocation = {"source_directory": str(source),
                           "destination_directory": str(destination),
-                          "provenance": "inferred"}
-            if relevant:
-                request = one(relevant, "gui.project.rename.requested")
-                result = one(relevant, "gui.project.rename.completed")
-                identity = request.details.get("rename_id")
-                if (not isinstance(identity, str) or not identity or
-                        identity in identities or len(relevant) != 2 or
-                        request.path != _PROJECT or result.path != _PROJECT or
-                        not lower < request.sequence < close.start_sequence <
-                        op.start_sequence <= op.end_sequence <
-                        result.sequence < upper or
-                        request.details != result.details or
-                        request.details.get("conversation_id") != active or
-                        _historical_directory(request.details.get(
-                            "source_directory")) != source or
-                        _historical_directory(request.details.get(
-                            "destination_directory")) != destination):
-                    raise ValueError("Uncorrelated project rename markers.")
-                consumed.update((request.sequence, result.sequence))
-                identities.add(identity)
-                relocation.update(provenance="recorded", rename_id=identity)
+                          "provenance": "recorded", "rename_id": identity}
             operations[i] = replace(op, request={
                 **op.request, "requested_conversation_id": active,
                 "relocation": relocation,

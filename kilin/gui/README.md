@@ -102,7 +102,9 @@ preserving explicit line breaks and indentation. Other code blocks retain
 their horizontal scrolling behavior.
 Files attached to a message are first added to the project's sources and
 indexed, without the add dialog; the question then lists their `sources/`
-paths. The question shows them as chips that open the workspace tree there.
+paths under `Attached files:`. The question shows valid managed-relative
+paths as chips that open the workspace tree there. Other attachment text is
+displayed literally, without workspace actions.
 If an attached source still needs a role, KíLín instead opens the source
 organization editor and keeps the question and imported paths in the composer.
 Review the roles, close the editor, and send the draft explicitly.
@@ -184,15 +186,11 @@ creates it. A chosen folder that is missing or not mounted is skipped with
 a note, and setup asks again. Changing it restarts the engine, so it is
 offered only on the start screen. Existing projects are never moved.
 
-For installed versions upgraded from before 7 November 2026, KíLín also
-checks the previous user-data `workspaces/` location for a direct subfolder
-containing `profile.ini`. If found, setup offers **Use existing projects**
-and displays the old directory; the user must explicitly select it. The
-folder is rechecked before saving and the engine restarts to discover its
-projects normally. This only changes the saved projects-folder preference:
-there is no automatic copy, deletion, or migration of sources, indexes, or
-conversations. A saved choice (or `KILIN_WORKSPACES_DIR`) remains authoritative.
-Projects with outdated or invalid profiles may still require separate repair.
+Browse can explicitly select any existing projects folder, including a folder
+used by an earlier installation. KíLín does not search former default
+locations or migrate their project files. Projects must satisfy the current
+profile and workspace format. A saved choice (or `KILIN_WORKSPACES_DIR`)
+remains authoritative.
 Cancelling Browse and failures when choosing a folder return to setup so the
 user can choose again.
 
@@ -574,13 +572,11 @@ settings remain authoritative: later changes to packaged defaults or user
 preferences affect new projects, not existing ones. To change an existing
 project's choices, use Settings rather than deleting its saved profile.
 
-Earlier KíLín versions stored effort levels, router models, and search depth
-in `effort_levels.json`, and model substitutions in `model_choices.json`.
-When opening an older project, the GUI imports compatible values into
-`profile.ini` and removes the legacy files after saving the settings.
-Customized per-level retrieval counts in legacy data can supply the new
-search-depth steps; unchanged legacy defaults do not override the current
-search-depth defaults. Changing a language model does not rebuild the index;
+Historical `effort_levels.json` and `model_choices.json` files are ignored
+and left untouched. Back up these files and transfer any desired old choices
+explicitly through Settings. An effort-level record contains only `name` and
+`model`; retrieval depth is configured separately. Changing a language
+model does not rebuild the index;
 changing the embedding model (also a dropdown of cached embedding models)
 or query format requires confirmation and rebuilds it. A note above the
 levels appears only when the selected backend's packages are not installed.

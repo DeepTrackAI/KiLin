@@ -32,8 +32,8 @@ identifiers supplied by a project or caller. The identifiers use the form
 
 All eight values must be nonempty strings. Core router selection reads the
 project's saved ``[router]`` setting first; the packaged router default
-is used only when the project has no saved or legacy router. Explicit
-``RAGSession(router_model=...)`` overrides the saved selection for that
+is used when the project has no saved router or supplied initial choice.
+Explicit ``RAGSession(router_model=...)`` overrides the saved selection for that
 session. The GUI may save a user-preference router for a newly created
 project. These defaults do not automatically download a model.
 

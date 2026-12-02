@@ -40,11 +40,9 @@ semantics.
 
 GUI appearance and view-only actions are not replay inputs. Older recordings
 or direct core-only sessions that do not contain the required command and
-creation metadata are not complete reference experiments. No migration of traces or
-inference of missing commands is attempted. A narrow exception for earlier
-recordings is an already-recorded internal reopening that can be identified
-as a successful sibling-directory rename from independent path and lifecycle
-metadata. Such identification is reported as a validation warning.
+creation metadata are not complete reference experiments. No migration of
+traces or inference of missing commands is attempted. Regenerate references
+that lack the current recording protocol.
 
 ## Inspecting a recording
 
@@ -94,12 +92,11 @@ supported detached-writer case is an active conversation archived by a
 recorded successful deletion. A project rename is validated using matching
 request/completion markers around a successful close and internal reopening,
 corroborated by recorded directory paths and the restored conversation.
-For older traces without either marker, only independently corroborated
-sibling moves are accepted. Incomplete markers, same-directory internal
-reopens, mismatched active conversations, failed renames, and persistent
-configuration mutations remain blocking issues. Recorded absolute paths
-are compared lexically in their original platform's path syntax, never
-opened on the inspection machine.
+Missing or incomplete rename markers, same-directory internal reopens,
+mismatched active conversations, failed renames, and persistent configuration
+mutations are blocking issues. Recorded absolute paths are compared
+lexically in their original platform's path syntax, never opened on the
+inspection machine.
 
 The source checks use recorded copy outcomes and historical indexing
 manifests. The final managed source inventory and content hashes must agree
@@ -180,19 +177,21 @@ automatically replaces or deletes a workspace.
 
 ### Semantic source organization
 
-Recordings with the headless semantic command protocol retain creation and
-lifecycle observations, correlated inspect/preview/apply/initialize/reconcile
-commands, explicit edits, accepted revision/digest and question-start
-semantic identity. Validation verifies their chronological chain, validates
+Complete recordings require creation and lifecycle observations, accepted
+revision/digest and question-start semantic identity. Executed semantic
+commands (inspect, preview, apply, initialize and reconcile) require
+correlated requests and outcomes, including explicit edits. Validation
+verifies their chronological chain, validates
 explicit edits with the core's pure transformations, checks recorded automatic
 relationship deltas against the proposal and requires the final saved
 [semantic source organization](source_manifest.md) to match its recorded state.
 Physical indexing manifests remain separate. A direct core mutation without a
 correlated replayable command, missing or externally replaced metadata,
 incomplete preview linkage, stale question identity, or unrecorded mutation
-blocks validation. Older recordings without the command protocol retain the
-previous default-only additive validation rules; nontrivial older semantic
-histories cannot be reconstructed safely.
+blocks validation. Recordings without the current semantic command protocol
+are rejected, even for empty workspaces or unchanged default roles. A saved
+manifest or core reconciliation history alone cannot establish a replayable
+semantic history.
 
 Replay executes semantic commands through the ordinary headless engine. It
 rebinds preview requests to the actual replay revision and digest and uses the
@@ -326,15 +325,15 @@ while the changed provenance remains observable. `comparison.complete`
 means the full valid command histories align, not that their outputs match
 or that every metric is available.
 
-`comparison.data` is a JSON-compatible snapshot with `format_version`,
-`original`, `replayed`, `alignment`, `summary`, `operations`, `final_state`,
-`embedding_evaluation`, `files`, and `report_issues`. The workspace sections
-include validation issues, recorded model/environment provenance, command
-counts, final catalogs, and token coverage. Alignment includes the mapped
-conversation IDs and turn UUIDs and any unmatched command suffixes. Each
-operation retains intermediate stage observations, source manifests and
-settings differences. Each matched committed question is counted once,
-including when its turn is inherited in multiple branches.
+`comparison.data` is a JSON-compatible snapshot with `format_version`
+(currently 2), `original`, `replayed`, `alignment`, `summary`, `operations`,
+`final_state`, `embedding_evaluation`, `files`, and `report_issues`. The
+workspace sections include validation issues, recorded model/environment
+provenance, command counts, final catalogs, and token coverage. Alignment
+includes the mapped conversation IDs and turn UUIDs and any unmatched
+command suffixes. Each operation retains intermediate stage observations,
+source manifests and settings differences. Each matched committed question
+is counted once, including when its turn is inherited in multiple branches.
 
 ### Metrics and coverage
 
@@ -392,14 +391,18 @@ unverified or changed inputs. Unlocalized changes and unavailable metrics
 remain explicit. Later changed question numbers are possible downstream
 observations, not evidence of causality. Unmatched operations, timing and
 final file inventories are covered by the existing independent diagnostics.
-Older reports remain readable without this optional field.
+Supported-format reports remain readable without this optional field.
 
 ### Context, tool coverage and independent inspection
 
 Each side's independent event inventory and saved-question observations are
-retained even without alignment. Unverified saved text from an invalid
-recording is labeled as such; unmatched questions do not contribute to paired
-metrics. Aligned history selections resolve branch-local turn numbers through
+retained even without alignment. Comparison report format 2 requires
+independent event counts reconciling with each side's event total. These
+counts are not inferred from aligned stages or outside-command observations.
+Regenerate unsupported or incomplete reports using the current comparison
+implementation; older reports are not migrated in place. Unverified saved
+text from an invalid recording is labeled as such; unmatched questions do
+not contribute to paired metrics. Aligned history selections resolve branch-local turn numbers through
 validated saved prefixes and the reconstructed identity map. Memory inventories
 compare mapped turn/role identities and origins without regard to inventory
 order; retrieval order, content fingerprints, priorities and scores remain
@@ -407,13 +410,13 @@ separate. Missing observations and unknown identities are unavailable, not
 empty selections.
 
 In addition to raw rendered prompts, structured-input comparisons normalize
-only corroborated memory headers in the final user message. Legacy headers
-must agree with the selected-memory record's label, role, UUID and origins;
-current headers must agree with its label, role and deterministic turn label.
-Both formats are mapped to the same recorded identity for diagnostics.
-Ordinary question text and memory content remain unchanged. Ambiguous or
-uncorroborated headers are unavailable. Neither model input nor trace data
-are changed; raw rendered-prompt comparison still uses the actual input.
+only corroborated memory headers in the final user message. Headers must
+agree with the selected-memory record's label, role and deterministic
+prompt-local turn label. The label is mapped to the recorded identity for
+diagnostics. Ordinary question text and memory content remain unchanged.
+Obsolete, ambiguous or uncorroborated headers are unavailable. Neither model
+input nor trace data are changed; raw rendered-prompt comparison still uses
+the actual input.
 
 Functional tool-summary comparisons separate known elapsed-time and plan-time
 fields. Explicit incomplete or invalid outcomes remain visible even when
@@ -633,8 +636,15 @@ retain their format and interpretation.
 - `kilin.system_testing.analysis` presents comparison snapshots as escaped
   HTML and Markdown. It includes answer and operation explorers, batch
   summaries, event inventories, and optional exact local trace text
-  verified against its recorded hashes. Rendering does not load models or
-  revalidate a saved report.
+  verified against its recorded hashes. Optional local event details and
+  exact-text lookups use the same trace decoder and reference verification
+  as validation and replay. Each workspace is decoded once per render,
+  across conversations. Local decoding issues remain visible, including
+  issues in incomplete standalone recordings. Event details with decoding
+  failures are labelled unverified; they may contain independently expanded
+  fields and are not claimed to be either raw or fully verified data.
+  Original trace files are unchanged. Rendering does not load models,
+  revalidate a saved report, or change its metrics.
 
 ### Release verification
 

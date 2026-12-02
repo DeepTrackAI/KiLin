@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from collections import Counter
 from copy import deepcopy
-from datetime import datetime
 import json
 import re
 
@@ -38,10 +37,6 @@ __all__ = []
 _CONTEXT = ("history.selection.result", "memory.sync.result",
             "project.memory.sync.result", "conversation_memory.retrieved")
 _HEADER = re.compile(
-    r"Memory (M[1-9]\d*) \| (user|assistant) \| UUID (\S+) \| "
-    r"([^\n|]+) \| (.+)"
-)
-_LOCAL_HEADER = re.compile(
     r"Memory (M[1-9]\d*) \| (user|assistant) \| Turn (T[1-9]\d*)"
 )
 _MEMORY_HEADING = (
@@ -245,29 +240,14 @@ def _header(record: dict, line: str, turns: dict[str, str],
         Expected prompt-local label for the selected turn UUID.
 
     """
-    match = _LOCAL_HEADER.fullmatch(line)
-    if match:
-        label, role, turn = match.groups()
-        if (label, role, turn) != (
-            record["label"], record["role"], local_turn
-        ):
-            raise ValueError("Memory header does not match selected memory.")
-    else:
-        match = _HEADER.fullmatch(line)
-        if not match:
-            raise ValueError("Memory header does not match recorded format.")
-        label, role, uid, stamp, origins = match.groups()
-        # Corroborate legacy metadata before normalizing it.
-        if datetime.fromisoformat(stamp).utcoffset() is None:
-            raise ValueError("Memory timestamp has no timezone.")
-        expected = ", ".join(
-            f"{o['conversation_id']} turn {o['turn_number']}"
-            for o in record["origins"]
-        )
-        if (label, role, uid, origins) != (
-            record["label"], record["role"], record["turn_uuid"], expected
-        ):
-            raise ValueError("Memory header does not match selected memory.")
+    match = _HEADER.fullmatch(line)
+    if not match:
+        raise ValueError("Memory header does not match recorded format.")
+    label, role, turn = match.groups()
+    if (label, role, turn) != (
+        record["label"], record["role"], local_turn
+    ):
+        raise ValueError("Memory header does not match selected memory.")
     identity = _memory_record(record, turns, conversations)
     return f"Memory {label} | {_key(identity)}"
 

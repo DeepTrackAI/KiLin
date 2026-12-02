@@ -27,15 +27,21 @@ class TestSelectedSourceAccess(unittest.TestCase):
     """Test selected-file authorization and containment."""
 
     def test_manifest_is_authoritative_even_when_empty(self) -> None:
-        indexed = SimpleNamespace(path=Path("paper.tex"))
-        context = SimpleNamespace(
-            chunks=[indexed], source_files=lambda: {},
-        )
-        self.assertEqual(selected_paths(context), frozenset())
-        del context.source_files
-        self.assertEqual(
-            selected_paths(context), frozenset({Path("paper.tex")})
-        )
+        indexed = SimpleNamespace(path=Path("stale.tex"))
+        context = SimpleNamespace(chunks=[indexed])
+        for inventory in ({}, {Path("unindexed.tex"): 12}):
+            with self.subTest(inventory=inventory):
+                context.source_files = lambda: inventory
+                self.assertEqual(selected_paths(context), frozenset(inventory))
+
+    def test_source_inventory_is_required(self) -> None:
+        indexed = SimpleNamespace(path=Path("stale.tex"))
+        for fields in ({}, {"source_files": None}, {"source_files": {}}):
+            with self.subTest(fields=fields):
+                context = SimpleNamespace(chunks=[indexed], **fields)
+                with self.assertRaisesRegex(RuntimeError,
+                                            "ToolContext.source_files"):
+                    selected_paths(context)
 
     def test_only_selected_regular_workspace_files(self) -> None:
         with TemporaryDirectory() as temporary:

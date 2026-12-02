@@ -25,7 +25,7 @@ from kilin.tools._shared.report_templates import parse_template
 from kilin.tools.project_summary import _configuration as _config
 from kilin.project_type import project_type, with_project_routing
 from kilin.tools._contract import ToolRequest
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import registered_tools
 from kilin.tools.project_summary import (
     SHIPPED_TEMPLATES_DIR,
     TEMPLATE_CHOOSE,
@@ -812,7 +812,7 @@ class TestTemplates(_Project):
                     {"unknown": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_settings(bad, "x")
-        self.assertIn("project_summary", TOOL_REGISTRY)
+        self.assertIn("project_summary", registered_tools())
         shipped = {r.destination for r in workspace_resources(
             ProjectSummarySettings())}
         self.assertEqual(shipped, {

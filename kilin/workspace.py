@@ -114,7 +114,7 @@ Examples
 --------
 >>> import kilin
 >>> project = kilin.prepare_sources_workspace(
-...     ["/path/to/source_repository"], kilin.PROJECT_TYPE_IDS[0],
+...     ["/path/to/source_repository"], kilin.project_type_ids()[0],
 ...     "/path/to/new_workspace",
 ... )
 

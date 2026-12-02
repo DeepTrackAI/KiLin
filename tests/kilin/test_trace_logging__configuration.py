@@ -18,11 +18,12 @@ import warnings
 
 from kilin import _trace_project
 from kilin._trace_configuration import (
+    CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
-    CONFIGURATION_REFERENCE,
-    configuration_bytes,
-    configuration_reference,
+    configuration_content_bytes,
+    configuration_content_reference,
 )
+from kilin.system_testing.traces import read_recording
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
 
 
@@ -117,9 +118,10 @@ class TestConfigurationRecording(unittest.TestCase):
         ):
             self.assertEqual(rows[full]["details"], expected)
             self.assertEqual(rows[reference]["details"],
-                             configuration_reference(
+                             configuration_content_reference(
                                  rows[full]["event"]["sequence"],
-                                 configuration_bytes(expected),
+                                 configuration_content_bytes(expected),
+                                 expected["behavior"]["project"],
                              ))
         self.assertNotEqual(rows[0]["event"]["trace_id"],
                             rows[1]["event"]["trace_id"])
@@ -132,7 +134,8 @@ class TestConfigurationRecording(unittest.TestCase):
         reordered = dict(reversed(list(self.config.items())))
         reordered["profile"] = {"thinking": False, "temperature": 0.0}
         self._emit(logger, reordered)
-        self.assertIn(CONFIGURATION_REFERENCE, self._nodes()[-1]["details"])
+        self.assertIn(CONFIGURATION_CONTENT_REFERENCE,
+                      self._nodes()[-1]["details"])
         for value in (1.0, True, 1):
             changed = _configuration(self.root, value)
             self._emit(logger, changed)
@@ -155,7 +158,146 @@ class TestConfigurationRecording(unittest.TestCase):
                 else:
                     changed[key]["extra"] = "changed"
                 self._emit(logger, changed)
+                if key == "behavior":
+                    node = self._nodes()[-1]
+                    self.assertIn(CONFIGURATION_CONTENT_REFERENCE,
+                                  node["details"])
+                    self.assertEqual(node["details"]["project"],
+                                     changed["behavior"]["project"])
+                    recording = read_recording(self.root)
+                    self.assertFalse(recording.issues, recording.issues)
+                    self.assertEqual(recording.events[-1].details, changed)
+                else:
+                    self.assertEqual(self._nodes()[-1]["details"], changed)
+
+    def test_relocated_paths_reuse_one_complete_snapshot_across_runs(self):
+        expected = []
+        for project in (str(self.root), "../KíLín moved", None,
+                        "C:\\workspace\\copy", str(self.root)):
+            logger = self._logger()
+            data = deepcopy(self.config)
+            data["behavior"]["project"] = project
+            self._emit(logger, data)
+            expected.append(data)
+            logger.close()
+        rows = self._nodes()
+        first = rows[0]
+        encoded = configuration_content_bytes(expected[0])
+        self.assertEqual(first["details"], expected[0])
+        for row, data in zip(rows[1:], expected[1:]):
+            self.assertEqual(row["details"], configuration_content_reference(
+                first["event"]["sequence"], encoded,
+                data["behavior"]["project"],
+            ))
+        recording = read_recording(self.root)
+        self.assertFalse(recording.issues, recording.issues)
+        observations = [event for event in recording.events
+                        if event.event_type == CONFIGURATION_EVENT]
+        self.assertEqual([event.details for event in observations], expected)
+        self.assertEqual([event.metadata for event in observations],
+                         [node["event"] for node in rows])
+        self._assert_recording_identity()
+
+    def test_missing_path_and_other_settings_are_not_relocated(self):
+        logger = self._logger()
+        incomplete = deepcopy(self.config)
+        del incomplete["behavior"]["project"]
+        self._emit(logger, incomplete)
+        explicit_null = deepcopy(self.config)
+        explicit_null["behavior"]["project"] = None
+        self._emit(logger, explicit_null)
+        self.assertEqual(self._nodes()[-1]["details"], explicit_null)
+        self._emit(logger, incomplete)
+        self.assertEqual(self._nodes()[-1]["details"], incomplete)
+        for key, value in (("prompt", "changed"), ("extra", "new")):
+            with self.subTest(key=key):
+                self._emit(logger)
+                changed = deepcopy(self.config)
+                changed["behavior"]["project"] = "renamed"
+                changed["behavior"][key] = value
+                self._emit(logger, changed)
                 self.assertEqual(self._nodes()[-1]["details"], changed)
+        self._emit(logger)
+        changed = deepcopy(self.config)
+        changed["behavior"]["project"] = "renamed"
+        changed["extra"] = {"project": "independent path"}
+        self._emit(logger, changed)
+        self.assertEqual(self._nodes()[-1]["details"], changed)
+
+    def test_relocated_reference_uses_one_project_read_and_write(self):
+        logger = self._logger()
+        self._emit(logger)
+        changed = deepcopy(self.config)
+        changed["behavior"]["project"] = "relocated"
+        with (
+            patch.object(_trace_project, "_read_object",
+                         wraps=_trace_project._read_object) as read,
+            patch.object(_trace_project, "atomic_write_text",
+                         wraps=_trace_project.atomic_write_text) as write,
+        ):
+            self._emit(logger, changed)
+        self.assertIn(CONFIGURATION_CONTENT_REFERENCE,
+                      self._nodes()[-1]["details"])
+        self.assertEqual(sum(call.args[0] == self.path
+                             for call in read.call_args_list), 1)
+        self.assertEqual(sum(call.args[0] == self.path
+                             for call in write.call_args_list), 1)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(write.call_count, 2)
+
+    def test_small_relocated_payload_remains_full(self):
+        logger = self._logger()
+        minimal = {key: {} for key in self.config}
+        minimal["behavior"]["project"] = "a"
+        self._emit(logger, minimal)
+        minimal["behavior"]["project"] = "b"
+        self._emit(logger, minimal)
+        self.assertEqual(self._nodes()[-1]["details"], minimal)
+
+    def test_small_unchanged_payload_remains_full(self):
+        logger = self._logger()
+        minimal = {key: {} for key in self.config}
+        minimal["behavior"]["project"] = "a"
+        self._emit(logger, minimal)
+        self._emit(logger, minimal)
+        self.assertEqual(self._nodes()[-1]["details"], minimal)
+
+    def test_concurrent_relocation_references_keep_each_observed_path(self):
+        first, second = self._logger(), self._logger()
+        self._emit(first)
+        barrier = Barrier(2)
+
+        def run(logger, prefix):
+            for number in range(3):
+                data = deepcopy(self.config)
+                data["behavior"]["project"] = f"{prefix}/{number}"
+                barrier.wait(timeout=10)
+                self._emit(logger, data)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tasks = [pool.submit(run, logger, prefix)
+                     for logger, prefix in ((first, "first"),
+                                            (second, "second"))]
+            for task in tasks:
+                task.result(timeout=30)
+        first.close()
+        second.close()
+        rows = self._nodes()
+        target = rows[0]["event"]["sequence"]
+        for node in rows[1:]:
+            self.assertEqual(node["details"][CONFIGURATION_CONTENT_REFERENCE]
+                             ["sequence"], target)
+        recording = read_recording(self.root)
+        self.assertFalse(recording.issues, recording.issues)
+        for logger, paths in ((first, [str(self.root)] +
+                               [f"first/{i}" for i in range(3)]),
+                              (second, [f"second/{i}" for i in range(3)])):
+            actual = [event.details["behavior"]["project"]
+                      for event in recording.events
+                      if event.event_type == CONFIGURATION_EVENT
+                      and event.metadata["trace_id"] == logger.trace_id]
+            self.assertEqual(actual, paths)
+        self._assert_recording_identity()
 
     def test_separate_workspaces_and_conversation_traces(self):
         logger = self._logger()
@@ -265,11 +407,14 @@ class TestConfigurationRecording(unittest.TestCase):
                                            expected[trace_id][position])
             positions[trace_id] += 1
             sequence = event["sequence"]
-            encoded = configuration_bytes(configuration)
+            encoded = configuration_content_bytes(configuration)
             if latest is not None and latest[1] == encoded:
-                self.assertEqual(row["details"], configuration_reference(
-                    latest[0], encoded
-                ))
+                self.assertEqual(
+                    row["details"], configuration_content_reference(
+                        latest[0], encoded,
+                        configuration["behavior"]["project"]
+                    )
+                )
             else:
                 self.assertEqual(row["details"], configuration)
                 latest = (sequence, encoded)
@@ -365,7 +510,7 @@ print(logger.trace_id)
                 next_logger = self._logger()
                 self._emit(next_logger)
                 next_logger.close()
-                self.assertIn(CONFIGURATION_REFERENCE,
+                self.assertIn(CONFIGURATION_CONTENT_REFERENCE,
                               self._nodes()[-1]["details"])
 
     def test_disabled_trace_performs_no_configuration_io(self):

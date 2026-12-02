@@ -419,12 +419,13 @@ the returned snapshot is still committed and must not be retried as if it
 had rolled back. Lifecycle refresh emits `source_organization.reconciled`
 with the same state and identity fields when it changes the manifest. Initial
 creation is part of the existing creation operation, not a separate mutation.
-System-test validation of older recordings without the semantic command
-protocol is limited to default-only additive lifecycle histories with a
-complete revision/digest chain. Recordings with the current protocol can
-include explicit edits, declarations and automatic-discovery outcomes, but
-must contain the complete chronological history. Direct core mutations
-without corresponding replayable engine commands are not replayable. See
+System-test validation requires the current semantic command protocol and
+the complete chronological history, including for default-only assignments.
+Recorded creation and lifecycle observations, accepted revision/digest, and
+question-start identities must form a consistent history ending at the saved
+semantic state. Explicit edits, declarations and automatic-discovery outcomes
+are supported. Direct core mutations without corresponding replayable engine
+commands are not replayable. See
 [semantic source organization in system testing](system_testing.md#semantic-source-organization).
 
 The [headless engine protocol](gui_protocol.md#semantic-source-commands)
