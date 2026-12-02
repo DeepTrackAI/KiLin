@@ -773,6 +773,15 @@ def _state(data):
     body += _section("Recorded environments and model identities", _pair(
         *[_raw({k: data[s].get(k) for k in ("environments", "models")})
           for s in SIDES]))
+    if any("plugin_provenance" in data[s] for s in SIDES):
+        body += _section("Recorded plugin identities", _pair(
+            *[_raw(data[s].get("plugin_provenance")) for s in SIDES]))
+        changes = [(op.get("original_sequence"), pair)
+                   for op in data["operations"]
+                   for pair in _list(op.get("plugin_provenance"))
+                   if pair.get("status") != "equal"]
+        body += _section("Plugin identity differences and unknowns",
+                         _table(("Sequence", "Observation"), changes))
     return body
 
 
@@ -818,6 +827,9 @@ def overview(data: dict) -> str:
          len(_list(data[side].get("operations")))) for side in SIDES])
     body += _section("Validation and alignment diagnostics", _diagnostics(
         data), expanded=a.get("status") != "complete")
+    if "first_divergence" in data:
+        body += _section("First observed divergence (not causal)",
+                         _raw(data["first_divergence"]), expanded=True)
     body += "<h3>Question agreement</h3>"
     if not questions:
         body += "<p>No aligned committed question pairs.</p>"

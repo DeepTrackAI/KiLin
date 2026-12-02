@@ -1002,3 +1002,20 @@ details[open]::details-content { block-size: auto; }
 .memory-manage-state { font-size: 11px; color: var(--muted); }
 .memory-manage-action { flex: 0 0 auto; font-size: 12px; }
 .memory-messages-pages { margin-top: 8px; }
+
+/* Application-level plugin management, independent of project Tools. */
+#settings-plugins { margin: 12px 0; padding: 0; border: 0; }
+.plugin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.plugin-actions button { min-width: 0; }
+.plugin-path, .plugin-diagnostic { overflow-wrap: anywhere; white-space: pre-wrap; }
+.plugin-candidate { margin-top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.plugin-candidate p { margin: 6px 0; font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.plugin-group { border-top: 1px solid var(--line); padding: 9px 0; }
+.plugin-group > summary { cursor: pointer; font-size: 13px; font-weight: 650; }
+.plugin-entry { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.plugin-entry:last-child { border-bottom: 0; }
+.plugin-entry-header { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.plugin-entry-header code { font-weight: 650; overflow-wrap: anywhere; }
+.plugin-entry .hint { margin: 4px 0; }
+.plugin-entry .plugin-actions { margin-top: 6px; }
+.plugin-pending { margin: 10px 0; }

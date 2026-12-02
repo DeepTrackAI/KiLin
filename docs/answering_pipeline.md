@@ -268,7 +268,9 @@ historical assistant assertions from current documentary evidence. Search hits h
 budget. Completed turns retain only navigational identities in
 `parameters.memory_references`, not copies of remembered text or summaries.
 The GUI requests the current question or answer summary from the origin
-conversation trace when the memory note is expanded. The trace operation
+conversation trace when the memory note is expanded. Model-facing memory
+headers use local message and turn labels, never regenerated UUIDs or
+execution timestamps. The trace operation
 retains the complete router-generated answer summary independently of the
 bounded, saved routing representation. Neither memory notes nor generated
 summaries are independent source `Evidence`.

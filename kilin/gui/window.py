@@ -60,6 +60,7 @@ import sys
 from PySide6.QtCore import (
     QObject,
     QProcess,
+    QProcessEnvironment,
     QRectF,
     Qt,
     QTimer,
@@ -85,6 +86,7 @@ from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QWidget
 
 from kilin._project_creation import cleanup_stopped_creation
 from kilin.conversation_format import conversation_state
+from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.gui._paths import (
     available_legacy_workspace_directory,
     default_workspace_directory,
@@ -301,8 +303,12 @@ class ChatBridge(QObject):
     saveProjectBehavior(project, scope, intent_id, ...)
         Submit one revision-checked project behavior editor.
 
-    **Tool settings.**
+    **Application plugins and project tool settings.**
 
+    choosePluginPath(kind)
+        Select a tool package folder or project-type JSON file.
+    managePlugins(request_json)
+        Forward a correlated application-level plugin management request.
     requestToolSettings()
         Ask for the open project's tools and their settings.
     saveToolSettings(name, settings_json)
@@ -1243,6 +1249,49 @@ class ChatBridge(QObject):
             "request_id": request_id,
         })
 
+    @Slot(str, result=str)
+    def choosePluginPath(self, kind: str) -> str:
+        """Select a candidate without importing or installing its code.
+
+        Parameters
+        ----------
+        kind: str
+            Tool package folder or project_type JSON file.
+
+        Returns
+        -------
+        str
+            Selected source path, or an empty string on cancellation.
+
+        """
+
+        if kind == "tool":
+            return QFileDialog.getExistingDirectory(
+                None, "Choose a tool package folder"
+            )
+        if kind == "project_type":
+            path, _ = QFileDialog.getOpenFileName(
+                None, "Choose a project type", "", "JSON files (*.json)"
+            )
+            return path
+        return ""
+
+    @Slot(str)
+    def managePlugins(self, request_json: str) -> None:
+        """Forward one plugin management request to the engine.
+
+        Parameters
+        ----------
+        request_json: str
+            JSON request envelope with its operation and explicit trust.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "plugin_management",
+            "request": json.loads(request_json),
+        })
+
     @Slot()
     def requestToolSettings(self) -> None:
         """Ask for the open project's tools and their settings."""
@@ -1877,7 +1926,13 @@ class ChatWindow(QMainWindow):
         self._update_icon()
 
         # Model work belongs in a child process so Stop can interrupt it.
+        # Keep the application, not just its replaceable engine, in the
+        # runtime cohort. Engine recovery must never activate pending code.
+        plugin_root = _ensure_runtime()
         self.process = QProcess(self)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("KILIN_PLUGINS_DIR", str(plugin_root))
+        self.process.setProcessEnvironment(environment)
         self.process.setWorkingDirectory(str(ROOT))
         self.process.started.connect(self._send_pending)
         self.process.started.connect(self._process_started)

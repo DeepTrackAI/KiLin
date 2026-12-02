@@ -1,0 +1,186 @@
+# Authoring your own KíLín plugins
+
+## Choose the smallest extension
+
+A project type is declarative: use JSON alone to configure source types,
+answering instructions, intents, history, retrieval and existing tools. Add
+Python only for an operation that needs explicit behavior, such as a
+measurement, validated structured output or a deterministic analysis. A
+Python tool plugin and its project-type JSON are independent artifacts; the
+JSON selects the tool by ID and supplies settings. They use the same contracts
+as bundled components. User plugins do not require changes to KíLín itself.
+
+The [Python API v1](PLUGIN_API.md) and [project-type schema v1](PROJECT_TYPE_SCHEMA.md)
+are the authoring contracts. The [example pack](../examples/plugins/README.md)
+contains complete source packages and matching JSON. It is included in the
+source distribution, not installed as executable tools in the wheel.
+
+## A repeatable development loop
+
+1. Specify the task, accepted inputs, expected answer/evidence and output
+   files, settings and bounds, how to handle absence of data, and whether a
+   user choice or local model call is necessary. Write deterministic examples
+   of success, failure and cancellation before implementing.
+2. Choose a unique stable ID. Keep a draft directory outside the user plugin
+   store. Write `__init__.py` exposing `PLUGIN = Tool(...)`, with an explicit
+   individual version and literal `api_version=1`. Keep package-local imports
+   relative. A minimal tool needs no metadata files; more advanced tools can
+   declare their own settings metadata, defaults and workspace resources.
+3. Use only supported `kilin.tools` imports and the supplied request/context
+   services. Reject unknown or invalid settings; use JSON-compatible dataclass
+   values. Keep model work bounded, verify evidence and output before
+   returning, use recorded interaction helpers, and let cancellation
+   propagate. Do not depend on other plugins or private host modules.
+4. Review the complete draft as executable code before running any validation
+   that imports Python. Check import-time side effects, dependency imports,
+   file paths, subprocesses, network operations and possible data disclosure.
+   Use structural validation first; it does not import candidate Python.
+5. Run isolated trusted validation, then deterministic execution tests with
+   synthetic inputs. Exercise invalid settings and missing sources/services,
+   multiple selections, cancellation, repeat runs, and safe output naming.
+   Validation alone does not run the tool or demonstrate its correctness.
+6. Validate the matching JSON structurally, install or update both artifacts
+   with the core API or the desktop Plugins panel, then close every process
+   using that store. Restart and check catalog diagnostics and tool binding.
+   Use a disposable workspace before testing on valuable data.
+7. Increment the individual version when changing behavior or resources;
+   source digests also change even when a version is accidentally unchanged.
+   Review updates for compatibility with saved workspace settings. Never edit
+   an installed package while a runtime is active.
+
+## Developing with a frontier LLM
+
+A frontier LLM can draft a plugin without having access to the whole KíLín
+repository or to the user's data. Provide these three reference documents,
+only the relevant example files, and a small fictional input/output example.
+Do not upload real workspaces, papers, credentials, trace contents or
+confidential research unless you have separately decided that the provider
+may receive them. Neither authoring nor installing a plugin requires a
+frontier-model service, API key, or network access from KíLín.
+
+A useful starting prompt (replace the placeholders):
+
+```text
+Implement a KíLín user plugin for [task] using the supplied Python tool API
+v1, project-type JSON schema v1, and examples. Do not modify the host package.
+Return a folder named [tool_id] with __init__.py exposing PLUGIN, any local
+modules/resources, and a separate [type-id].json. Use only public kilin.tools
+imports and the standard library unless I approve another dependency.
+
+Inputs: [selected sources, user request, settings].
+Outputs: [answer, exact evidence, machine-readable summary, optional file].
+Bounds: [maximum work, input size, token or output limits].
+Failure and cancellation behavior: [what must be preserved, what to report].
+
+Use a JSON-compatible settings dataclass and explicit validators. Declare
+api_version=1 and an individual version. No network access, package
+installation, subprocesses or filesystem writes at import time. Do not
+introduce private host imports or dependencies on other plugins. Use safe
+workspace resource and output helpers. Do not invent evidence.
+
+Provide a minimal model-free test using controlled services and cases for
+invalid settings, missing inputs, cancellation and repeated execution.
+Explain all file access and any optional services. If the required capability
+is absent from the documented API, explain the limitation instead of
+inventing an interface. Wait for my review before execution or installation.
+```
+
+Check the model's output against the actual API, not just against plausible
+names. Return validation diagnostics and the failing synthetic test to the
+model for a narrowly scoped correction. Re-review changed bytes. A successful
+trusted check is not a security review or proof of correctness. A plugin
+executes with the user's permissions; only install code you trust.
+
+## Safe isolated trial
+
+Run the following command from a checkout or unpacked source distribution
+with KíLín installed in the active interpreter:
+
+```bash
+python examples/plugins/check_examples.py
+```
+
+The example runner uses its own temporary user store, stages source packages,
+starts a fresh child to activate them, runs model-free tests and removes the
+temporary directory only after all children exit. It leaves the user's actual
+plugin store and workspaces unchanged. The same runner is used for the
+installed-wheel acceptance check. Its source is a template for plugin tests;
+use explicit synthetic model services and small, nonconfidential sources.
+
+To validate a draft yourself without executing candidate Python:
+
+```python
+from pathlib import Path
+from kilin import plugins
+
+candidate = Path("drafts/source_note")
+info = plugins.validate_tool(candidate)
+print(info.error, info.sha256, info.runtime_checked)
+```
+
+After reviewing the candidate, use `plugins.validate_tool(candidate,
+trusted=True)`. Check `info.available`, `info.error` and `info.warnings`.
+The validation subprocess has a timeout and disposable plugin store, but it
+is not a security sandbox. It does not execute the runner. For a JSON file,
+use `plugins.validate_project_type(path, bind_tools=False)` first; the default
+full check binds against the *current* installed catalog. A candidate tool
+that is only staged is not yet available to the current process. The
+catalog, including its selected plugin root, is fixed for that process; do
+not try to refresh it by reloading Python modules.
+
+## Installation and maintenance
+
+The desktop **Settings > Plugins** section is application-level. Choose the
+folder containing `__init__.py` (not its parent) or the individual JSON file.
+Use Check structure, then Validate after review. Install queues a new entry;
+Update on an existing user entry chooses a replacement with the same ID;
+Remove queues removal even when a plugin is broken. Distribution entries
+are read-only. Pending changes can be canceled before activation. Close all
+applications, Python processes and notebook kernels using that directory,
+then start again. Engine recovery or closing one workspace is not enough.
+
+The headless equivalents are `plugins.install_tool(path, trusted=True)`,
+`plugins.install_project_type(path)`, the explicit `update_*` and
+`uninstall_*` operations, `plugins.pending_changes()` and
+`plugins.cancel_pending_change(kind, name)`. Paths and returned records are
+described in the [plugin API](PLUGIN_API.md). Dependencies must already be
+available in the active interpreter. The manager does not install wheels,
+PyPI packages or ZIP archives or resolve dependencies. Keep drafts and tests
+under version control separately from the active plugin store. Do not edit
+its private management journal.
+
+New type IDs appear in project selection only when available. Existing
+workspaces whose type or required tool is absent remain on disk and visible
+with a diagnostic. Restore the required compatible plugin and restart;
+never rewrite a saved profile to bypass the missing requirement. Removing a
+plugin does not remove its existing workspace outputs or copied resources.
+Historical traces and comparisons remain readable; a fresh replay checks
+current availability and reports known plugin identity changes.
+
+## Acceptance checklist
+
+- Stable ID, explicit version and API/schema generation; no private imports,
+  unreviewed dependencies, or import-time model/workspace operations.
+- JSON round-trip settings, invalid and boundary inputs, defaults and
+  workspace override precedence tested.
+- Bounded work; exact source evidence and honest coverage; no unrelated file
+  access, source modifications or output overwrites.
+- Optional callbacks handled, recorded interactions, incomplete generation
+  and cancellation handled according to the host contract.
+- Structural and trusted checks succeed; real deterministic execution tests
+  succeed; installation, update and removal verified in an isolated store.
+- README documents every setting, expected inputs, output and limitations.
+  Review the complete package before each trusted execution.
+
+## Related
+
+[Python tool API](PLUGIN_API.md), [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md),
+[Security](security.md).
+
+In a source checkout, [Tutorial 160](../tutorials/160_project_types.ipynb)
+introduces project types and [Tutorial 180](../tutorials/180_create_custom_tool.ipynb)
+introduces the tool contract. The guided LLM-assisted exercises in
+[Tutorial 200](../tutorials/200_develop_project_types_with_llm.ipynb) and
+[Tutorial 210](../tutorials/210_develop_tools_with_llm.ipynb) cover requirements,
+drafting, review, correction, and model-free checks in a disposable store.
+Installation in the regular user store remains an explicit manual step.

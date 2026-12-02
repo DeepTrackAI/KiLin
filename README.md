@@ -129,10 +129,10 @@ covers setup, dependency and test requirements.
 
 ## Tutorials and documentation
 
-KíLín includes **19 progressive Jupyter notebooks** covering models,
+KíLín includes **21 progressive Jupyter notebooks** covering models,
 source processing, semantic/lexical/code retrieval, indexing, project chat,
-diagnostic traces, project types, conversation memory, custom tools, and
-an end-to-end research assistant.
+diagnostic traces, project types, conversation memory, custom tools, an
+end-to-end research assistant, and LLM-assisted plugin development.
 
 Begin with the
 [complete tutorial guide](tutorials/README.md),

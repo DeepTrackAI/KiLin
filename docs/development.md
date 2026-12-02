@@ -17,10 +17,11 @@ matrix, how to inspect changes, and what maintainers should verify.
 
 ```text
 kilin/                # Python core and optional gui/ package
-    project_types/     # Validated packaged project type definitions
+    project_types/     # Validated distribution project type definitions
     sources/           # Format-specific text readers/extractors
     retrievals/        # Search, graph, index persistence
-    tools/             # Registered built-in tools and their defaults
+    tools/             # Distribution tool descriptors and resources
+    plugins/           # User discovery, validation and managed activation
     gui/               # Optional engine, Qt bridge and web UI
 
 tests/kilin/          # Mirrored core + gui/ + tool tests
@@ -37,12 +38,13 @@ _si_article_/          # Paper work, benchmarks and source corpora
 sandbox/               # Local development workspaces; export empty
 ```
 
-The repository includes 19 numbered tutorial notebooks. They introduce
+The repository includes 21 numbered tutorial notebooks. They introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
-trace logging, project types, custom tools, and an end-to-end research
-assistant capstone. Notebook examples are not a
-substitute for production API tests and must not rely on changes to hidden
+trace logging, project types, conversation memory, custom tools, an
+end-to-end research assistant capstone, and LLM-assisted plugin development.
+Notebook examples are not a substitute for production API tests and must
+not rely on changes to hidden
 per-user files. `assets/clean_repository.ipynb` supports a controlled clean
 source export. Within `_si_article_/`, benchmark sources are included but
 benchmark run workspaces and both code/literature corpus directories are
@@ -567,6 +569,16 @@ question set, warm/cold session distinction, diagnostic tracing enabled or
 disabled, and any embedding-vector opt-in. There is no selectable trace mode.
 Do not use arbitrary CI wall-clock thresholds as correctness tests. Further
 trace/retrieval optimization requires measurements and invariance checks.
+
+## Plugin authoring acceptance
+
+The [authoring guide](PLUGIN_AUTHORING.md) and [example pack](../examples/plugins/README.md)
+are the supported starting point for external plugins. Keep examples out of
+runtime package discovery. Run `python examples/plugins/check_examples.py`
+with the checkout installed and repeat with a freshly installed wheel.
+The checker uses temporary stores, deterministic services and independent
+processes. Run the full repository test suites and distribution/native CI
+at the exact feature head; stacked branches may require manual dispatch.
 
 ## Related
 

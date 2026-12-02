@@ -48,6 +48,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/gui/__main__.py`](../kilin/gui/__main__.py) | Start the optional GUI when invoked as ``python -m kilin.gui``. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_activation.py`](../kilin/gui/_activation.py) | Ask for KíLín's passkey before the desktop window first opens. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_paths.py`](../kilin/gui/_paths.py) | Resolve user-owned GUI data paths without importing Qt. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
+| [`kilin/gui/_plugin_management.py`](../kilin/gui/_plugin_management.py) | Translate application-level plugin management into correlated protocol replies. | [GUI architecture](gui_architecture.md) | [Plugin protocol tests](../tests/kilin/gui/test_engine__plugins.py) |
 | [`kilin/gui/_report_pdf.py`](../kilin/gui/_report_pdf.py) | Render formatted report Markdown to PDF through optional Qt. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/app.py`](../kilin/gui/app.py) | Create and run KíLín's Qt desktop application. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/engine.py`](../kilin/gui/engine.py) | Run repository and model operations behind the desktop interface. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
@@ -58,6 +59,12 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/huggingface.py`](../kilin/huggingface.py) | Inspect and reuse Hugging Face's model cache. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/model_defaults.py`](../kilin/model_defaults.py) | Define shared model purposes and default model identifiers. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/model_settings.py`](../kilin/model_settings.py) | Resolve and persist auxiliary model settings in the KíLín core. | [Model management](model_management.md) | [Core tests](../tests/kilin/test_model_settings.py) |
+| [`kilin/plugins/__init__.py`](../kilin/plugins/__init__.py) | Expose headless plugin inspection, validation and management. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
+| [`kilin/plugins/_discovery.py`](../kilin/plugins/_discovery.py) | Load trusted source packages and capture portable identity. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
+| [`kilin/plugins/_lifecycle.py`](../kilin/plugins/_lifecycle.py) | Coordinate plugin activation and process-lifetime runtime leases. | [Plugin API](PLUGIN_API.md) | [Plugin management tests](../tests/kilin/test__plugin_management.py) |
+| [`kilin/plugins/_management.py`](../kilin/plugins/_management.py) | Stage and recover validated user plugin changes before discovery. | [Plugin API](PLUGIN_API.md) | [Plugin management tests](../tests/kilin/test__plugin_management.py) |
+| [`kilin/plugins/_paths.py`](../kilin/plugins/_paths.py) | Resolve and capture user-level plugin storage. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
+| [`kilin/plugins/_validation.py`](../kilin/plugins/_validation.py) | Check candidate packages in a disposable interpreter. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
 | [`kilin/project.py`](../kilin/project.py) | Create and open project workspaces independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/project_files.py`](../kilin/project_files.py) | Manage project-owned outputs and templates independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/settings_info.py`](../kilin/settings_info.py) | Read and validate shared and tool-owned setting descriptions without GUI dependencies. | [Configuration](configuration.md) | [Metadata tests](../tests/kilin/test_settings_info.py) |
@@ -215,8 +222,10 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tool_settings.py`](../kilin/tool_settings.py) | List and change the tool settings of one KíLín project. | [Configuration](configuration.md) | [Core tests](../tests/kilin/) |
 | [`kilin/system_testing/__init__.py`](../kilin/system_testing/__init__.py) | Expose experiment inspection, validation, replay, and comparison records. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/experiment.py`](../kilin/system_testing/experiment.py) | Represent, inspect, replay, and compare recorded workspaces. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/_plugin_provenance.py`](../kilin/system_testing/_plugin_provenance.py) | Decode historical plugin identities and preflight fresh replay requirements. | [Plugin API](PLUGIN_API.md) | [Plugin provenance tests](../tests/kilin/system_testing/test__plugin_provenance.py) |
 | [`kilin/system_testing/replay.py`](../kilin/system_testing/replay.py) | Execute validated chronological commands and map their outcomes. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_replay_sources.py`](../kilin/system_testing/_replay_sources.py) | Plan historical source selections and verify reproduced inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/_filesystem.py`](../kilin/system_testing/_filesystem.py) | Recognize incidental regular filesystem metadata in test inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_replay_interactions.py`](../kilin/system_testing/_replay_interactions.py) | Match recorded responses against live prompts without guessing. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/traces.py`](../kilin/system_testing/traces.py) | Decode original diagnostic events and compact span terminals. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/timeline.py`](../kilin/system_testing/timeline.py) | Reconstruct chronological recorded user commands. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -228,6 +237,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/_inspection.py`](../kilin/system_testing/_inspection.py) | Identify validated inspection-only extensions without changing strict alignment. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/reference.py`](../kilin/system_testing/reference.py) | Publish and inspect optional reference integrity receipts. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/replay_management.py`](../kilin/system_testing/replay_management.py) | Manage retained and fresh replays and record execution provenance. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/_first_divergence.py`](../kilin/system_testing/_first_divergence.py) | Locate the first observed difference in an aligned system-test replay. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_comparison_report.py`](../kilin/system_testing/_comparison_report.py) | Render and publish sibling JSON and Markdown comparison reports. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/generation.py`](../kilin/system_testing/generation.py) | Record, validate and publish scripted reference experiments. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/batch.py`](../kilin/system_testing/batch.py) | Run managed experiments and execute independent report notebooks. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -247,19 +257,20 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Configuration | 7 |
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
-| GUI architecture | 11 |
+| GUI architecture | 12 |
 | Model management | 8 |
 | Per-tool README | 59 |
+| Plugin API | 7 |
 | Project workspaces | 6 |
 | Retrieval pipeline | 32 |
 | Source pipeline | 23 |
-| System testing | 19 |
+| System testing | 21 |
 | Tool extension contracts | 27 |
 | Tool packages | 2 |
 | Trace architecture | 2 |
 | Trace recording | 1 |
 
-**Total production Python modules: 215.**
+**Total production Python modules: 225.**
 
 ## Non-Python resources and UI assets
 

@@ -107,6 +107,30 @@ class TestDiagnostics(unittest.TestCase):
         self.assertIsNone(structured_prompt(
             a, _op("old", a), {"a": "a"}, {"old": "old"})["normalized"])
 
+    def test_local_memory_header_and_legacy_header_normalize_equally(self):
+        a, before = self._prompt(self.old)
+        b, after = self._prompt(self.new)
+        messages = b.exact_content["01_structured_messages"]["value"]
+        text = messages[0]["content"]
+        start = text.index("Memory M1 |")
+        end = text.index("\n", start)
+        messages[0]["content"] = (
+            text[:start] + "Memory M1 | user | Turn T1" + text[end:]
+        )
+        left = structured_prompt(a, before, {"a": "a"},
+                                 {"old": "old", "branch": "branch"})
+        right = structured_prompt(b, after, {"b": "a"},
+                                  {"new": "old", "fork": "branch"})
+        self.assertEqual(left["normalized"], right["normalized"])
+        self.assertNotEqual(left["raw"], right["raw"])
+        messages[0]["content"] = messages[0]["content"].replace(
+            "Turn T1", "Turn T2"
+        )
+        bad = structured_prompt(b, after, {"b": "a"},
+                                {"new": "old", "fork": "branch"})
+        self.assertIsNone(bad["normalized"])
+        self.assertTrue(bad["issue"])
+
     def test_timing_only_and_equal_failure(self):
         a = {"name": "summary", "status": "incomplete", "valid": False,
              "seconds": 20., "plan": {"estimated_seconds": 2., "items": 1}}

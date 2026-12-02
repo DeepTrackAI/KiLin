@@ -109,6 +109,27 @@ class TestMacOSLauncherUpdate(unittest.TestCase):
             [str(old), str(new)],
         )
 
+    def test_upgrade_preserves_user_plugins(self) -> None:
+        """Keep the user plugin store separate from runtime upgrades.
+
+        """
+
+        old = self._install("0.1.0")
+        examples = Path(__file__).resolve().parents[2] / "examples/plugins"
+        plugin_root = self.sandbox.support / "plugins"
+        paths = (
+            "tools/repeat_question/__init__.py",
+            "project_types/repetition.json",
+        )
+        for relative in paths:
+            target = plugin_root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((examples / relative).read_bytes())
+        self.assertNotEqual(old, self._install("0.2.0"))
+        for relative in paths:
+            self.assertEqual((plugin_root / relative).read_bytes(),
+                             (examples / relative).read_bytes())
+
     def test_failed_update_preserves_active_runtime(self) -> None:
         """Failed package installation must not start the previous app.
 

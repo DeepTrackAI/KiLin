@@ -142,6 +142,25 @@ class TestComparisonMetrics(unittest.TestCase):
             self.assertTrue(second["issues"])
             self.assertIsNone(file_changes(first, second)["changes"])
 
+    def test_inventory_excludes_only_unrecorded_regular_metadata(self):
+        with TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            folder = root / "sources" / "nested"
+            folder.mkdir(parents=True)
+            relative = "sources/nested/.DS_Store"
+            (root / relative).write_bytes(b"Finder")
+            (folder / ".hidden").write_bytes(b"Other")
+            result = inventory(root, "sources")
+            self.assertEqual(set(result["files"]), {"sources/nested/.hidden"})
+            result = inventory(root, "sources", recorded={relative})
+            self.assertIn(relative, result["files"])
+            (root / relative).unlink()
+            try:
+                (root / relative).symlink_to(folder / ".hidden")
+            except OSError as error:
+                self.skipTest(f"Symbolic links unavailable: {error}")
+            self.assertTrue(inventory(root, "sources")["issues"])
+
 
 class TestInferenceAndPerformance(unittest.TestCase):
     def setUp(self):

@@ -43,7 +43,9 @@ from ._comparison_metrics import (
     performance_summary, ranking_metrics, stage_metrics, text_metrics, usage,
 )
 from ._comparison_report import markdown_report, save_reports
+from ._first_divergence import first_divergence, operation_divergence
 from ._inspection import note_inspection, relocation_event_differences
+from ._plugin_provenance import compare_plugins, plugin_observations
 from .replay import _configuration_differences
 from .reference import inspect_receipt
 from .replay_management import (
@@ -246,6 +248,7 @@ def _workspace(recording: Recording, report: ValidationReport) -> dict:
         "operation_counts": dict(sorted(Counter(
             op.kind for op in report.operations).items())),
         "environments": list(environments.values()), "models": models,
+        "plugin_provenance": plugin_observations(report.events),
         # A title generation occurs outside the outer question span. Retain
         # this diagnostic overhead without inventing a user operation.
         "outside_commands": {
@@ -578,6 +581,7 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
            "settings_differences": [asdict(d) for d in
                                     _configuration_differences(
                                         (original,), (replayed,))],
+           "plugin_provenance": compare_plugins(original, replayed),
            "source_manifests": {"original": _source_manifest(original),
                                 "replayed": _source_manifest(replayed)},
            "stages": stage_metrics(original, replayed),
@@ -624,6 +628,7 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
                         for side, op in (("original", original),
                                          ("replayed", replayed))},
             finish_reasons=question["finish_reason"])
+    row["divergence"] = operation_divergence(row, original, replayed)
     return row
 
 
@@ -841,11 +846,16 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
                       "replayed_unmatched": right["operations"][len(rows):],
                       "conversation_ids": conversations, "turn_uuids": turns},
         "summary": _aggregate(rows), "operations": rows,
+        "first_divergence": first_divergence(rows, status),
         "final_state": _state_pairs(left, right, conversations, turns),
         "embedding_evaluation": evaluator.provenance,
-        "files": {directory: file_changes(inventory(root, directory),
-                                          inventory(target, directory))
-                  for directory in ("sources", "templates", "outputs")},
+        "files": {
+            directory: file_changes(
+                inventory(root, directory, recorded=before.source_paths),
+                inventory(target, directory, recorded=after.source_paths),
+            )
+            for directory in ("sources", "templates", "outputs")
+        },
     }
     data["performance"] = {
         side: performance_summary(report.events) if report.valid else None

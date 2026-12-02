@@ -7,6 +7,13 @@ on:
       - ".github/workflows/windows_app.yml"
       - "setup/windows/**"
       - "tests/setup/**"
+      - "kilin/plugins/**"
+      - "kilin/tools/**"
+      - "kilin/project_types/**"
+      - "kilin/project_type.py"
+      - "examples/plugins/**"
+      - "kilin/gui/**"
+      - "MANIFEST.in"
       - "pyproject.toml"
       - "uv.lock"
   pull_request:
@@ -15,6 +22,13 @@ on:
       - ".github/workflows/windows_app.yml"
       - "setup/windows/**"
       - "tests/setup/**"
+      - "kilin/plugins/**"
+      - "kilin/tools/**"
+      - "kilin/project_types/**"
+      - "kilin/project_type.py"
+      - "examples/plugins/**"
+      - "kilin/gui/**"
+      - "MANIFEST.in"
       - "pyproject.toml"
       - "uv.lock"
   workflow_dispatch:
@@ -63,12 +77,36 @@ jobs:
           if (-not (Test-Path "$runtime\Scripts\kilin-gui.exe")) { throw "kilin-gui.exe is missing." }
           & "$runtime\Scripts\python.exe" -c "import kilin, PySide6, torch, transformers; print(torch.__version__)"
           if ($LASTEXITCODE -ne 0) { throw "The installed runtime cannot import KiLin." }
+          & "$runtime\Scripts\python.exe" -I "$env:GITHUB_WORKSPACE\examples\plugins\check_examples.py"
+          if ($LASTEXITCODE -ne 0) { throw "Installed plugin lifecycle failed." }
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "KíLín.lnk"
           if (-not (Test-Path -LiteralPath $shortcut)) { throw "The Start-menu shortcut is missing." }
           $uv = [Environment]::GetEnvironmentVariable("KILIN_APP_UV", "User")
           $spec = [Environment]::GetEnvironmentVariable("KILIN_APP_SPEC", "User")
           if (-not (Test-Path -LiteralPath $uv)) { throw "KILIN_APP_UV does not name uv.exe." }
           if (-not $spec.EndsWith("[app]")) { throw "KILIN_APP_SPEC is $spec." }
+      - name: Verify user plugin files survive reinstall
+        run: |
+          # Hosted runner only: seed a reviewed example in the default user store.
+          $plugins = Join-Path $env:LOCALAPPDATA "kilin\plugins"
+          $tool = Join-Path $plugins "tools\repeat_question"
+          $type = Join-Path $plugins "project_types\repetition.json"
+          if ((Test-Path $tool) -or (Test-Path $type)) { throw "Plugin probe already exists." }
+          New-Item -ItemType Directory -Force -Path $tool, (Split-Path $type) | Out-Null
+          Copy-Item "examples\plugins\tools\repeat_question\__init__.py" -Destination $tool
+          Copy-Item "examples\plugins\project_types\repetition.json" -Destination $type
+          $toolFile = Join-Path $tool "__init__.py"
+          $toolHash = (Get-FileHash $toolFile).Hash
+          $typeHash = (Get-FileHash $type).Hash
+          $setup = Get-ChildItem dist -Filter "KiLin-Setup-*.exe" | Select-Object -First 1
+          $process = Start-Process -FilePath $setup.FullName -Wait -PassThru `
+              -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/LOG=reinstall.log"
+          if ($process.ExitCode -ne 0) { throw "Reinstall failed with $($process.ExitCode)." }
+          if ((Get-FileHash $toolFile).Hash -ne $toolHash -or (Get-FileHash $type).Hash -ne $typeHash) {
+              throw "Reinstall changed user plugins."
+          }
+          "KILIN_PROBE_TOOL_HASH=$toolHash" >> $env:GITHUB_ENV
+          "KILIN_PROBE_TYPE_HASH=$typeHash" >> $env:GITHUB_ENV
       - name: Uninstall silently and check what is removed
         run: |
           $uninstaller = Join-Path $env:LOCALAPPDATA "Programs\KiLin\unins000.exe"
@@ -78,6 +116,12 @@ jobs:
           for ($i = 0; $i -lt 60 -and (Test-Path $runtime); $i++) { Start-Sleep -Seconds 1 }
           if (Test-Path $runtime) { throw "The runtime was not removed." }
           if ([Environment]::GetEnvironmentVariable("KILIN_APP_UV", "User")) { throw "KILIN_APP_UV was not removed." }
+          $plugins = Join-Path $env:LOCALAPPDATA "kilin\plugins"
+          $toolFile = Join-Path $plugins "tools\repeat_question\__init__.py"
+          $type = Join-Path $plugins "project_types\repetition.json"
+          if ((Get-FileHash $toolFile).Hash -ne $env:KILIN_PROBE_TOOL_HASH -or (Get-FileHash $type).Hash -ne $env:KILIN_PROBE_TYPE_HASH) {
+              throw "Uninstall changed user plugins."
+          }
       - name: Upload the unsigned development installer
         uses: actions/upload-artifact@v4
         with:

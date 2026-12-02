@@ -38,10 +38,12 @@ from kilin.conversation_memory.models import (
     MessageFeedback,
     require_turn_uuid,
 )
-from kilin.project import open_project
+from kilin.project import _read_project
 from kilin.repository import _manifest_files
 from kilin.workspace import _read_records
 
+from ._filesystem import is_incidental_metadata
+from ._plugin_provenance import plugin_observations
 from .timeline import TimelineOperation, build_timeline, one
 from .traces import (
     Recording, TraceEvent, ValidationIssue, read_json, safe_path,
@@ -71,6 +73,8 @@ class ValidationReport:
     operations: tuple[TimelineOperation, ...]
         Candidate command intervals, including unsuccessful commands. These
         are for inspection only when validation fails.
+    source_paths: tuple of str
+        Workspace-relative paths owned by recorded source imports.
 
     """
 
@@ -80,6 +84,7 @@ class ValidationReport:
     event_count: int
     events: tuple[TraceEvent, ...]
     operations: tuple[TimelineOperation, ...]
+    source_paths: tuple[str, ...] = ()
 
     @property
     def valid(self) -> bool:
@@ -490,10 +495,14 @@ class _SourceHistory:
                         if name in dirs:
                             dirs.remove(name)
                     elif name in files:
-                        found.add(relative)
                         if not path.is_file():
                             recording.issue("source.invalid", "Nonregular "
                                             "source file.", relative)
+                            found.add(relative)
+                        elif not is_incidental_metadata(
+                            path, relative, self.files
+                        ):
+                            found.add(relative)
             for path in sorted(found - self.files.keys()):
                 recording.issue("source.unrecorded", "Unrecorded source.",
                                 path)
@@ -1276,7 +1285,10 @@ def _configuration_checks(recording: Recording,
                     _require(profile == current,
                              "Effective profile changed between openings.")
                 profile = current
-                fixed = {k: v for k, v in data.items() if k != "profile"}
+                # Plugin implementation identity may change between
+                # closed runtimes without changing persistent settings.
+                fixed = {k: v for k, v in data.items()
+                         if k not in ("profile", "plugins")}
                 if isinstance(fixed.get("behavior"), dict):
                     fixed["behavior"] = {k: v for k, v in
                                          fixed["behavior"].items()
@@ -1320,7 +1332,9 @@ def _configuration_checks(recording: Recording,
             parser.read_file(stream)
         _require(parser.get("project", "source") == "sources",
                  "Reference must use its managed source directory.")
-        project = open_project(recording.root)
+        project = _read_project(
+            recording.root, require_registered_type=False,
+        )
         _require(project.profile.source == "sources" and
                  project.source == recording.root / "sources",
                  "Reference must use its managed source directory.")
@@ -1530,6 +1544,10 @@ def validate_recording(recording: Recording) -> ValidationReport:
                         title.path, title.sequence)
     history.finish()
     _configuration_checks(recording, operations)
+    for observation in plugin_observations(tuple(recording.events)):
+        if observation["status"] == "invalid":
+            recording.issue("plugin.provenance", observation["error"],
+                            sequence=observation["sequence"])
     warnings = [ValidationIssue(
         "recording.limit", "Validation requires a closed, unchanged reference "
         "workspace. Unrecorded actions and edits restored before observation "
@@ -1545,4 +1563,5 @@ def validate_recording(recording: Recording) -> ValidationReport:
     warnings.extend(_environment_warnings(recording))
     return ValidationReport(recording.root, tuple(recording.issues),
                             tuple(warnings), len(recording.events),
-                            tuple(recording.events), operations)
+                            tuple(recording.events), operations,
+                            tuple(sorted(sources.files)))

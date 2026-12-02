@@ -7,15 +7,19 @@ loading arbitrary Python code mentioned in a project JSON. A new reader,
 project type or registered tool must preserve provenance, settings and
 workspace ownership and must not require Qt in the core. This document
 explains the implemented extension points and where modification is needed;
-there is no general-purpose runtime plugin discovery service in this
-snapshot.
+distribution and trusted user tool packages are discovered automatically
+through their descriptors, and project types through JSON definitions.
+See the [plugin API](PLUGIN_API.md#user-storage-discovery-and-validation)
+for storage, trust, and validation. The headless
+[management API](PLUGIN_API.md#managed-installation-and-deferred-activation)
+stages installation, updates and removal until the next eligible runtime.
 
 | Extension | Registration / owner | Main invariant |
 | --- | --- | --- |
-| Project type | `kilin/project_types/<type_id>.json` read by `project_type.py` | Validate all intents, tools, sources and prompts before use. |
+| Project type | Distribution and user `project_types/<type_id>.json` | Validate all intents, tools, sources and prompts before use. |
 | New source format | `sources/extensions/sources_<suffix>.py`, dispatched by `sources.py` | Return well-formed `SourceFile` / `SourceUnit` records with exact provenance. |
 | Code graph language | `retrievals/code_graph/extensions/` | Extract structural hints without executing source code. |
-| Built-in tool | `tools/<name>/` plus `tools/_registry.py` | Validate settings; honor `ToolRequest`, `ToolContext`, `ToolResult`. |
+| Tool plugin | Distribution and user `tools/<name>/__init__.py` exposing `PLUGIN` | Validate settings; honor `ToolRequest`, `ToolContext`, `ToolResult`. |
 | Tool workspace asset | Tool's `workspace_resources(settings)` and `project_layout.py` | Declare safe relative destinations, install in core, preserve user edits. |
 | Model backend | `chat.py`, `embeddings.py`, `runtime.py` | Maintain validated session, tokenizer and vector/generation contracts; not a JSON-only extension. |
 | Retrieval strategy | `retrievals/strategies/` and `rag.py` integration | Preserve chunk alignment, ranking and evidence coordinates; not dynamically registered today. |
@@ -27,9 +31,14 @@ Packaged JSON files serve as examples. A new type is a
 `extensions`, `max_file_bytes`, `retrieval_instruction`, `system_prompt`,
 optional `answer_guidance`, `capabilities`, history settings, optional
 `generation` defaults, a valid `default_intent`, an `intents` object and
-optional empty-chat prompts. The
-loader derives the type ID from the filename, rejects duplicate JSON keys,
-and validates **all** type files on load.
+optional empty-chat prompts. The loader derives the type ID from the
+filename and rejects duplicate JSON keys. `schema_version` is independent of
+both the Python plugin API and the KíLín release: the supported version is
+integer `1`, also assumed when the field is omitted. New definitions should
+declare it explicitly. Required history and conversation-memory fields,
+all accepted intent fields, and a complete example are listed in the
+[project-type JSON schema](PROJECT_TYPE_SCHEMA.md). For installing a user
+type without editing KíLín itself, see [plugin authoring](PLUGIN_AUTHORING.md).
 
 `capabilities` accepts `code_graph` (`true`, `false` or `"auto"`) and
 `document_headers` (`true` or `false`, default `false`). With
@@ -39,14 +48,55 @@ policy controls whether eligible scientific papers receive card
 summaries and stored vectors; it is not implied by `document_headers`.
 See [Retrieval pipeline](retrieval_pipeline.md).
 
-The registry requires at least one valid definition, with no mandatory
-type ID. `ProjectTypeId` is an unrestricted string alias and `ProjectType.id`
-is the filename-derived identifier. The GUI takes its initial selection
-from the first registry entry and derives labels and welcome content from
-each definition. Adding a packaged type needs no built-in-specific branch
-or public Python constant.
-External directories accepted by `load_project_types(directory)` are for
-explicit validation; they are not automatically registered or hot-loaded.
+The runtime catalog captures the raw JSON and validated definition once per
+process, in filename order. Structural validation precedes resolution of
+required tools and validation of their settings. A malformed definition or
+unavailable required tool makes only that type unavailable. A missing or
+empty catalog does not prevent saved-workspace inspection. There is no
+mandatory type ID. `ProjectTypeId` is a string alias; IDs must start with a
+lowercase letter, contain only lowercase letters, digits, hyphens or
+underscores, and be at most 32 characters long.
+
+Use the core API to inspect the catalog:
+
+```python
+import kilin
+
+for type_id, info in kilin.project_type_catalog().items():
+    print(type_id, info.origin, info.schema_version, info.available)
+    if not info.available:
+        print(info.error)
+```
+
+Each immutable information record includes its source path, origin,
+required tool IDs (after successful structural validation), schema version
+and diagnostic. `kilin.project_type_ids()` and `load_project_types()` list
+only available types. `kilin.project_type(type_id)` and
+`kilin.project_type_raw(type_id)` return defensive copies; neither editing
+those copies nor changing the original files affects the runtime snapshot.
+Project-local behavior overrides use the same captured raw definition.
+Restart to activate changes. `load_project_types(directory)` remains a
+strict, separately cached validation operation: it rejects empty folders
+and any invalid definition and does not register them. Clearing its cache
+refreshes explicit validation, not the runtime catalog. Automatic discovery
+loads distribution definitions first and then user definitions in filename
+order. Distribution IDs take precedence. `kilin.plugins.list_project_types()`
+also includes rejected duplicate candidates; `validate_project_type()` can
+check a user JSON candidate without adding it to the runtime catalog.
+
+The GUI selects the first available type for new-project defaults. Saved
+workspaces whose type is missing or unavailable remain listed with their
+original type ID and diagnostic; neither automatic selection nor opening
+substitutes another type. Opening such a workspace fails before models are
+loaded, its files are modified, or the previous active session is released.
+The `projects` event adds `available` (boolean) and `unavailable_reason`
+(string or null) to each saved-project record. When no type is available,
+`settings` returns `profile: null`, `project_types: []`, and a
+`project_type_error` message rather than constructing a creation profile.
+An obsolete new-project selection similarly returns the available list and
+an error, allowing the GUI to request fresh defaults for a valid selection.
+Reinstall or correct the definition or its required tools and restart to
+restore availability; saved workspaces require no migration.
 
 A project type does not name the source folder: every new project uses
 `sources/`. See
@@ -87,7 +137,7 @@ this field omitted or null, because their model calls are tool-owned.
 The parser rejects explicit overrides on tools. See the complete
 [thinking policy and precedence](configuration.md#per-intent-thinking-policy).
 
-The packaged project type is an inheritance baseline. Each project's
+The captured distribution or user project type is an inheritance baseline. Each project's
 optional `project_behavior.json` can override shared prompts, router
 settings, history, retrieval and existing intent behavior without changing
 intent IDs or tool bindings. It also stores the optional `code_graph` and
@@ -103,13 +153,14 @@ entire pipeline supports its source formats or domain reasoning.
 ## Metadata contract for configurable settings
 
 Shared setting explanations belong to `kilin/settings_info.json`. Each
-registered tool must provide `settings_info.json` with one record per
+existing bundled tool provides `settings_info.json` with one record per
 normalized `SETTINGS` key from its `defaults.json`. Records have only
 `title`, `summary` and `description` and are served through KíLín's
 core `get_settings_info()` interface without importing the GUI. Values,
 validity and precedence remain owned by the existing settings parsers.
 The new metadata resource must be included in the tool package-data table
-and verified in wheel tests. See [configuration metadata](configuration.md#settings-information-explanations-not-configuration).
+and verified in wheel tests. A minimal plugin may omit help metadata. See
+[configuration metadata](configuration.md#settings-information-explanations-not-configuration).
 
 ## Source access by built-in tools
 
@@ -214,29 +265,35 @@ card representation, indexing and persistence. See
 
 ## Implementing a built-in tool
 
-![Validated project intents resolve registered built-in tools, which consume ToolRequest and ToolContext and return ToolResult for checkpointing.](figures/tool-contract.svg)
+![Validated project intents resolve registered distribution and user tools, which consume ToolRequest and ToolContext and return ToolResult for checkpointing.](figures/tool-contract.svg)
 
 *Figure: The tool registry, request/context contract, optional confirmation callbacks and answer persistence are explicitly owned interfaces.*
 
 The [standard tool layout](tool_packages.md#standard-tool-layout) specifies
-the package, configuration and resource files. `tools/_registry.py` pairs a
-canonical `TOOL_*` identifier with its parser, runner, optional `follows_up`
-or `follows_up_when` behavior, optional `routing` callback and optional
-`workspace_resources` callback. `routing(settings, project_root, others)`
+the package, configuration and resource files. The
+[public plugin API](PLUGIN_API.md) specifies the `Tool` descriptor exported
+as `PLUGIN` by each package. It declares its identity, versions, parser,
+runner, optional `follows_up` or `follows_up_when` behavior, optional
+`routing` callback and optional `workspace_resources` callback. The loader
+binds resources to the actual imported package. `routing(settings, project_root, others)`
 returns a `ToolRouting` (cues and router description) built from the
 project's own files, which `with_project_routing` adds to the intent before
 each question is routed (`generate_paper_summary` describes the project's
 report templates this way). Project-type JSON can select an existing entry,
 not load another implementation by string.
 
-Implement an extension in this order:
+For a user plugin, follow the [authoring guide](PLUGIN_AUTHORING.md) and
+[public API](PLUGIN_API.md), rather than changing the distribution package.
+
+Implement a distribution extension in this order:
 
 1. Create the package, validated settings/parser and `run()` implementation.
    Document every owned default and supported request in its README.
 2. Reuse private shared services where semantics match; do not import an
    executable sibling tool to reuse its policy.
-3. Register the parser/runner and optional resources, then select the tool
-   in an intended project-type intent. Registration and selection differ.
+3. Export the descriptor as `PLUGIN` in the package initializer, then select
+   the tool in an intended project-type intent. Discovery is automatic;
+   registration and selection differ.
 4. Add deterministic tests under `tests/kilin/tools/<name>/test_tool.py`
    for parsing, invalid inputs, results, registry selection and optional
    resource declarations. Shared helpers have their own `_shared/` tests.
@@ -301,7 +358,8 @@ assuming reusable behavior.
 
 ## Workspace resources are declared, not blindly copied
 
-Register `workspace_resources(settings)` when a tool needs packaged files.
+Declare `workspace_resources(settings)` in the descriptor when a tool needs
+packaged files.
 It returns `WorkspaceResource` declarations; the tool does not install them.
 The [resource contract](project_workspaces.md#tool-resource-contract) owns
 package containment, safe destinations, conflict detection and preservation
@@ -353,7 +411,7 @@ an index file format.
 
 ## Tests and review checklist
 
-- Register explicitly; reject unknown tools/settings/intent references.
+- Declare the plugin explicitly; reject unknown tools/settings/intent references.
 - Validate function return types and source provenance; handle malformed
   source/LLM output without hidden retries.
 - Keep model access, source reading and filesystem work in core services.
@@ -373,6 +431,55 @@ together. Source-format changes also require coordinate/citation and cache
 checks, as described in [Source pipeline](source_pipeline.md#change-impact-and-verification).
 For optional GUI adapters, run supported-host Qt smoke tests separately.
 See [Development](development.md) for full verification.
+
+## Desktop plugin management protocol
+
+The application-level Plugins panel uses the same local QWebChannel and
+JSON-line engine transport as the [GUI protocol](gui_protocol.md). The
+`ChatBridge.choosePluginPath(kind)` slot returns a native folder (`tool`) or
+JSON (`project_type`) selection, or an empty string on cancellation. It does
+not validate or execute code. `ChatBridge.managePlugins(request_json)`
+forwards a JSON object in the engine command
+`{"action": "plugin_management", "request": {...}}`.
+
+Each request contains a nonempty string `request_id` and `operation`. The
+engine emits a `plugins` event with the same `request_id` and `operation`,
+plus operation-specific fields below. The adapter does not require an open
+project or load models, and errors do not close an active session.
+
+| Operation | Additional request fields | Successful reply |
+| --- | --- | --- |
+| `list` | None | `inventory` |
+| `structure` | `kind`, absolute `path` | `validation` (structural only) |
+| `validate` | `kind`, absolute `path`, `trusted: true` for Python | `validation` (runtime or bound) |
+| `install` | `kind`, absolute `path`, `trusted: true` for Python | `change`, `inventory` |
+| `update` | `kind`, `name`, absolute `path`, `trusted: true` for Python | `change`, `inventory` |
+| `remove` | `kind`, `name` | `change`, `inventory` |
+| `cancel` | `kind`, `name` | `canceled: true`, `inventory` |
+
+`kind` is `tool` or `project_type`. The update candidate's basename/stem must
+match the selected ID. `trusted` must be the exact Boolean true for a Python
+runtime check, installation or update; structure checks never execute the
+candidate. The page asks for trust on each such operation and never reuses a
+previous confirmation. JSON project types do not execute candidate Python.
+
+`inventory` contains `directory`, `tools`, `project_types`, `installed`,
+`pending`, and `errors`. The arrays serialize the public core records with
+string paths and explicit `available` for runtime records. `errors` maps each
+unreadable inventory category to its diagnostic; independent categories remain
+visible. A `validation` record includes the original diagnostic, warnings,
+identity fields and either `runtime_checked` or `bound`. Structural success
+is distinct from runtime availability. A `change` serializes the pending
+operation, not an active installation. Operation failures include `error`;
+mutations still return the actual inventory when possible. The page matches
+responses to the outstanding request and never retries interrupted mutations
+automatically. Pending changes require all runtimes using the directory to
+close before the next eligible startup; no workspace manifest is introduced.
+
+The adapter lives in `kilin/gui/_plugin_management.py`; the isolated browser
+controller in `kilin/gui/web/plugin_panel.js` renders all paths and diagnostics
+as text. All installation and activation policy stays in `kilin.plugins`.
+See [Plugin API](PLUGIN_API.md#desktop-plugin-management).
 
 ## Related
 

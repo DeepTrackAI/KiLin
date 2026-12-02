@@ -103,7 +103,13 @@ manifests. The final managed source inventory and content hashes must agree
 with the additive history. Original external paths are provenance, not
 locations to reopen. Recorded folder selections and collision-adjusted
 managed paths remain available in the timeline. The original source tree
-need not be accessible on the inspection machine.
+need not be accessible on the inspection machine. Incidental regular
+`.DS_Store` files not present in the recorded source inventory are ignored
+by validation and replay verification. Links, nonregular entries, missing
+recorded files and all other unexpected files remain subject to the existing
+checks. No metadata files are removed from the workspace. Final file
+comparisons use the same policy; version-1 publication receipts retain their
+existing `.DS_Store` exclusion.
 
 Conversation identities, branch prefixes, saved question/checkpoint
 identities and final saved content hashes are checked against the operation
@@ -329,6 +335,24 @@ zero. Malformed optional diagnostic numbers are reported as unavailable.
 No composite quality score, pass threshold, LLM judge, or correctness verdict
 is computed.
 
+### First observed divergence
+
+The comparison reports the earliest observed difference among aligned model
+calls, effective settings, plugin identities, context, retrieval rankings,
+saved evidence and answers. The diagnostic uses the original recording's
+sequence order, with the corresponding replay sequence where available.
+Plugin identity changes are located at their recorded project-opening,
+turn-settings or tool-execution boundary. Unknown, invalid and one-sided
+plugin observations are unavailable identity comparisons, not evidence of
+changed implementation. Equal normalized prompts
+are not equal exact model inputs. Output changes with identical zero- or
+nonzero-temperature inputs are distinguished from output changes with
+unverified or changed inputs. Unlocalized changes and unavailable metrics
+remain explicit. Later changed question numbers are possible downstream
+observations, not evidence of causality. Unmatched operations, timing and
+final file inventories are covered by the existing independent diagnostics.
+Older reports remain readable without this optional field.
+
 ### Context, tool coverage and independent inspection
 
 Each side's independent event inventory and saved-question observations are
@@ -342,11 +366,13 @@ separate. Missing observations and unknown identities are unavailable, not
 empty selections.
 
 In addition to raw rendered prompts, structured-input comparisons normalize
-only corroborated memory headers in the final user message. Their recorded
-labels, roles, UUIDs and origins must agree with the preceding selected-memory
-record. The diagnostic maps these identities and masks the timestamp, not
-ordinary question text or memory content. Ambiguous headers are unavailable.
-Neither model input nor trace data are changed.
+only corroborated memory headers in the final user message. Legacy headers
+must agree with the selected-memory record's label, role, UUID and origins;
+current headers must agree with its label, role and deterministic turn label.
+Both formats are mapped to the same recorded identity for diagnostics.
+Ordinary question text and memory content remain unchanged. Ambiguous or
+uncorroborated headers are unavailable. Neither model input nor trace data
+are changed; raw rendered-prompt comparison still uses the actual input.
 
 Functional tool-summary comparisons separate known elapsed-time and plan-time
 fields. Explicit incomplete or invalid outcomes remain visible even when
@@ -634,3 +660,16 @@ the notebook stages. `mistune` 3 is optional for formatted Markdown answers;
 without it, answer text remains escaped. Normal system-testing imports do
 not load Jupyter, a model backend or Qt. Generating and replaying actual
 experiments still requires the configured KíLín backend and models.
+
+## Plugin provenance and availability
+
+Configuration snapshots record the project-type and configured tool
+identities; tool spans record the selected implementation. The environment
+receipt records the required plugin identities at fresh replay preflight.
+Known changes in version, API/schema or content digest are environment
+differences, not answer-quality assessments. Older absent identities remain
+unknown. Historical validation, retained replay inspection and comparison do
+not require importing the original plugins. Fresh replay resolves the current
+compatible requirements before creating a destination, loading models or
+archiving a previous managed replay. It does not reconstruct historical code.
+See [the plugin API provenance contract](PLUGIN_API.md#system-testing-provenance-and-replay).

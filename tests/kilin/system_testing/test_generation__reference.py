@@ -73,6 +73,13 @@ class TestReferenceTools(unittest.TestCase):
             publish_receipt(self.original, extended, [])
         self.assertEqual(target.read_bytes(), before)
 
+    def test_finder_metadata_preserves_published_receipt(self):
+        publish_receipt(self.original, self.report, [])
+        for folder in ("sources", "templates", "outputs"):
+            (self.original / folder / ".DS_Store").write_bytes(b"Finder")
+        self.assertEqual(inspect_receipt(self.original, self.report)["status"],
+                         "unchanged")
+
     def test_changed_artifact(self):
         publish_receipt(self.original, self.report, [])
         self.source.write_text("changed", encoding="utf-8")

@@ -10,15 +10,21 @@ Memory is never converted into documentary Evidence during prompt assembly.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
+from kilin.answering import (
+    _router_prompt, history_messages, turn_representation,
+)
 from kilin.conversation_memory.index import (
     MemoryIndex, MemoryOrigin, MemoryRecord, memory_fingerprint,
 )
 from kilin.conversation_memory.retrieval import (
     MemoryHit, render_memory_hits, search_memory,
 )
+from kilin.project_type import project_type
 from kilin.rag import _answer_prompt, _invalid_citations
 from kilin.retrievals.document_reading import estimate_tokens
 from tests.kilin._rag_support import _evidence
@@ -85,6 +91,70 @@ class TestConversationMemoryRetrieval(unittest.TestCase):
         self.assertLessEqual(
             estimate_tokens(render_memory_hits(hits)), 130,
         )
+
+    def test_memory_prompt_is_independent_of_regenerated_metadata(self):
+        def pair(uid, answer, origin, stamp):
+            texts = (("user", "Foldon architecture"), ("assistant", answer))
+            return tuple(MemoryRecord(
+                uid, role, text, stamp, memory_fingerprint(role, text),
+                0, (MemoryOrigin(origin, 1),),
+            ) for role, text in texts)
+
+        records = (
+            *pair("a" * 32, "Foldon Alpha", "conversation_a", "2026-01-01"),
+            *pair("b" * 32, "Foldon Beta", "conversation_b", "2026-01-02"),
+        )
+        # Reverse both identity and time ordering, not the content of turns.
+        other = tuple(replace(
+            record, turn_uuid="d" * 32 if record.turn_uuid == "a" * 32
+            else "c" * 32,
+            timestamp="2027-01-02" if record.turn_uuid == "a" * 32
+            else "2027-01-01",
+            origins=(MemoryOrigin("new_" + record.origins[0].conversation_id,
+                                  1),),
+        ) for record in reversed(records))
+        vectors = {r.fingerprint: (1.0, 0.0, 0.0) for r in records}
+        for topic in (None, "Foldon architecture"):
+            for count, budget in ((2, 200), (4, 1000), (4, 45)):
+                with self.subTest(topic=topic, count=count, budget=budget):
+                    hits = [search_memory(
+                        "Foldon architecture", MemoryIndex(
+                            "model-A", entries, vectors
+                        ), self.embedding, max_hits=count, max_tokens=budget,
+                        recall_topic=topic,
+                    ) for entries in (records, other)]
+                    first, second = map(render_memory_hits, hits)
+                    self.assertTrue(first)
+                    self.assertEqual(first, second)
+                    self.assertNotIn("UUID", first)
+                    self.assertNotIn("conversation_", first)
+                    self.assertNotIn("2026-", first)
+                    self.assertLessEqual(estimate_tokens(first), budget)
+                    self.assertEqual(*[
+                        _answer_prompt("Question", (), memory_hits=h)
+                        for h in hits
+                    ])
+                    if topic and count == 2 and budget == 200:
+                        self.assertIn("Memory M1 | user | Turn T1", first)
+                        self.assertIn("Memory M2 | assistant | Turn T1", first)
+
+    def test_router_and_history_ignore_saved_trace_identity(self):
+        turn = dict(question="Did we discuss Foldon?", answer="Yes.",
+                    evidence=(), parameters={})
+        original = SimpleNamespace(
+            **turn, timestamp="2026-01-01", conversation_turn_uuid="a"
+        )
+        replayed = SimpleNamespace(
+            **turn, timestamp="2027-02-02", conversation_turn_uuid="b"
+        )
+        config = project_type("writing")
+        prompts = [
+            _router_prompt(config, [turn_representation(saved, 1)], "How?")
+            for saved in (original, replayed)
+        ]
+        self.assertEqual(*prompts)
+        self.assertEqual(history_messages([original], [1]),
+                         history_messages([replayed], [1]))
 
     def test_empty_index_does_not_embed_query(self):
         empty = MemoryIndex("model-A", (), {})
