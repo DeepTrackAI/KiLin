@@ -633,8 +633,15 @@ retain their format and interpretation.
 - `kilin.system_testing.analysis` presents comparison snapshots as escaped
   HTML and Markdown. It includes answer and operation explorers, batch
   summaries, event inventories, and optional exact local trace text
-  verified against its recorded hashes. Rendering does not load models or
-  revalidate a saved report.
+  verified against its recorded hashes. Optional local event details and
+  exact-text lookups use the same trace decoder and reference verification
+  as validation and replay. Each workspace is decoded once per render,
+  across conversations. Local decoding issues remain visible, including
+  issues in incomplete standalone recordings. Event details with decoding
+  failures are labelled unverified; they may contain independently expanded
+  fields and are not claimed to be either raw or fully verified data.
+  Original trace files are unchanged. Rendering does not load models,
+  revalidate a saved report, or change its metrics.
 
 ### Release verification
 

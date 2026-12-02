@@ -23,6 +23,7 @@ from kilin.gui.model_settings import read_effort_levels
 from kilin.gui.preferences import default_effort_levels
 from kilin.project import open_project
 from kilin.project_files import list_project_files
+from kilin.system_testing.traces import read_recording
 from kilin.workspace import prepare_sources_workspace
 
 
@@ -203,7 +204,10 @@ class TestEngineModelTransitions(unittest.TestCase):
         self.assertEqual(len(details("gui.project.closed")), 2)
         self.assertEqual(details("workspace.sync.file")[0]["path"],
                          "sources/library/two.txt")
-        manifests = details("index.check.completed")
+        recording = read_recording(root)
+        self.assertFalse(recording.issues, recording.issues)
+        manifests = [event.details for event in recording.events
+                     if event.event_type == "index.check.completed"]
         self.assertEqual(set(manifests[0]["source_manifest"]["files"]),
                          {"library/one.txt"})
         self.assertEqual(

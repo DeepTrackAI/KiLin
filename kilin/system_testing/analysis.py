@@ -5,6 +5,7 @@ Key Features
 - Read-only report discovery and visual, coverage-aware summaries.
 - Side-by-side saved answers and expandable execution diagnostics.
 - Optional exact model texts verified against recorded SHA-256 digests.
+- Shared reference decoding for local diagnostics, with explicit read issues.
 - Independent visual Markdown exports alongside native reports.
 
 Module Structure
@@ -41,6 +42,7 @@ from tempfile import NamedTemporaryFile
 
 from kilin._trace_project import TRACE_FORMAT_VERSION
 from .comparison import COMPARISON_FORMAT_VERSION
+from .traces import read_recording
 
 __all__ = [
     "load_report", "discover_reports", "overview", "batch_overview",
@@ -952,8 +954,49 @@ def event_inventory(data: dict) -> dict:
             "differences": differences}
 
 
+def _local_trace_data(root):
+    """Decode local diagnostics through the authoritative recording reader.
+
+    Parameters
+    ----------
+    root: pathlib.Path or None
+        Explicit local workspace directory.
+
+    Returns
+    -------
+    dict
+        Decoded events, readable issues and event-specific decoding failures.
+        Partial recordings remain inspectable, with all issues retained.
+
+    """
+    empty = {"events": [], "errors": [], "invalid": set()}
+    if root is None:
+        empty["errors"].append("Local workspace unavailable.")
+        return empty
+    try:
+        root = Path(root)
+        trace_dir = root / "logs" / "traces"
+        if (root.is_symlink() or (root / "logs").is_symlink()
+                or trace_dir.is_symlink() or not trace_dir.is_dir()):
+            raise ValueError("Local trace directory unavailable.")
+        recording = read_recording(root)
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        empty["errors"].append(str(error))
+        return empty
+    errors = []
+    invalid = set()
+    for issue in recording.issues:
+        location = issue.path or "workspace"
+        if issue.sequence is not None:
+            location += f" (sequence {issue.sequence})"
+            invalid.add((issue.path, issue.sequence))
+        errors.append(f"{location}: {issue.code}: {issue.message}")
+    return {"events": recording.events, "errors": errors,
+            "invalid": invalid}
+
+
 def _local_events(root, kinds):
-    """Read local trace nodes of selected types, including merged ends.
+    """Read resolved local events of selected types, including merged ends.
 
     Parameters
     ----------
@@ -965,49 +1008,38 @@ def _local_events(root, kinds):
     Returns
     -------
     dict or None
-        Local events and read errors, or None for an omitted root.
+        Local events and decoding issues, or None for an omitted root.
+        Failed payloads remain labelled as unverified details. Other decoder
+        passes may have expanded independent fields, so these are not
+        claimed to be the raw stored payload or a verified observation.
 
     """
     if root is None:
         return None
-    root = Path(root)
-    trace_dir = root / "logs" / "traces"
-    if (root.is_symlink() or (root / "logs").is_symlink() or
-            trace_dir.is_symlink() or not trace_dir.is_dir()):
-        return {"error": "Local trace directory unavailable."}
-    records, errors = [], []
-    # Include archived conversation traces, but never follow links or
-    # read unrelated JSON outside the trace tree.
-    for path in sorted(trace_dir.rglob("*.json")):
-        if path.name.startswith("."):
+    local = _local_trace_data(root)
+    records = []
+    for event in local["events"]:
+        if event.event_type not in kinds:
             continue
-        try:
-            relative = path.relative_to(root).as_posix()
-            safe = _trace_path(root, relative)
-            trace = json.loads(safe.read_text(encoding="utf-8"))
-            for node in _trace_events(trace):
-                for key in ("event", "completion"):
-                    meta = _dict(node.get(key))
-                    if meta.get("event_type") in kinds:
-                        record = {"path": relative, "metadata": meta}
-                        if key == "event":
-                            record.update(details=node.get("details"),
-                                          exact_content=node.get(
-                                              "exact_content"))
-                        records.append(record)
-        except (OSError, ValueError, TypeError, AttributeError) as error:
-            errors.append(f"{path.name}: {error}")
-    records.sort(key=lambda row: row["metadata"].get("sequence", 0))
-    return {"events": records, "errors": errors}
+        record = {"path": event.path, "location": event.location,
+                  "metadata": event.metadata,
+                  "exact_content": event.exact_content}
+        if (event.path, event.sequence) in local["invalid"]:
+            record.update(details=None, unverified_details=event.details)
+        else:
+            record["details"] = event.details
+        records.append(record)
+    return {"events": records, "errors": local["errors"]}
 
 
 def event_inventory_html(data: dict, *, original=None, replayed=None,
                          include_details: bool = False) -> str:
     """Render reconciled event counts and optional local trace details.
 
-    Local event text is for inspection only: it is not hash-verified or
-    used to modify the saved comparison metrics. Events of a changed type
-    are listed on both sides without claiming individual event pairing.
+    Local references are verified and expanded by the recording reader.
+    Event text is not verified against the saved report and never changes
+    its metrics. Events of a changed type are listed on both sides without
+    claiming individual event pairing. Decoding issues remain visible.
 
     Parameters
     ----------
@@ -1792,47 +1824,14 @@ def _stages(op):
         for x in _list(op.get("stages"))])
 
 
-def _trace_path(root, relative):
-    """Resolve only nonlinked local JSON files under logs/traces.
-
-    Parameters
-    ----------
-    root: pathlib.Path
-        Explicit local repository or workspace directory.
-    relative: str
-        Workspace-relative recorded trace or artifact path.
-
-    Returns
-    -------
-    pathlib.Path
-        Validated local trace path.
-
-    """
-    if root is None or not isinstance(relative, str):
-        raise ValueError("Local workspace or trace path unavailable.")
-    root = Path(root)
-    path = Path(relative)
-    if (root.is_symlink() or not root.is_dir() or path.is_absolute()
-            or len(path.parts) < 3 or path.parts[:2] != ("logs", "traces")
-            or ".." in path.parts or path.suffix.lower() != ".json"):
-        raise ValueError("Unsafe or unavailable local trace path.")
-    current = root
-    for part in path.parts:
-        current = current / part
-        if current.is_symlink():
-            raise ValueError("Linked trace path rejected.")
-    if not current.is_file():
-        raise ValueError("Local trace file unavailable.")
-    return current
-
-
 def _trace_events(data):
-    """Yield stored event nodes from the hierarchical trace, not content.
+    """Yield raw stored nodes for explicit hierarchy inspection only.
 
     Parameters
     ----------
     data: dict
-        Decoded local hierarchical trace JSON.
+        Decoded local hierarchical trace JSON. Compact references remain
+        raw; semantic analysis uses ``read_recording`` instead.
 
     """
     def visit(value):
@@ -1864,7 +1863,7 @@ def _trace_events(data):
 
 
 def _trace_index(root, relative, cache):
-    """Index the reported conversation trace and optional project trace.
+    """Index verified events from the requested and shared project traces.
 
     Parameters
     ----------
@@ -1873,31 +1872,40 @@ def _trace_index(root, relative, cache):
     relative: str
         Workspace-relative recorded trace or artifact path.
     cache: dict
-        Per-render local trace index cache.
+        Per-render local recording and trace index cache.
 
     Returns
     -------
     dict
-        Local trace nodes indexed by sequence.
+        Event nodes indexed by sequence and all local decoding issues.
+        A render reads each workspace once, across conversation lookups.
 
     """
     relative = relative if isinstance(relative, str) else None
-    key = (str(root), relative)
+    key = ("index", str(root), relative)
     if key in cache:
         return cache[key]
+    recording_key = ("recording", str(root))
+    if recording_key not in cache:
+        cache[recording_key] = _local_trace_data(root)
+    local = cache[recording_key]
     index = {}
-    paths = [relative, "logs/traces/project.json"]
-    for path in dict.fromkeys(paths):
-        try:
-            file = _trace_path(root, path)
-            data = json.loads(file.read_text(encoding="utf-8"))
-            for node in _trace_events(data):
-                meta = node["event"]
-                index.setdefault(meta["sequence"], []).append(node)
-        except (OSError, ValueError, TypeError, AttributeError):
+    paths = {relative, "logs/traces/project.json"}
+    sequences = {event.sequence for event in local["events"]
+                 if event.path in paths}
+    # Keep competing allocations even in another conversation: a project
+    # sequence must identify one event, not merely one event in this pane.
+    for event in local["events"]:
+        if event.sequence not in sequences:
             continue
-    cache[key] = index
-    return index
+        node = {"event": event.metadata, "details": event.details,
+                "exact_content": event.exact_content}
+        if (event.path, event.sequence) in local["invalid"]:
+            node["invalid"] = True
+        index.setdefault(event.sequence, []).append(node)
+    result = {"events": index, "errors": local["errors"]}
+    cache[key] = result
+    return result
 
 
 def _exact_model_text(row, field, index):
@@ -1910,7 +1918,7 @@ def _exact_model_text(row, field, index):
     field: str
         Recorded field to inspect.
     index: dict
-        Trace nodes keyed by project event sequence.
+        Trace nodes keyed by project event sequence and local read issues.
 
     Returns
     -------
@@ -1925,10 +1933,12 @@ def _exact_model_text(row, field, index):
     digest = _at(row, field + "_sha256")
     if type(sequence) is not int or not isinstance(digest, str):
         return None, "No exact artifact recorded in the report."
-    events = index.get(sequence, [])
+    events = index["events"].get(sequence, [])
     if len(events) != 1:
         return None, "Local trace event missing or ambiguous."
     node = events[0]
+    if node.get("invalid"):
+        return None, "Local trace event failed decoding or verification."
     if _at(node, "event", "event_type") != "llm.call." + key:
         return None, "Local event type does not match the report."
     value = _at(node, "exact_content", artifact, "value")
@@ -1986,9 +1996,13 @@ def _model_calls(op, roots, cache, include_text):
                                          q.get(side + "_trace"), cache)
                     value, note = _exact_model_text(row.get(side), field,
                                                     index)
-                    panes.append(f'<p class="ks-caption">{_e(note)}</p>'
-                                 + (f'<pre>{_e(value)}</pre>'
-                                    if value is not None else ""))
+                    pane = f'<p class="ks-caption">{_e(note)}</p>'
+                    if index["errors"]:
+                        pane += _section("Local trace decoding issues",
+                                         _raw(index["errors"]))
+                    pane += (f'<pre>{_e(value)}</pre>'
+                             if value is not None else "")
+                    panes.append(pane)
                 panel += _section("Exact " + field, _pair(*panes))
         body += _section(title, panel)
     return body or "<p>No aligned model-call records.</p>"

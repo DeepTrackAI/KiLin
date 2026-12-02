@@ -5,7 +5,7 @@ Key Features
 - Decode only the diagnostic hierarchy, including compact span completions.
 - Inspect active and archived conversations without silent discovery skips.
 - Preserve raw event identity and report malformed records without repair.
-- Expand verified configuration references for downstream consumers.
+- Expand verified configuration and source references for downstream readers.
 
 Module Structure
 ----------------
@@ -31,11 +31,18 @@ import os
 from pathlib import Path, PureWindowsPath
 
 from kilin._trace_configuration import (
+    CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
     CONFIGURATION_REFERENCE,
     resolve_configuration_reference,
 )
 from kilin._trace_project import TRACE_FORMAT_VERSION
+from kilin._trace_snapshots import (
+    SEMANTIC_SNAPSHOT_EVENTS, SEMANTIC_SNAPSHOT_REFERENCE,
+    SOURCE_SNAPSHOT_FIELDS, SOURCE_SNAPSHOT_REFERENCE,
+    resolve_semantic_reference, resolve_source_reference,
+    semantic_snapshot, source_snapshot,
+)
 from kilin.conversation_format import conversation_state
 from kilin.conversations import _validated_metadata
 from kilin.conversation_memory.models import require_saved_turn_ids
@@ -80,7 +87,7 @@ class TraceEvent:
         Original event metadata, not the readable span summary.
     details: dict
         Input, result, or sampled progress payload. Valid compact project
-        configuration observations expose their full resolved payload.
+        configuration and source observations expose their resolved payload.
     exact_content: dict
         Separately retained artifact contents, if present.
 
@@ -505,7 +512,15 @@ def _resolve_configurations(recording: Recording) -> None:
 
     latest = None
     for index, event in enumerate(recording.events):
+        compact = (CONFIGURATION_REFERENCE in event.details
+                   or CONFIGURATION_CONTENT_REFERENCE in event.details)
         if event.event_type != CONFIGURATION_EVENT:
+            if compact:
+                recording.issue(
+                    "configuration.reference",
+                    "Reference is not a configuration observation.",
+                    event.path, event.sequence,
+                )
             continue
         # A duplicate allocation cannot identify a unique reference target.
         duplicate = (
@@ -515,7 +530,7 @@ def _resolve_configurations(recording: Recording) -> None:
                 and recording.events[index + 1].sequence == event.sequence)
         )
         try:
-            if CONFIGURATION_REFERENCE not in event.details:
+            if not compact:
                 if event.path == "logs/traces/project.json":
                     if (not duplicate
                             and event.metadata.get("status") == "completed"
@@ -538,6 +553,120 @@ def _resolve_configurations(recording: Recording) -> None:
             recording.events[index] = replace(event, details=details)
         except (ValueError, TypeError, RecursionError) as error:
             recording.issue("configuration.reference", str(error),
+                            event.path, event.sequence)
+
+
+def _resolve_semantic_snapshots(recording: Recording) -> None:
+    """Resolve shared manifests using only raw full project observations.
+
+    Parameters
+    ----------
+    recording: Recording
+        Globally ordered events. Invalid references add blocking issues;
+        no source file, semantic manifest or trace is modified.
+
+    Notes
+    -----
+    Resolve before same-type source groups so a previously compact opening
+    can never become an implicit reference target. Only the exact manifest
+    is shared; revision, provenance and command outcome stay inline.
+
+    """
+
+    latest = None
+    for index, event in enumerate(recording.events):
+        kind = event.event_type
+        compact = SEMANTIC_SNAPSHOT_REFERENCE in event.details
+        if kind not in SEMANTIC_SNAPSHOT_EVENTS and not compact:
+            continue
+        duplicate = (
+            (index > 0
+             and recording.events[index - 1].sequence == event.sequence)
+            or (index + 1 < len(recording.events)
+                and recording.events[index + 1].sequence == event.sequence)
+        )
+        project = (event.path == "logs/traces/project.json"
+                   and "turn_id" not in event.metadata
+                   and event.location.endswith("/event"))
+        eligible = (project and not duplicate
+                    and event.metadata.get("status") == "completed")
+        if not compact:
+            if project and SOURCE_SNAPSHOT_REFERENCE not in event.details:
+                latest = None
+                if eligible:
+                    try:
+                        semantic_snapshot(kind, event.details)
+                    except ValueError:
+                        pass
+                    else:
+                        latest = (event.sequence, kind, event.details)
+            continue
+        try:
+            if not eligible:
+                raise ValueError("Reference is not a unique project event.")
+            details = resolve_semantic_reference(
+                kind, event.details, event.sequence, latest,
+            )
+            recording.events[index] = replace(event, details=details)
+        except (ValueError, TypeError, RecursionError) as error:
+            recording.issue("semantic_snapshot.reference", str(error),
+                            event.path, event.sequence)
+
+
+def _resolve_source_snapshots(recording: Recording) -> None:
+    """Expand source observations before validation and replay.
+
+    Parameters
+    ----------
+    recording: Recording
+        Events in global sequence order. Invalid references are blocking
+        issues; the original files are never changed.
+
+    Notes
+    -----
+    Candidates are independent for each supported event type. A full failed
+    or incomplete observation resets its candidate. References never become
+    candidates, and invalid references cannot use current workspace data.
+
+    """
+
+    latest = {}
+    for index, event in enumerate(recording.events):
+        kind = event.event_type
+        compact = SOURCE_SNAPSHOT_REFERENCE in event.details
+        if kind not in SOURCE_SNAPSHOT_FIELDS and not compact:
+            continue
+        duplicate = (
+            (index > 0
+             and recording.events[index - 1].sequence == event.sequence)
+            or (index + 1 < len(recording.events)
+                and recording.events[index + 1].sequence == event.sequence)
+        )
+        project = (event.path == "logs/traces/project.json"
+                   and "turn_id" not in event.metadata
+                   and event.location.endswith("/event"))
+        eligible = (project and not duplicate
+                    and event.metadata.get("status") == "completed")
+        if not compact:
+            if project:
+                latest.pop(kind, None)
+                if eligible:
+                    try:
+                        source_snapshot(kind, event.details)
+                    except ValueError:
+                        pass
+                    else:
+                        latest[kind] = (event.sequence, event.details)
+            continue
+        try:
+            if not eligible:
+                raise ValueError("Reference is not a unique project event.")
+            details = resolve_source_reference(
+                kind, event.details, event.sequence, latest.get(kind),
+            )
+            recording.events[index] = replace(event, details=details)
+        except (ValueError, TypeError, RecursionError) as error:
+            recording.issue("source_snapshot.reference", str(error),
                             event.path, event.sequence)
 
 
@@ -585,4 +714,6 @@ def read_recording(root: Path) -> Recording:
             recording.issue("trace.invalid", str(error), path)
     recording.events.sort(key=lambda event: event.sequence)
     _resolve_configurations(recording)
+    _resolve_semantic_snapshots(recording)
+    _resolve_source_snapshots(recording)
     return recording

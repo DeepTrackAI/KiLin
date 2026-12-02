@@ -3,19 +3,23 @@
 Only project-opening configuration observations use this representation.
 A reference preserves the original event identity and identifies the latest
 complete configuration by sequence number and a digest of its canonical JSON.
-The original project path remains part of the recorded configuration.
+Relocation references retain the exact current project path inline while
+sharing all other configuration content with the latest complete snapshot.
 
 Key Features
 ------------
 - Canonical JSON equality independent of mapping order.
 - Direct references to complete snapshots, never to other references.
+- Separate path-preserving references for otherwise identical settings.
 
 Module Structure
 ----------------
 - ``CONFIGURATION_EVENT`` and ``CONFIGURATION_REFERENCE`` identify the
   configuration observation and its compact payload.
-- ``configuration_bytes`` encodes a complete snapshot for comparison.
-- ``configuration_reference`` constructs a compact reference.
+- ``configuration_bytes`` and ``configuration_content_bytes`` encode complete
+  snapshots and their path-independent content for comparison.
+- ``configuration_reference`` and ``configuration_content_reference``
+  construct compact references without changing the observed configuration.
 - ``resolve_configuration_reference`` verifies and expands a reference.
 
 Examples
@@ -29,20 +33,24 @@ Examples
 
 from collections.abc import Mapping
 from copy import deepcopy
-from hashlib import sha256
-import json
 from typing import Final
+
+from kilin._trace_snapshots import snapshot_bytes, snapshot_reference
 
 __all__ = [
     "CONFIGURATION_EVENT",
     "CONFIGURATION_REFERENCE",
+    "CONFIGURATION_CONTENT_REFERENCE",
     "configuration_bytes",
+    "configuration_content_bytes",
     "configuration_reference",
+    "configuration_content_reference",
     "resolve_configuration_reference",
 ]
 
 CONFIGURATION_EVENT: Final[str] = "gui.project.configuration.effective"
 CONFIGURATION_REFERENCE: Final[str] = "configuration_reference"
+CONFIGURATION_CONTENT_REFERENCE: Final[str] = "configuration_content_reference"
 _CONFIGURATION_FIELDS: Final[frozenset[str]] = frozenset({
     "profile", "effort_levels", "router_models", "search_depth",
     "source_cards", "behavior", "tools",
@@ -75,12 +83,45 @@ def configuration_bytes(configuration: Mapping[str, object]) -> bytes:
     """
 
     if (CONFIGURATION_REFERENCE in configuration
+            or CONFIGURATION_CONTENT_REFERENCE in configuration
             or not _CONFIGURATION_FIELDS <= configuration.keys()):
         raise ValueError("Expected a complete effective configuration.")
-    return json.dumps(
-        dict(configuration), sort_keys=True, separators=(",", ":"),
-        ensure_ascii=False, allow_nan=False,
-    ).encode("utf-8")
+    return snapshot_bytes(configuration)
+
+
+def configuration_content_bytes(configuration: Mapping[str, object]) -> bytes:
+    """Encode every configuration value except the observed project path.
+
+    Parameters
+    ----------
+    configuration: mapping of str to object
+        Complete JSON-ready effective configuration. The ``behavior`` mapping
+        must contain ``project``; absence never means a null or empty path.
+
+    Returns
+    -------
+    bytes
+        Canonical JSON preserving all other settings and unknown fields.
+
+    Raises
+    ------
+    ValueError
+        If the configuration is incomplete, compact, or has no project path.
+    TypeError
+        If a retained value cannot be serialized as JSON.
+
+    """
+
+    behavior = configuration.get("behavior")
+    if (CONFIGURATION_REFERENCE in configuration
+            or CONFIGURATION_CONTENT_REFERENCE in configuration
+            or not _CONFIGURATION_FIELDS <= configuration.keys()
+            or not isinstance(behavior, dict) or "project" not in behavior):
+        raise ValueError("Expected a configuration with a project path.")
+    content = dict(configuration)
+    content["behavior"] = {key: value for key, value in behavior.items()
+                           if key != "project"}
+    return snapshot_bytes(content)
 
 
 def configuration_reference(sequence: int, encoded: bytes) -> dict:
@@ -100,9 +141,36 @@ def configuration_reference(sequence: int, encoded: bytes) -> dict:
 
     """
 
-    return {CONFIGURATION_REFERENCE: {
-        "sequence": sequence, "sha256": sha256(encoded).hexdigest(),
-    }}
+    return snapshot_reference(CONFIGURATION_REFERENCE, sequence, encoded)
+
+
+def configuration_content_reference(
+    sequence: int, encoded: bytes, project: object,
+) -> dict:
+    """Reference shared settings while retaining the exact observed path.
+
+    Parameters
+    ----------
+    sequence: int
+        Project-wide sequence number of the complete snapshot.
+    encoded: bytes
+        Canonical configuration content with only ``behavior.project`` absent.
+    project: object
+        Original JSON value of ``behavior.project`` in the current event.
+        Explicit null remains present and is never confused with absence.
+
+    Returns
+    -------
+    dict
+        Direct content reference and an independent copy of the current path.
+
+    """
+
+    return {
+        **snapshot_reference(CONFIGURATION_CONTENT_REFERENCE, sequence,
+                             encoded),
+        "project": deepcopy(project),
+    }
 
 
 def resolve_configuration_reference(
@@ -133,8 +201,12 @@ def resolve_configuration_reference(
 
     """
 
-    reference = details.get(CONFIGURATION_REFERENCE)
-    if (set(details) != {CONFIGURATION_REFERENCE}
+    content_reference = CONFIGURATION_CONTENT_REFERENCE in details
+    key = (CONFIGURATION_CONTENT_REFERENCE if content_reference
+           else CONFIGURATION_REFERENCE)
+    fields = {key, "project"} if content_reference else {key}
+    reference = details.get(key)
+    if (set(details) != fields
             or not isinstance(reference, dict)
             or set(reference) != {"sequence", "sha256"}
             or type(reference["sequence"]) is not int
@@ -145,9 +217,13 @@ def resolve_configuration_reference(
         raise ValueError(
             "Configuration reference does not identify the latest snapshot."
         )
-    expected = configuration_reference(
-        latest[0], configuration_bytes(latest[1])
-    )
-    if details != expected:
+    if content_reference:
+        encoded = configuration_content_bytes(latest[1])
+    else:
+        encoded = configuration_bytes(latest[1])
+    if reference != snapshot_reference(key, latest[0], encoded)[key]:
         raise ValueError("Project configuration reference digest mismatch.")
-    return deepcopy(latest[1])
+    resolved = deepcopy(latest[1])
+    if content_reference:
+        resolved["behavior"]["project"] = deepcopy(details["project"])
+    return resolved
