@@ -1,4 +1,4 @@
-"""Verify platform Documents defaults and previous-project discovery.
+"""Verify platform Documents defaults and explicit project selection.
 
 The tests emulate installed KíLín on each operating system, without
 creating a GUI or changing the actual user's project files.
@@ -22,8 +22,8 @@ from kilin.gui import _paths
 from kilin.gui.engine import ChatEngine
 
 
-class TestInstalledStorageTransition(unittest.TestCase):
-    """Keep defaults visible without losing previously stored projects."""
+class TestInstalledWorkspacePaths(unittest.TestCase):
+    """Resolve current defaults without searching former project folders."""
 
     def setUp(self) -> None:
         """Isolate filesystem paths and environment for each test."""
@@ -47,31 +47,29 @@ class TestInstalledStorageTransition(unittest.TestCase):
         self.checkout_patch.start()
         self.addCleanup(self.checkout_patch.stop)
 
-    def _legacy(self, platform: str) -> Path:
-        """Create a pre-transition project with a valid saved profile.
+    def _existing_project(self, root: Path) -> Path:
+        """Create a project fixture in an explicitly supplied directory.
 
         Parameters
         ----------
-        platform: str
-            Platform whose old installed-workspace directory is needed.
+        root: pathlib.Path
+            Projects directory to populate.
 
         Returns
         -------
         pathlib.Path
-            Previously used workspace directory.
+            The created project profile.
 
         """
 
-        with patch.object(_paths.sys, "platform", platform):
-            root = _paths._previous_installed_workspace_directory()
-        assert root is not None
         project = root / "existing"
         (project / "sources").mkdir(parents=True)
-        (project / "profile.ini").write_text(
+        profile = project / "profile.ini"
+        profile.write_text(
             "[project]\ntype_id = code\nsource = sources\n",
             encoding="utf-8",
         )
-        return root
+        return profile
 
     def test_linux_localized_documents_uses_xdg_user_dirs(self) -> None:
         """Use a configured Documents directory, not its English name."""
@@ -142,33 +140,49 @@ class TestInstalledStorageTransition(unittest.TestCase):
                 self.home / "Documents/KíLín",
             )
 
-    def test_legacy_candidate_is_found_on_all_platforms(self) -> None:
-        """Detect the old platform data directory without migrating it."""
+    def test_former_defaults_are_not_scanned_or_modified(self) -> None:
+        """Use current Documents paths without discovering old projects."""
 
-        for platform in ("darwin", "win32", "linux"):
+        former = {
+            "darwin": self.home / "Library/Application Support/kilin",
+            "win32": self.home / "AppData/Local/kilin",
+            "linux": self.home / ".local/share/kilin",
+        }
+        expected = self.home / "Documents/KíLín"
+        for platform, base in former.items():
             with self.subTest(platform=platform):
-                root = self._legacy(platform)
-                contents = (root / "existing/profile.ini").read_bytes()
-                with patch.object(_paths.sys, "platform", platform):
+                profile = self._existing_project(base / "workspaces")
+                contents = profile.read_bytes()
+                with (
+                    patch.object(_paths.sys, "platform", platform),
+                    patch.dict(sys.modules, {"winreg": None}),
+                    patch.object(Path, "iterdir", side_effect=AssertionError(
+                        "Project folders must not be scanned by resolution."
+                    )),
+                ):
                     self.assertEqual(
-                        _paths.available_legacy_workspace_directory(), root
+                        _paths.standard_workspace_directory(), expected
                     )
-                    self.assertNotEqual(
-                        _paths.standard_workspace_directory(), root
+                    self.assertEqual(
+                        _paths.default_workspace_directory(), expected
                     )
-                self.assertEqual(
-                    (root / "existing/profile.ini").read_bytes(), contents
-                )
-                self.assertFalse((root / "new-project").exists())
+                self.assertEqual(profile.read_bytes(), contents)
+                self.assertFalse(expected.exists())
 
-    def test_legacy_folder_reuse_discovers_existing_projects(self) -> None:
-        """Selecting the previous root preserves engine project discovery."""
+    def test_explicit_previous_folder_remains_usable(self) -> None:
+        """A chosen former location is an ordinary saved projects folder."""
 
-        root = self._legacy("darwin")
+        root = self.home / "Library/Application Support/kilin/workspaces"
+        profile = self._existing_project(root)
+        contents = profile.read_bytes()
+        with (
+            patch.object(_paths.sys, "platform", "darwin"),
+            patch.object(_paths, "saved_workspace_folder",
+                         return_value=str(root)),
+        ):
+            selected = _paths.default_workspace_directory()
+            self.assertEqual(selected, root)
         events: list[dict[str, object]] = []
-        with patch.object(_paths.sys, "platform", "darwin"):
-            selected = _paths.available_legacy_workspace_directory()
-        self.assertIsNotNone(selected)
         engine = ChatEngine(selected, events.append)
         engine.list_saved_projects("")
         self.assertEqual(events[-1]["event"], "projects")
@@ -176,65 +190,7 @@ class TestInstalledStorageTransition(unittest.TestCase):
             [item["name"] for item in events[-1]["projects"]],
             ["existing"],
         )
-        self.assertTrue((root / "existing/profile.ini").is_file())
-
-    def test_legacy_scan_ignores_symlinks_and_invalid_entries(self) -> None:
-        """Do not follow project symlinks or report unrelated directories."""
-
-        with patch.object(_paths.sys, "platform", "darwin"):
-            root = _paths._previous_installed_workspace_directory()
-            assert root is not None
-            root.mkdir(parents=True)
-            (root / "notes").mkdir()
-            self.assertIsNone(
-                _paths.available_legacy_workspace_directory()
-            )
-            actual = self.root / "outside"
-            actual.mkdir()
-            (actual / "profile.ini").write_text("opaque", encoding="utf-8")
-            (root / "linked").symlink_to(actual, target_is_directory=True)
-            self.assertIsNone(
-                _paths.available_legacy_workspace_directory()
-            )
-            old_root = root.rename(self.root / "moved")
-            root.symlink_to(old_root, target_is_directory=True)
-            self.assertIsNone(
-                _paths.available_legacy_workspace_directory()
-            )
-
-    def test_explicit_override_and_checkout_skip_legacy(self) -> None:
-        """Never override deliberate workspace selection or a checkout."""
-
-        root = self._legacy("darwin")
-        with patch.object(_paths.sys, "platform", "darwin"):
-            with patch.dict(
-                os.environ,
-                {"KILIN_WORKSPACES_DIR": str(self.root / "chosen")},
-            ):
-                self.assertIsNone(
-                    _paths.available_legacy_workspace_directory()
-                )
-            with patch.object(
-                _paths, "_development_checkout", return_value=self.root
-            ):
-                self.assertIsNone(
-                    _paths.available_legacy_workspace_directory()
-                )
-            with patch.object(
-                _paths, "saved_workspace_folder", return_value=str(root)
-            ):
-                self.assertEqual(_paths.default_workspace_directory(), root)
-
-    def test_legacy_directory_not_created_by_discovery(self) -> None:
-        """Read-only inspection does not construct directories or profiles."""
-
-        with patch.object(_paths.sys, "platform", "darwin"):
-            root = _paths._previous_installed_workspace_directory()
-            self.assertIsNotNone(root)
-            self.assertIsNone(
-                _paths.available_legacy_workspace_directory()
-            )
-            self.assertFalse(root.exists())
+        self.assertEqual(profile.read_bytes(), contents)
 
 
 if __name__ == "__main__":

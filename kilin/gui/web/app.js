@@ -2841,7 +2841,6 @@ function showSetupLock() {
   install.textContent = installingModels ? "Stop downloading" : "Install required models";
   install.disabled = installingModels ? false : busy || !readinessEnvironmentReady || !readinessMissingCount;
   byId("use-installed").disabled = busy || !readinessEnvironmentReady;
-  byId("use-legacy-workspace").disabled = busy || ready;
   byId("open").disabled = busy || !bridge || !kilinReady;
   byId("close-models").disabled = false;
   byId("close-models").title = "";
@@ -5976,9 +5975,8 @@ function branchFromMessage(item, withAnswer, draft) {
   bridge.branchConversation(withAnswer ? index + 1 : index);
 }
 
-// The list KíLín adds under a question with attached files; older chats
-// listed the original paths under "Attached paths to consider".
-const ATTACHED_LIST = /\n\nAttached (?:files|paths to consider):\n((?:- [^\n]+(?:\n|$))+)$/;
+// The list KíLín adds under a question with managed source attachments.
+const ATTACHED_LIST = /\n\nAttached files:\n((?:- [^\n]+(?:\n|$))+)$/;
 
 /**
  * Split a saved question into the user's text and its attached files.
@@ -5990,17 +5988,23 @@ function splitAttached(text) {
   const value = String(text || "");
   const match = value.match(ATTACHED_LIST);
   if (!match) return { question: value, files: [] };
-  return {
-    question: value.slice(0, match.index),
-    files: match[1].trim().split("\n").map((line) => line.slice(2).trim()),
-  };
+  const files = match[1].replace(/\n$/, "").split("\n").map((line) => line.slice(2));
+  // Only normalized managed-relative paths may become workspace actions.
+  // Keep an unsupported or malformed list as literal question text.
+  if (files.some((path) => {
+    const parts = path.replace(/\/$/, "").split("/");
+    return parts[0] !== "sources" || parts.length < 2
+      || /[\\\x00]/.test(path)
+      || parts.some((part) => !part || part === "." || part === "..");
+  })) return { question: value, files: [] };
+  return { question: value.slice(0, match.index), files };
 }
 
 /**
  * Show a question with its attached files as chips under the text.
  *
- * A file in sources opens its place in the workspace tree; a path from an
- * older chat, never copied, is shown by name only.
+ * A managed file or folder opens its place in the workspace tree. Text
+ * without a valid current attachment list is displayed unchanged.
  *
  * @param element The question bubble.
  * @param text Question as sent to the engine.
@@ -6012,15 +6016,12 @@ function fillQuestion(element, text) {
   const row = document.createElement("div");
   row.className = "question-attachments";
   for (const path of files) {
-    const inSources = path.startsWith("sources/");
-    const chip = document.createElement(inSources ? "button" : "span");
+    const chip = document.createElement("button");
     chip.className = "question-attachment";
-    chip.textContent = path.replace(/\/$/, "").split(/[\\/]/).pop() || path;
-    chip.title = inSources ? `Show ${path} in the workspace` : path;
-    if (inSources) {
-      chip.type = "button";
-      chip.addEventListener("click", () => revealWorkspacePath(path));
-    }
+    chip.textContent = path.replace(/\/$/, "").split("/").pop();
+    chip.title = `Show ${path} in the workspace`;
+    chip.type = "button";
+    chip.addEventListener("click", () => revealWorkspacePath(path));
     row.append(chip);
   }
   element.append(row);
@@ -8086,9 +8087,6 @@ byId("memory-next").addEventListener("click", () => {
 });
 byId("browse-workspace").addEventListener("click", () => changeProjectsFolder(false));
 byId("default-workspace").addEventListener("click", () => changeProjectsFolder(true));
-byId("use-legacy-workspace").addEventListener(
-  "click", useLegacyProjectsFolder,
-);
 byId("confirm-workspace").addEventListener("click", () => {
   if (!bridge || busy) return;
   if (ready) return changeProjectsFolder(false);
@@ -8370,8 +8368,6 @@ function showProjectSettings() {
   // saved folder, Confirm projects folder confirms the one in use.
   byId("default-workspace").disabled = ready || !projectsFolderInfo?.saved
     || projectsFolderInfo.saved === projectsFolderInfo.standard;
-  byId("use-legacy-workspace").disabled = ready || busy;
-  byId("use-legacy-workspace").title = why;
   byId("browse-workspace").title = why;
   byId("default-workspace").title = why;
   // A note only when the chosen folder is missing.
@@ -8380,18 +8376,6 @@ function showProjectSettings() {
     ? `${projectsFolderInfo.saved} is not available, so KíLín uses the default folder.`
     : "";
   byId("workspace-note").classList.toggle("hidden", !missing);
-  const legacy = projectsFolderInfo?.legacy || "";
-  const canReuseLegacy = Boolean(
-    legacy && legacy !== projectsFolderInfo?.folder,
-  );
-  byId("legacy-workspace-choice").classList.toggle(
-    "hidden", !canReuseLegacy,
-  );
-  byId("legacy-workspace-note").textContent = canReuseLegacy
-    ? `Existing KíLín projects may be at ${legacy}. Use that folder to `
-      + "keep working with them, or confirm a different folder. "
-      + "No project files will be moved."
-    : "";
   showSetupConfirmations();
   // An open project keeps the backend it was made with.
   byId("backend").title = ready ? "Set when the project was created." : "";
@@ -8477,19 +8461,6 @@ function changeProjectsFolder(useDefault) {
   if (!useDefault) return bridge.chooseProjectsFolder();
   setBusy(true, "Switching to the default projects folder…");
   bridge.useDefaultProjectsFolder();
-}
-
-/**
- * Reuse a previous installed-app projects directory without moving files.
- *
- * Qt rechecks the old folder before saving it as the user's choice.
- */
-function useLegacyProjectsFolder() {
-  if (!bridge || busy || !projectsFolderInfo?.legacy) return;
-  if (ready) return changeProjectsFolder(false);
-  switchingProjectsFolder = true;
-  setBusy(true, "Opening the previous projects folder…");
-  bridge.useLegacyProjectsFolder();
 }
 
 /**

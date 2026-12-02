@@ -1177,14 +1177,12 @@ class TestGUIProtocolBridge(unittest.TestCase):
             return_value=Path("/sandbox"),
         ), patch.object(
             window, "saved_workspace_folder", return_value="/Gone/Projects",
-        ), patch.object(
-            window, "available_legacy_workspace_directory", return_value=None,
         ):
             self.bridge.requestProjectsFolder()
         self.assertEqual(json.loads(self.events[-1]), {
             "event": "projects_folder", "folder": str(Path("/sandbox")),
             "standard": str(Path("/sandbox")), "saved": "/Gone/Projects",
-            "legacy": "", "missing": True,
+            "missing": True,
         })
         with patch.object(
             window, "standard_workspace_directory",
@@ -1194,36 +1192,22 @@ class TestGUIProtocolBridge(unittest.TestCase):
         self.assertEqual(chosen, [str(Path("/sandbox"))])
         self.assertEqual(self.commands, [])
 
-    def test_previous_projects_choice_is_explicit_and_revalidated(
-        self,
-    ) -> None:
-        """Only a real legacy candidate can be passed to folder selection."""
+    def test_browse_accepts_an_explicit_existing_folder(self) -> None:
+        """Browse can select any directory without a discovery feature."""
 
         window = importlib.import_module("kilin.gui.window")
-        old = Path("/previous/kilin/workspaces")
         chosen: list[str] = []
         self.bridge.projectsFolderChosen.connect(chosen.append)
-        with patch.object(
-            window, "available_legacy_workspace_directory",
-            return_value=old,
-        ):
-            self.bridge.requestProjectsFolder()
-            self.bridge.useLegacyProjectsFolder()
-        self.assertEqual(
-            json.loads(self.events[-1])["legacy"], str(old)
-        )
-        self.assertEqual(chosen, [str(old)])
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary).resolve() / "previous/workspaces"
+            folder.mkdir(parents=True)
+            with patch.object(window, "QFileDialog") as picker:
+                picker.getExistingDirectory.return_value = str(folder)
+                self.bridge.chooseProjectsFolder()
+            self.assertEqual(chosen, [str(folder)])
+            self.assertEqual(list(folder.iterdir()), [])
         self.assertEqual(self.commands, [])
-        with patch.object(
-            window, "available_legacy_workspace_directory",
-            return_value=None,
-        ):
-            self.bridge.useLegacyProjectsFolder()
-        self.assertEqual(chosen, [str(old)])
-        self.assertEqual(
-            json.loads(self.events[-1])["event"],
-            "projects_folder_failed",
-        )
+        self.assertEqual(self.events, [])
 
     def test_cancelled_projects_folder_dialog_emits_its_own_event(
         self,

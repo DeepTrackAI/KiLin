@@ -608,12 +608,11 @@ location for conversations, workspaces or preferences. Documents may be
 synchronized by iCloud, OneDrive or another external service; users needing
 strictly local project storage should choose a non-synchronized path.
 
-If the previous installed-app `workspaces/` data directory contains project
-profiles, GUI setup offers to reuse that folder. Choosing it records a
-folder preference without moving or rewriting any project files. Otherwise
-KíLín keeps the proposed Documents folder. An existing confirmed choice or
-environment override is never silently replaced by legacy detection. See
-[GUI architecture](gui_architecture.md) and [GUI README](../kilin/gui/README.md).
+Choose any existing projects folder explicitly using Browse. KíLín does
+not search former default locations. Selecting a folder records a preference
+without moving or rewriting its projects, which must satisfy the current
+project format. See [GUI architecture](gui_architecture.md) and
+[GUI README](../kilin/gui/README.md).
 
 ### Saved project settings take precedence
 

@@ -152,6 +152,9 @@ user state. A development checkout and an installed distribution can have
 different suggested workspace parents. The exact path overrides and
 preferences rules are owned by
 [Configuration](configuration.md#gui-defaults-and-writable-preferences).
+The GUI uses the saved or explicitly selected projects folder without
+scanning former default locations. Selecting a folder does not move or
+migrate its projects.
 
 `gui/_activation.py` implements the desktop passkey check. It is called
 from `gui/app.py`'s `main` after the Qt application exists and before

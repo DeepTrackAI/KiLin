@@ -39,10 +39,6 @@ Module Structure
     Select an installer and an explicit backend extra for the current
     checkout, installed environment, or macOS application runtime.
 
-- ``available_legacy_workspace_directory``
-
-    Find an older installed-application project directory without moving it.
-
 - ``projects_folder_confirmed``
 
     Tell whether the user confirmed a projects folder that still exists.
@@ -70,7 +66,6 @@ from typing import Final
 from kilin.runtime import BACKEND_MLX, BACKEND_TORCH
 
 __all__ = [
-    "available_legacy_workspace_directory",
     "default_workspace_directory",
     "gui_install_command",
     "preferences_path",
@@ -198,74 +193,6 @@ def _user_projects_directory() -> Path:
     """
 
     return _documents_directory() / "KíLín"
-
-
-def _previous_installed_workspace_directory() -> Path | None:
-    """Return the pre-November 7 installed GUI workspace parent.
-
-    Returns
-    -------
-    pathlib.Path | None
-        Old application-data workspace directory, or None for a checkout
-        or an explicit environment override.
-
-    Notes
-    -----
-    This is a discovery location, never a default or migration target.
-    Paths match the old installed-app policy on each supported platform.
-
-    """
-
-    if _development_checkout() is not None or os.environ.get(
-        WORKSPACES_ENVIRONMENT
-    ):
-        return None
-    home = Path.home()
-    if sys.platform == "darwin":
-        base = home / "Library" / "Application Support" / "kilin"
-    elif sys.platform == "win32":
-        value = os.environ.get("LOCALAPPDATA")
-        base = Path(value) / "kilin" if value else (
-            home / "AppData" / "Local" / "kilin"
-        )
-    else:
-        configured = Path(os.environ.get("XDG_DATA_HOME", ""))
-        base = (configured if configured.is_absolute() else
-                home / ".local" / "share") / "kilin"
-    return base / "workspaces"
-
-
-def available_legacy_workspace_directory() -> Path | None:
-    """Find old installed projects that a user may choose to keep using.
-
-    Returns
-    -------
-    pathlib.Path | None
-        Existing legacy parent containing at least one candidate project,
-        or None if no suitable old directory exists.
-
-    Notes
-    -----
-    Only immediate, real subdirectories with a regular ``profile.ini``
-    are considered. The actual project schema is checked by the engine
-    when listing or opening projects. This function never creates,
-    deletes, copies, or modifies project data.
-
-    """
-
-    root = _previous_installed_workspace_directory()
-    if root is None or root.is_symlink() or not root.is_dir():
-        return None
-    try:
-        for folder in root.iterdir():
-            if not folder.is_dir() or folder.is_symlink():
-                continue
-            profile = folder / "profile.ini"
-            if profile.is_file() and not profile.is_symlink():
-                return root.resolve()
-    except OSError:
-        return None
-    return None
 
 
 def _development_checkout() -> Path | None:

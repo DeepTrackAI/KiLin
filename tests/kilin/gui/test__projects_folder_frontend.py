@@ -39,13 +39,14 @@ class TestProjectsFolderFrontend(unittest.TestCase):
             'id="browse-workspace"',
             'id="default-workspace"',
             'id="workspace-note"',
-            'id="use-legacy-workspace"',
-            'id="legacy-workspace-note"',
         ):
             self.assertIn(part, project)
         self.assertNotIn("projects-folder", page)
+        self.assertNotIn("legacy-workspace", page)
         source = (_WEB / "app.js").read_text(encoding="utf-8")
         self.assertIn("bridge.requestProjectsFolder();", source)
+        self.assertNotIn("legacy-workspace", source)
+        self.assertNotIn("useLegacyProjectsFolder", source)
         # The open project's own path comes from the engine, not the field.
         self.assertNotIn('byId("workspace-path").value = data.project', source)
         self.assertIn(
@@ -172,7 +173,6 @@ const showSetupConfirmations = () => {};
             "showProjectSettings",
             "projectName",
             "changeProjectsFolder",
-            "useLegacyProjectsFolder",
             "finishProjectsFolderSwitch",
             "projectPath",
         ):
@@ -196,30 +196,26 @@ assert.equal(byId("workspace-note").textContent,
   "/Cloud/Projects is not available, so KíLín uses the default folder.");
 assert.ok(shown("workspace-note"));
 
-// The previous project directory is offered but never chosen automatically.
+// A saved folder is displayed normally, including a former location.
 calls.length = 0;
 showProjectsFolder({
-  folder: "/repo/sandbox", saved: "", missing: false,
-  legacy: "/older/workspaces",
+  folder: "/older/workspaces", saved: "/older/workspaces",
+  standard: "/repo/sandbox", missing: false,
 });
-assert.ok(shown("legacy-workspace-choice"));
-assert.match(byId("legacy-workspace-note").textContent,
-  /No project files will be moved/);
+assert.equal(byId("workspace-path").value, "/older/workspaces");
+assert.equal(byId("default-workspace").disabled, false);
+assert.ok(!shown("workspace-note"));
 assert.deepEqual(calls, []);
-useLegacyProjectsFolder();
-assert.deepEqual(calls, ["useLegacyProjectsFolder"]);
+
+// Failed changes restore the controls and permit a manual retry.
+changeProjectsFolder(true);
+assert.deepEqual(calls, ["useDefaultProjectsFolder"]);
 assert.equal(busy, true);
 finishProjectsFolderSwitch("Could not save folder");
 assert.equal(busy, false);
 assert.equal(switchingProjectsFolder, false);
 assert.equal(error.textContent, "Could not save folder");
 calls.length = 0;
-showProjectsFolder({
-  folder: "/older/workspaces", saved: "/older/workspaces",
-  legacy: "/older/workspaces", missing: false,
-});
-assert.ok(!shown("legacy-workspace-choice"));
-showProjectsFolder({ folder: "/repo/sandbox", saved: "", missing: false });
 // Use default on the start screen: Qt saves and restarts the engine.
 changeProjectsFolder(true);
 assert.deepEqual(calls, ["useDefaultProjectsFolder"]);
@@ -235,6 +231,10 @@ calls.length = 0;
 changeProjectsFolder(false);
 assert.deepEqual(calls, ["chooseProjectsFolder"]);
 assert.equal(busy, false);
+assert.equal(switchingProjectsFolder, true);
+finishProjectsFolderSwitch();
+assert.equal(switchingProjectsFolder, false);
+assert.equal(busy, false);
 
 // With a project open the folder is read-only: the buttons stay but are
 // disabled, saying where to change it; a switch is refused with a notice.
@@ -244,7 +244,6 @@ ready = true;
 showProjectSettings();
 assert.equal(byId("browse-workspace").disabled, true);
 assert.equal(byId("default-workspace").disabled, true);
-assert.equal(byId("use-legacy-workspace").disabled, true);
 assert.equal(byId("browse-workspace").title,
   "Change it from the start screen.");
 changeProjectsFolder(true);
