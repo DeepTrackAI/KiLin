@@ -407,7 +407,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         folder: str
-            Name of the workspace folder whose files are requested.
+            Workspace-relative directory whose files are requested.
         purpose: str
             Reason for choosing the files, supplied to the page.
 
@@ -438,7 +438,7 @@ class ChatBridge(QObject):
 
     @Slot(str)
     def editFolder(self, request_json: str) -> None:
-        """Add, replace, or delete files in outputs or templates.
+        """Edit entries within the user-editable workspace directories.
 
         Parameters
         ----------
@@ -1777,7 +1777,7 @@ class SourceDropView(QWebEngineView):
         ]
 
     def _target(self, event) -> str | None:
-        """``"sources"``, a folder name, or None at the event position.
+        """Return the deepest editable drop target at the event position.
 
         Parameters
         ----------
@@ -1794,10 +1794,11 @@ class SourceDropView(QWebEngineView):
         position = event.position()
         if self.drop_target.contains(position):
             return "sources"
-        for name, rect in self.folder_targets:
-            if rect.contains(position):
-                return name
-        return None
+        # Parent and child rectangles overlap. Prefer the deepest visible
+        # directory, independently of the order supplied by the page.
+        matches = [name for name, rect in self.folder_targets
+                   if rect.contains(position)]
+        return max(matches, key=lambda name: name.count("/"), default=None)
 
     def _local_drag(self, event) -> bool:
         """Check whether the drag contains only local file URLs.

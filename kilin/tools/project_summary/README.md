@@ -49,8 +49,8 @@ For "write a project overview", the tool:
 
 ## Project templates
 
-A project template is a report template (see the projects'
-`templates/README.md` and `kilin/tools/_shared/report_templates.py`) with
+A project template is a report template in `templates/project_summary/`
+(see the tool's `README.md` in that folder and the shared parser) with
 `scope: project` in its front matter. Besides sections written from all
 documents (`## Main Themes (180-260 words)`), it can have:
 
@@ -63,14 +63,24 @@ documents (`## Main Themes (180-260 words)`), it can have:
 - `{key_documents}` in a section's instruction: the model picks documents
   (with an item limit), code writes their titles.
 
-Two templates are shipped and installed in new projects: **Project
+Two templates and a format guide are shipped and installed in new projects: **Project
 Overview** (`project_overview.md`: scope, themes, methods, findings,
 gaps, where to start; scope, themes and methods cover all documents) and **Literature Table**
 (`literature_table.md`: an overview covering all documents, a table row
 per study with its aim, methods, data and main finding, and a line per
 review or other document).
-Templates for one document are left to `generate_paper_summary`, which
-also lists the project templates when asked "which templates do I have?".
+Templates for one document belong in `templates/generate_paper_summary/`.
+That tool also lists and checks both report namespaces. A qualified path
+such as `templates/project_summary/project_overview.md` distinguishes
+identical names belonging to different report tools. If a name is shared,
+an explicit report scope can resolve the tie; otherwise KíLín requests a
+qualified path rather than choosing a tool by its order. Enclose complex
+paths in backticks or quotes, for example
+`templates/project_summary/lab notes.v2.md`. Include `.md` when an
+unquoted path is followed by other words; its first complete `.md` suffix
+ends the path. Qualified references match filenames, not title aliases.
+A qualified path in an unrelated plugin's namespace cannot select a
+built-in report template of the same name.
 
 ## Reading the selected documents (the map step)
 

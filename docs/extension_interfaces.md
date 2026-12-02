@@ -397,6 +397,10 @@ The report-generation package has an additional `_report_template.py` and
 the template format, parser and report checks themselves are shared in
 `kilin/tools/_shared/report_templates.py`, which each report tool calls with
 its own limits (`TemplateRules`).
+`kilin/tools/_shared/report_selection.py` discovers templates in their
+owning report namespaces using those limits. It resolves qualified paths
+and explicit scope, and reports ambiguous requests instead of silently
+selecting a different report tool.
 The GUI offers PDF rendering through its optional `_report_pdf.py`; core
 tools should still function without Qt (Markdown output remains available).
 

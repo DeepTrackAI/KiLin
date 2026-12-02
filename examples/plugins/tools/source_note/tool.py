@@ -14,6 +14,7 @@ from kilin.tools import (
     ToolRequest,
     ToolResult,
     WorkspaceResource,
+    template_resource,
     ask_choice,
     check_int,
     reject_unknown,
@@ -78,9 +79,9 @@ def workspace_resources(settings: Settings) -> tuple[WorkspaceResource, ...]:
 
     """
 
-    return (WorkspaceResource(
+    return (template_resource(
         Path(__file__).parent / "templates" / "source_note_guide.md",
-        "templates/source_note_guide.md",
+        "source_note",
     ),)
 
 

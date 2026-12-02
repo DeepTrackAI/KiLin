@@ -175,7 +175,8 @@ controls whether a PDF renderer is available through `ToolContext`.
 
 An intent whose `template` setting is `"choose"` (`templated_report`, in the
 Literature and Writing Assistant project types) uses any template in the
-project's `templates/` folder, so anyone can add a report format by adding
+project's `templates/generate_paper_summary/` folder, so anyone can add a
+report format by adding
 a Markdown file there, without editing a project type:
 
 - **Routing.** Before each question is routed, `routing(settings,
@@ -188,8 +189,15 @@ a Markdown file there, without editing a project type:
   for smith20"). Templates that another intent of the project type names
   (the four fixed Literature intents) are left to that intent.
 - **Choosing.** A complete template ID, filename (with or without `.md`),
-  or title names the format. Spaces, underscores, and hyphens in names are
-  interchangeable; a shorter name within a longer one is not a second
+  or title names the format. Use the qualified workspace path to resolve
+  ambiguous names across report tools. For example, use the complete path
+  in backticks: `templates/generate_paper_summary/lab notes.md`.
+  Single or double quotes also delimit a path. Unquoted qualified paths
+  end at the first complete `.md` suffix; quote paths with punctuation or
+  an embedded `.md` that could be mistaken for the end of the filename.
+  Include `.md` in an unquoted path followed by other words. In unqualified
+  names, spaces, underscores, and hyphens are interchangeable; a shorter
+  name within a longer one is not a second
   match. If two distinct templates are named, KíLín asks for exactly one
   filename instead of silently picking the first. When none is named,
   the project's only valid template is used, or the user chooses one
@@ -202,7 +210,7 @@ a Markdown file there, without editing a project type:
   problem (`templates_answer`). "Check my journal_club template" says
   whether it can be used, with its sections and limits, or what to fix.
   Neither reads a document.
-- **The format guide.** `templates/README.md` (shipped in
+- **The format guide.** `templates/generate_paper_summary/README.md` (shipped in
   `templates/` here and installed with the templates) explains the format
   for people writing a template by hand, with a complete example that the
   tests check is valid. `template_names` skips it.
@@ -216,7 +224,8 @@ for an intent using any template (`"choose"`) every bundled template and
 `README.md`.
 The core deduplicates repeated declarations and copies only required files.
 An unbundled custom template name results in no packaged resource:
-users can create the Markdown file manually in `templates/`.
+users can create the Markdown file manually in
+`templates/generate_paper_summary/`.
 
 Opening an existing project never replaces, recreates, or deletes its
 project-owned templates. Edited and custom files take precedence over the

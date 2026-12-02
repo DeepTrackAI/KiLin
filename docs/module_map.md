@@ -140,6 +140,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/_registry.py`](../kilin/tools/_registry.py) | Register KíLín's tools and resolve an intent's tool. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/__init__.py`](../kilin/tools/_shared/__init__.py) | Private services shared by registered KíLín tools. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/author_year.py`](../kilin/tools/_shared/author_year.py) | Find author-year citations and resolve them to reference-list entries. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/test_author_year.py) |
+| [`kilin/tools/_shared/report_selection.py`](../kilin/tools/_shared/report_selection.py) | Discover tool-owned report templates and resolve qualified or ambiguous report requests. | [Tool extension contracts](extension_interfaces.md) | [Template namespace tests](../tests/kilin/test_project_layout__template_namespaces.py) |
 | [`kilin/tools/_shared/report_templates.py`](../kilin/tools/_shared/report_templates.py) | Read Markdown report templates and check reports against them. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/citations.py`](../kilin/tools/_shared/citations.py) | Validate bounded passage citations for document tools. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/test_citations.py) |
 | [`kilin/tools/_shared/claims.py`](../kilin/tools/_shared/claims.py) | Judge whether a cited work supports the sentence that cites it. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -267,13 +268,13 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 32 |
 | Source pipeline | 23 |
 | System testing | 21 |
-| Tool extension contracts | 27 |
+| Tool extension contracts | 28 |
 | Tool packages | 2 |
 | Trace architecture | 2 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 227.**
+**Total production Python modules: 228.**
 
 ## Non-Python resources and UI assets
 

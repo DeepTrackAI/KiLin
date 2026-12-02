@@ -1995,7 +1995,7 @@ def with_project_routing(config: ProjectType, root: Path) -> ProjectType:
     """Return a project type with the routing its tools derive per project.
 
     A registered tool with ``routing`` (``generate_paper_summary``, from
-    the project's ``templates/``) adds cues and a router description to
+    its project template namespace) adds cues and a router description to
     its intent, so a template file added to the project is routed to
     without editing the project type.
 

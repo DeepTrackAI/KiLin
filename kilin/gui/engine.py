@@ -163,6 +163,7 @@ from kilin.project_behavior import (
 from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 from kilin.project_files import (
     add_project_files,
+    create_project_folder,
     list_project_files,
     remove_project_files,
     replace_project_file,
@@ -3550,9 +3551,9 @@ class ChatEngine:
         Parameters
         ----------
         folder: str
-            User-editable project folder.
+            Workspace-relative editable directory.
         operation: str
-            One of ``add``, ``replace`` or ``remove``.
+            One of ``add``, ``mkdir``, ``replace`` or ``remove``.
         **arguments: object
             File paths and optional replacement policy from the GUI.
 
@@ -3569,6 +3570,11 @@ class ChatEngine:
                     _path_list(arguments.get("paths")),
                     replace=arguments.get("replace") is True,
                 )
+            elif operation == "mkdir":
+                name = arguments.get("name")
+                if not isinstance(name, str):
+                    raise ValueError("Choose a new directory name.")
+                changed = [create_project_folder(project, folder, name)]
             elif operation == "replace":
                 path = arguments.get("path")
                 source = arguments.get("source")

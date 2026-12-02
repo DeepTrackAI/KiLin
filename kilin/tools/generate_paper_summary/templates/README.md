@@ -7,6 +7,10 @@ template. To use one, name it in the chat by its title or file name:
 - "fill the lab notes template for patil25"
 - "use the minutes template for smith20"
 
+If the same name is used by another report tool, name the complete path,
+for example `templates/generate_paper_summary/lab notes.md`, in backticks
+or quotes. Include `.md` in an unquoted path followed by other words.
+
 KíLín reads the document in parts, writes each section of the template
 from what it read, checks every section against its limits, and saves the
 report to `outputs/`. When you ask for a report without naming a template,
@@ -92,42 +96,8 @@ No other `{...}` placeholders are allowed.
 
 ## Reports on the whole project
 
-A template with `scope: project` in its front matter is a report on all
-the documents of the project rather than one: KíLín reads every document
-once and writes the report from all of them ("write a project overview",
-"summarize the whole project", or the template's name). Two are shipped:
-`project_overview.md` and `literature_table.md`.
-
-Its sections can be:
-
-- written from all documents, like `## Main Themes (180-260 words)`,
-  citing the documents as `[n]`;
-- **per document**: a condition and what to write for each document that
-  meets it, listed by KíLín with how many documents match:
-
-  ```markdown
-  ## Deep-Learning Models (per document)
-
-  When: the document trains or uses a deep-learning model.
-  Do: name the architecture, the training data and the task (max 40 words).
-  ```
-
-  With `(per document, table)` and `Do: | Dataset | Size | Licence |`,
-  each matching document is a table row. A document is listed only when
-  KíLín found words in it that show it meets the condition; the others are
-  counted as unclear.
-
-A section that must speak of every document, such as an overview of
-the collection, says so in its brackets: `## Scope of the Collection
-(80-120 words, all documents)`. KíLín then has it rewritten until it
-cites every document of the project. Leave it out where only some
-documents belong, such as agreements between documents.
-
-Project templates use `**Documents:** {documents}` (the number of
-documents, written by code) and `{key_documents}` in a section's
-instruction (documents chosen from the project, with an item limit), not
-`{citation}` and `{references}`. Per-document sections do not count
-towards `max_words`.
+Place those templates in `templates/project_summary/`, not here. That
+tool ships its own format guide.
 
 ## When a template cannot be used
 

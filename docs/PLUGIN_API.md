@@ -277,6 +277,29 @@ require a registered descriptor. The core validates and copies declared
 `WorkspaceResource` files when creating a workspace. Refer to the
 [workspace contract](project_workspaces.md) for ownership and safe publication.
 
+Template resources must be declared under `templates/<registered_tool_name>/`.
+Use the public, side-effect-free helpers to construct paths and declarations:
+
+```python
+from pathlib import Path
+from kilin.tools import template_resource, templates_folder
+
+resource = template_resource(Path(__file__).parent / "templates/report.md",
+                             "my_tool")
+# resource.destination == "templates/my_tool/report.md"
+folder = templates_folder(project_root, "my_tool")
+```
+
+The core checks ownership against the registered descriptor, not a name
+supplied by the caller. A raw `WorkspaceResource` can also declare nested
+files under that namespace. The helpers do not create directories; the core
+installs only required resources during project creation or explicit repair.
+Do not scan another tool's namespace or fall back to packaged files when a
+user-owned template is missing. Tool-specific formats are not restricted to
+Markdown. Other workspace resource categories retain their existing contract.
+This namespace rule is part of the tool API finalized for beta 2, generation 1.
+
+
 ## Catalog access and initialization
 
 `kilin.tools.registered_tools()` returns a read-only mapping of the runtime's

@@ -208,7 +208,11 @@ from kilin.chunking import Chunk
 from kilin.retrievals import CodeEntity, CodeGraph, CodeRelation, HybridResult
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
-from kilin.workspace_resources import WorkspaceResource
+from kilin.workspace_resources import (
+    WorkspaceResource,
+    template_resource,
+    templates_folder,
+)
 from kilin.tools._contract import (
     PLUGIN_API_VERSION,
     EarlierTurn,
@@ -274,6 +278,8 @@ __all__ = [
     "Suggestion",
     "ToolRouting",
     "WorkspaceResource",
+    "template_resource",
+    "templates_folder",
     "ask_choice",
     "check_bool",
     "check_choice",

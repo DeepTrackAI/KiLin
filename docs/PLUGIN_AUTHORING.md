@@ -182,6 +182,15 @@ current availability and reports known plugin identity changes.
 - README documents every setting, expected inputs, output and limitations.
   Review the complete package before each trusted execution.
 
+## Project-owned templates
+
+Declare packaged templates with `kilin.tools.template_resource(source, name)`
+and resolve the project's directory with `kilin.tools.templates_folder(root,
+name)`. The namespace is `templates/<registered_tool_name>/`; the core
+checks declarations and copies only missing resources during creation or
+explicit repair. Existing project files are not rewritten on plugin upgrade.
+See the [tool API](PLUGIN_API.md).
+
 ## Related
 
 [Python tool API](PLUGIN_API.md), [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md),

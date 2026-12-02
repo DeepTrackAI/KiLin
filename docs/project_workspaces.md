@@ -33,7 +33,8 @@ ordinary project sources. Feedback JSON is created only on a user update.
 See [Conversation memory](conversation_memory.md) for the ownership contract.
 The templates folder also exists in projects that do
 not currently use a templated tool. Users can add Markdown templates or
-other resources manually. The `outputs/` directory is a general area for
+other resources manually under `templates/<registered_tool_name>/`.
+The `outputs/` directory is a general area for
 project-owned results. Neither `outputs/` nor `templates/` is indexed as a
 source directory by default. When a project's source is its own root
 (`source = .`), KíLín's RAG scans explicitly exclude these managed
@@ -201,8 +202,8 @@ With the current bundled project types:
 | Type | `templates/` contents after new project creation |
 | --- | --- |
 | `code` | Empty directory, ready for user templates |
-| `literature` | `research_briefing.md`, `popular_science_summary.md`, `technical_summary.md`, `experimental_protocol.md`, `project_overview.md`, `literature_table.md`, `README.md` |
-| `writing` | The same templates and `README.md` |
+| `literature` | `generate_paper_summary/`: `research_briefing.md`, `popular_science_summary.md`, `technical_summary.md`, `experimental_protocol.md`, `README.md`; `project_summary/`: `project_overview.md`, `literature_table.md`, `README.md` |
+| `writing` | The same two namespaces and their resources |
 
 These files are selected because the literature intents configure
 `generate_paper_summary` with those template identifiers, and because the
@@ -228,6 +229,15 @@ of implicitly reopening it. As a result:
   are not mentioned by the current project type.
 - A missing selected template causes the report tool to report an error
   rather than silently fall back to the globally shipped version.
+
+For workspaces created before tool-specific template namespaces, back up the
+project and move the individual-document formats into
+`templates/generate_paper_summary/` and the whole-project formats into
+`templates/project_summary/`. Use the intended tool and report scope to
+classify custom files. Keep customized guides and resolve name conflicts
+manually. Opening an old workspace never moves, deletes, or reinstalls its
+flat files; report discovery no longer searches the flat directory. The
+project's saved creation provenance is not changed by this reorganization.
 
 An explicit, **opt-in** restoration is possible from the Python API:
 
@@ -302,16 +312,21 @@ callback accepts validated tool settings and returns a tuple of
 `kilin.workspace_resources.WorkspaceResource` objects.
 
 For example, the existing report tool declares a packaged file under
-`kilin/tools/generate_paper_summary/templates/` and a destination under the project's
-`templates/` folder. A custom template name that has no bundled file is
-not declared as a packaged resource; its `templates/` folder is still
-created, and the user can add the file manually before running the tool.
+`kilin/tools/generate_paper_summary/templates/` and a destination under the
+project's `templates/generate_paper_summary/` folder. The public helpers
+`kilin.tools.template_resource(source, tool_name)` and
+`kilin.tools.templates_folder(project_root, tool_name)` construct the resource
+and locate the namespace without creating directories. A custom format with
+no bundled file is not declared as a packaged resource. Users can create the
+namespace and add the file manually before running the tool.
 Declaring a resource does not copy it. The core
 performs all installation.
 
 A resource source must be a regular file inside the declaring tool's
 package, not a symlink or a file owned by another tool. A declaration's
-destination must be a safe, relative POSIX file path.
+destination must be a safe, relative POSIX file path. A resource under
+`templates/` must belong to the declaring registered tool's namespace.
+Different tools may use identical template filenames in their own folders.
 Absolute paths, traversal components, empty components, Windows drive
 paths, and destinations inside source, index, log, or output areas are
 rejected. The destination and its parents may not be symbolic links.
@@ -445,9 +460,11 @@ mirroring API with different semantics.
 The following GUI-independent core functions manage user-owned files:
 
 - `kilin.add_project_files(project, folder, paths, replace=False)` copies
-  selected local files or directories into `outputs/` or `templates/`.
-  Naming collisions are given numerical suffixes unless replacement is
-  explicitly requested.
+  selected local files or directories into `outputs/`, `templates/`, or an
+  existing subdirectory within either. Naming collisions use numeric suffixes
+  unless replacement is explicitly requested.
+- `kilin.create_project_folder(project, folder, name)` creates one new
+  subdirectory under an existing editable directory, without overwriting.
 - `kilin.replace_project_file(project, path, source)` replaces an existing
   regular file in one of those folders.
 - `kilin.remove_project_files(project, paths)` removes files or directories
@@ -458,7 +475,10 @@ The following GUI-independent core functions manage user-owned files:
 
 All paths are checked for containment and symlink traversal. These
 operations do not require a model or reindexing, and the GUI only delegates
-the file operations and reports their results.
+the file operations and reports their results. The workspace tree's context
+menu adds files to the selected directory (or the selected file's parent)
+and creates subdirectories. Native file drops target the deepest visible
+editable directory at the drop position.
 
 ## Failure behavior and limitations
 
