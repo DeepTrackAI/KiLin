@@ -11,6 +11,7 @@ user locations without requiring Qt, GPU dependencies, or real user writes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shlex
 import subprocess
@@ -240,9 +241,13 @@ class TestGUIPaths(unittest.TestCase):
         uv.parent.mkdir(parents=True)
         uv.write_text("#!/bin/sh\n", encoding="utf-8")
         uv.chmod(0o755)
-        python = self.root / "Application Support/runtime/app/bin/python"
         wheel = uv.parent / "kilin-0.1.0-py3-none-any.whl"
         for spec in (str(wheel) + "[app]", "kilin[app]==0.1.0"):
+            release = hashlib.sha256(spec.encode("utf-8")).hexdigest()
+            python = (
+                self.root / "Application Support/kilin/runtime/releases"
+                / release / "bin/python"
+            )
             with (
                 self.subTest(spec=spec),
                 patch.dict(

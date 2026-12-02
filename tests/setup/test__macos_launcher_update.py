@@ -18,7 +18,10 @@ import subprocess
 import time
 import unittest
 
-from tests.setup._macos_launcher_support import LauncherSandbox
+from tests.setup._macos_launcher_support import (
+    LauncherSandbox,
+    executable,
+)
 
 
 @unittest.skipUnless(
@@ -269,6 +272,28 @@ class TestMacOSLauncherUpdate(unittest.TestCase):
             "releases/" + target.name,
         )
 
+    def test_marked_inactive_release_without_python_is_rebuilt(self) -> None:
+        """A completion marker cannot authorize an incomplete release.
+
+        """
+
+        old = self._install("0.1.0")
+        before = self.sandbox.tree_state(old)
+        self.sandbox.set_launcher("kilin[app]==0.2.0")
+        target = self.sandbox.release_runtime()
+        executable(target / "bin/kilin-gui", "#!/bin/sh\nexit 77\n")
+        (target / ".installed").write_text(
+            self.sandbox.spec + "\n", encoding="utf-8",
+        )
+        result = self.sandbox.run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((target / "bin/python").is_file())
+        self.assertEqual(self.active.read_text(encoding="utf-8"),
+                         "releases/" + target.name + "\n")
+        self.assertEqual(self.sandbox.tree_state(old), before)
+        self.assertEqual(self.sandbox.uv_calls.read_text(encoding="utf-8"),
+                         "venv\npip\nvenv\npip\n")
+
     def test_rebuilt_wheel_has_distinct_release_identity(self) -> None:
         """Same package version with changed wheel bytes upgrades safely.
 
@@ -287,32 +312,266 @@ class TestMacOSLauncherUpdate(unittest.TestCase):
             "releases/" + new.name,
         )
 
-    def test_legacy_runtime_remains_usable_during_transition(self) -> None:
-        """An existing runtime installation survives a failed upgrade.
+    def _legacy_installation(self) -> Path:
+        """Create a complete but unsupported pre-versioned installation.
+
+        Returns
+        -------
+        pathlib.Path
+            Obsolete runtime, which must never be executed or modified.
 
         """
 
-        legacy = self.sandbox.runtime
-        (legacy / "bin").mkdir(parents=True)
-        shutil.copy2(
-            self.sandbox.gui_script, legacy / "bin/kilin-gui"
+        legacy = self.sandbox.legacy_runtime
+        executable(
+            legacy / "bin/kilin-gui",
+            '#!/bin/sh\nprintf "legacy\\n" >> "$KILIN_TEST_GUI_CALLS"\n',
         )
+        shutil.copy2(self.sandbox.python_script, legacy / "bin/python")
         (legacy / ".installed").write_text(
-            "kilin[app]==0.1.0\n", encoding="utf-8"
+            self.sandbox.spec + "\n", encoding="utf-8"
         )
-        self.assertEqual(self.sandbox.run().returncode, 0)
-        self.assertFalse(self.active.exists())
-        self.sandbox.set_launcher("kilin[app]==0.2.0")
+        return legacy
+
+    def _assert_rejected_without_installing(self, message: str) -> None:
+        """Reject an invalid runtime without modifying its managed tree.
+
+        Parameters
+        ----------
+        message: str
+            Expected substring of the launcher's failure diagnostic.
+
+        """
+
+        before = self.sandbox.tree_state(self.runtime_root)
+        calls = {
+            path: path.read_bytes() if path.exists() else None
+            for path in (self.sandbox.uv_calls, self.sandbox.gui_calls)
+        }
+        result = self.sandbox.run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(self.sandbox.tree_state(self.runtime_root), before)
+        for path, content in calls.items():
+            actual = path.read_bytes() if path.exists() else None
+            self.assertEqual(actual, content)
+
+    def test_unpointed_legacy_runtime_is_never_executed(self) -> None:
+        """Install the versioned layout without migrating the old one.
+
+        """
+
+        legacy = self._legacy_installation()
+        before = self.sandbox.tree_state(legacy)
+        # A matching old marker is not enough to bypass a fresh install.
         failed = self.sandbox.run({"KILIN_TEST_FAIL_UV": "pip"})
         self.assertNotEqual(failed.returncode, 0)
         self.assertFalse(self.active.exists())
-        self.assertTrue((legacy / ".installed").is_file())
-        self.sandbox.set_launcher("kilin[app]==0.1.0")
+        self.assertFalse(self.sandbox.gui_calls.exists())
+        self.assertEqual(self.sandbox.tree_state(legacy), before)
         self.assertEqual(self.sandbox.run().returncode, 0)
+        first = self.sandbox.release_runtime()
+        self.assertEqual(self.active.read_text(encoding="utf-8"),
+                         "releases/" + first.name + "\n")
         self.sandbox.set_launcher("kilin[app]==0.2.0")
         self.assertEqual(self.sandbox.run().returncode, 0)
+        self.assertTrue((first / ".installed").is_file())
         self.assertTrue((legacy / ".installed").is_file())
-        self.assertTrue(self.active.is_file())
+        self.assertEqual(self.sandbox.tree_state(legacy), before)
+        self.assertEqual(
+            self.sandbox.gui_calls.read_text(encoding="utf-8").splitlines(),
+            ["gui", "gui"],
+        )
+
+    def test_explicit_legacy_pointer_is_rejected(self) -> None:
+        """Never activate a historical layout, even if fully installed.
+
+        """
+
+        self._legacy_installation()
+        self.active.write_text("app\n", encoding="utf-8")
+        self._assert_rejected_without_installing("unsupported installation")
+
+    def test_release_identity_must_match_requested_build(self) -> None:
+        """A matching marker in a different release is not authoritative.
+
+        """
+
+        requested = self.sandbox.release_runtime()
+        wrong = requested.with_name("f" * 64)
+        self.assertNotEqual(wrong, requested)
+        executable(
+            wrong / "bin/kilin-gui",
+            '#!/bin/sh\nprintf "wrong\\n" >> "$KILIN_TEST_GUI_CALLS"\n',
+        )
+        shutil.copy2(self.sandbox.python_script, wrong / "bin/python")
+        (wrong / ".installed").write_text(
+            self.sandbox.spec + "\n", encoding="utf-8"
+        )
+        self.active.write_text("releases/" + wrong.name + "\n",
+                               encoding="utf-8")
+        before = self.active.read_bytes()
+        wrong_before = self.sandbox.tree_state(wrong)
+        failed = self.sandbox.run({"KILIN_TEST_FAIL_UV": "pip"})
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse(self.sandbox.gui_calls.exists())
+        self.assertEqual(self.active.read_bytes(), before)
+        self.assertEqual(self.sandbox.tree_state(wrong), wrong_before)
+        result = self.sandbox.run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.active.read_text(encoding="utf-8"),
+                         "releases/" + requested.name + "\n")
+        self.assertEqual(self.sandbox.tree_state(wrong), wrong_before)
+        self.assertEqual(self.sandbox.gui_calls.read_text(encoding="utf-8"),
+                         "gui\n")
+
+    def test_linked_runtime_root_is_rejected(self) -> None:
+        """Refuse to create locks or releases under an external link.
+
+        """
+
+        external = self.sandbox.root / "external-runtime"
+        external.mkdir()
+        (external / "valuable").write_text("keep", encoding="utf-8")
+        self.runtime_root.parent.mkdir(parents=True)
+        self.runtime_root.symlink_to(external, target_is_directory=True)
+        before = self.sandbox.tree_state(external)
+        self._assert_rejected_without_installing("runtime folder")
+        self.assertEqual(self.sandbox.tree_state(external), before)
+
+    def test_linked_releases_folder_cannot_delete_external_files(self) -> None:
+        """Never clean a target through a linked parent directory.
+
+        """
+
+        old = self._install("0.1.0")
+        external = self.sandbox.root / "external-releases"
+        old.parent.rename(external)
+        old.parent.symlink_to(external, target_is_directory=True)
+        self.sandbox.set_launcher("kilin[app]==0.2.0")
+        partial = external / self.sandbox.release_runtime().name
+        partial.mkdir()
+        (partial / "valuable").write_text("keep", encoding="utf-8")
+        before = self.sandbox.tree_state(external)
+        self._assert_rejected_without_installing("releases folder")
+        self.assertEqual(self.sandbox.tree_state(external), before)
+        # Even a completed matching release cannot be reused through a link.
+        self.sandbox.set_launcher("kilin[app]==0.1.0")
+        self._assert_rejected_without_installing("releases folder")
+        self.assertEqual(self.sandbox.tree_state(external), before)
+
+    def test_linked_release_is_rejected_before_activation(self) -> None:
+        """Do not select or delete a linked complete or partial release.
+
+        """
+
+        old = self._install("0.1.0")
+        self.sandbox.set_launcher("kilin[app]==0.2.0")
+        target = self.sandbox.release_runtime()
+        external = self.sandbox.root / "external-release"
+        external.mkdir()
+        (external / "valuable").write_text("keep", encoding="utf-8")
+        target.symlink_to(external, target_is_directory=True)
+        for complete in (False, True):
+            with self.subTest(complete=complete):
+                if complete:
+                    (external / "bin").mkdir()
+                    for name, script in (
+                        ("kilin-gui", self.sandbox.gui_script),
+                        ("python", self.sandbox.python_script),
+                    ):
+                        shutil.copy2(script, external / "bin" / name)
+                    (external / ".installed").write_text(
+                        self.sandbox.spec + "\n", encoding="utf-8"
+                    )
+                before = self.sandbox.tree_state(external)
+                self._assert_rejected_without_installing("release runtime")
+                self.assertEqual(self.sandbox.tree_state(external), before)
+                self.assertTrue(old.is_dir())
+        self.active.write_text("releases/" + target.name + "\n",
+                               encoding="utf-8")
+        self._assert_rejected_without_installing("release runtime")
+        target.unlink()
+        target.symlink_to(self.sandbox.root / "missing",
+                          target_is_directory=True)
+        self._assert_rejected_without_installing("release runtime")
+
+    def test_non_directory_release_is_not_disposable(self) -> None:
+        """A file at the requested release path is not an install attempt.
+
+        """
+
+        self._install("0.1.0")
+        self.sandbox.set_launcher("kilin[app]==0.2.0")
+        self.sandbox.release_runtime().write_text("keep", encoding="utf-8")
+        self._assert_rejected_without_installing("not a directory")
+
+    def test_incomplete_entry_points_cannot_launch(self) -> None:
+        """Both entry points must be executable files, not directories.
+
+        """
+
+        release = self._install("0.1.0")
+        for name in ("python", "kilin-gui"):
+            entry = release / "bin" / name
+            saved = entry.with_name(name + ".saved")
+            entry.rename(saved)
+            with self.subTest(entry=name, kind="missing"):
+                self._assert_rejected_without_installing("incomplete")
+            with self.subTest(entry=name, kind="directory"):
+                entry.mkdir()
+                self._assert_rejected_without_installing("incomplete")
+                entry.rmdir()
+            saved.rename(entry)
+            mode = entry.stat().st_mode
+            entry.chmod(0o644)
+            with self.subTest(entry=name, kind="nonexecutable"):
+                self._assert_rejected_without_installing("incomplete")
+            entry.chmod(mode)
+        # A genuine venv Python symlink to an installed interpreter is valid.
+        python = release / "bin/python"
+        python.unlink()
+        python.symlink_to(self.sandbox.python_script)
+        result = self.sandbox.run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sandbox.uv_calls.read_text(encoding="utf-8"),
+                         "venv\npip\n")
+
+    def test_linked_bin_gui_and_marker_are_not_trusted(self) -> None:
+        """Reject linked launch scripts, metadata, or entry directories.
+
+        """
+
+        release = self._install("0.1.0")
+        for relative in ("bin/kilin-gui", ".installed", "bin"):
+            with self.subTest(relative=relative):
+                path = release / relative
+                external = self.sandbox.root / "external-entry"
+                path.rename(external)
+                path.symlink_to(
+                    external, target_is_directory=external.is_dir(),
+                )
+                before = self.sandbox.tree_state(external)
+                self._assert_rejected_without_installing("incomplete")
+                self.assertEqual(self.sandbox.tree_state(external), before)
+                path.unlink()
+                external.rename(path)
+
+    def test_runtime_ancestor_alias_remains_supported(self) -> None:
+        """An alias above the managed runtime is not a linked release.
+
+        """
+
+        self._install("0.1.0")
+        before = self.sandbox.uv_calls.read_bytes()
+        alias = self.sandbox.root / "ancestor-alias"
+        alias.symlink_to(self.sandbox.support.parent,
+                         target_is_directory=True)
+        result = self.sandbox.run({
+            "KILIN_APP_SUPPORT": str(alias / self.sandbox.support.name),
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sandbox.uv_calls.read_bytes(), before)
 
     def test_invalid_active_pointer_is_not_followed(self) -> None:
         """Corrupted state cannot select an arbitrary filesystem path.
@@ -320,12 +579,14 @@ class TestMacOSLauncherUpdate(unittest.TestCase):
         """
 
         old = self._install("0.1.0")
-        for selection in ("../../escape", "releases/../escape", ""):
+        valid = "releases/" + old.name
+        for selection in (
+            "../../escape\n", "releases/../escape\n", "", valid,
+            valid + "\n\n", valid + "\x00\n", valid + "\nextra\n",
+        ):
             with self.subTest(selection=selection):
                 self.active.write_text(selection, encoding="utf-8")
-                result = self.sandbox.run()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("active", result.stderr)
+                self._assert_rejected_without_installing("active")
                 self.assertTrue(old.exists())
 
     def test_symlinked_active_pointer_is_rejected(self) -> None:

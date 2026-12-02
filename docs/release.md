@@ -105,9 +105,11 @@ Before sharing with trusted testers:
 5. Verify MLX and PyTorch repair guidance in the app-managed runtime,
    including when `pip` is unavailable. Test an explicit model download
    and a basic model answer when hardware and weights are available.
-6. Upgrade from an earlier build; check activation of the new runtime,
-   preservation of the previous one, interrupted installation recovery,
-   and that failed updates do not silently run an old release.
+6. Upgrade from an earlier build using the versioned runtime layout; check
+   activation of the new runtime, preservation of the previous one,
+   interrupted installation recovery, and that failed updates do not
+   silently run an old release. Verify that an obsolete `runtime/app`
+   installation is left untouched and never selected.
 7. Stop and reopen a saved project; verify conversations, checkpoints,
    traces, and project files survive the upgrade.
 

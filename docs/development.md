@@ -498,10 +498,21 @@ pointer intact; a crash afterwards selects the completed new release. On
 retry, an incomplete *inactive* directory for the requested release is
 rebuilt, while a completed but not yet active release can be reused.
 
-Older versions used `runtime/app` without an active pointer. Such a
-complete installation remains usable when its requirement matches the
-running application; installing a different version preserves the legacy
-environment and activates the versioned release only after validation.
+Only the versioned layout is supported. An old `runtime/app` directory is
+neither selected nor removed; without an active pointer, the launcher
+installs or reuses the requested current release. A pointer containing
+`app` or other invalid content is rejected without modification. After
+stopping any older app, inspect an invalid pointer manually before retrying.
+The pointer contains one relative release name followed by a newline.
+Reuse requires the exact requested release identifier, the matching
+`.installed` marker, and executable Python and GUI entry points. A real
+virtual environment may link its Python interpreter, but the managed
+runtime, releases and release directories, `bin`, GUI script and marker
+must not be symbolic links. Ordinary aliases of ancestor directories
+remain supported. Installation also refuses linked lock, log, Python
+installation and cache paths before writing to them. These checks protect
+managed entries, not against arbitrary concurrent filesystem changes.
+
 Failed updates preserve the previous working installation and selection,
 but **do not silently launch the previous version** from a newer app. The
 launcher reports the failure for correction and retry. Previous releases
