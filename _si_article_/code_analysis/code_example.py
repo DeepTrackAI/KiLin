@@ -26,7 +26,7 @@ Usage, from the repository root::
     uv run --no-sync python _si_article_/code_analysis/code_example.py \\
         --ref v0.1.0
     uv run --no-sync python _si_article_/code_analysis/code_example.py \\
-        --sets evaluation
+        --questions routing,chunking
 
 Models must already be in the local Hugging Face cache unless
 ``--allow-download`` is given.
@@ -36,6 +36,7 @@ Models must already be in the local Hugging Face cache unless
 from __future__ import annotations
 
 from argparse import ArgumentParser
+import ast
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 import json
@@ -134,23 +135,94 @@ def _location(chunk: dict) -> tuple[str, int, int]:
     )
 
 
-def _matches(item: dict, gold: dict) -> bool:
-    """Tell whether a retrieved passage belongs to a gold function."""
+def gold_lines(
+    source: Path, gold: Sequence[dict]
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Find the line range of each gold function in the indexed source.
+
+    Parameters
+    ----------
+    source: pathlib.Path
+        Folder of the indexed source files.
+    gold: Sequence[dict]
+        Gold functions, each with ``path`` and ``symbol`` (``Class.method``
+        for a method).
+
+    Returns
+    -------
+    dict[tuple[str, str], tuple[int, int]]
+        First and last line of each gold function found, by
+        ``(path, symbol)``. Functions that cannot be found are left out.
+
+    """
+
+    lines: dict[tuple[str, str], tuple[int, int]] = {}
+    for entry in gold:
+        path = source / entry["path"]
+        try:
+            node = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+        for part in entry["symbol"].split("."):
+            node = next(
+                (
+                    child for child in ast.iter_child_nodes(node)
+                    if isinstance(child, (ast.FunctionDef,
+                                          ast.AsyncFunctionDef,
+                                          ast.ClassDef))
+                    and child.name == part
+                ),
+                None,
+            )
+            if node is None:
+                break
+        if node is not None:
+            lines[(entry["path"], entry["symbol"])] = (
+                node.lineno, node.end_lineno or node.lineno,
+            )
+    return lines
+
+
+def _matches(
+    item: dict,
+    gold: dict,
+    lines: dict[tuple[str, str], tuple[int, int]] | None = None,
+) -> bool:
+    """Tell whether a retrieved passage holds a gold function.
+
+    A passage holds it when it is the function's own passage, or when it is
+    a passage of the enclosing class whose lines contain the whole method
+    (a short class is indexed as one passage).
+
+    """
 
     symbol = item.get("symbol") or ""
-    return item.get("path") == gold["path"] and (
-        symbol == gold["symbol"] or symbol.endswith("." + gold["symbol"])
+    if item.get("path") != gold["path"]:
+        return False
+    if symbol == gold["symbol"] or symbol.endswith("." + gold["symbol"]):
+        return True
+    span = (lines or {}).get((gold["path"], gold["symbol"]))
+    return (
+        span is not None
+        and bool(symbol)
+        and gold["symbol"].startswith(symbol + ".")
+        and int(item.get("start_line") or 0) <= span[0]
+        and int(item.get("end_line") or 0) >= span[1]
     )
 
 
-def _gold_found(items: Iterable[dict], gold: Sequence[dict]) -> list[str]:
+def _gold_found(
+    items: Iterable[dict],
+    gold: Sequence[dict],
+    lines: dict[tuple[str, str], tuple[int, int]] | None = None,
+) -> list[str]:
     """List the gold symbols present among retrieved passages."""
 
     items = list(items)
     return [
         entry["symbol"]
         for entry in gold
-        if any(_matches(item, entry) for item in items)
+        if any(_matches(item, entry, lines) for item in items)
     ]
 
 
@@ -203,7 +275,10 @@ def read_retrieval(trace_path: Path) -> dict[str, list[dict]]:
 
 
 def analyze(
-    retrieval: dict[str, list[dict]], answer: str, gold: Sequence[dict]
+    retrieval: dict[str, list[dict]],
+    answer: str,
+    gold: Sequence[dict],
+    lines: dict[tuple[str, str], tuple[int, int]] | None = None,
 ) -> dict[str, object]:
     """Compare retrieved and cited passages with the gold functions.
 
@@ -215,6 +290,10 @@ def analyze(
         Visible answer text.
     gold: Sequence[dict]
         Gold functions, each with ``path`` and ``symbol``.
+    lines: dict[tuple[str, str], tuple[int, int]] | None, optional
+        Line ranges of the gold functions (``gold_lines``), so that a class
+        passage containing a gold method counts for it. Defaults to None,
+        which matches symbols only.
 
     Returns
     -------
@@ -244,10 +323,10 @@ def analyze(
             ),
         })
     found = {
-        name: _gold_found(retrieval[name], gold)
+        name: _gold_found(retrieval[name], gold, lines)
         for name in (*_CHANNELS, "hybrid", "evidence")
     }
-    found["cited"] = _gold_found(cited, gold)
+    found["cited"] = _gold_found(cited, gold, lines)
     found["code_only"] = [
         symbol
         for symbol in found["code"]
@@ -339,7 +418,7 @@ def write_worksheet(path: Path, results: dict, questions: Sequence[dict]):
         record = by_id[item["id"]]
         found = record.get("gold_found", {})
         lines += [
-            f"## {item['id']} ({item['kind']}, {item.get('set')})",
+            f"## {item['id']} ({item['kind']})",
             "",
             f"**Question.** {item['question']}",
             "",
@@ -495,10 +574,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="allow model downloads (first run on a new machine)",
     )
     parser.add_argument(
-        "--sets",
+        "--questions",
         default=None,
-        help="comma-separated question sets to run, such as evaluation "
-        "(default: all)",
+        help="comma-separated question identifiers to run (default: all)",
     )
     args = parser.parse_args(argv)
     if args.retrieval_count is not None and args.retrieval_count < 1:
@@ -512,12 +590,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     questions = json.loads(QUESTIONS_FILE.read_text(encoding="utf-8"))[
         "questions"
     ]
-    if args.sets:
-        wanted = {name.strip() for name in args.sets.split(",")}
-        unknown = wanted - {item.get("set") for item in questions}
+    if args.questions:
+        wanted = {name.strip() for name in args.questions.split(",")}
+        unknown = wanted - {item["id"] for item in questions}
         if unknown:
-            parser.error(f"unknown question set: {sorted(unknown)[0]}")
-        questions = [item for item in questions if item.get("set") in wanted]
+            parser.error(f"unknown question: {sorted(unknown)[0]}")
+        questions = [item for item in questions if item["id"] in wanted]
     project, revision = prepare_code_project(
         args.ref, DEFAULT_EXCLUDES, allow_download=args.allow_download
     )
@@ -528,7 +606,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "use_router": not args.no_router,
         "router_model": set_router_model(project, args.router_model),
         "temperature": project.profile.temperature,
-        "question_sets": sorted({item.get("set") for item in questions}),
+        "questions_run": len(questions),
         "retrieval_count": args.retrieval_count,
     }
 
@@ -553,7 +631,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         record = {
             "id": item["id"],
             "kind": item["kind"],
-            "set": item.get("set"),
             "intent": routed_intent(trace_path),
             "wall_s": round(elapsed, 2),
             "answer": answer,
@@ -561,7 +638,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         retrieval = read_retrieval(trace_path)
         if retrieval["evidence"]:
-            record.update(analyze(retrieval, answer, item["gold"]))
+            record.update(analyze(
+                retrieval, answer, item["gold"],
+                gold_lines(project.source, item["gold"]),
+            ))
         records.append(record)
         print(f"  {item['id']}: {elapsed:.1f} s, intent {record['intent']}")
     results["questions"] = records
