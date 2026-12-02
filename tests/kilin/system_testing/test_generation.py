@@ -113,7 +113,11 @@ class TestGeneration(unittest.TestCase):
                         self.generate(Mock())
                     r.assert_not_called()
                 self.assertTrue(path.is_symlink())
-                self.assertEqual(path.readlink(), target)
+                # Windows may return an extended-length target path.
+                link_target = path.readlink()
+                self.assertTrue(link_target.is_absolute())
+                self.assertEqual(link_target.name, target.name)
+                self.assertTrue(link_target.parent.samefile(target.parent))
                 self.assertFalse(target.exists())
                 path.unlink()
 
