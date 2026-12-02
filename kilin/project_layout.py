@@ -396,6 +396,7 @@ def validate_project_sources(
         Existing project directory. Workspace aliases are resolved first.
     source: pathlib.Path | None, optional
         Previously captured source path to check against the current layout.
+        Ancestor aliases are accepted when the real directory is the same.
         Defaults to None, validating the canonical directory alone.
 
     Returns
@@ -423,10 +424,17 @@ def validate_project_sources(
     if not resolved_root.is_dir():
         raise NotADirectoryError(f"Choose a project folder: {resolved_root}")
     canonical = resolved_root / PROJECT_SOURCES_DIRECTORY
-    if source is not None and Path(source) != canonical:
-        raise ValueError(
-            "Project source must be the project's sources folder."
-        )
+    if source is not None:
+        captured = Path(source)
+        # Resolve ancestors only; the source entry must still be canonical.
+        if (
+            captured.name != PROJECT_SOURCES_DIRECTORY
+            or not captured.parent.is_dir()
+            or captured.parent.resolve(strict=True) != resolved_root
+        ):
+            raise ValueError(
+                "Project source must be the project's sources folder."
+            )
     if canonical.is_symlink() or canonical.is_junction():
         raise ValueError(f"Project sources must not be a link: {canonical}")
     canonical = canonical.resolve(strict=True)

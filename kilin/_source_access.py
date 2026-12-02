@@ -26,6 +26,8 @@ from __future__ import annotations
 from collections.abc import Collection
 from pathlib import Path
 
+from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
+
 __all__ = []
 
 
@@ -57,9 +59,10 @@ def selected_source_file(
     Notes
     -----
     No fallback searches the workspace root or an original import folder.
-    Alternate source roots are not read through this helper. The checks
-    do not prevent an uncooperative process from changing files or links
-    after validation.
+    Alternate source roots are not read through this helper. Aliases of
+    ancestor directories do not change the identity of a real source root.
+    The checks do not prevent an uncooperative process from changing files
+    or links after validation.
 
     """
 
@@ -71,11 +74,16 @@ def selected_source_file(
         return None
     try:
         root = project_root.resolve(strict=True)
+        # Reject a linked or differently named source entry, not aliases of
+        # its ancestors (such as /var on macOS).
+        if (
+            source_root.name != PROJECT_SOURCES_DIRECTORY
+            or source_root.is_symlink() or source_root.is_junction()
+        ):
+            return None
         source = source_root.resolve(strict=True)
         if (
-            source_root.is_symlink() or source_root.is_junction()
-            or source_root != root / "sources"
-            or source != root / "sources"
+            source != root / PROJECT_SOURCES_DIRECTORY
             or not source.is_dir()
         ):
             return None

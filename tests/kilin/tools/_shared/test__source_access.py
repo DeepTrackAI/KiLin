@@ -69,6 +69,46 @@ class TestSelectedSourceAccess(unittest.TestCase):
                                      allowed), paper.resolve(),
             )
 
+    def test_workspace_ancestor_alias_preserves_source_access(self) -> None:
+        """Resolve workspace identity without authorizing linked sources."""
+
+        with TemporaryDirectory() as temporary:
+            outer = Path(temporary).resolve()
+            root = outer / "physical" / "project"
+            source = root / "sources"
+            source.mkdir(parents=True)
+            relative = Path("paper.tex")
+            paper = source / relative
+            paper.write_text("Text", encoding="utf-8")
+            alias = outer / "alias"
+            try:
+                alias.symlink_to(root.parent, target_is_directory=True)
+            except (NotImplementedError, OSError):
+                self.skipTest("Symbolic links are unavailable")
+            alias_root = alias / root.name
+            for project_path in (root, alias_root):
+                for source_path in (source, alias_root / "sources"):
+                    with self.subTest(root=project_path, source=source_path):
+                        self.assertEqual(selected_source_file(
+                            project_path, source_path, relative, {relative},
+                        ), paper.resolve())
+            external = outer / "elsewhere" / "sources"
+            external.mkdir(parents=True)
+            (external / relative).write_text("Private", encoding="utf-8")
+            self.assertIsNone(selected_source_file(
+                alias_root, external, relative, {relative},
+            ))
+            alternate = root / "documents"
+            alternate.symlink_to(source, target_is_directory=True)
+            self.assertIsNone(selected_source_file(
+                root, alternate, relative, {relative},
+            ))
+            source.rename(root / "real_sources")
+            source.symlink_to(root / "real_sources", target_is_directory=True)
+            self.assertIsNone(selected_source_file(
+                alias_root, alias_root / "sources", relative, {relative},
+            ))
+
     def test_external_saved_source_root_is_not_authorized(self) -> None:
         with TemporaryDirectory() as temporary:
             outer = Path(temporary)

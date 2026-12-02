@@ -371,10 +371,23 @@ class TestProjectLayout(unittest.TestCase):
             alias.symlink_to(root, target_is_directory=True)
         except (NotImplementedError, OSError):
             self.skipTest("Symbolic links are unavailable")
-        exclusions = source_scan_exclusions(alias, root.resolve() / "sources")
-        self.assertEqual(exclusions, (".kilin_versions",))
+        for project_path in (root, alias):
+            for source in (root.resolve() / "sources", alias / "sources"):
+                with self.subTest(root=project_path, source=source):
+                    exclusions = source_scan_exclusions(project_path, source)
+                    self.assertEqual(exclusions, (".kilin_versions",))
         with self.assertRaisesRegex(ValueError, "project's sources"):
             source_scan_exclusions(alias, self.root / "external")
+        # An alias of the source entry itself is not a workspace alias.
+        source = root / "sources"
+        alternate = root / "documents"
+        alternate.symlink_to(source, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(alias, alternate)
+        source.rename(root / "real_sources")
+        source.symlink_to(root / "real_sources", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            source_scan_exclusions(alias, alias / "sources")
 
     def test_template_accessor_has_no_side_effects(self) -> None:
         """A tool helper cannot create folders or install templates."""
