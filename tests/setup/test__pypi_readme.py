@@ -232,6 +232,7 @@ class TestDistributionReadme(unittest.TestCase):
         (self.root / "README.pypi.md").write_text(
             self.description, encoding="utf-8"
         )
+        (self.root / "LICENSE").write_bytes(b"Apache License\n")
         self.wheel = self.dist / "kilin-0.1.0b1-py3-none-any.whl"
         self.sdist = self.dist / "kilin-0.1.0b1.tar.gz"
         self.write_wheel(self.description)
@@ -252,6 +253,10 @@ class TestDistributionReadme(unittest.TestCase):
         ).encode("utf-8") + description.encode("utf-8")
         with zipfile.ZipFile(self.wheel, mode="w") as archive:
             archive.writestr("kilin-0.1.0b1.dist-info/METADATA", metadata)
+            archive.writestr(
+                "kilin-0.1.0b1.dist-info/licenses/LICENSE",
+                (self.root / "LICENSE").read_bytes(),
+            )
             if include_tests:
                 archive.writestr("tests/setup/test_example.py", b"")
 
@@ -263,7 +268,7 @@ class TestDistributionReadme(unittest.TestCase):
         """
 
         with tarfile.open(self.sdist, mode="w:gz") as archive:
-            names = ["README.md"]
+            names = ["README.md", "LICENSE"]
             if include_pypi:
                 names.append("README.pypi.md")
             for name in names:

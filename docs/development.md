@@ -380,7 +380,8 @@ tree from the source distribution; the wheel also excludes it. The tests
 require the complete repository, including fixtures and development
 resources. Use a Git checkout or a complete repository source ZIP to run
 the development suite. The release check `setup.check_pypi_distribution`
-verifies this boundary in both built archives.
+verifies this boundary, the release description, and exact licence bytes
+in both built archives before publication.
 
 `pyproject.toml` uses setuptools and explicitly ships JSON project types,
 core defaults, reason codes, GUI HTML/CSS/JS/assets and tool-specific
@@ -568,9 +569,11 @@ The root `LICENSE` holds the Apache License 2.0 text declared by
 `pyproject.toml`. It must be committed to Git and present in source ZIPs,
 source distributions, and installed wheels. The source-export notebook
 requires `"LICENSE": True` and refuses missing or untracked licence files.
-The isolated wheel check verifies the actual installed licence text; the
-release test verifies the checkout file. Check the generated source
-archive and source distribution as part of release verification.
+The publication verifier (`python -m setup.check_pypi_distribution`)
+compares the actual wheel and source distribution licence bytes with the
+nonempty checkout file. The independent isolated wheel check verifies the
+installed licence text; repository tests verify the checkout file. Check
+the generated source ZIP as part of release verification.
 
 A source export is not a user-data backup. It should exclude `.DS_Store`,
 `__MACOSX`, AppleDouble files, caches, model weights, `sandbox/` contents,
