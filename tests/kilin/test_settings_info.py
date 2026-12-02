@@ -32,7 +32,7 @@ from kilin.settings_info import (
     get_settings_info,
     get_tool_settings_info,
 )
-from kilin.tools._registry import TOOL_CHOICES
+from kilin.tools import tool_choices
 
 
 class TestSettingsInfo(unittest.TestCase):
@@ -123,7 +123,7 @@ class TestSettingsInfo(unittest.TestCase):
         from importlib.resources import files
 
         catalog = get_settings_info()["settings"]
-        for name in TOOL_CHOICES:
+        for name in tool_choices():
             with self.subTest(tool=name):
                 root = files(f"kilin.tools.{name}")
                 data = json.loads(root.joinpath("defaults.json")
@@ -195,10 +195,10 @@ class TestSettingsInfo(unittest.TestCase):
         with patch("kilin.settings_info._load_resource",
                    side_effect=ValueError("Bad metadata")):
             from kilin.project_type import project_type
-            from kilin.tools._registry import TOOL_REGISTRY
+            from kilin.tools import registered_tools
 
             self.assertEqual(project_type("literature").id, "literature")
-            self.assertIn("reference_check", TOOL_REGISTRY)
+            self.assertIn("reference_check", registered_tools())
 
 
 if __name__ == "__main__":

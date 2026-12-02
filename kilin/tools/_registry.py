@@ -2,9 +2,10 @@
 
 The registry is the controlled boundary between configuration and code. A
 project type names a tool (``"tool": {"name": "scan_and_list", ...}``); the
-name must be in ``TOOL_REGISTRY``, and the tool's own ``parse_settings``
-checks the rest. Configuration never imports arbitrary Python paths, so a
-project type file can choose among these tools but cannot add code.
+name must be in ``registered_tools()``, and the tool's own
+``parse_settings`` checks the rest. Configuration never imports arbitrary
+Python paths, so a project type file can choose among these tools but
+cannot add code.
 The registry is constructed on first access, not during module import.
 A tool may also declare resources to install in newly created projects;
 the core resolves and copies them, not the GUI.
@@ -48,10 +49,6 @@ Module Structure
 
     Canonical string values of the registered tool names.
 
-- ``TOOL_CHOICES``
-
-    Ordered collection of the registered tool names.
-
 - ``ToolName``
 
     Type alias for the registered tool names.
@@ -67,10 +64,6 @@ Module Structure
 - ``registered_tools`` and ``tool_choices``
 
     Explicit accessors for the lazily constructed runtime registry.
-
-- ``TOOL_REGISTRY``
-
-    Deferred legacy export of the same registry.
 
 - ``parse_tool``
 
@@ -124,7 +117,6 @@ __all__ = [
     "TOOL_ASSISTANT_GUIDE",
     "TOOL_BATCH_CLASSIFY",
     "TOOL_BATCH_REVIEW",
-    "TOOL_CHOICES",
     "TOOL_FILTER_RESULTS",
     "TOOL_FIND_FACT",
     "TOOL_FIND_PASSAGES",
@@ -133,7 +125,6 @@ __all__ = [
     "TOOL_PROJECT_INVENTORY",
     "TOOL_PROJECT_SUMMARY",
     "TOOL_REFERENCE_CHECK",
-    "TOOL_REGISTRY",
     "TOOL_SCAN_AND_LIST",
     "TOOL_SHOW_SOURCE",
     "TOOL_SUGGEST_REFERENCE",
@@ -626,33 +617,6 @@ def tool_choices() -> tuple[ToolName, ...]:
     return tuple(name for name in _BUILTIN_TOOL_ORDER if name in entries) + (
         tuple(name for name in entries if name not in _BUILTIN_TOOL_ORDER)
     )
-
-
-def __getattr__(name: str) -> object:
-    """Resolve legacy registry exports without initializing on import.
-
-    Parameters
-    ----------
-    name: str
-        Requested module attribute.
-
-    Returns
-    -------
-    object
-        The requested deferred export.
-
-    Raises
-    ------
-    AttributeError
-        If the module does not provide the requested attribute.
-
-    """
-
-    if name == "TOOL_REGISTRY":
-        return _tool_registry()
-    if name == "TOOL_CHOICES":
-        return tool_choices()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def parse_tool(where: str, data: object) -> ToolUse:

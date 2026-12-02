@@ -219,7 +219,7 @@ class TestPackagedProjectTypes(unittest.TestCase):
         self.assertIn("code", types)
         self.assertIn("literature", types)
         self.assertEqual(
-            project.PROJECT_TYPE_IDS, tuple(types)
+            project.project_type_ids(), tuple(types)
         )
         for path in paths:
             with self.subTest(type_id=path.stem):

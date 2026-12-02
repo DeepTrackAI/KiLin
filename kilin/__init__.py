@@ -409,7 +409,6 @@ __all__ = [
     "LexicalResult",
     "PersistentIndexes",
     "PROJECT_BEHAVIOR_FILE",
-    "PROJECT_TYPE_IDS",
     "ProjectTypeId",
     "QUERY_FORMAT_CHOICES",
     "QUERY_FORMAT_PLAIN",
@@ -523,7 +522,6 @@ __all__ = [
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
     "TOOL_BATCH_CLASSIFY",
-    "TOOL_CHOICES",
     "TOOL_SCAN_AND_LIST",
     "ConfirmationPolicy",
     "PlanChoice",
@@ -616,30 +614,3 @@ __all__ = [
     "project_type_catalog",
     "project_type_raw",
 ]
-
-
-def __getattr__(name: str) -> object:
-    """Resolve legacy catalog exports without constructing them on import.
-
-    Parameters
-    ----------
-    name: str
-        Requested module attribute.
-
-    Returns
-    -------
-    object
-        The requested deferred export.
-
-    Raises
-    ------
-    AttributeError
-        If the module does not provide the requested attribute.
-
-    """
-
-    if name == "PROJECT_TYPE_IDS":
-        return project_type_ids()
-    if name == "TOOL_CHOICES":
-        return tool_choices()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

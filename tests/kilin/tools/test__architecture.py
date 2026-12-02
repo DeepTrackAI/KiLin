@@ -16,10 +16,10 @@ import json
 from pathlib import Path
 import unittest
 
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import registered_tools
 
 _ROOT = Path(__file__).resolve().parents[3] / "kilin" / "tools"
-_REGISTERED = frozenset(TOOL_REGISTRY)
+_REGISTERED = frozenset(registered_tools())
 
 
 class TestToolPackageArchitecture(unittest.TestCase):
