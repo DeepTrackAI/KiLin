@@ -119,10 +119,10 @@
         "large_batches": 3
       },
       "cues": [
-        "\\b(?:using|with|from|in|into|per)\\s+(?:the\\s+|my\\s+|our\\s+|this\\s+|a\\s+)?[\\w\\s-]{0,40}?\\btemplate\\b",
-        "\\btemplate\\b[\\s\\S]{0,40}?\\b(?:for|of|on)\\b",
-        "\\b(?:list|which|what|show|available)\\b[^\\n]{0,40}\\btemplates\\b|\\btemplates\\b[^\\n]{0,40}\\b(?:do\\s+(?:i|we)\\s+have|available)\\b",
-        "\\b(?:check|validate|test|verify)\\b[^\\n]{0,40}\\btemplate\\b"
+        "\\b(?:use|using|with|from|in|into|per)\\s+(?:the\\s+|my\\s+|our\\s+|this\\s+|a\\s+)?[\\w\\s-]{0,40}?(?<![\\w.-])\\btemplate\\b(?![\\w-]|\\.[\\w.-])",
+        "(?<![\\w.-])\\btemplate\\b(?![\\w-]|\\.[\\w.-])[\\s\\S]{0,40}?\\b(?:for|of|on)\\b",
+        "\\b(?:list|which|what|show|available)\\b[^\\n]{0,40}(?<![\\w.-])\\btemplates\\b(?![\\w-]|\\.[\\w.-])|(?<![\\w.-])\\btemplates\\b(?![\\w-]|\\.[\\w.-])[^\\n]{0,40}\\b(?:do\\s+(?:i|we)\\s+have|available)\\b",
+        "\\b(?:check|validate|test|verify)\\b[^\\n]{0,40}(?<![\\w.-])\\btemplate\\b(?![\\w-]|\\.[\\w.-])"
       ],
       "requires": [
         "\\b(?:templates?|reports?|briefings?|summar(?:y|ies)|protocols?|notes|write|prepare|make|generate|create|produce|draft|fill)\\b"
@@ -155,6 +155,8 @@
     "grounded_writing": {
       "description": "Write or expand manuscript text using indexed project sources when the requested scientific or technical details are not already established by the supplied text or conversation. Examples: \"write a section describing the architecture using project documentation\", \"draft a methods overview from the indexed sources\", \"expand this section with evidence\", \"write a technical section on indexing\". Retrieve evidence before drafting and identify unsupported details. Not for purely stylistic editing or drafting from adequate supplied notes (writing), a standalone factual question (research), or a claim check without drafting (verification).",
       "cues": [
+        "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve|suggest|edit|proofread|rephrase|shorten|tighten)\\b[^\\n]{0,220}\\b(?:from|of|in|for|using|based\\s+on|drawing\\s+on|grounded\\s+in)\\s+[^\\n]{0,100}?[\\w./\\\\-]+\\.(?:pdf|md|txt|tex|bib|bbl|docx?|ipynb|py|m|json|js|html?|r|csv|tsv|rst)\\b",
+        "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:revise|rewrite|update|polish|improve|edit|proofread|rephrase|shorten|expand|tighten)\\s+[`\"\\']?[\\w./\\\\-]+\\.(?:pdf|md|txt|tex|bib|bbl|docx?|ipynb|py|m|json|js|html?|r|csv|tsv|rst)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve)\\b[^\\n]{0,220}\\b(?:based\\s+on|using|from|grounded\\s+in|supported\\s+by|drawing\\s+on)\\s+(?:(?:the|my|our)\\s+)?(?:(?:indexed|project|attached|provided|retrieved)\\s+)?(?:sources|papers|documents|docs|documentation|evidence|references)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve)\\b[^\\n]{0,180}\\b(?:source[- ]grounded|evidence[- ]grounded|evidence[- ]based|fact[- ]checked)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop)\\s+(?:(?:an?|the|my|our)\\s+)?(?:(?:scientific|technical)\\s+)?(?:section|subsection|paragraph|overview|introduction|abstract|background|methods)\\s+(?:on|about|describing|explaining|covering|of|to)\\b"

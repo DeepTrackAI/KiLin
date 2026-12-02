@@ -181,7 +181,10 @@ from kilin.project_type import (
     HistoryPolicy,
     ProjectType,
 )
-from kilin.tools._registry import registered_tools
+from kilin.source_eligibility import without_source_filenames
+from kilin.tools._registry import (
+    TOOL_GENERATE_PAPER_SUMMARY, TOOL_PROJECT_SUMMARY, registered_tools,
+)
 from kilin.tools._shared.report_selection import (
     qualified_references,
     report_intent_override,
@@ -1435,9 +1438,16 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
         _NAMED_FILE.search(question) and not _EARLIER_ANSWER.search(question)
     )
     excluded: dict[str, str] = {}
+    report_wording = without_source_filenames(question)
     for intent_id, intent in project.intents.items():
+        wording = (
+            report_wording
+            if intent.tool is not None and intent.tool.name in (
+                TOOL_GENERATE_PAPER_SUMMARY, TOOL_PROJECT_SUMMARY,
+            ) else question
+        )
         if intent.requires and not any(
-            pattern.search(question) for pattern in intent.requires
+            pattern.search(wording) for pattern in intent.requires
         ):
             excluded[intent_id] = "the question lacks its required words"
         elif (

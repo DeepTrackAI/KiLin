@@ -15,6 +15,7 @@ Module Structure
 - ``document_candidate``: exclude bibliography containers from discovery.
 - ``bibliography_lookup``: identify an explicit bibliography operand.
 - ``paper_request``: recognize paper-oriented wording, not generic file counts.
+- ``without_source_filenames``: distinguish filename tokens from wording.
 
 Examples
 --------
@@ -38,7 +39,7 @@ from typing import Final
 
 __all__ = [
     "is_bibliography", "document_candidate", "bibliography_lookup",
-    "paper_request",
+    "paper_request", "without_source_filenames",
 ]
 
 _BIBLIOGRAPHY_SUFFIXES: Final[frozenset[str]] = frozenset({".bib", ".bbl"})
@@ -60,6 +61,31 @@ _LOOKUP_WORDS = re.compile(
     r"(?:bibliography|bibtex)\b", re.IGNORECASE,
 )
 _QUOTED_TERMS = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`')
+
+# Match a complete filename token, not a word inside a stem or a version.
+_SOURCE_FILENAME = re.compile(
+    r"(?<![\w.-])[\w.-]+\.(?:pdf|docx?|md|txt|tex|bib|bbl|ipynb|"
+    r"py|m|json|js|html?|r|csv|tsv|yaml|yml|toml|ini|rst|xml)"
+    r"(?![\w-]|\.[\w.-])", re.IGNORECASE,
+)
+
+
+def without_source_filenames(question: str) -> str:
+    """Remove filename tokens before interpreting natural-language cues.
+
+    Parameters
+    ----------
+    question: str
+        User request, possibly naming document or code files.
+
+    Returns
+    -------
+    str
+        Wording with recognized filename tokens replaced by spaces.
+        This is not a source resolver and grants no source access.
+
+    """
+    return _SOURCE_FILENAME.sub(" ", question)
 
 
 def is_bibliography(path: Path) -> bool:
@@ -144,7 +170,7 @@ def paper_request(question: str) -> bool:
 
     """
 
-    wording = _QUOTED_TERMS.sub("", question)
+    wording = without_source_filenames(_QUOTED_TERMS.sub("", question))
     return bool(_PAPER_WORDS.search(wording)) and not bibliography_lookup(
         question
     )
