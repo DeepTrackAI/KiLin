@@ -9,7 +9,7 @@
     "references: for each reference number, the expected project file (file name), or null when the cited work is not in the project. Leave it empty to report the counts only.",
     "citations: every in-text citation identified by hand in the original article, before looking at the tool's output. text = a few distinctive words of the citing sentence, copied from the PDF; references = all numbers the marker cites (expand ranges: [1-4] gives 1, 2, 3, 4).",
     "planted: written by make_planted.py; one entry per planted miscitation. text = distinctive words of the citing sentence; original = the number printed in the published article; planted = the number in the copy; kind = clear or near.",
-    "suggestions: test sentences for suggest_reference, written without their citation marker; original = file name of the work the article cites there."
+    "suggestions: test sentences for suggest_reference, written without a citation marker and fixed before running. group = tools, uses, results (one work states it; expected lists that file) or background (several works support it; expected lists every acceptable file). Specific sentences state what the expected work reports, as a careful author would cite it."
   ],
   "article": "tiunn26braph2.pdf",
   "corpus_folder": "_si_article_/literature_repo/papers",
@@ -78,40 +78,117 @@
   ],
   "suggestions": [
     {
-      "text": "Free and open-source software platforms for brain connectivity analysis include GAT.",
-      "original": "hosseini12gat.pdf"
+      "group": "tools",
+      "text": "GAT is an open-source toolbox for graph-theoretical analysis of between-group differences in brain networks.",
+      "expected": [
+        "hosseini12gat.pdf"
+      ]
     },
     {
-      "text": "Free and open-source software platforms for brain connectivity analysis include BrainNet Viewer.",
-      "original": "xia13brainnet.pdf"
+      "group": "tools",
+      "text": "BrainNet Viewer is a tool for visualizing brain connectomes.",
+      "expected": [
+        "xia13brainnet.pdf"
+      ]
     },
     {
-      "text": "Free and open-source software platforms for brain connectivity analysis include GRETNA.",
-      "original": "wang15gretna.pdf"
+      "group": "tools",
+      "text": "GRETNA is an open-source toolbox with a graphical user interface for imaging connectomics.",
+      "expected": [
+        "wang15gretna.pdf"
+      ]
     },
     {
-      "text": "Free and open-source software platforms for brain connectivity analysis include BRAPH 1.",
-      "original": "mijalkov17braph.pdf"
+      "group": "tools",
+      "text": "BRAPH is an object-oriented software for graph-theory analysis of brain connectivity with a graphical user interface.",
+      "expected": [
+        "mijalkov17braph.pdf"
+      ]
     },
     {
-      "text": "BRAPH 2 has been used to implement a recursive feature elimination pipeline for deep learning.",
-      "original": "yao25connecting.pdf"
+      "group": "uses",
+      "text": "Recursive feature elimination with deep learning has been used to classify schizophrenia from brain connectivity.",
+      "expected": [
+        "yao25connecting.pdf"
+      ]
     },
     {
-      "text": "BRAPH 2 has been used to implement a standalone distribution for reservoir computing to study brain network memory capacity.",
-      "original": "mijalkov25computational.pdf"
+      "group": "uses",
+      "text": "Reservoir computing has been used to measure the memory capacity of brain networks in cognitive decline.",
+      "expected": [
+        "mijalkov25computational.pdf"
+      ]
     },
     {
-      "text": "BRAPH 2 has been used to create a specialized pipeline for dendritic spine loss in postmortem brain tissue.",
-      "original": "mijalkov21dendritic.pdf"
+      "group": "uses",
+      "text": "Dendritic spine organization has been compared between neurons with and without tau pathology in postmortem brain tissue.",
+      "expected": [
+        "mijalkov21dendritic.pdf"
+      ]
     },
     {
-      "text": "Network analyses have rapidly gained traction in neurosciences, linking multiple brain regions, clinical scores, and biomarkers to reveal system-wide interactions.",
-      "original": "tanner24multimodal.pdf"
+      "group": "uses",
+      "text": "Deploying machine learning in healthcare requires monitoring models after deployment.",
+      "expected": [
+        "yan25roadmap.pdf"
+      ]
     },
     {
-      "text": "Machine learning workflows in healthcare increasingly require reproducibility, maintainability, and long-term reliability.",
-      "original": "yan25roadmap.pdf"
+      "group": "results",
+      "text": "Tau pathology causes dendritic spines to be lost in clusters rather than at random locations.",
+      "expected": [
+        "mijalkov21dendritic.pdf"
+      ]
+    },
+    {
+      "group": "results",
+      "text": "The memory capacity of brain-network reservoirs is a robust marker of aging and is associated with cognitive performance.",
+      "expected": [
+        "mijalkov25computational.pdf"
+      ]
+    },
+    {
+      "group": "results",
+      "text": "Subregions of the hippocampus and amygdala show the strongest enrichment of genetic risk for schizophrenia.",
+      "expected": [
+        "yao25connecting.pdf"
+      ]
+    },
+    {
+      "group": "results",
+      "text": "Survivors of acute lymphoblastic leukemia show altered small-world organization of structural brain networks.",
+      "expected": [
+        "hosseini12gat.pdf"
+      ]
+    },
+    {
+      "group": "results",
+      "text": "Directed and signed edge weights estimated from multimodal data are subject-specific and highly reliable.",
+      "expected": [
+        "tanner24multimodal.pdf"
+      ]
+    },
+    {
+      "group": "background",
+      "text": "Network analyses have rapidly gained traction in neuroscience, linking brain regions, clinical scores, and biomarkers.",
+      "expected": [
+        "tanner24multimodal.pdf",
+        "hosseini12gat.pdf",
+        "wang15gretna.pdf",
+        "xia13brainnet.pdf",
+        "mijalkov17braph.pdf",
+        "yao25connecting.pdf",
+        "mijalkov25computational.pdf"
+      ]
+    },
+    {
+      "group": "background",
+      "text": "Reproducibility of analysis workflows is an increasingly important concern.",
+      "expected": [
+        "mijalkov17braph.pdf",
+        "yan25roadmap.pdf",
+        "tanner24multimodal.pdf"
+      ]
     }
   ],
   "_examples": {
@@ -139,8 +216,11 @@
     ],
     "suggestions": [
       {
+        "group": "tools",
         "text": "BRAPH 1 is a free and open-source software platform for brain connectivity analysis.",
-        "original": "mijalkov17braph.pdf"
+        "expected": [
+          "mijalkov17braph.pdf"
+        ]
       }
     ]
   }

@@ -36,8 +36,11 @@ Scoring uses the hand annotations in ``reference_annotations.json``:
   "not supported" or "contradicted") and of every unmodified citation of
   the original article (flagged ones are possible false alarms, listed for
   reading);
-- suggestion: the rank of the originally cited work among the papers the
-  tool checked, in the order of its answer.
+- suggestion: for sentences that one work states (tools, uses, results),
+  the rank of that work among the papers the tool suggested, in the order
+  of its answer; for background sentences, the rank of the best of the
+  acceptable works and how many of them were suggested. Papers with the
+  same verdict and score share a rank, reported as a tie.
 
 Matching and citation detection are rule-based: the script recomputes them
 with the tool's own functions on the indexed passages and checks that the
@@ -791,37 +794,52 @@ def score_unmodified(claims: list[dict[str, object]]) -> dict[str, object]:
     }
 
 
-def suggestion_rank(trace_path: Path, original: str) -> dict[str, object]:
-    """Rank the originally cited work among the papers checked.
+def suggestion_rank(
+    trace_path: Path, expected: Sequence[str]
+) -> dict[str, object]:
+    """Rank the expected works among the papers the tool suggested.
 
     Parameters
     ----------
     trace_path: pathlib.Path
         Trace of the session that ran the suggestion.
-    original: str
-        File name of the work originally cited for the sentence.
+    expected: Sequence[str]
+        File names of the works that answer the sentence: the cited work
+        for a specific sentence, every acceptable work for a background one.
 
     Returns
     -------
     dict[str, object]
         The papers in the order of the tool's answer (best verdict first,
-        then the suitability score), and the original's position (1 =
-        first) among those suggested, or None when it was not suggested.
+        then the suitability score); ``rank``, the best position of an
+        expected work among those suggested (1 = first; papers with the same
+        verdict and score share a position), or None when none was
+        suggested; ``tied``, whether another paper shares that position;
+        and ``expected_suggested``, how many expected works were suggested.
 
     """
 
     from kilin.tools.suggest_reference.tool import _ORDER, _SUGGESTED
 
+    def key(paper: dict) -> tuple[int, int]:
+        return (
+            _ORDER.get(paper.get("verdict"), 99),
+            -(paper.get("suitability_score") or 0),
+        )
+
     papers = trace_details(trace_path, "tool_suggest_reference_paper")
-    ordered = sorted(
-        papers,
-        key=lambda p: (
-            _ORDER.get(p.get("verdict"), 99),
-            -(p.get("suitability_score") or 0),
-        ),
-    )
+    ordered = sorted(papers, key=key)
     suggested = [p for p in ordered if p.get("verdict") in _SUGGESTED]
-    names = [Path(p["paper"]).name for p in suggested]
+    wanted = set(expected)
+    hits = [p for p in suggested if Path(p["paper"]).name in wanted]
+    rank = tied = None
+    if hits:
+        best = key(hits[0])
+        rank = 1 + sum(key(p) < best for p in suggested)
+        tied = any(
+            key(p) == best and Path(p["paper"]).name not in wanted
+            for p in suggested
+        )
     return {
         "papers": [
             {"paper": p["paper"], "verdict": p.get("verdict"),
@@ -829,11 +847,47 @@ def suggestion_rank(trace_path: Path, original: str) -> dict[str, object]:
              "evidence_status": p.get("evidence_status")}
             for p in ordered
         ],
-        "original_checked": any(
-            Path(p["paper"]).name == original for p in papers
+        "expected_checked": sum(
+            Path(p["paper"]).name in wanted for p in papers
         ),
-        "rank": names.index(original) + 1 if original in names else None,
+        "expected_suggested": len(hits),
+        "rank": rank,
+        "tied": tied,
     }
+
+
+def suggestion_scores(
+    suggest: Sequence[dict[str, object]],
+) -> dict[str, dict[str, object]]:
+    """Count the suggestion results of each group of sentences.
+
+    Parameters
+    ----------
+    suggest: Sequence[dict[str, object]]
+        Per sentence, the recorded result with ``group``, ``rank`` and
+        ``tied``.
+
+    Returns
+    -------
+    dict[str, dict[str, object]]
+        Per group: sentences, expected work first (alone or tied), first
+        with a tie, in the top three, and suggested at all.
+
+    """
+
+    groups: dict[str, dict[str, object]] = {}
+    for item in suggest:
+        counts = groups.setdefault(item.get("group", "ungrouped"), {
+            "sentences": 0, "first": 0, "first_tied": 0, "top3": 0,
+            "suggested": 0,
+        })
+        rank = item.get("rank")
+        counts["sentences"] += 1
+        counts["first"] += rank == 1
+        counts["first_tied"] += rank == 1 and bool(item.get("tied"))
+        counts["top3"] += rank is not None and rank <= 3
+        counts["suggested"] += rank is not None
+    return groups
 
 
 # -------------------------------------------------------------------------
@@ -891,14 +945,16 @@ def run_suggest(
     project: kilin.QAProject
         Workspace with the cited works only.
     sentences: list[dict[str, object]]
-        Annotated sentences: ``text`` and ``original`` (file name).
+        Annotated sentences: ``group``, ``text`` and ``expected`` (file
+        names of the works that answer it).
     template: str
         Request with a ``{sentence}`` placeholder.
 
     Returns
     -------
     list[dict[str, object]]
-        Per sentence, the recorded answer and the rank of the original.
+        Per sentence, the recorded answer and the rank of the expected
+        works.
 
     """
 
@@ -913,7 +969,7 @@ def run_suggest(
         record["workspace"] = str(project.root)
         record.update(item)
         record.update(suggestion_rank(
-            REPOSITORY_ROOT / record["trace_file"], item["original"]
+            REPOSITORY_ROOT / record["trace_file"], item["expected"]
         ))
         if record["intent"] != "suggest_reference":
             print(f"WARNING: sentence {index} was routed to "
@@ -944,7 +1000,8 @@ def summarize(results: dict[str, object]) -> dict[str, object]:
     planted = (results.get("planted") or {}).get("planted_scores", {})
     unmodified = check.get("unmodified_scores", {})
     suggest = results.get("suggest") or []
-    ranks = [item["rank"] for item in suggest]
+    specific = [item for item in suggest if item.get("group") != "background"]
+    ranks = [item["rank"] for item in specific]
     return {
         "references": len(scores.get("entries", [])) or None,
         "references_matched": (
@@ -959,11 +1016,12 @@ def summarize(results: dict[str, object]) -> dict[str, object]:
         "planted": planted.get("planted"),
         "unmodified_flagged": unmodified.get("flagged"),
         "unmodified_checked": unmodified.get("checked"),
-        "suggestion_first": sum(r == 1 for r in ranks) if suggest else None,
+        "suggestion_first": sum(r == 1 for r in ranks) if specific else None,
         "suggestion_top3": (
-            sum(r is not None and r <= 3 for r in ranks) if suggest else None
+            sum(r is not None and r <= 3 for r in ranks) if specific else None
         ),
-        "suggestion_sentences": len(suggest) or None,
+        "suggestion_sentences": len(specific) or None,
+        "suggestion_groups": suggestion_scores(suggest) if suggest else None,
         "time_check_min": round(check["wall_s"] / 60, 1) if check else None,
         "time_suggest_min": (
             round(sum(item["wall_s"] for item in suggest) / 60, 1)
@@ -1023,8 +1081,10 @@ def worksheet(results: dict[str, object]) -> str:
     if results.get("suggest"):
         lines += ["", "## Suggestions", ""]
         for item in results["suggest"]:
+            tie = " (tied)" if item.get("tied") else ""
             lines.append(
-                f"- original {item['original']}: rank {item['rank']}"
+                f"- {item.get('group', '')}: expected "
+                f"{', '.join(item['expected'])}: rank {item['rank']}{tie}"
             )
             lines.append(f"  > {item['text']}")
             for paper in item["papers"]:
