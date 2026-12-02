@@ -374,6 +374,14 @@ a passing focused subset establishes complete coverage.
 
 ## Packaging and source exports
 
+The published source distribution is a build input, not a complete
+development checkout. `MANIFEST.in` excludes the repository-level `tests/`
+tree from the source distribution; the wheel also excludes it. The tests
+require the complete repository, including fixtures and development
+resources. Use a Git checkout or a complete repository source ZIP to run
+the development suite. The release check `setup.check_pypi_distribution`
+verifies this boundary in both built archives.
+
 `pyproject.toml` uses setuptools and explicitly ships JSON project types,
 core defaults, reason codes, GUI HTML/CSS/JS/assets and tool-specific
 defaults/templates. A new packaged data file must be added to the package

@@ -1,8 +1,9 @@
-"""Check built distribution descriptions against the generated PyPI README.
+"""Check built distribution descriptions and development-test exclusion.
 
 Run this after ``uv build`` and before publishing. The wheel metadata and
 source archive must come from the same tagged checkout description; a
-successful build alone does not establish this correspondence.
+successful build alone does not establish this correspondence. Development
+tests require the complete repository and must not be distributed.
 
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 from email import policy
 from email.parser import BytesParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import tarfile
 import tomllib
@@ -52,7 +53,7 @@ def _one(paths: list[Path], label: str) -> Path:
 
 
 def verify_distributions(root: Path, dist: Path) -> None:
-    """Verify wheel and sdist metadata before publication.
+    """Verify wheel and sdist metadata and test exclusion before publication.
 
     Parameters
     ----------
@@ -64,7 +65,8 @@ def verify_distributions(root: Path, dist: Path) -> None:
     Raises
     ------
     AssertionError
-        If an artifact is missing or does not embed the expected README.
+        If an artifact is missing, embeds an unexpected README, or includes
+        the repository-level development test suite.
 
     """
 
@@ -82,8 +84,14 @@ def verify_distributions(root: Path, dist: Path) -> None:
     sdist = _one(sorted(dist.glob(f"kilin-{version}.tar.gz")), "sdist")
 
     with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+        if any(
+            PurePosixPath(name).parts[:1] == ("tests",)
+            for name in names
+        ):
+            raise AssertionError("Wheel contains development tests")
         files = [
-            item for item in archive.namelist()
+            item for item in names
             if item.endswith(".dist-info/METADATA")
         ]
         if len(files) != 1:
@@ -103,7 +111,13 @@ def verify_distributions(root: Path, dist: Path) -> None:
             raise AssertionError("Wheel description differs from PyPI README")
 
     with tarfile.open(sdist, mode="r:gz") as archive:
-        members = [item for item in archive if item.isfile()]
+        members = archive.getmembers()
+        if any(
+            PurePosixPath(item.name).parts[1:2] == ("tests",)
+            for item in members
+        ):
+            raise AssertionError("Sdist contains development tests")
+        members = [item for item in members if item.isfile()]
         for name, content in (
             ("README.md", original),
             ("README.pypi.md", generated),
@@ -119,6 +133,7 @@ def verify_distributions(root: Path, dist: Path) -> None:
             if stream is None or stream.read() != content:
                 raise AssertionError(f"Sdist {name} differs from checkout")
     print(f"Verified PyPI README in kilin {version} wheel and sdist")
+    print("Verified development-test exclusion from wheel and sdist")
 
 
 def main() -> int:
@@ -127,7 +142,8 @@ def main() -> int:
     Returns
     -------
     int
-        Zero when both distributions match the checked-out metadata.
+        Zero when both distributions match the checked-out metadata and
+        exclude the repository-level development test suite.
 
     """
 
