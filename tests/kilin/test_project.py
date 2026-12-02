@@ -91,10 +91,7 @@ class ProjectFixture(unittest.TestCase):
         """
 
         directory = self._folder(name)
-        definition = project_type(type_id)
-        text = project._default_profile_text(
-            type_id, ", ".join(definition.extensions)
-        )
+        text, _, _ = project._prepared_profile(type_id, None)
         text = text.replace("source = sources", f"source = {source}")
         (directory / "profile.ini").write_text(text, encoding="utf-8")
         (directory / "sources").mkdir()
@@ -465,6 +462,20 @@ class TestProjectProfileValidation(ProjectFixture):
         with self.assertRaisesRegex(ValueError, "project.source"):
             replace(default, source="repository")
 
+    def test_direct_profile_requires_explicit_cjk_setting(self) -> None:
+        """Require the CJK field when constructing profiles directly."""
+
+        settings = asdict(project.default_project_profile("code"))
+        del settings["block_unrequested_cjk"]
+        with self.assertRaisesRegex(TypeError, "block_unrequested_cjk"):
+            project.ProjectProfile(**settings)
+        for value in (False, True):
+            with self.subTest(value=value):
+                profile = project.ProjectProfile(
+                    **settings, block_unrequested_cjk=value,
+                )
+                self.assertIs(profile.block_unrequested_cjk, value)
+
     def test_missing_required_sections_and_options(self) -> None:
         """Identify missing INI keys using section-qualified errors."""
 
@@ -487,6 +498,7 @@ class TestProjectProfileValidation(ProjectFixture):
             ("generation", "thinking"),
             ("generation", "temperature"),
             ("generation", "max_new_tokens"),
+            ("generation", "block_unrequested_cjk"),
         )):
             with self.subTest(section=section, option=option):
                 root = self._profile(f"missing{index}")
@@ -586,8 +598,8 @@ class TestProjectProfileValidation(ProjectFixture):
             with self.assertRaisesRegex(ValueError, "true or false"):
                 project.open_project(root)
 
-    def test_cjk_blocking_setting_is_optional(self) -> None:
-        """New profiles write the flag; older profiles use the default."""
+    def test_cjk_blocking_setting_is_required(self) -> None:
+        """Keep explicit true and false values; reject an absent flag."""
 
         root = self._profile("cjk")
         text = (root / "profile.ini").read_text(encoding="utf-8")
@@ -600,9 +612,19 @@ class TestProjectProfileValidation(ProjectFixture):
             project.open_project(root).profile.block_unrequested_cjk
         )
         self._edit(root, "generation", "block_unrequested_cjk", None)
-        self.assertTrue(
-            project.open_project(root).profile.block_unrequested_cjk
-        )
+        path = root / "profile.ini"
+        before = path.read_bytes()
+        for read in (
+            lambda: project.open_project(root),
+            lambda: project._read_project(root, require_registered_type=False),
+            lambda: project.configure_project(root, {"temperature": 0.4}),
+        ):
+            with self.subTest(read=read):
+                with self.assertRaisesRegex(
+                    ValueError, "generation.block_unrequested_cjk",
+                ):
+                    read()
+                self.assertEqual(path.read_bytes(), before)
         self._edit(root, "generation", "block_unrequested_cjk", "possibly")
         with self.assertRaisesRegex(ValueError, "true or false"):
             project.open_project(root)

@@ -261,6 +261,30 @@ search-depth steps are separate. Historical `effort_levels.json` and
 old choices, back up the files and transfer the desired values explicitly
 through Settings.
 
+### Required saved profile fields
+
+Every persisted `profile.ini` must provide the current core schema. Opening
+and configuring a project reject missing fields without rewriting the file
+or substituting creation defaults. The core Python API and GUI use the same
+reader.
+
+| Section | Required fields |
+| --- | --- |
+| `project` | `type_id`, `source`, `extensions`, `max_file_bytes` |
+| `models` | `backend`, `allow_download`, `chat_mlx`, `chat_torch`, `embedding_mlx`, `embedding_torch`, `query_format` |
+| `chunking` | `target_tokens`, `max_tokens`, `overlap_tokens` |
+| `retrieval` | `count` |
+| `generation` | `thinking`, `temperature`, `max_new_tokens`, `block_unrequested_cjk` |
+| `metadata` | All five [creation-provenance fields](versioning.md#project-creation-provenance) |
+
+`max_new_tokens = none` is a valid explicit value; a missing option is an
+error. Creation provenance records the actual application and project type
+used at creation and remains unchanged when the runtime or plugin changes.
+Valid historical identity values are descriptive and do not gate execution.
+Core-created projects do not need GUI-specific settings sections. Existing
+optional GUI settings and router initialization retain their own current
+contracts.
+
 ### Source-card indexing policy
 
 Project-type JSON can declare `capabilities.source_cards` with `enabled`,
@@ -348,8 +372,10 @@ independent source-card inference defaults, documented in the
 it does not select which intent should answer an arbitrary question. `CHAT` owns the
 language/script vocabulary used in positive CJK output requests; a keyword
 mention alone does not grant permission. The per-project `[generation]`
-`block_unrequested_cjk` flag controls whether suppression is enabled, with
-`PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK` as the fallback for older profiles.
+`block_unrequested_cjk` flag controls whether suppression is enabled. Every
+saved profile must include the flag explicitly; omission is an error and
+never substitutes a package default. `PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK`
+supplies the initial value only when creating a project.
 
 Changing scanner exclusions or the answer-routing heuristic vocabulary in
 this JSON changes future operations and can affect previously created

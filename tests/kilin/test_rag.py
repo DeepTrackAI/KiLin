@@ -655,7 +655,9 @@ class TestRAGSessionConstruction(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         (self.root / "logs").mkdir()
-        from kilin.project import QAProject, default_project_profile
+        from kilin.project import (
+            QAProject, _creation_provenance, default_project_profile,
+        )
 
         self.project = QAProject(
             self.root,
@@ -663,6 +665,7 @@ class TestRAGSessionConstruction(unittest.TestCase):
             self.root / "indexes",
             self.root / "logs",
             default_project_profile("code"),
+            _creation_provenance("code"),
         )
 
     @contextmanager
@@ -1082,12 +1085,15 @@ class TestRAGAdditionalBranches(unittest.TestCase):
     ) -> None:
         """Preserve a caller-owned trace after constructor failure."""
         with TemporaryDirectory() as directory:
-            from kilin.project import QAProject, default_project_profile
+            from kilin.project import (
+                QAProject, _creation_provenance, default_project_profile,
+            )
             root = Path(directory)
             (root / "logs").mkdir()
             project = QAProject(
                 root, root / "sources", root / "indexes", root / "logs",
                 default_project_profile("code"),
+                _creation_provenance("code"),
             )
             trace = MagicMock()
             with patch.object(

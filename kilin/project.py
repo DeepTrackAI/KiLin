@@ -26,8 +26,9 @@ Key Features
 - **Validated profiles**
 
     Read backend, model, query-format, scan, chunk, retrieval, and generation
-    settings. Capture immutable creation provenance independently of the
-    editable profile.
+    settings. Require every current core field and the immutable creation
+    provenance captured independently of the editable profile. Missing
+    persisted fields are errors, not requests for creation defaults.
 
 - **GUI-independent workspace layout**
 
@@ -559,8 +560,8 @@ class ProjectProfile:
     block_unrequested_cjk: bool
         Whether to suppress unsolicited Chinese, Japanese, and Korean
         script tokens on a best-effort basis, using original user text for
-        permission. Profiles without the setting use
-        ``PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK``.
+        permission. Required in every saved profile; the packaged default
+        is used only when creating a new project.
 
     Attributes
     ----------
@@ -603,8 +604,8 @@ class ProjectProfile:
     block_unrequested_cjk: bool
         Whether to suppress unsolicited Chinese, Japanese, and Korean
         script tokens on a best-effort basis, using original user text for
-        permission. Profiles without the setting use
-        ``PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK``.
+        permission. Required in every saved profile; the packaged default
+        is used only when creating a new project.
 
     Methods
     -------
@@ -616,10 +617,11 @@ class ProjectProfile:
     Notes
     -----
     Values normally come from the validated INI reader. Direct dataclass
-    construction validates the source layout name. Other settings are
-    validated by the INI reader. Model accessors return the configured MLX
-    value only for backend="mlx" and the PyTorch value otherwise. Changes
-    require constructing a new profile; the dataclass fields are frozen.
+    construction requires every field and validates the source layout name.
+    Other setting values are validated by the INI reader. Model accessors
+    return the configured MLX value only for backend="mlx" and the PyTorch
+    value otherwise. Changes require constructing a new profile; the
+    dataclass fields are frozen.
 
     """
 
@@ -641,7 +643,7 @@ class ProjectProfile:
     thinking: bool
     temperature: float
     max_new_tokens: int | None
-    block_unrequested_cjk: bool = _PROFILE_BLOCK_UNREQUESTED_CJK
+    block_unrequested_cjk: bool
 
     def __post_init__(self) -> None:
         """Reject noncanonical source names in directly constructed profiles.
@@ -744,9 +746,8 @@ class QAProject:
         Folder containing persistent conversation records.
     profile: ProjectProfile
         Parsed project settings.
-    creation_provenance: ProjectCreationProvenance | None, optional
-        Recorded origin, or None for a project without creation metadata.
-        Defaults to None.
+    creation_provenance: ProjectCreationProvenance
+        Required recorded origin, captured when the project was created.
 
     Attributes
     ----------
@@ -760,7 +761,7 @@ class QAProject:
         Folder containing persistent conversation records.
     profile: ProjectProfile
         Parsed project settings.
-    creation_provenance: ProjectCreationProvenance | None
+    creation_provenance: ProjectCreationProvenance
         Recorded origin, independent of the editable profile.
 
     """
@@ -770,7 +771,22 @@ class QAProject:
     indexes: Path
     logs: Path
     profile: ProjectProfile
-    creation_provenance: ProjectCreationProvenance | None = None
+    creation_provenance: ProjectCreationProvenance
+
+    def __post_init__(self) -> None:
+        """Require a recorded creation identity for every project object.
+
+        Raises
+        ------
+        TypeError
+            If creation provenance is absent or is not the declared record.
+
+        """
+
+        if not isinstance(self.creation_provenance, ProjectCreationProvenance):
+            raise TypeError(
+                "creation_provenance must be a ProjectCreationProvenance."
+            )
 
 
 def initialize_project(
@@ -1576,10 +1592,11 @@ def open_project(directory: str | Path) -> QAProject:
     The project and its real ``sources`` directory must already exist, and
     ``project.source`` must be exactly ``sources``. Alternative roots and
     linked sources are rejected without moving or changing files. The
-    function validates any existing managed folders, rejecting links and
-    nondirectories, but never creates missing folders or restores templates.
-    It loads no models. A pending creation marker is an error, not permission
-    to finish or repair a partial project.
+    function validates every current core field, complete creation metadata,
+    and any existing managed folders. It rejects links and nondirectories
+    without creating missing folders or restoring templates. It loads no
+    models. A pending creation marker is an error, not permission to finish
+    or repair a partial project.
 
     """
 
@@ -1888,11 +1905,8 @@ def _read_profile(
             "generation",
             "max_new_tokens",
         ),
-        # Optional, so profiles written before this setting stay valid.
-        block_unrequested_cjk=(
-            _boolean(parser, "generation", "block_unrequested_cjk")
-            if parser.has_option("generation", "block_unrequested_cjk")
-            else _PROFILE_BLOCK_UNREQUESTED_CJK
+        block_unrequested_cjk=_boolean(
+            parser, "generation", "block_unrequested_cjk",
         ),
     )
 
@@ -1935,7 +1949,7 @@ def _require_creation_application_version(value: object) -> str:
 
 def _read_creation_provenance(
     parser: ConfigParser,
-) -> ProjectCreationProvenance | None:
+) -> ProjectCreationProvenance:
     """Read historical creation metadata without consulting the catalog.
 
     Parameters
@@ -1945,25 +1959,23 @@ def _read_creation_provenance(
 
     Returns
     -------
-    ProjectCreationProvenance | None
-        Complete recorded identity, or None when the section is absent.
+    ProjectCreationProvenance
+        Complete recorded identity required by every persisted project.
 
     Raises
     ------
     ValueError
-        If a present creation record is incomplete or malformed.
+        If the creation record is absent, incomplete, or malformed.
 
     Notes
     -----
     Historical versions need not equal the currently supported versions.
-    An absent section is not backfilled, and invalid records are never
-    rewritten or replaced with the active identity.
+    Absent or invalid records are rejected without rewriting or replacing
+    them with the active identity.
 
     """
 
     section = "metadata"
-    if not parser.has_section(section):
-        return None
     app = _require_creation_application_version(
         _required(parser, section, "created_with_kilin"),
     )

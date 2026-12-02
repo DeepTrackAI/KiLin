@@ -17,7 +17,9 @@ from types import SimpleNamespace
 from unittest.mock import DEFAULT, MagicMock, patch, sentinel
 from kilin import rag
 from kilin.answering import RouteDecision
-from kilin.project import QAProject, default_project_profile
+from kilin.project import (
+    QAProject, _creation_provenance, default_project_profile,
+)
 from kilin.project_type import (
     HISTORY_POLICY_RECENT,
     Intent,
@@ -86,6 +88,7 @@ def _source_project(root: Path) -> QAProject:
         indexes=directory / "indexes",
         logs=directory / "logs",
         profile=profile,
+        creation_provenance=_creation_provenance("code"),
     )
 
 

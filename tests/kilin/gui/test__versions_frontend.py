@@ -127,7 +127,9 @@ reply({request_id: requests[0]});
 assert.ok(panel.request);
 const creation = {created_with_kilin: "0.0.1",
   created_with_project_type: "example",
-  created_with_project_type_version: "0.0.2"};
+  created_with_project_type_version: "0.0.2",
+  created_with_project_type_schema_version: 1,
+  created_with_project_type_sha256: "a".repeat(64)};
 reply({creation_provenance: creation});
 assert.ok(text(get("version-inventory")).includes("0.0.1"));
 panel.copy();
@@ -142,6 +144,24 @@ panel.refresh();
 reply({error: "Failed to read report", inventory: undefined});
 assert.equal(get("version-copy").disabled, true);
 assert.equal(get("version-status").textContent, "Failed to read report");
+const invalidOrigins = [null, undefined, [], "unknown", ...Object.keys(
+  creation).map((key) => {
+    const missing = { ...creation };
+    delete missing[key];
+    return missing;
+  }), { ...creation, created_with_kilin: null },
+  { ...creation, created_with_project_type_schema_version: "1" },
+  { ...creation, obsolete: true }];
+for (const origin of invalidOrigins) {
+  panel.refresh();
+  reply({ creation_provenance: origin });
+  assert.equal(get("version-copy").disabled, true);
+  assert.equal(get("version-status").textContent,
+    "Version report unavailable.");
+  assert.equal(panel.snapshot, null);
+  assert.equal(text(get("version-inventory")).includes(
+    "Unknown (no recorded creation metadata)"), false);
+}
 console.log("versions frontend passed");
 '''
         result = subprocess.run(

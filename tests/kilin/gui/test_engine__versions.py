@@ -64,12 +64,12 @@ class TestVersionProtocol(unittest.TestCase):
         self.assertEqual(event["creation_provenance"], asdict(historical))
         self.assertEqual(event["inventory"]["application"]["version"],
                          kilin.__version__)
-        self.engine.session.project = replace(
-            project, creation_provenance=None,
-        )
-        self.engine.versions("old")
+        with self.assertRaisesRegex(TypeError, "creation_provenance"):
+            replace(project, creation_provenance=None)
+        self.engine.versions("current")
         self.assertEqual(self.events[-1]["project"], str(project.root))
-        self.assertIsNone(self.events[-1]["creation_provenance"])
+        self.assertEqual(self.events[-1]["creation_provenance"],
+                         asdict(historical))
         self.assertEqual((project.root / "profile.ini").read_bytes(), before)
 
     def test_diagnostics_retain_request_correlation(self):

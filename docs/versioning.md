@@ -225,8 +225,10 @@ created_with_project_type_sha256 = <captured SHA-256 digest>
 
 These illustrative values MUST NOT be hard-coded into creation code. Renaming,
 relocation, settings changes, or application and plugin upgrades MUST NOT
-modify creation provenance. Existing projects with unknown provenance MUST
-NOT be assigned invented historical values. Creation provenance is descriptive,
+modify creation provenance. Every persisted project MUST contain all five
+fields, including projects created through the core Python API. Profiles
+without creation metadata are invalid and MUST NOT be assigned invented
+historical values. Creation provenance is descriptive,
 not a compatibility gate or an instruction to pin the active project type.
 The instance evolves through its own user configuration, sources, outputs,
 and conversation history. No independently incremented project-instance
@@ -235,9 +237,10 @@ records the actual identities used at each execution independently of origin.
 
 Python exposes the saved record as `QAProject.creation_provenance`, a frozen
 `kilin.ProjectCreationProvenance` object separate from `ProjectProfile`.
-For a workspace without the metadata section, this property is `None`.
-Present but incomplete or malformed metadata is reported as an invalid
-profile without rewriting it. The application version is validated against
+The property is required and is never `None` on a valid project. Absent,
+incomplete, or malformed metadata is reported as an invalid profile without
+rewriting it. Read-only inspection with `require_registered_type=False`
+uses the same schema without activating the current project-type catalog. The application version is validated against
 the canonical stable, beta, and release-candidate syntax during both creation
 and reopening. Historical, well-formed versions are read without checking
 them against the current runtime, catalog, or supported generations. Native
@@ -348,8 +351,8 @@ strings independently in frontend assets.
 The desktop Versions section is application-wide and available before a
 project is opened. It presents the core inventory in collapsible groups and
 can copy the complete snapshot as JSON, including separate active-project
-creation provenance (None if absent). The bridge obtains the banner value
-from `kilin.__version__`; report requests are correlated by request ID and
+creation provenance (`None` only when no project is open). The bridge
+obtains the banner value from `kilin.__version__`; report requests are correlated by request ID and
 project, and stale replies are discarded. The Plugins panel consumes the
 same plugin-record inventory rather than a separately collected catalog.
 

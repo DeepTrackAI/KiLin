@@ -3247,10 +3247,9 @@ class ChatEngine:
             if self.session is not None:
                 project = self.session.project
                 reply["project"] = str(project.root)
-                if project.creation_provenance is not None:
-                    reply["creation_provenance"] = asdict(
-                        project.creation_provenance
-                    )
+                reply["creation_provenance"] = asdict(
+                    project.creation_provenance
+                )
             reply["inventory"] = kilin.version_info()
         except Exception as error:
             reply["error"] = str(error)

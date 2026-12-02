@@ -195,8 +195,9 @@ responses by request ID and delegates rendering to `plugin_panel.js`.
 `kilin.__version__` for the banner. `ChatBridge.requestVersions(request_id)`
 forwards a version-report request to the engine. The `versions` event echoes
 the request ID and carries the active project path (or an empty string),
-`creation_provenance` (or null), and `inventory` from `kilin.version_info()`;
-failures carry `error`. The Versions section is application-wide and does
+`creation_provenance`, and `inventory` from `kilin.version_info()`. Creation
+provenance is the complete recorded identity for an open project and is
+null only when no project is open; failures carry `error`. The Versions section is application-wide and does
 not require an open project. The frontend rejects stale replies, renders
 local data as text, and can copy the complete snapshot as JSON. Runtime
 catalog discovery follows the normal trusted plugin lifecycle; reporting
