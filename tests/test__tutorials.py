@@ -315,6 +315,38 @@ class TestTutorials(unittest.TestCase):
                 for record in namespace["index"].records
             ))
 
+    def test_conversation_memory_tutorial_resolves_workspace(self) -> None:
+        """Save checkpoints through an aliased workspace parent."""
+
+        notebook = json.loads((
+            TUTORIALS / "170_conversation_memory.ipynb"
+        ).read_text(encoding="utf-8"))
+        with TemporaryDirectory() as directory:
+            parent = Path(directory).resolve()
+            target = parent / "target"
+            target.mkdir()
+            alias = parent / "alias"
+            try:
+                alias.symlink_to(target, target_is_directory=True)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"Directory symlinks unavailable: {error}")
+
+            # Reproduce distinct path spellings, as with /var and
+            # /private/var on macOS, using the actual notebook cells.
+            namespace = {"root": alias, "Path": Path, "__name__": __name__}
+            for cell in notebook["cells"]:
+                if cell["id"] in {"memory-07", "memory-08"}:
+                    exec(compile("".join(cell["source"]), cell["id"],
+                                 "exec"), namespace)
+
+            workspace = namespace["workspace"]
+            path = namespace["path"]
+            self.assertEqual(workspace, namespace["store"].project_directory)
+            self.assertEqual(workspace.parent, target / "sandbox")
+            self.assertTrue(path.is_file())
+            self.assertEqual(path.relative_to(workspace).parent,
+                             Path("logs/traces"))
+
     def test_custom_tool_tutorial_runs_without_models(self) -> None:
         """Exercise a managed workspace and real scoped report services."""
 
