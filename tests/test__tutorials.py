@@ -1,7 +1,8 @@
 """Check that the tutorial notebooks remain runnable source examples.
 
 Most tests inspect notebook JSON as data. Selected model-free exercises
-also execute their actual code cells in temporary directories. No test
+also execute their actual code cells in temporary directories. Capture
+notebook display text independently of the host console encoding. No test
 loads models, downloads files or touches a real user's project.
 
 """
@@ -12,6 +13,8 @@ loads models, downloads files or touches a real user's project.
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import re
@@ -166,7 +169,7 @@ class TestTutorials(unittest.TestCase):
             "organization-create", "organization-preview",
             "organization-view", "organization-refresh",
         ])
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             namespace = {"root": Path(directory), "kilin": kilin,
                          "Path": Path, "json": json}
             for cell in cells:
@@ -283,7 +286,7 @@ class TestTutorials(unittest.TestCase):
         notebook = json.loads((
             TUTORIALS / "170_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             namespace = {"root": Path(directory), "Path": Path,
                          "__name__": __name__}
             # Skip only the checkout and environment preparation cells.
@@ -321,7 +324,7 @@ class TestTutorials(unittest.TestCase):
         notebook = json.loads((
             TUTORIALS / "170_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             parent = Path(directory).resolve()
             target = parent / "target"
             target.mkdir()
@@ -355,7 +358,7 @@ class TestTutorials(unittest.TestCase):
         notebook = json.loads((
             TUTORIALS / "180_create_custom_tool.ipynb"
         ).read_text(encoding="utf-8"))
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             root = Path(directory)
             # Force the bundled PDF fallback without accessing the article
             # corpus. Copy the trusted custom-tool package into the fixture.
