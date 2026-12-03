@@ -141,6 +141,7 @@ class TestBenchmarkHelpers(unittest.TestCase):
         low, high = wilson_interval(5, 10)
         self.assertAlmostEqual(low, 0.237, places=3)
         self.assertAlmostEqual(high, 0.763, places=3)
+        self.assertEqual(wilson_interval(0, 7)[0], 0.0)
         with self.assertRaises(ValueError):
             wilson_interval(3, 2)
 

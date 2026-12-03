@@ -360,7 +360,11 @@ def wilson_interval(
         ** 0.5
         / denominator
     )
-    return max(0.0, centre - half_width), min(1.0, centre + half_width)
+    # The bounds are exactly 0 or 1 when no item or every item succeeds;
+    # set them directly, as rounding can otherwise give 0.9999999999999999.
+    low = 0.0 if successes == 0 else max(0.0, centre - half_width)
+    high = 1.0 if successes == total else min(1.0, centre + half_width)
+    return low, high
 
 
 def corpus_already_written(directory: Path) -> bool:
