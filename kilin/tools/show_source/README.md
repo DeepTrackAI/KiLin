@@ -1,6 +1,6 @@
 # show_source
 
-This package owns the `show_source` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
+This package owns the `show_source` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
 
 The earlier turn supplies the saved citation text and physical coordinates.
 The tool searches only those selected physical files in the accepted indexed

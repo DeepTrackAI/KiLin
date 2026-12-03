@@ -1,6 +1,6 @@
 # find_passages
 
-This package owns the `find_passages` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
+This package owns the `find_passages` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
 
 Passage searches use the same accepted source view for exact matches,
 ranking and exhaustive reading. Paper-oriented wording selects independent

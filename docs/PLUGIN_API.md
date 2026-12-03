@@ -207,7 +207,7 @@ fields and constructor semantics are part of the tool-facing contract.
 
 | Record | Fields and semantics |
 | --- | --- |
-| `Chunk` | `identifier`, source-relative `path`, exact `text`, one-based `start_line`/`end_line`, `kind`, optional `symbol`, `section`, `cell`. |
+| `Chunk` | `identifier`, source-relative `path`, exact extracted `text`, one-based inclusive `start_line`/`end_line`, `kind`, optional `symbol`, `section`, `cell`. |
 | `HybridResult` | `score` (rank-fusion score), `chunk`, `channels`. |
 | `CodeGraph` | `entities` and `relations`; `CodeEntity(name, kind, path)` and `CodeRelation(source, relation, target)`. |
 | `EvidenceLimits` | `max_sources`, `passages_per_source`, `max_passages`, `max_tokens`, `coverage` (`bounded` or `exhaustive`). |
@@ -225,7 +225,10 @@ fields and constructor semantics are part of the tool-facing contract.
 
 See the [retrieval pipeline](retrieval_pipeline.md) and the [retrieval request
 contracts](../kilin/retrievals/requests.py) for semantics of limits, source
-coverage and evidence. A card is not original source evidence.
+coverage and evidence. Chunk coordinates refer to the source reader's
+extracted content, not necessarily literal file bytes. Notebook lines are
+cell-local and PDF lines are page-local with section provenance. A card
+is not original source evidence.
 
 ### Source-view services
 
@@ -242,10 +245,14 @@ The immutable source-view records and these functions are exported from
 
 See [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
 for field defaults, purpose, scope, relationship direction, availability and
-snapshot semantics. `scope=None`/omitted is project-wide; `scope=()` is
-restricted empty. A nonempty explicit scope defaults to restricted except
-for a single comparison operand, which defaults to preferred. An explicit
-mode takes precedence. `compare` does not enable grouping.
+snapshot semantics. With no resolved view or explicit scope mode,
+`scope=None`/omitted is project-wide; `scope=()` is restricted empty. A
+nonempty explicit scope defaults to restricted except for a single comparison
+operand, which defaults to preferred. An explicit mode takes precedence.
+When a `RetrievalRequest` receives a resolved `view` and both `scope` and
+`scope_mode` are omitted, it inherits the view's scope. Any explicitly
+resolved scope that differs from the view is rejected. `compare` does not
+enable grouping.
 
 The records and pure resolver are available to host code and controlled
 fixtures. A prepared `RAGSession.source_view(policy, scope)` resolves against
@@ -281,9 +288,9 @@ is an eligible relative `Path`. The returned `ToolSourceServices` exposes
 `rank(text)`, `retrieve(request)`, `card(path)`, `read_bytes(path)` and
 `validate()`. Construct bounded requests with `view=services.view` to
 inherit the exact scope; the host rejects scope changes. Query embeddings
-are reused across views within one run. Raw views cannot rank. Cards are
-available only for eligible independent anchors, and lookup-only members
-are not document ranking evidence. `read_bytes` verifies the captured
+are reused across views within one run. Raw views cannot rank or retrieve
+passages. Cards are available only for eligible independent anchors, and
+lookup-only members are not document ranking evidence. `read_bytes` verifies the captured
 content digest and existing workspace containment. Validate before saving
 derived output. Changed operation identities cause an explicit conflict.
 
@@ -292,9 +299,15 @@ Tools may declare `source_policies(settings)` on their descriptor;
 `validate_source_policy` checks the accepted vocabulary. The bound type
 validates declared policies at load time; project overrides validate merged
 settings before persistence against accepted organization. Runtime views
-are always validated again. Empty role arrays in the reference tools mean
-unrestricted roles; empty relation arrays disable expansion. Missing scoped
-services are errors, not permission to fall back to `context.rank()`.
+are always validated again. In a directly constructed `SourcePolicy`,
+`target_roles=None` imposes no additional anchor-role restriction, whereas
+`target_roles=()` permits no roles. `candidate_roles=None` inherits the
+`target_roles` filter; explicit candidate filters may differ. The bundled
+reference tools normalize their empty configured role arrays to `None`,
+so their JSON settings do not have the same empty-role semantics as direct
+`SourcePolicy` construction. Empty relation tuples disable expansion.
+Missing scoped services are errors, not permission to fall back to
+`context.rank()`.
 The original `chunks`, `rank`, `source_files` and related inventory services
 remain available for tools intentionally working on physical inventory.
 Do not scan the project or open metadata independently from a tool to
@@ -308,8 +321,9 @@ Return `ToolResult(answer, evidence, summary, streamed=False)`. The Markdown
 answer uses one-based `[n]` citations corresponding to `evidence` records:
 `citation`, `path`, `start_line`, `end_line`, `symbol`, `text`, and `cell`.
 Use a source-relative `pathlib.Path` for `path`; the host serializes it.
-Evidence text must match original source lines. `summary` contains JSON-safe
-facts saved with the turn. Use an empty evidence tuple when no evidence is
+Evidence text must match the original extracted source lines, using the
+source-unit coordinates described above. `summary` contains JSON-safe facts
+saved with the turn. Use an empty evidence tuple when no evidence is
 cited. Do not manufacture evidence from model responses or diagnostic data.
 
 The host raises `IncompleteModelResponse` for rejected model completions;
@@ -333,6 +347,13 @@ the raw callbacks. Both helpers preserve the host's interaction records.
 without asking when no callback exists. The choice helper returns a zero-based
 option index or `None` for cancellation, invalid choice, or absent callback.
 The tool owns the meaning and handling of its quick/cancel options.
+A `continue` result with `asked=False` is not user consent to external data
+disclosure. For a network operation that sends project data outside the
+local system, require an available confirmation callback, an explicit
+operation-specific plan identifying the data and destination, and an
+affirmative response with `asked=True`. Without that approval, do not
+perform the external operation. The bundled `reference_check` tool follows
+this contract for its optional online lookups.
 
 `ToolTrace` describes the supported trace interface: `include_content`,
 `emit(event_type, *, component, data=None, status="completed", turn_id=None)`
@@ -380,8 +401,8 @@ files under that namespace. The helpers do not create directories; the core
 installs only required resources during project creation or explicit repair.
 Do not scan another tool's namespace or fall back to packaged files when a
 user-owned template is missing. Tool-specific formats are not restricted to
-Markdown. Other workspace resource categories retain their existing contract.
-This namespace rule is part of the tool API finalized for beta 2, generation 1.
+Markdown. Other workspace resource categories follow their own documented
+contracts.
 
 
 ## Catalog access and initialization
@@ -392,8 +413,9 @@ in their established order. `kilin.project_type_ids()` returns the project
 catalog's identifiers. Catalog queries initialize the needed definitions on
 first use; ordinary contract imports do not. The runtime tool registry is created once per process. Public package
 directories with `__init__.py` are discovered automatically; private
-packages are excluded. Existing iteration and chooser orderings are retained,
-with additional bundled names and then user names appended alphabetically.
+packages are excluded. The registry and chooser each define their own
+canonical bundled-tool order, with additional bundled names and then user
+names appended alphabetically.
 An invalid bundled descriptor prevents publication; invalid user packages
 are reported individually. Recursive initialization fails explicitly.
 Project types are discovered after tools and retain individual diagnostics.
@@ -620,15 +642,13 @@ A corrupt or ambiguous private journal fails closed rather than overwriting
 an unknown entry. Replacement identities are captured from staged content
 and verified against its digest before activation. The tool descriptor is
 not executed again merely to obtain its queued version. Project-type
-metadata is also rechecked during structural validation. Complete or cancel
-pending operations in an older prerelease checkout before switching to a
-checkout requiring the new journal fields; incomplete old records are not
-migrated or assigned guessed versions. Do not edit the journal manually. The mechanism protects
-against cooperating-process interruption, not sudden storage loss, malicious
-plugins, or manual edits to an active or pending installation. Use a local
-filesystem supporting the operating system's file locks and atomic renames.
-Older KíLín versions without lifecycle coordination must also be closed
-before managed changes. Workspaces and copied workspace assets are not
+metadata is also rechecked during structural validation. Incomplete journal
+records cannot establish an activation identity; the runtime rejects them
+rather than guessing versions. Do not edit the journal manually. The
+mechanism protects against cooperating-process interruption, not sudden
+storage loss, malicious plugins, or manual edits to an active or pending
+installation. Use a local filesystem supporting the operating system's file
+locks and atomic renames. Workspaces and copied workspace assets are not
 modified by installation, updates or removal.
 
 ## Desktop plugin management

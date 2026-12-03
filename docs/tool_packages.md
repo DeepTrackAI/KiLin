@@ -157,10 +157,12 @@ For `suggest_reference`, the tool-local `SETTINGS` values in
 may override these settings, followed by saved project `[tool.name]`
 settings. When `source_first` is explicitly selected, candidate papers
 are source-ranked using scientific-paper cards where present. The tool
-continues to verify claims against separately ranked original passages;
-that second passage ranking can incur another query embedding. Its existing
-`FILES`, `PASSAGES`, and `PASSAGE_TOKENS` remain authoritative for how many
-papers are judged and how much content is read for each judgment.
+continues to verify claims against separately ranked original passages in
+its verification view. Each ranking operation is constrained by its own
+resolved membership; matching formatted-query embeddings are reused across
+bound views within the operation. Candidate selection does not establish
+scientific support. `FILES`, `PASSAGES`, and `PASSAGE_TOKENS` determine how
+many papers are judged and how much content is selected for each judgment.
 
 Other tools, especially exhaustive scanners and full-document readers,
 retain their existing retrieval behavior. A selected source does not imply
