@@ -2672,6 +2672,30 @@ class ChatEngine:
         return root
 
     @staticmethod
+    def _require_feedback_revision(revision: object) -> None:
+        """Require the revision returned by the project feedback reader.
+
+        Parameters
+        ----------
+        revision: object
+            Expected SHA-256 digest of the saved feedback bytes.
+
+        Raises
+        ------
+        ValueError
+            If the revision is not a lowercase SHA-256 digest.
+
+        Notes
+        -----
+        GUI mutations must not opt out of the core's locked comparison.
+
+        """
+
+        if (not isinstance(revision, str)
+                or re.fullmatch(r"[0-9a-f]{64}", revision) is None):
+            raise ValueError("Feedback revision must be a SHA-256 value.")
+
+    @staticmethod
     def _feedback_entries(snapshot: object) -> dict[str, dict[str, dict]]:
         """Convert a validated feedback snapshot to a JSON object.
 
@@ -2710,7 +2734,8 @@ class ChatEngine:
         Notes
         -----
         The core FeedbackStore owns authorization, locking and persistence.
-        An invalid or stale write leaves conversation history unchanged.
+        GUI requests must supply a revision; the core compares it under
+        the feedback lock. Invalid or stale writes leave history unchanged.
 
         """
 
@@ -2731,6 +2756,7 @@ class ChatEngine:
                 raise ValueError("Invalid message feedback request.")
             if type(request_id) is not int or request_id < 1:
                 raise ValueError("Invalid message feedback request ID.")
+            self._require_feedback_revision(identity["revision"])
             if self._answering:
                 raise RuntimeError("Finish the current answer first.")
             root = self._memory_project(project)
@@ -2850,6 +2876,7 @@ class ChatEngine:
         -----
         An exclusion is kept in the authoritative feedback file. Existing
         Save/Like/Dislike selections are preserved under the same file lock.
+        GUI requests must supply the expected feedback revision.
         The next ordinary memory sync removes excluded index records.
 
         """
@@ -2871,6 +2898,7 @@ class ChatEngine:
                     or data["request_id"] < 1
                     or type(data["excluded"]) is not bool):
                 raise ValueError("Invalid memory exclusion request.")
+            self._require_feedback_revision(data["revision"])
             if self._answering:
                 raise RuntimeError("Finish the current answer first.")
             root = self._memory_project(data["project"])
