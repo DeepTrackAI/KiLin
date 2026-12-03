@@ -58,6 +58,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from assets.trace_benchmark import (  # noqa: E402
+    _operation_rows,
     read_trace_operations,
     summarize_trace_turns,
 )
@@ -95,6 +96,9 @@ QUESTIONS: tuple[tuple[str, str], ...] = (
 # Initialization operations reported separately from question turns.
 _STARTUP_OPERATIONS = (
     "session.ready",
+    "source.read",
+    "source.extract",
+    "source.chunk",
     "model.embedding.load",
     "model.chat.load",
     "indexing",
@@ -471,11 +475,94 @@ def peak_memory_gb() -> dict[str, float]:
     return result
 
 
-def _startup_operations(trace_path: Path, label: str) -> dict[str, float]:
-    """Sum completed initialization operations of one traced opening."""
+# Since the project trace was introduced, startup events (indexing, model
+# loading) are recorded in logs/traces/project.json rather than in the
+# conversation trace; each session's entries end with its trace ID.
+_PROJECT_TRACE = Path("logs") / "traces" / "project.json"
+_TRACE_SUFFIX = re.compile(r"_(trace_[0-9a-f]+)$")
 
+
+def _project_sessions(project_root: Path) -> dict[str, dict]:
+    """Return the project trace's sessions, or none when it is absent."""
+
+    path = project_root / _PROJECT_TRACE
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    sessions = payload.get("sessions") if isinstance(payload, dict) else None
+    return sessions if isinstance(sessions, dict) else {}
+
+
+def project_trace_ids(project_root: Path) -> frozenset[str]:
+    """List the session trace IDs already in the project trace.
+
+    Parameters
+    ----------
+    project_root: pathlib.Path
+        KíLín workspace.
+
+    Returns
+    -------
+    frozenset[str]
+        Trace IDs (``trace_…``) of the recorded sessions; empty when the
+        project has no project trace.
+
+    """
+
+    return frozenset(
+        match.group(1)
+        for key in _project_sessions(project_root)
+        if (match := _TRACE_SUFFIX.search(key))
+    )
+
+
+def _startup_operations(
+    trace_path: Path,
+    label: str,
+    project_root: Path | None = None,
+    known: frozenset[str] = frozenset(),
+) -> dict[str, float]:
+    """Sum completed initialization operations of one traced opening.
+
+    Parameters
+    ----------
+    trace_path: pathlib.Path
+        Conversation trace of the session.
+    label: str
+        Run label.
+    project_root: pathlib.Path | None, optional
+        Workspace whose project trace holds the startup events in current
+        KíLín versions. Defaults to None (conversation trace only).
+    known: frozenset[str], optional
+        Trace IDs present before the session opened (``project_trace_ids``),
+        so that only the new session's events are counted. Defaults to none.
+
+    Returns
+    -------
+    dict[str, float]
+        Seconds per startup operation; empty when no events were recorded.
+
+    """
+
+    rows = list(read_trace_operations(trace_path, label))
+    if project_root is not None:
+        for key, session in _project_sessions(project_root).items():
+            match = _TRACE_SUFFIX.search(key)
+            if (
+                match is None
+                or match.group(1) in known
+                or not isinstance(session, dict)
+                or not isinstance(session.get("operations"), dict)
+            ):
+                continue
+            rows.extend(_operation_rows(
+                session["operations"], label=label,
+                category=str(session.get("category", "")), stage="",
+                turn=None,
+            ))
     totals: dict[str, float] = defaultdict(float)
-    for row in read_trace_operations(trace_path, label):
+    for row in rows:
         if (
             row.get("turn") is None
             and row.get("status") == "completed"
@@ -650,19 +737,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     if index_file.exists():
         index_file.unlink()
     _reset_backend_peak()
+    known = project_trace_ids(project_root)
     session, cold = open_session(project_root, "cold")
     trace_path = Path(session.conversation_path)
     session.close()
-    cold["operations_s"] = _startup_operations(trace_path, "cold")
+    cold["operations_s"] = _startup_operations(
+        trace_path, "cold", project_root, known
+    )
     results["cold_open"] = cold
     results["corpus"] = corpus_size(project_root, project.source)
     print(f"Cold opening: {cold['wall_s']} s ({cold['index_status']})")
 
     # 3. Warm opening with unchanged sources.
+    known = project_trace_ids(project_root)
     session, warm = open_session(project_root, "warm")
     warm_trace = Path(session.conversation_path)
     session.close()
-    warm["operations_s"] = _startup_operations(warm_trace, "warm")
+    warm["operations_s"] = _startup_operations(
+        warm_trace, "warm", project_root, known
+    )
     results["warm_open"] = warm
     print(f"Warm opening: {warm['wall_s']} s ({warm['index_status']})")
 
