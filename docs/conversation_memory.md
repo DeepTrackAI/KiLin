@@ -46,9 +46,13 @@ project/
 ```
 
 The `memory/` folder is created for every new project but feedback JSON is
-created **only on an explicit update**. Feedback is not saved inside
-conversation checkpoints, trace events, ordinary source files, or derived
-indexes. `open_project()` does not create or migrate memory files.
+created **only on an explicit update**. `memory/feedback.json` is the
+authoritative feedback store; rating changes do not modify conversation
+checkpoints or ordinary source files. Enabled GUI diagnostics can retain
+copies of requested and committed ratings and revisions in the project
+trace. The derived memory index reflects feedback through eligibility and
+priority, but is not the feedback store. `open_project()` does not create
+or migrate memory files.
 Project source scans are rooted in `sources/`, so the managed `memory/`
 folder is outside the source inventory. A registered tool cannot install a
 resource into this reserved folder.
@@ -81,7 +85,7 @@ memory indexing; a Dislike makes it ineligible even if it remains saved.
 A neutral, unsaved, non-excluded record is removed rather than stored.
 An optional ``"excluded": true`` field independently forbids indexing or
 retrieval of that specific message, even when Save or Like remains selected.
-The field is omitted when false, so existing feedback files remain valid.
+The field is omitted when false.
 Restoring an exclusion re-applies the saved project and intent policies; it
 does not necessarily force indexing. Resetting Save/Like/Dislike does not
 silently clear the exclusion, and exclusion does not delete the original
@@ -92,8 +96,9 @@ does not certify generated assertions as primary evidence.
 When a branch retains a turn UUID, it observes the same feedback. When an
 unrelated answer happens to have the same text, its UUID and feedback are
 independent. Archiving a conversation does not delete feedback: another
-active branch can continue to reference its inherited turn. Memory retrieval restricts origins to active conversations and reconciles
-stale records, without deleting authoritative feedback prematurely.
+active branch can continue to reference its inherited turn. Memory retrieval
+restricts origins to active conversations and reconciles stale records at
+synchronization, without deleting authoritative feedback prematurely.
 
 ## Atomicity and revision checks
 
@@ -121,7 +126,7 @@ silently reset. Feedback is retained across rebuilds of disposable indexes.
 
 ## Excluding disliked answers from conversational context
 
-When `history.exclude_disliked_answers` is true (the default for all five
+When `history.exclude_disliked_answers` is true (the default for all bundled
 project types), `RAGSession` reads the project-owned `feedback.json` before
 each question and excludes saved turns whose **assistant** feedback is
 `disliked`. This policy works even when long-term conversation memory is
@@ -159,27 +164,38 @@ rebuildable data**. A separate checksum validates the index payload; the same
 atomic file-write and advisory-lock mechanisms used elsewhere protect index
 replacement. Corrupt indexes are rebuilt rather than migrated. Invalid
 conversation or feedback content fails explicitly rather than being trusted.
-Archiving or deleting a conversation removes that origin on the next sync;
-active branches continue to point to their inherited turn UUID. Metadata
+`ConversationStore.archive()` moves a conversation to `logs/traces/.deleted/`,
+outside the active scan, so its origin is removed on the next enabled sync.
+Active branches continue to point to their inherited turn UUID. A timestamped
+file retained in the active directory by `RAGSession.reset()` remains within
+the scan; see [Conversation ownership](conversation_ownership.md). Metadata
 contains the active conversation ID, one-based turn number, timestamp, role,
 and turn UUID. Cross-project memory is never searched.
 
-Intent policies are applied to the intent originally saved with each turn.
-`never` forbids all indexing; `explicit` requires Save or Like; `automatic`
-uses the project's question and answer policy. A disliked or explicitly excluded message is never
-indexed, even if saved. A disliked **assistant** response does not forbid
-independently indexing its paired user question. Answers marked as incomplete
-or containing only hidden thinking are not indexed. `answers = none` forbids
-assistant entries even when explicitly selected. Source/document and tool
-indexes are unaffected by these decisions.
+The intent identifier saved with each turn selects its policy from the
+**current effective configuration**. A missing intent or one absent from
+that configuration makes the turn ineligible. `never` forbids all indexing;
+`explicit` requires Save or Like; `automatic` uses the project's question and
+answer policy.
+A disliked or explicitly excluded message is never indexed, even if saved.
+A disliked **assistant** response does not forbid independently indexing its
+paired user question. `answers = none` forbids assistant entries even when
+explicitly selected. Source/document and tool indexes are unaffected by these
+decisions.
+
+Assistant answers with a saved completion marker, including `incomplete` or
+`partial` results, are excluded. Hidden model thinking is removed from
+assistant text, and empty messages are skipped. The indexed text is limited
+to the first 12,000 characters after this preparation; saved questions and
+answers remain unchanged.
 
 Each indexed occurrence is keyed by `(conversation_turn_uuid, role)`. Its
 embedding key is instead the SHA-256 fingerprint of role and normalized
 searchable text. Identical messages from distinct turns retain separate
 feedback but reuse one embedding. Inherited branches share a single indexed
-occurrence with multiple active origins. Search results avoid repeating the
-same fingerprint within one answer. Hidden model thinking is removed from
-indexed assistant text; the saved conversation remains unchanged.
+occurrence with multiple active origins. Ordinary retrieval avoids repeating
+the same fingerprint within one answer. Historical lookup instead preserves
+question–answer pairing by turn identity.
 
 `RAGSession.sync_conversation_memory()` is the GUI-independent entry point.
 It checks active file size/mtime signatures, feedback revision, effective
@@ -194,13 +210,14 @@ the current process, avoiding repeated turn reads on subsequent syncs when
 policy, feedback, index and file metadata are unchanged. A process restart
 may require one new verification. Actual turn, feedback or policy changes
 invalidate this observation and are re-evaluated. Disabled memory does not
-read or embed prior conversation content.
+read or embed prior conversation content, and does not delete an existing
+index.
 
 Every newly observed conversation snapshot first passes the shared
 [current conversation schema](conversation_ownership.md#current-persisted-schema),
 even when an existing derived index has matching file signatures. This
-prevents a cache built by a permissive reader from bypassing current
-validation. Subsequent unchanged reads reuse the verified observation;
+ensures that cached file signatures cannot bypass schema validation.
+Subsequent unchanged reads reuse the verified observation;
 valid diagnostic-only changes still avoid embedding and index rewrites.
 Invalid saved turns, registration groups, evidence, timing, and checkpoint
 hashes fail before embedding or modifying the derived index. The read-only
@@ -235,7 +252,7 @@ current ones, or allowing retrieved text to override project or intent rules.
 Reviewing's researcher-only judgment boundary remains in force. The memory
 budget (`max_hits` and estimated `max_tokens`) never reduces the source
 passage budget or renumbers citations. When no memory is returned, the
-source-only prompt remains byte-identical to the existing path.
+source-only prompt remains byte-identical to the path without memory.
 
 Ordinary memory retrieval combines semantic cosine similarity (75%) and
 weighted lexical overlap (25%). It requires semantic similarity of at least
@@ -254,8 +271,14 @@ An explicit historical request such as *"Did we discuss optical tweezers?"*
 uses a separate conservative path. ``recall_topic()`` recognizes narrowly
 phrased first-person history questions; the system checks distinctive topic
 words against **eligible saved conversation messages in the synchronized
-memory index**, without performing a semantic embedding lookup. Recent saved
-turns are included even when they also appear in the current chat context.
+memory index**. Matching is lexical and does not embed the query. The
+preceding synchronization may still embed newly eligible or changed messages
+with the loaded embedding model. This path requires enabled project memory
+and an intent that answers directly and permits `memory.read`; an unsuitable
+routed intent can use the project's default only when that default also
+answers directly and permits memory reading. Recent saved turns are included
+even when they also appear in the current chat context.
+
 When a matching question is found, its eligible paired answer may also be
 shown. A previous question establishes only that the researcher *asked*, not
 that a claim was validated or a conclusion accepted. No match means that the
@@ -272,10 +295,10 @@ included immediately after its question when both fit the configured
 truncated to preserve the pair. If no pair fits an unusually small memory
 text budget, an eligible question may still be returned on its own to avoid
 falsely reporting that no matching saved messages exist. An unpaired question
-records that a topic was
-raised but does not imply an answer or agreement. In particular, an excluded,
-disliked, incomplete, or never-indexed reply cannot be reconstructed from
-the question. With `max_hits: 1`, only the matching question can be shown
+records that a topic was raised but does not imply an answer or agreement.
+In particular, an excluded, disliked, incomplete, or never-indexed reply
+cannot be reconstructed from the question. With `max_hits: 1`, only the
+matching question can be shown
 for a paired turn; larger paired groups are skipped rather than silently
 dropping the reply when a partial slot remains. Directly matching assistant
 messages without an eligible matching question can also appear alone, with
@@ -286,7 +309,7 @@ For an executable, no-model illustration of these policies, see
 
 For non-historical questions, memory query formatting has its own
 instruction rather than reusing the source-evidence retrieval instruction.
-There is no new summarizing model call. Memory is not used to validate
+This formatting adds no summarizing model call. Memory is not used to validate
 citation claims.
 
 ## Desktop feedback and memory navigation
@@ -330,12 +353,22 @@ It does not persist copied previews or summaries. The answer's action row
 shows a small memory icon and the number of retrieved messages, alongside
 Save, Like, and Dislike. Clicking the icon expands a compact list. The GUI
 requests current summaries from registered origin conversation traces on
-every expansion, without indexing or model calls. Answer notes display the
+every expansion, without indexing or model calls. Each origin's saved turn
+position must contain the requested UUID. Answer notes prefer the
 **complete** model-generated summary from the trace's
-``conversation.turn.representation`` operation, not the bounded routing
-summary in saved parameters. For older traces and inherited branch turns
-without that operation, the existing compact saved representation is a
-fallback; text already truncated by a prior version cannot be recovered.
+``conversation.turn.representation`` operation when an unambiguous
+``state.checkpoint.committed`` event associates that diagnostic turn with
+the saved UUID. The event must have completed status and
+``immutable_state_saved: true``. Diagnostic turn numbers can include failed
+attempts and differ from saved turn positions; they do not establish this
+association.
+
+A missing, invalid or ambiguous association uses the compact representation
+of the verified saved turn, unless another registered active origin supplies
+a matching full diagnostic summary. For example, an inherited branch turn
+can use its active parent's diagnostics. An explicitly emptied full summary
+stays empty; the reader does not replace it with the saved compact summary.
+The read does not modify checkpoints or persist a second summary cache.
 Question notes display at most 160 characters of the original saved
 question, including an ellipsis when shortened. This limit applies only
 to the displayed note, not the trace read or saved question. Both are
@@ -375,8 +408,16 @@ eligible messages and origins without copying their text or vectors. See
 [Trace architecture](trace_architecture.md#conversation-operations).
 
 The index contains prior research discussions and embeddings, potentially
-including sensitive or speculative content. It is not encrypted or anonymized.
-See [Security](security.md) for the local trust boundary.
+including sensitive or speculative content. Changes to feedback or active
+origins are reconciled in the derived index at the next enabled
+synchronization; they do not immediately purge the stored index. Disabling
+memory leaves that index in place. These controls do not erase original
+conversations, already recorded prompts, or independent backups and copies.
+Although retrieval and synchronization metadata omit message text, enabled
+model-prompt traces can contain the retrieved memories supplied for answering.
+Feedback diagnostics can also retain earlier ratings after they change.
+Memory and diagnostic files are not encrypted, anonymized or automatically
+redacted. See [Security](security.md) for the local trust boundary.
 
 ## Tests and verification
 
@@ -386,8 +427,9 @@ Focused deterministic tests live in
 `tests/kilin/conversation_memory/test_inspection.py`,
 `tests/kilin/test__conversation_memory_index.py`,
 `tests/kilin/test__conversation_memory_retrieval.py`, and
-`tests/kilin/test_rag__conversation_memory.py`, alongside the PR2 and PR3
-feedback, checkpoint and disliked-history tests. GUI protocol coverage lives
+`tests/kilin/test_rag__conversation_memory.py`, alongside
+`tests/kilin/conversation_memory/test_feedback.py`, checkpoint tests, and
+`tests/kilin/test_rag__disliked_history.py`. GUI protocol coverage lives
 in `tests/kilin/gui/test_engine__conversation_memory.py`,
 `tests/kilin/gui/test_engine__memory_management.py`,
 `tests/kilin/gui/test__memory_management_frontend.py` and

@@ -144,7 +144,6 @@ disk after closure; **its existence does not mean that the file is locked**.
 Do not remove lock files while KíLín may still be using them, because a
 removed/recreated companion can break coordination between writers.
 The leading dot hides the sidecar in Finder and typical Linux file browsers.
-This fresh-release convention does not migrate legacy lock filenames.
 
 ## Lifetimes and ownership
 
@@ -215,19 +214,29 @@ one. If the new logger cannot acquire its target, the previous GUI trace
 remains active. This also works when the GUI owns the trace used by RAG:
 RAG borrows it rather than acquiring a second lock.
 
-`RAGSession.reset()` archives the current file while owning its path and
-continues with a fresh conversation under that same path. The GUI's
-`ConversationStore.archive()` borrows the active owner where applicable,
-then moves only the JSON to `logs/traces/.deleted/`. The hidden lock
-companion remains at its original path even while a borrowed writer holds
-the lease. Before archiving an active trace, the GUI flushes only pending
-diagnostics. It then closes the old logger with `emit_event=False` to release
-ownership without rewriting the archived JSON. An inactive conversation is
-locked independently during archival; a competing owner prevents deletion.
+`RAGSession.reset()` renames the current JSON to a timestamped
+`conversation_*.json` file **in the same directory**, while owning the original
+path. It clears the in-memory turns and checkpoint identity, resets chat
+history to the system instruction, and continues a fresh conversation under
+the original path. Loaded models and indexes are reused. An archive retained
+in `logs/traces/` still matches conversation discovery and memory scans; it
+can remain eligible for memory under the usual validation and indexing policy.
+Resetting alone does not exclude that retained history from memory.
 
-Archived conversations are excluded from the active catalog. There is no
-in-app restore command. Exceptional restoration requires closing all KíLín
-instances using the project, moving the archived JSON back to
+GUI deletion uses `ConversationStore.archive()`, which borrows the active
+owner where applicable and moves only the JSON to `logs/traces/.deleted/`.
+The hidden lock companion remains at its original path even while a borrowed
+writer holds the lease. Before archiving an active trace, the GUI flushes only
+pending diagnostics. It then closes the old logger with `emit_event=False`
+to release ownership without rewriting the archived JSON. An inactive
+conversation is locked independently during archival; a competing owner
+prevents deletion.
+
+The `.deleted` directory is outside active catalog discovery and conversation
+memory scans. Derived memory records are reconciled on the next applicable
+memory synchronization; see [Conversation memory](conversation_memory.md).
+There is no in-app restore command for these archives. Exceptional restoration
+requires closing all KíLín instances using the project, moving the JSON back to
 `logs/traces/`, and reopening the project. Returning it under its original
 filename reuses the hidden lock. If an archive collision added a suffix,
 restore to an unused conversation filename; a different filename receives
@@ -253,11 +262,14 @@ force data to stable storage after power loss. File access and permissions
 remain the responsibility of the local environment; this helper introduces
 no configurable permissions policy.
 
-On `RAGSession.close()`, KíLín attempts to close every owned model, its
-owned trace, and its direct-write lock even if one cleanup step raises. The
-first failure still propagates, with later failures attached as exception
-notes. Errors during partial initialization likewise do not prevent other
-models or the owned trace from being cleaned up.
+On `RAGSession.close()`, KíLín attempts every owned model's cleanup, closes
+both the owned conversation trace and the owned project trace, and releases
+its direct-write lock even if one cleanup step raises. Caller-owned trace
+sinks remain open for their owner to close. The first failure still
+propagates, with later failures attached as exception notes. Failed
+initialization likewise attempts cleanup of constructed model sessions,
+owned trace sinks, and the session's conversation lease, preserving the
+initialization error and attaching cleanup failures as notes.
 
 ## Errors and recovery
 

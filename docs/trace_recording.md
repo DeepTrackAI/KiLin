@@ -3,10 +3,9 @@
 The authoritative [versioning policy](versioning.md) defines version
 ownership, compatibility, and contributor obligations.
 
-KíLín uses **one diagnostic tracing behavior**. Enabled traces record all
-available structured diagnostic events, including complete prompts, model
-responses, retrieved content and token IDs. There is no standard/forensic
-mode switch and no automatic redaction or sanitization.
+Enabled tracing records all available structured diagnostic events, including
+complete prompts, model responses, retrieved content and token IDs. Trace
+content is not automatically redacted or sanitized.
 
 ## Enabling or disabling tracing
 
@@ -43,11 +42,19 @@ the new conversation sink to agree with the shared project sink's `enabled`
 value and rejects a mismatch before changing the active session. Close and
 reopen the RAG session to change tracing activation.
 
-`TraceConfig.include_embedding_vectors=True` is an independent opt-in for
-full numerical embedding vectors, which can be large. `failure_policy` stays
-independent and controls optional event-write errors (`"warn"` or `"raise"`);
-checkpoint write failures always propagate. Output location and tracing
-activation also remain configurable.
+`TraceConfig` has four fields:
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `enabled` | `False` | Enable or disable optional diagnostic recording. |
+| `output_path` | `None` | Exact JSON path or output folder; `None` uses the caller's default folder. |
+| `include_embedding_vectors` | `False` | Allow complete numerical embedding vectors, which can be large. |
+| `failure_policy` | `"warn"` | Handle optional event-write I/O failures with `"warn"` or `"raise"`. |
+
+An enabled RAG trace must use the session's authoritative conversation path.
+RAG binds an unspecified output path to that file and rejects a different
+path. Required conversation writes always propagate failures, independently
+of the diagnostic policy.
 
 ### Project-creation ordering
 
@@ -78,20 +85,19 @@ owns filesystem recovery.
 
 An enabled logger always makes its `include_content` and `include_token_ids`
 properties true. A disabled `NullTraceLogger` makes them false, allowing
-callers to avoid constructing expensive diagnostic artifacts. These are sink capability
-properties, not configurable tracing modes. Both built-in and custom events
-are recorded without mode-based filtering.
+callers to avoid constructing expensive diagnostic artifacts. These sink
+capabilities apply to both built-in and custom events; content and token
+recording have no separate configuration fields.
 
 A grouped `conversation_*.json` file holds diagnostic events and resumable
 conversation state. The latter stores the question, answer, evidence, history,
 and checkpoint identity needed to reopen the conversation. Disabling tracing
 does not remove this state. `trace.started` records the scope, output path,
-embedding-vector policy and runtime environment; it has no tracing-mode
-field. Exact diagnostic artifacts are stored inline, not loaded from separate
-files. Previously stored events are not retroactively filtered or rewritten.
-Use the current trace configuration and recording format. A declared
-unsupported trace version is rejected without modifying the original file.
-Generate system-test recordings using the current writer and reader.
+embedding-vector policy and runtime environment. Exact diagnostic artifacts
+are stored inline, not loaded from separate files. Reopening retains existing
+event values. A declared unsupported trace version is rejected without
+modifying the original file. System-test recordings must satisfy the current
+recording format and its validation requirements.
 
 The [current conversation schema](conversation_ownership.md#current-persisted-schema)
 is validated before a logger appends `trace.started` to an existing record.
@@ -113,7 +119,8 @@ Tracing only captures information that the execution components expose:
 external backends and custom tools may not offer every diagnostic detail.
 Token IDs are included when available; embeddings are included only when
 explicitly enabled. Diagnostic coverage follows the producing component;
-the logger does not synthesize missing backend details.
+the logger does not synthesize missing backend details or run model inference
+to obtain them.
 
 For a direct model answer, `llm.call.input` records the resolved request
 in both `thinking` and `chat_template.enable_thinking`, matching prompt
@@ -122,8 +129,8 @@ the configured session value used on reopening and record
 `thinking_effective` separately. The latter is absent on tool-written
 answers and may be absent from saved turns. These values describe the
 requested template policy, not proof that a particular model complied.
-No extra event or
-checkpoint is introduced for an intent override.
+An intent override is recorded within these existing events and the turn's
+checkpoint.
 
 Completed-turn parameters also include a core-formatted `model_summary`
 with the active chat model ID, recorded temperature, thinking setting
@@ -154,13 +161,23 @@ Trace updates use the [atomic-write and ownership contract](conversation_ownersh
 not an independent persistence mechanism. The distinction here is between
 optional diagnostic events and mandatory resumable-state checkpoints.
 
-Optional diagnostic event writes use the configured `failure_policy`. Required
-conversation checkpoint writes propagate failures and restore the logger's
-previous in-memory resume state. When the GUI updates active conversation
-metadata, it delegates the write to the active trace so later diagnostic
-events cannot undo a rename or timestamp change from an obsolete snapshot.
-These are single-file guarantees, not transactions across metadata, model
-state, or multiple files; no power-loss durability is claimed.
+An optional event-write I/O failure marks the logger failed. With `"warn"`,
+it emits a `RuntimeWarning` and stops recording later optional events on that
+logger. With `"raise"`, it raises a `RuntimeError` for the write failure.
+Managed traces also try to mark the shared recording incomplete, but that
+best-effort write can fail independently.
+
+Required conversation-state writes still call `update_conversation()` after
+an optional diagnostic failure. They validate and atomically write the merged
+state, propagate failures, and restore the logger's previous in-memory resume
+state if serialization or writing fails. A successful checkpoint can therefore
+save an answer even when its diagnostic recording is incomplete.
+
+When the GUI updates active conversation metadata, it delegates the write to
+the active trace so later diagnostic events cannot undo a rename or timestamp
+change from an obsolete snapshot. These are single-file guarantees, not
+transactions across metadata, model state, or multiple files; no power-loss
+durability is claimed.
 
 ## Stopped and failed answers
 
@@ -170,9 +187,9 @@ partial text and show "Stopped at your request" without that text becoming
 resumable history. The [Stop protocol](gui_protocol.md#errors-stop-and-restart)
 owns the request, token-boundary checks, completion race and forced fallback.
 
-A Stop is easy to find in the trace file. Under
-`sessions["05_conversations"]["turns"]`, the turn's operation has `"status":
-"failed"`, and its `result` has `"error_type": "GenerationCancelled"` and
+When diagnostic recording succeeds, the stopped turn's operation under
+`sessions["05_conversations"]["turns"]` has `"status": "failed"`, and its
+`result` has `"error_type": "GenerationCancelled"` and
 `"message": "Stopped by the user."`. `sessions["06_runtime"]` also gets a
 `gui_answer_cancelled` operation with `"reason": "Stopped by the user."`,
 timed when the answer ended. Any other failure has a different
@@ -198,15 +215,15 @@ as they are emitted,
 but unwritten events cannot be recovered. Do not infer a successful answer
 from the mere presence of a traced turn operation.
 
-An answer that **fails before its checkpoint** records the failure in the trace
-and adds no turn; the GUI shows the error and puts the question back. A final
-GUI notification can fail after the turn is saved: the outer
-`gui.question.request` span may then fail while the checkpoint and successful
-core turn remain authoritative. An answer
-the model could not finish (for example, it reached its token limit) is
-different: the trace records `generation.incomplete`, and the turn **is**
-saved, with an answer explaining that no reliable result was produced and
-the details under its `completion` parameter. The
+An answer that **fails before its checkpoint** adds no turn; the GUI shows
+the error and puts the question back. Its failure is recorded when diagnostic
+writes succeed. A final GUI notification can fail after the turn is saved:
+the outer `gui.question.request` span may then fail while the checkpoint and
+successful core turn remain authoritative. An answer the model could not
+finish (for example, it reached its token limit) is
+different: it emits `generation.incomplete` and, if its checkpoint succeeds,
+saves a turn with an answer explaining that no reliable result was produced
+and the details under its `completion` parameter. The
 [completion contract](answering_pipeline.md#model-output-completion-and-bounded-recovery)
 owns incomplete versus partial outcomes and their use in later history.
 
@@ -229,8 +246,8 @@ physical erasure. For the GUI's archival and lock rules, see
 
 For read-only timing analysis of existing conversation traces, and an optional
 standardized-question notebook, see [Performance analysis](performance.md).
-The analysis does not require a new trace mode or change the persistence
-behavior described above. Raw traces remain sensitive project data.
+The analysis uses the recorded timing data. Raw traces remain sensitive
+project data.
 
 ## Operation recording
 
@@ -243,9 +260,10 @@ than independent user commands. A proposal and its outcome share an
 interaction ID; option labels are retained alongside numeric indices.
 
 See [Trace architecture](trace_architecture.md#conversation-operations) for
-the command boundaries and the creation-time recording version. Existing
-workspaces remain usable but are not automatically upgraded into complete
-reference experiments.
+the command boundaries and the creation-time recording version. Reopening a
+workspace does not reconstruct missing operations or add a creation-time
+recording marker. Complete reference experiments require a recorded lifecycle
+that satisfies independent validation.
 
 ## Tests
 
