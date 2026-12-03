@@ -86,6 +86,67 @@ jobs:
           $spec = [Environment]::GetEnvironmentVariable("KILIN_APP_SPEC", "User")
           if (-not (Test-Path -LiteralPath $uv)) { throw "KILIN_APP_UV does not name uv.exe." }
           if (-not $spec.EndsWith("[app]")) { throw "KILIN_APP_SPEC is $spec." }
+      - name: Verify failed same-version reinstall restores the runtime
+        env:
+          # Force package resolution to fail without a network outage or a
+          # test-only switch in the production installer. The wheel alone
+          # cannot supply its dependencies, and uv may not use its cache.
+          UV_OFFLINE: "1"
+          UV_NO_CACHE: "1"
+          UV_NO_CONFIG: "1"
+        run: |
+          $version = (Select-String pyproject.toml -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
+          $runtime = Join-Path $env:LOCALAPPDATA "kilin\runtime\$version"
+          $backup = "$runtime.rollback"
+          $probe = Join-Path $runtime "reinstall-probe.txt"
+          $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "KíLín.lnk"
+          $shortcutHash = (Get-FileHash -LiteralPath $shortcut).Hash
+          $uv = [Environment]::GetEnvironmentVariable("KILIN_APP_UV", "User")
+          $spec = [Environment]::GetEnvironmentVariable("KILIN_APP_SPEC", "User")
+          if ((Test-Path -LiteralPath $probe) -or (Test-Path -LiteralPath $backup)) {
+              throw "Reinstall probe or rollback directory already exists."
+          }
+          Set-Content -LiteralPath $probe -Value "Original installed runtime"
+          $probeHash = (Get-FileHash -LiteralPath $probe).Hash
+          $setup = Get-ChildItem dist -Filter "KiLin-Setup-*.exe" | Select-Object -First 1
+          try {
+              foreach ($scenario in @("failed", "interrupted")) {
+                  if ($scenario -eq "interrupted") {
+                      # Simulate termination after the backup rename and
+                      # creation of a partial replacement at the final path.
+                      Move-Item -LiteralPath $runtime -Destination $backup
+                      New-Item -ItemType Directory -Path $runtime | Out-Null
+                      Set-Content -LiteralPath (Join-Path $runtime "partial.txt") -Value "Incomplete runtime"
+                  }
+                  $log = "$scenario-reinstall.log"
+                  $process = Start-Process -FilePath $setup.FullName -Wait -PassThru `
+                      -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$log"
+                  Get-Content -LiteralPath $log -Tail 40
+                  if ($process.ExitCode -eq 0) { throw "Offline reinstall unexpectedly succeeded." }
+                  $details = Get-Content -LiteralPath $log -Raw
+                  if (-not $details.Contains("Preserved previous runtime at") -or
+                      -not $details.Contains("Restored previous runtime at")) {
+                      throw "Setup did not exercise runtime rollback ($scenario)."
+                  }
+                  if (Test-Path -LiteralPath $backup) { throw "Rollback did not restore the backup." }
+                  if (Test-Path -LiteralPath (Join-Path $runtime "partial.txt")) {
+                      throw "Partial replacement survived rollback."
+                  }
+                  if ((Get-FileHash -LiteralPath $probe).Hash -ne $probeHash) {
+                      throw "Failed reinstall changed the original runtime."
+                  }
+                  if ((Get-FileHash -LiteralPath $shortcut).Hash -ne $shortcutHash -or
+                      [Environment]::GetEnvironmentVariable("KILIN_APP_UV", "User") -ne $uv -or
+                      [Environment]::GetEnvironmentVariable("KILIN_APP_SPEC", "User") -ne $spec) {
+                      throw "Failed reinstall changed the shortcut or repair variables."
+                  }
+                  & "$runtime\Scripts\python.exe" -I "$env:GITHUB_WORKSPACE\tests\setup\check_windows_runtime.py" `
+                      "$runtime" "$env:GITHUB_WORKSPACE\pyproject.toml"
+                  if ($LASTEXITCODE -ne 0) { throw "Restored runtime verification failed ($scenario)." }
+              }
+          } finally {
+              if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe }
+          }
       - name: Verify user plugin files survive reinstall
         run: |
           # Hosted runner only: seed a reviewed example in the default user store.
@@ -103,6 +164,12 @@ jobs:
           $process = Start-Process -FilePath $setup.FullName -Wait -PassThru `
               -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/LOG=reinstall.log"
           if ($process.ExitCode -ne 0) { throw "Reinstall failed with $($process.ExitCode)." }
+          $version = (Select-String pyproject.toml -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
+          $runtime = Join-Path $env:LOCALAPPDATA "kilin\runtime\$version"
+          if (Test-Path -LiteralPath "$runtime.rollback") { throw "Reinstall left a rollback directory." }
+          & "$runtime\Scripts\python.exe" -I "$env:GITHUB_WORKSPACE\tests\setup\check_windows_runtime.py" `
+              "$runtime" "$env:GITHUB_WORKSPACE\pyproject.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Reinstalled runtime verification failed." }
           if ((Get-FileHash $toolFile).Hash -ne $toolHash -or (Get-FileHash $type).Hash -ne $typeHash) {
               throw "Reinstall changed user plugins."
           }

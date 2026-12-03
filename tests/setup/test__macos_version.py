@@ -147,7 +147,13 @@ class TestMacOSVersion(unittest.TestCase):
         commands = {
             "file": "printf 'Mach-O arm64\\n'\n",
             "plutil": "exit 0\n",
-            "codesign": "exit 0\n",
+            "codesign": (
+                'printf "%s\\n" "$4" >> "$MOCK_CODESIGN_LOG"\n'
+                'if [ ! "$4" -ef "$MOCK_BUILT_APP" ] && '
+                '[ "${MOCK_MOUNT_SIGNATURE_FAIL:-0}" = 1 ]; then\n'
+                '  echo "invalid mounted signature" >&2; exit 1\n'
+                'fi\n'
+            ),
             "hdiutil": (
                 'case "$1" in\n'
                 'attach) while [ "$1" != -mountpoint ]; do shift; done; '
@@ -162,13 +168,33 @@ class TestMacOSVersion(unittest.TestCase):
             command.write_text("#!/bin/sh\n" + body, encoding="utf-8")
             command.chmod(0o755)
         (bin_dir / "python3").symlink_to(sys.executable)
+        signature_log = self.root / "codesign.log"
         env = dict(os.environ, MOCK_IMAGE=str(image),
+                   MOCK_BUILT_APP=str(self.app),
+                   MOCK_CODESIGN_LOG=str(signature_log),
                    PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
         command = ["bash", str(scripts / "check_macos_app.sh"), "--wheel"]
 
         result = subprocess.run(command, env=env, capture_output=True,
                                 text=True, check=False, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
+        verified = signature_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(verified), 2)
+        self.assertEqual(Path(verified[0]).resolve(), self.app.resolve())
+        self.assertEqual(Path(verified[1]).name, self.app.name)
+        self.assertNotEqual(verified[0], verified[1])
+
+        # All files checked by the previous checker still agree; only the
+        # mounted application's signature fails. The mount is cleaned up.
+        result = subprocess.run(
+            command, env=dict(env, MOCK_MOUNT_SIGNATURE_FAIL="1"),
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid mounted signature", result.stderr)
+        verified = signature_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(verified), 4)
+        self.assertFalse(Path(verified[-1]).parent.exists())
         mounted_plist = mounted / self.plist.relative_to(self.app)
         mounted_plist.write_bytes(plistlib.dumps({
             "CFBundleShortVersionString": "0.1.0",

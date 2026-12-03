@@ -294,7 +294,7 @@ five branch/PR workflows and a tag-triggered release workflow under
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
-| `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, uninstall | Windows x64, unsigned installer smoke |
+| `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, failed reinstall recovery, uninstall | Windows x64, unsigned installer smoke |
 | `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
 Windows is a target platform, but support is not fully verified yet.

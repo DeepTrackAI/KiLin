@@ -127,7 +127,57 @@ class TestInstallerScript(unittest.TestCase):
         start = self.script.index("function PrepareToInstall")
         body = self.script[start:self.script.index("end;\n\n", start)]
         self.assertIn("Result := 'KíLín could not be installed.", body)
-        self.assertIn("DelTree(Runtime", body)
+        self.assertIn("if not RollbackRuntime() then", body)
+        rollback = self.script.split("function RollbackRuntime()")[1]
+        rollback = rollback.split("procedure CommitRuntime()")[0]
+        self.assertIn("DelTree(Runtime, True, True, True)", rollback)
+        self.assertIn("Result := RestoreRuntime(Runtime)", rollback)
+
+    def test_reinstall_preserves_runtime_before_starting_uv(self) -> None:
+        body = self.script.split("function PrepareToInstall(")[1]
+        body = body.split("procedure DeinitializeSetup()")[0]
+        self.assertIn("SetupMutex=KiLinSetup-", self.script)
+        self.assertIn("Result := Runtime + '.rollback';", self.script)
+        restore = body.index("if not RestoreRuntime(Runtime) then")
+        preserve = body.index("if not RenameFile(Runtime, Backup) then")
+        pending = body.index("RuntimePending := True;")
+        install = body.index("RunUv(Uv, 'venv")
+        self.assertLess(restore, preserve)
+        self.assertLess(preserve, pending)
+        self.assertLess(pending, install)
+        self.assertNotIn("DelTree(Runtime,", body)
+        self.assertIn("Could not preserve the previous runtime", body)
+
+    def test_rollback_keeps_backup_if_restore_cannot_finish(self) -> None:
+        restore = self.script.split("function RestoreRuntime(")[1]
+        restore = restore.split("function RollbackRuntime()")[0]
+        self.assertIn("if not DirExists(Backup) then Exit;", restore)
+        remove = "if not DelTree(Runtime, True, True, True) then Exit;"
+        self.assertIn(remove, restore)
+        self.assertLess(restore.index(remove),
+                        restore.index("RenameFile(Backup, Runtime)"))
+        self.assertNotIn("DelTree(Backup", restore)
+        rollback = self.script.split("function RollbackRuntime()")[1]
+        rollback = rollback.split("procedure CommitRuntime()")[0]
+        self.assertIn("if not RuntimePending then Exit;", rollback)
+        self.assertIn("if Result then\n    RuntimePending := False", rollback)
+        self.assertIn("Runtime rollback incomplete", rollback)
+        deinit = self.script.split("procedure DeinitializeSetup()")[1]
+        deinit = deinit.split("procedure CurStepChanged(")[0]
+        self.assertIn("if RuntimePending then\n    RollbackRuntime();", deinit)
+
+    def test_backup_is_retired_only_after_successful_setup(self) -> None:
+        commit = self.script.split("procedure CommitRuntime()")[1]
+        commit = commit.split("function Spec(")[0]
+        self.assertIn("RuntimePending := False;", commit)
+        self.assertIn("RenameFile(Backup, Runtime + '.retired')", commit)
+        self.assertNotIn("DelTree(Backup", commit)
+        cleanup = self.script.split("procedure CurStepChanged(")[1]
+        self.assertLess(cleanup.index("if CurStep <> ssPostInstall then"),
+                        cleanup.index("CommitRuntime();"))
+        self.assertLess(cleanup.index("CommitRuntime();"),
+                        cleanup.index("DelTree("))
+        self.assertIn("ExtractFileExt(Found.Name)) <> '.rollback'", cleanup)
 
     def test_repair_variables_match_the_application(self) -> None:
         from kilin.gui._paths import APP_INSTALL_SPEC, APP_INSTALL_UV

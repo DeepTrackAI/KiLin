@@ -67,5 +67,7 @@ cmp "$plist" "$mount_dir/KíLín.app/Contents/Info.plist"
 # The same launcher checksum must identify the wheel in the mounted app.
 python3 -I "$checker" "$project_dir/pyproject.toml" \
     "$mount_dir/KíLín.app" "$@"
+# Verify the signature of the actual distributed application as well.
+codesign --verify --deep --strict "$mount_dir/KíLín.app"
 
 printf 'Verified KíLín macOS app, signature and disk image.\n'

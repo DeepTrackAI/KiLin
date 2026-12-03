@@ -58,6 +58,7 @@ DMG integrity, and the application and Applications shortcut in the
 mounted image. It verifies both exact bundle version strings against
 `pyproject.toml`, checks the expanded launcher installation source, and
 compares the mounted application's plist, launcher and uv with the build.
+It verifies the ad-hoc code signature of both the built and mounted app.
 For a bundled wheel it verifies the filename, internal name/version metadata
 and the SHA-256 checksum from the launcher in both copies. Use `--wheel`
 for a checkout-wheel build to reject a missing wheel; omit it to check a
@@ -147,7 +148,15 @@ The installer holds only uv, an icon and the optional wheel:
   CPU build otherwise (PyPI alone has only the CPU build on Windows). A
   failure stops Setup with a message and the log
   `%LOCALAPPDATA%\kilin\runtime\install.log`; an earlier version is
-  untouched. After an update, other versions' runtimes are removed.
+  untouched. During a same-version reinstall, Setup first renames the old
+  runtime to `<version>.rollback` and installs the replacement at the
+  original path (Python virtual environments contain absolute paths).
+  On a failed installation or cancellation before Setup finishes installing
+  its files, the previous runtime is restored at that path. After a
+  successful installation, Setup renames the backup to `<version>.retired`
+  before cleanup. If the rename fails, the intact backup is kept instead.
+  Other versions' runtimes and retired directories are removed when
+  possible; intact rollback directories are not recursively deleted.
 - There is no licence page. As on macOS, the welcome dialog shows the
   terms of use on first launch and records their acceptance.
 - The Start-menu shortcut opens `kilin-gui.exe` without a console window.
@@ -160,6 +169,19 @@ The installer holds only uv, an icon and the optional wheel:
 If KíLín is already installed, Setup first compares versions and offers
 to upgrade (a newer installer), reinstall (the same version, for example
 to repair it) or install the older version, or to remove KíLín.
+
+Close KíLín and any other process using its runtime before installing or
+repairing it. A named mutex serializes instances of the updated Setup
+within the same Windows session.
+If Windows prevents moving the existing runtime, Setup stops without
+removing it. If Setup is forcibly terminated during a reinstall, or a
+locked file prevents rollback, the intact `<version>.rollback` directory
+is retained; rerun the same-version installer after closing the application
+to recover it. Do not delete that directory manually. The shortcut may be
+unusable until recovery finishes. A complete replacement requires room for
+both runtimes during the installation. Failure or cancellation can still
+leave Python downloads or a partial cache, but does not intentionally
+modify projects, preferences or user plugins.
 
 While uv installs, a progress page shows the percentage, the size
 downloaded and an estimate of the time left, above a list of the large
@@ -184,11 +206,14 @@ a checkout wheel on a Windows runner, installs it silently, checks the
 runtime using its own Python in isolated mode (`-I`), verifies the import
 origin and exact application/distribution/manifest version agreement,
 imports the GUI and backend dependencies, checks the shortcut and repair
-variables, and uninstalls it. Every run uploads the unsigned installer as an Actions artifact. Release-tag
+variables, forces a same-version reinstall to fail without network access
+or cached packages, verifies rollback after both ordinary failure and a
+simulated interrupted reinstall, then reinstalls successfully and uninstalls.
+Every run uploads the unsigned installer as an Actions artifact. Release-tag
 runs additionally use this validated artifact in the GitHub Release.
 Before relying on a build, also test on a real Windows PC: first install,
-update over an earlier version, an NVIDIA computer, a model download and
-a basic answer.
+update over an earlier version, a failed same-version reinstall and
+recovery, an NVIDIA computer, a model download and a basic answer.
 
 ## Automatic native release assets
 

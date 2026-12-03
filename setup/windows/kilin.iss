@@ -14,6 +14,8 @@
 [Setup]
 ; Keep this ID: Windows uses it to recognise updates of the same app.
 AppId={{A4555CEA-915D-4237-998D-FDB55F170A4E}
+; Serialize replacement of the per-user runtime across installer versions.
+SetupMutex=KiLinSetup-A4555CEA-915D-4237-998D-FDB55F170A4E
 AppName=KíLín
 AppVersion={#AppVersion}
 AppPublisher=KíLín developers
@@ -93,6 +95,8 @@ var
   ReceivedKiB: Int64;
   Installing: Boolean;
   PageTick, DownloadTick, Timer: LongWord;
+  { The runtime is not committed until Setup has installed its files. }
+  RuntimePending, RuntimeHadBackup: Boolean;
 
 function GetTickCount(): LongWord;
   external 'GetTickCount@kernel32.dll stdcall';
@@ -236,6 +240,69 @@ end;
 function RuntimeDir(Param: String): String;
 begin
   Result := RuntimeRoot() + '\{#AppVersion}';
+end;
+
+{ A Windows virtual environment contains absolute paths. Build at its
+  final path and keep the old directory intact until Setup commits. }
+function RuntimeBackup(const Runtime: String): String;
+begin
+  Result := Runtime + '.rollback';
+end;
+
+{ Never delete the only backup, even if removing a partial replacement
+  or moving the backup back fails. A later Setup can retry the restore. }
+function RestoreRuntime(const Runtime: String): Boolean;
+var
+  Backup: String;
+begin
+  Result := False;
+  Backup := RuntimeBackup(Runtime);
+  if not DirExists(Backup) then Exit;
+  if DirExists(Runtime) then
+    if not DelTree(Runtime, True, True, True) then Exit;
+  Result := RenameFile(Backup, Runtime);
+  if Result then
+    Log('Restored previous runtime at ' + Runtime);
+end;
+
+{ Restore a previous runtime, or remove only an uncommitted fresh one.
+  The flag prevents a second rollback from deleting the restored runtime. }
+function RollbackRuntime(): Boolean;
+var
+  Runtime: String;
+begin
+  Result := True;
+  if not RuntimePending then Exit;
+  Runtime := RuntimeDir('');
+  if RuntimeHadBackup then
+    Result := RestoreRuntime(Runtime)
+  else if DirExists(Runtime) then
+    Result := DelTree(Runtime, True, True, True)
+  else
+    Result := not FileExists(Runtime);
+  if Result then
+    RuntimePending := False
+  else
+  begin
+    Log('Runtime rollback incomplete. Close KíLín and run Setup again.');
+    SaveStringToFile(InstallLog, 'Runtime rollback incomplete. Close KíLín ' +
+      'and run Setup again.' + #13#10, True);
+  end;
+end;
+
+{ Retire the backup by renaming it before recursive cleanup. If cleanup
+  is interrupted, the retired directory must never be treated as a backup. }
+procedure CommitRuntime();
+var
+  Runtime, Backup: String;
+begin
+  if not RuntimePending then Exit;
+  RuntimePending := False;
+  Runtime := RuntimeDir('');
+  Backup := RuntimeBackup(Runtime);
+  if DirExists(Backup) then
+    if not RenameFile(Backup, Runtime + '.retired') then
+      Log('Could not retire the previous runtime; kept intact at ' + Backup);
 end;
 
 { What is installed, from PyPI or from the bundled wheel. }
@@ -533,11 +600,11 @@ begin
     Shown := High;
 end;
 
-{ Install Python and KíLín before any file is copied. A failure stops Setup
-  with a message and leaves an earlier installation untouched. }
+{ Install Python and KíLín before any file is copied. A failed repair
+  restores the previous runtime at its original path. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Uv, Runtime, Source: String;
+  Uv, Runtime, Backup, Source: String;
   Installed: Boolean;
 begin
   Result := '';
@@ -550,59 +617,118 @@ begin
   Source := Spec('');
 #endif
   Runtime := RuntimeDir('');
+  Backup := RuntimeBackup(Runtime);
   InstallLog := RuntimeRoot() + '\install.log';
-  ForceDirectories(RuntimeRoot());
-  DelTree(Runtime, True, True, True);
+  if not ForceDirectories(RuntimeRoot()) then
+  begin
+    Result := 'Could not create the KíLín runtime directory.';
+    Exit;
+  end;
+  { A terminated Setup may have left its backup and a partial replacement.
+    Restore it before starting another repair; never overwrite the backup. }
+  if not RollbackRuntime() then
+  begin
+    Result := 'Could not finish the previous runtime rollback. Close KíLín ' +
+      'and run Setup again. Details: ' + InstallLog;
+    Exit;
+  end;
+  if DirExists(Backup) then
+    if not RestoreRuntime(Runtime) then
+    begin
+      Result := 'Could not restore the previous runtime from ' + Backup +
+        '. Close KíLín and run Setup again.';
+      Exit;
+    end;
+  if FileExists(Runtime) or FileExists(Backup) then
+  begin
+    Result := 'A file is blocking the KíLín runtime or its backup directory.';
+    Exit;
+  end;
+  RuntimeHadBackup := DirExists(Runtime);
+  if RuntimeHadBackup then
+  begin
+    if not RenameFile(Runtime, Backup) then
+    begin
+      Result := 'Could not preserve the previous runtime. Close KíLín ' +
+        'and run Setup again.';
+      Exit;
+    end;
+  end;
+  RuntimePending := True;
+  if RuntimeHadBackup then
+    Log('Preserved previous runtime at ' + Backup);
   { No line may start with '#': the preprocessor reads it as a directive. }
-  SaveStringToFile(InstallLog, 'KíLín {#AppVersion} from ' + Source + #13#10 +
-    'Into ' + Runtime + #13#10 + 'Lines starting with + are the ' +
-    'installed packages and their versions.' + #13#10#13#10, False);
-  Shown := 0;
-  PageTick := GetTickCount();
-  ProgressPage.Show();
-  { Fit the list under the bar now that the wizard has its final size. }
-  DownloadList.Top := ProgressPage.ProgressBar.Top +
-    ProgressPage.ProgressBar.Height + ScaleY(12);
-  DownloadList.Width := ProgressPage.SurfaceWidth;
-  DownloadList.Height := ProgressPage.SurfaceHeight - DownloadList.Top;
-  Timer := SetTimer(0, 0, 1000, CreateCallback(@OnTimer));
+  Installed := False;
   try
-    { --torch-backend auto picks the CUDA build of PyTorch for an NVIDIA
-      GPU and the CPU build otherwise; PyPI alone has only the CPU build. }
-    Installed :=
-      RunUv(Uv, 'venv --python 3.12 "' + Runtime + '"',
-        'Getting Python 3.12', 0, 50) and
-      RunUv(Uv, 'pip install --torch-backend auto --python "' + Runtime +
-          '\Scripts\python.exe" "' + Source + '"',
-        'Finding the packages KíLín needs', 50, 1000) and
-      FileExists(Runtime + '\Scripts\kilin-gui.exe');
-  finally
-    KillTimer(0, Timer);
-    ProgressPage.Hide();
+    SaveStringToFile(InstallLog, 'KíLín {#AppVersion} from ' + Source + #13#10 +
+      'Into ' + Runtime + #13#10 + 'Lines starting with + are the ' +
+      'installed packages and their versions.' + #13#10#13#10, False);
+    Shown := 0;
+    PageTick := GetTickCount();
+    ProgressPage.Show();
+    { Fit the list under the bar now that the wizard has its final size. }
+    DownloadList.Top := ProgressPage.ProgressBar.Top +
+      ProgressPage.ProgressBar.Height + ScaleY(12);
+    DownloadList.Width := ProgressPage.SurfaceWidth;
+    DownloadList.Height := ProgressPage.SurfaceHeight - DownloadList.Top;
+    Timer := SetTimer(0, 0, 1000, CreateCallback(@OnTimer));
+    try
+      { --torch-backend auto picks the CUDA build of PyTorch for an NVIDIA
+        GPU and the CPU build otherwise; PyPI alone has only the CPU build. }
+      Installed :=
+        RunUv(Uv, 'venv --python 3.12 "' + Runtime + '"',
+          'Getting Python 3.12', 0, 50) and
+        RunUv(Uv, 'pip install --torch-backend auto --python "' + Runtime +
+            '\Scripts\python.exe" "' + Source + '"',
+          'Finding the packages KíLín needs', 50, 1000) and
+        FileExists(Runtime + '\Scripts\kilin-gui.exe');
+    finally
+      KillTimer(0, Timer);
+      ProgressPage.Hide();
+    end;
+  except
+    Installed := False;
+    Log('Runtime preparation failed: ' + GetExceptionMessage);
   end;
   if not Installed then
   begin
-    DelTree(Runtime, True, True, True);
     Result := 'KíLín could not be installed. Check the internet ' +
       'connection and run the installer again. Details: ' + InstallLog;
+    if not RollbackRuntime() then
+    begin
+      Result := Result + #13#10 + 'Runtime rollback is incomplete. Close ' +
+        'KíLín and run Setup again.';
+      if RuntimeHadBackup then
+        Result := Result + ' Do not delete the backup at ' + Backup;
+    end;
   end;
   DelTree(RuntimeRoot() + '\uv-cache', True, True, True);
 end;
 
-{ After a successful update, remove the runtimes of other versions. A
-  runtime still in use stays and is removed by a later update. }
+{ Setup can still fail or be cancelled after preparation but before commit. }
+procedure DeinitializeSetup();
+begin
+  if RuntimePending then
+    RollbackRuntime();
+end;
+
+{ After a successful update, retire the backup and remove old runtimes.
+  Keep intact rollback directories if they could not be retired. A runtime
+  still in use stays and is removed by a later update. }
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Found: TFindRec;
 begin
   if CurStep <> ssPostInstall then
     Exit;
+  CommitRuntime();
   if FindFirst(RuntimeRoot() + '\*', Found) then
   try
     repeat
       if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0)
           and (Found.Name <> '.') and (Found.Name <> '..')
-          and (Found.Name <> 'python') and (Found.Name <> '{#AppVersion}') then
+          and (Found.Name <> 'python') and (Found.Name <> '{#AppVersion}')
+          and (LowerCase(ExtractFileExt(Found.Name)) <> '.rollback') then
         DelTree(RuntimeRoot() + '\' + Found.Name, True, True, True);
     until not FindNext(Found);
   finally
