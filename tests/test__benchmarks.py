@@ -28,6 +28,7 @@ if not (BENCHMARKS / "common.py").is_file():
 # pylint: disable=C0413:wrong-import-position
 from _si_article_.benchmarks.common import (  # noqa: E402
     abstains,
+    bootstrap_interval,
     citation_coverage,
     citation_validity,
     extract_cited_indices,
@@ -36,6 +37,7 @@ from _si_article_.benchmarks.common import (  # noqa: E402
     gold_evidence_indices,
     open_or_initialize,
     verbatim_overlap_chars,
+    wilson_interval,
 )
 from kilin.project import (  # noqa: E402
     configure_project,
@@ -129,6 +131,33 @@ class TestBenchmarkHelpers(unittest.TestCase):
                 "repository documents this function clearly."
             )
         )
+
+    def test_wilson_interval(self) -> None:
+        """Bound proportions inside [0, 1], also when all items succeed."""
+
+        low, high = wilson_interval(42, 42)
+        self.assertAlmostEqual(low, 0.916, places=3)
+        self.assertEqual(high, 1.0)
+        low, high = wilson_interval(5, 10)
+        self.assertAlmostEqual(low, 0.237, places=3)
+        self.assertAlmostEqual(high, 0.763, places=3)
+        with self.assertRaises(ValueError):
+            wilson_interval(3, 2)
+
+    def test_bootstrap_interval_is_reproducible(self) -> None:
+        """Bracket the mean and repeat exactly with the fixed seed."""
+
+        values = [0.0, 0.5, 1.0, 1.0, 0.25, 0.75, 1.0, 0.0]
+        low, high = bootstrap_interval(values, resamples=2_000)
+        mean = sum(values) / len(values)
+        self.assertLess(low, mean)
+        self.assertGreater(high, mean)
+        self.assertEqual(
+            (low, high), bootstrap_interval(values, resamples=2_000)
+        )
+        self.assertEqual(bootstrap_interval([0.7] * 5), (0.7, 0.7))
+        with self.assertRaises(ValueError):
+            bootstrap_interval([])
 
     def test_benchmark_query_uses_public_formatter(self) -> None:
         """Retain the Qwen3 instruction/query contract."""

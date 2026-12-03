@@ -48,6 +48,10 @@ Module Structure
 
     Heuristic answer checks that require human interpretation.
 
+- ``bootstrap_interval`` and ``wilson_interval``
+
+    95% intervals for mean scores and for counts.
+
 Examples
 --------
 >>> from benchmarks.common import citation_validity, format_query
@@ -65,8 +69,10 @@ from datetime import datetime
 from difflib import SequenceMatcher
 import json
 from pathlib import Path
+import random
 import re
 import shutil
+from statistics import NormalDist
 from zoneinfo import ZoneInfo
 
 from kilin.query_formats import format_qwen3_query
@@ -88,9 +94,16 @@ __all__ = [
     "citation_coverage",
     "abstains",
     "verbatim_overlap_chars",
+    "bootstrap_interval",
+    "wilson_interval",
 ]
 
 LOCAL_TIMEZONE = ZoneInfo("Europe/Rome")
+
+# Resamples and seed of the bootstrap intervals; the fixed seed makes the
+# intervals of a run reproducible.
+BOOTSTRAP_RESAMPLES = 10_000
+BOOTSTRAP_SEED = 0
 
 
 CODE_RETRIEVAL_INSTRUCTION = (
@@ -167,7 +180,9 @@ def evaluate_retrieval(
     Returns
     -------
     dict[str, dict[str, float]]
-        Mean NDCG, MAP, recall, precision and MRR at each cutoff.
+        Mean NDCG, MAP, recall, precision and MRR at each cutoff, and under
+        ``ndcg_interval`` the 95% bootstrap interval of NDCG@10 over the
+        queries (when 10 is a cutoff).
 
     Notes
     -----
@@ -222,6 +237,13 @@ def evaluate_retrieval(
                     mrr[f"MRR@{k}"] += 1.0 / (rank + 1)
                     break
 
+    ndcg_interval: dict[str, list[float]] = {}
+    if 10 in k_values and scores:
+        low, high = bootstrap_interval(
+            [query_scores["ndcg_cut_10"] for query_scores in scores.values()]
+        )
+        ndcg_interval["NDCG@10"] = [round(low, 5), round(high, 5)]
+
     query_count = len(scores) or 1
     qrel_count = len(qrels) or 1
     for k in k_values:
@@ -237,7 +259,108 @@ def evaluate_retrieval(
         "recall": recall,
         "precision": precision,
         "mrr": mrr,
+        "ndcg_interval": ndcg_interval,
     }
+
+
+def bootstrap_interval(
+    values,
+    level: float = 0.95,
+    resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+) -> tuple[float, float]:
+    """Return a percentile bootstrap interval for the mean of values.
+
+    Parameters
+    ----------
+    values: Sequence[float]
+        Per-item scores, for example the NDCG@10 of each query or the
+        citation coverage of each answer.
+    level: float, optional
+        Coverage of the interval. Defaults to 0.95.
+    resamples: int, optional
+        Number of resamples. Defaults to ``BOOTSTRAP_RESAMPLES``.
+    seed: int, optional
+        Seed of the resampling, so that a run gives the same interval.
+        Defaults to ``BOOTSTRAP_SEED``.
+
+    Returns
+    -------
+    tuple[float, float]
+        Lower and upper bound of the mean.
+
+    Raises
+    ------
+    ValueError
+        If values is empty or level is not between 0 and 1.
+
+    """
+
+    values = [float(value) for value in values]
+    if not values:
+        raise ValueError("values must not be empty.")
+    if not 0.0 < level < 1.0:
+        raise ValueError("level must be between 0 and 1.")
+    generator = random.Random(seed)
+    count = len(values)
+    means = sorted(
+        sum(generator.choices(values, k=count)) / count
+        for _ in range(resamples)
+    )
+    tail = (1.0 - level) / 2.0
+    low = means[int(tail * (resamples - 1))]
+    high = means[int(round((1.0 - tail) * (resamples - 1)))]
+    return low, high
+
+
+def wilson_interval(
+    successes: int, total: int, level: float = 0.95
+) -> tuple[float, float]:
+    """Return the Wilson score interval of a proportion.
+
+    Parameters
+    ----------
+    successes: int
+        Number of items with the property, for example answers citing only
+        supplied evidence.
+    total: int
+        Number of items.
+    level: float, optional
+        Coverage of the interval. Defaults to 0.95.
+
+    Returns
+    -------
+    tuple[float, float]
+        Lower and upper bound of the proportion, between 0 and 1.
+
+    Raises
+    ------
+    ValueError
+        If the counts or level are invalid.
+
+    Notes
+    -----
+    Unlike the normal approximation, the Wilson interval stays inside
+    [0, 1] and is informative when every item succeeds (for example, 42 of
+    42 gives 0.92--1.00).
+
+    """
+
+    if total < 1 or not 0 <= successes <= total:
+        raise ValueError("Need 0 <= successes <= total and total >= 1.")
+    if not 0.0 < level < 1.0:
+        raise ValueError("level must be between 0 and 1.")
+    z = NormalDist().inv_cdf(0.5 + level / 2.0)
+    proportion = successes / total
+    denominator = 1.0 + z * z / total
+    centre = (proportion + z * z / (2.0 * total)) / denominator
+    half_width = (
+        z
+        * ((proportion * (1.0 - proportion) + z * z / (4.0 * total)) / total)
+        ** 0.5
+        / denominator
+    )
+    return max(0.0, centre - half_width), min(1.0, centre + half_width)
 
 
 def corpus_already_written(directory: Path) -> bool:
