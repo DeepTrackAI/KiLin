@@ -56,9 +56,9 @@ accepted defaults and relationships once per completed batch. The optional
 versions, proposals and reconciliation errors without changing physical API
 return types. Use `refresh_source_manifest()` for manually arrived files.
 The semantic format is `kilin-source-manifest-v2`, with a canonical
-`project:sources` binding. Rebinding and older semantic formats are rejected;
-there is no migration or compatibility field. Moving a complete current
-workspace preserves its relative binding and accepted assignments.
+`project:sources` binding. Unsupported formats and bindings are rejected
+without modifying the manifest. Moving a complete workspace preserves its
+relative binding and accepted assignments.
 See [Accepted source organization](source_manifest.md) for the schema,
 editing API, reconciliation, and writer ownership.
 See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)
@@ -72,8 +72,8 @@ and however it is created: `initialize_project()`,
 it. The name is the core constant
 `kilin.workspace_resources.PROJECT_SOURCES_DIRECTORY`; it is not a setting.
 Project types decide how sources are read, indexed, and answered, not the
-folder name, so a project-type JSON file has no `source_directory` field and
-one that still names it is rejected as an unknown setting.
+folder name. A project-type JSON file must not contain a `source_directory`
+field; unknown settings are rejected.
 
 The saved `[project] source` value is required and must be exactly `sources`.
 The field declares the current layout; it cannot redirect source access.
@@ -226,20 +226,10 @@ Only copying the file establishes a new baseline. Missing originals, missing
 workspace copies, and retained versions without an active copy remain valid
 ownership states.
 
-Generation 1 and incomplete records are rejected before ownership-dependent
-operations change files. They are not upgraded, repaired by filesystem
-inference, or converted automatically. This format is independent of the
-physical repository snapshot and semantic `source_manifest.json` formats.
-
-### Callers updating existing projects
-
-Callers that use preparation as an implicit reopen must choose an
-operation explicitly. Replace repeated cumulative preparation with
-`add_project_sources(existing_path, sources)`, and repeated mirror preparation
-with `synchronize_project_workspace(original, existing_path)`. Use
-`open_project(existing_path)` for read-only opening. No compatibility switch
-reintroduces implicit reuse. Existing project files and schemas need no
-migration for this creation-safety change.
+Unsupported versions and incomplete records are rejected before
+ownership-dependent operations change files. Ownership is not repaired by
+filesystem inference or automatic conversion. This format is independent of
+the physical repository snapshot and semantic `source_manifest.json` formats.
 
 ## Initial project creation
 
@@ -266,21 +256,24 @@ Brainstorming (Creative) (`creative_brainstorming`), Brainstorming
 brainstorming types share the same source layout but differ in
 whether ordinary ideation retrieves project evidence by default.
 
-With the current bundled project types:
+The bundled project types initially install these resources:
 
 | Type | `templates/` contents after new project creation |
 | --- | --- |
 | `code` | Empty directory, ready for user templates |
 | `literature` | `generate_paper_summary/`: `research_briefing.md`, `popular_science_summary.md`, `technical_summary.md`, `experimental_protocol.md`, `README.md`; `project_summary/`: `project_overview.md`, `literature_table.md`, `README.md` |
-| `writing` | The same two namespaces and their resources |
+| `reviewing` | Empty directory, ready for user templates |
+| `writing` | The same two namespaces and their resources as `literature` |
+| `grounded_brainstorming` | Empty directory, ready for user templates |
+| `creative_brainstorming` | Empty directory, ready for user templates |
 
-These files are selected because the literature intents configure
-`generate_paper_summary` with those template identifiers, and because the
-`templated_report` intent (`template: "choose"`, in both types) uses any
-template and installs every bundled one with `README.md`, the guide to the
-format, and the `templated_project_report` intent installs the bundled
-project report templates of `project_summary`; the project initializer
-does not hard-code their names.
+The resource plan is determined by the registered tools and settings of
+configured intents. In Literature and Writing, `templated_report` selects
+any individual-paper template (`template: "choose"`), and
+`templated_project_report` selects whole-project formats. Their resource
+plans include all bundled templates for the respective tools and each
+namespace's `README.md` format guide. The project initializer does not
+hard-code these names or select resources by project type.
 
 ## Existing projects and user ownership
 
@@ -301,14 +294,13 @@ of implicitly reopening it. As a result:
 - A missing selected template causes the report tool to report an error
   rather than silently fall back to the globally shipped version.
 
-For workspaces created before tool-specific template namespaces, back up the
-project and move the individual-document formats into
-`templates/generate_paper_summary/` and the whole-project formats into
-`templates/project_summary/`. Use the intended tool and report scope to
-classify custom files. Keep customized guides and resolve name conflicts
-manually. Opening an old workspace never moves, deletes, or reinstalls its
-flat files; report discovery no longer searches the flat directory. The
-project's saved creation provenance is not changed by this reorganization.
+Report discovery searches the appropriate tool namespace: individual-paper
+formats belong in `templates/generate_paper_summary/`, and whole-project
+formats in `templates/project_summary/`. Files directly under `templates/`
+are not discovered as report templates. Opening a workspace preserves
+unrelated files and does not move or reinstall templates. If organizing
+custom files manually, back up the project, retain customized guides and
+resolve name conflicts before moving files.
 
 An explicit, **opt-in** restoration is possible from the Python API:
 
@@ -322,21 +314,25 @@ install_project_resources(project.root, plan_project_layout(project.profile.type
 ```
 
 This installs only missing packaged resources; it never overwrites existing
-files. Tool authors can offer more specific repair or reset commands later.
+files.
 
-The core does not move or delete unrelated folders or generated files
-implicitly. An existing `target/` directory is left untouched; `outputs/`
-is created independently. No legacy migration is performed.
+The core creates `outputs/` independently and does not move or delete
+unrelated folders or generated files implicitly.
 
 ## `profile.ini` and the Settings panel
 
-`profile.ini` is the project's authoritative settings layer (see
-[Configuration](configuration.md)). It keeps every project setting from
-the day the project was made, so a later KíLín release with new defaults
-does not change an existing project. It can also be edited by hand while
-the project is closed: reopening the project reads it again, an invalid
-value stops the project from opening with a message naming it, and a
-changed indexing value rebuilds the index.
+`profile.ini` owns the saved model, generation, indexing, retrieval and
+shared tool settings. Creation defaults do not overwrite explicitly saved
+profile values. The optional `project_behavior.json` owns project-local
+behavior overrides; inherited behavior is resolved against the registered
+project type. Source organization, per-source card overrides and conversation
+feedback have separate owners (`source_manifest.json`,
+`source_card_sources.json` and `memory/`, respectively). See
+[Configuration](configuration.md) for precedence and ownership.
+
+The profile can be edited by hand while the project is closed. Reopening
+reads and validates it; invalid settings prevent opening, and changes to
+indexing settings invalidate the affected derived indexes.
 
 | Section and keys | Settings place | Saved from the GUI |
 | --- | --- | --- |
@@ -646,7 +642,7 @@ creation never guesses that a marker is stale or silently clears the folder.
 When the GUI stops its engine, it may remove an otherwise empty directory
 containing only a marker matching that stopped engine's process ID and
 recording that the attempt created the directory. Pre-existing empty folders
-and legacy markers without this ownership information are retained. The GUI
+and markers without this ownership information are retained. The GUI
 never recursively deletes a project or its contents. A published project is
 preserved even if the GUI has not yet processed its `opened` event. Incomplete
 files may therefore require explicit inspection and removal by the user.
@@ -674,7 +670,7 @@ are distinct operations because they protect different user-owned state.
 The same layout validation applies to new and saved projects. Unsupported
 source locations are rejected without an implicit repair or migration.
 
-Review `project._preparing_project`, `project_transaction.py`,
+Review `project._preparing_project`, `_project_creation.py`,
 `project_layout.py`, `workspace_resources.py` and the affected `workspace.py`
 operation together. Changes to sources must also update provenance, source
 selection and [index refresh](retrieval_pipeline.md#incremental-updates).

@@ -101,7 +101,7 @@ have per-project overrides.
 | `REFERS_BACK_PATTERN` | Regex string | Case-insensitive expression matching pronouns, earlier-turn references, follow-up wording, and elliptical openings. Used by `refers_back()`. |
 | `COMMON_WORDS` | List of words | Lowercase vocabulary ignored when matching distinctive terms between a new question and stored turn summaries. |
 
-All six numerical settings must be **positive integers** (not booleans).
+All numerical settings must be **positive integers** (not booleans).
 In particular, zero is invalid: slicing with a zero limit could select all
 turns rather than none. The loader validates the regular expression at import
 time. `COMMON_WORDS` must be a nonempty JSON array of nonempty lowercase
@@ -171,7 +171,7 @@ intentionally different from the new-project profile settings.
 | `THINKING` | `true` | Fallback thinking-mode flag when a project type does not define `generation.thinking`. Must be a JSON boolean. |
 | `TEMPERATURE` | `0.0` | Fallback model temperature when a project type does not define `generation.temperature`; must be finite and nonnegative. |
 | `MAX_NEW_TOKENS` | `8192` | Initial cap for generated answer tokens, not for router decisions. |
-| `BLOCK_UNREQUESTED_CJK` | `true` | Initial `generation.block_unrequested_cjk` flag: best-effort suppression of unsolicited CJK script tokens. Original user script use or a positive request can authorize output; evidence and generated instructions cannot. Profiles without the setting use this value. Must be a JSON boolean. See the language policy in `model_management.md`. |
+| `BLOCK_UNREQUESTED_CJK` | `true` | Initial `generation.block_unrequested_cjk` flag: best-effort suppression of unsolicited CJK script tokens. Original user script use or a positive request can authorize output; evidence and generated instructions cannot. This value initializes new profiles; existing profiles must declare the flag explicitly. Must be a JSON boolean. See the language policy in `model_management.md`. |
 
 When a new project type defines `generation.thinking` or
 `generation.temperature`, that value takes precedence over the matching

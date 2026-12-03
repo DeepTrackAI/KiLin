@@ -73,19 +73,19 @@ JSON files itself. This resource does not supersede the separately owned
 ## Project behavior overrides
 
 Each existing project's optional `project_behavior.json` changes only that
-project's shared and per-intent behavior. Packaged project types remain
-immutable. `profile.ini` still owns backend, model, indexing filters, and
-answer settings. `[tool.<name>]` owns shared tool settings.
+project's shared and per-intent behavior. The registered project-type
+definition is not modified. `profile.ini` still owns backend, model, indexing
+filters and answer settings. `[tool.<name>]` owns shared tool settings.
 
 The behavior file uses the **`project-behavior`** format, a fixed
 `project_type_id`, and four required sparse objects: `global`, `intents`,
-`capabilities`, and `memory`. Only differences from the packaged defaults
-are stored. `capabilities` controls source indexing (`code_graph` and
-`document_headers`); `memory` controls conversation-memory indexing,
-retrieval and disliked-history exclusion. Intent-local memory settings
+`capabilities`, and `memory`. Only differences from the registered
+project-type defaults are stored. `capabilities` controls source indexing
+(`code_graph` and `document_headers`); `memory` controls conversation-memory
+indexing, retrieval and disliked-history exclusion. Intent-local memory settings
 are stored inside `intents.<id>.memory`, independently of the same intent's
 ordinary routing, tool and retrieval settings. Nested differences merge
-into packaged settings before the normal project-type validation.
+into the registered definition before the normal project-type validation.
 An explicit `{ "$delete": true }` removes an optional inherited field
 when changing retrieval strategy. This is an internal marker, not an
 editor value.
@@ -99,12 +99,10 @@ Prompts and routing edits apply to subsequent requests without model
 reload or index rebuild. New turns preserve original intent history and
 retrieval classifications so changes do not reinterpret their behavior.
 
-The additional core editor scopes are `memory` for the complete
-project-wide conversation-memory policy and `intent_memory` for one
-intent's `indexing`/`read` pair. The same `global` and `intent` editor
-scopes remain available. The current core validates and persists these settings;
-turn UUIDs, feedback persistence and disliked-history filtering are
-implemented independently of the editor. Conversation-memory indexing
+The `memory` editor scope covers the project-wide conversation-memory
+policy; `intent_memory` covers one intent's `indexing`/`read` pair. The core
+validates and persists these settings independently of turn UUIDs, feedback
+persistence and disliked-history filtering. Conversation-memory indexing
 and retrieval are core operations, independent of the GUI. The desktop
 **Memory** tab edits project-wide policy, inspects eligible saved messages,
 provides Exclude/Restore, and explicitly synchronizes the derived index
@@ -146,7 +144,7 @@ the semantic manifest, not `project_behavior.json` or `profile.ini`.
 
 ### Source-first retrieval limits
 
-Packaged project types define the source-first search caps per intent:
+Project types can define source-first search caps per intent:
 `max_sources`, `passages_per_source`, `max_passages`, and
 `evidence_tokens`. The caps are upper bounds, not quotas: a question
 with only a few relevant sources may return fewer passages. Writing
@@ -165,7 +163,7 @@ Code Repository uses hybrid search and the saved project-profile
 budgets may improve coverage but consume more model context and increase
 latency; projects can override per-intent limits in Settings → Intents.
 
-The revised Writing Assistant definition now includes Word documents,
+The bundled Writing Assistant definition includes Word documents,
 LaTeX manuscripts and bibliographies, Python/MATLAB code, and notebooks
 among its default source suffixes, alongside PDF, Markdown, and text.
 These are creation defaults; existing projects retain their saved
@@ -256,10 +254,9 @@ application preferences only when
 missing, including when a valid core-created project is first opened in the
 GUI. Saved settings take precedence and invalid present values are rejected.
 Each effort-level record in GUI settings must have exactly `name` and `model`;
-search-depth steps are separate. Saved project effort levels and model
-choices come from `profile.ini`; any `effort_levels.json` or
-`model_choices.json` files are left untouched. Use Settings to enter desired
-values from other files.
+search-depth steps are separate. The project's `profile.ini` is the
+canonical owner of its saved effort levels and model choices. Update these
+values through Settings.
 
 ### Required saved profile fields
 
@@ -353,10 +350,11 @@ cards. See [Retrieval pipeline](retrieval_pipeline.md#automatic-source-card-inde
 
 ## Core packaged defaults
 
-`kilin.defaults.load_defaults_section()` reads the packaged core JSON via
-`importlib.resources` and provides typed validators. Individual modules
-validate the sections they own, rather than trusting arbitrary JSON values.
-The resource is loaded once per process, not watched for hot reload.
+`kilin.defaults` reads `kilin_defaults.json` relative to its module and
+caches the parsed resource once per process. `load_defaults_section()`
+returns an independent copy of a section. Individual modules validate the
+sections they own using the typed validators in `kilin.defaults`. The
+resource is not watched for hot reload.
 Missing keys, invalid types and incompatible values raise errors; the
 validator does not rewrite or repair the shipped resource.
 
@@ -404,19 +402,30 @@ template.
 
 `kilin/question_suggestions.py` fills them in two steps:
 
-1. **Once per source change:** the router model reads the first two files
-   (usually the user's own) and a random mix of ten others, and picks a
-   pool of up to three themes (one subject of up to four words each, such
-   as "Alzheimer's disease"), ten topics and ten exact terms. A word is
-   kept only when it is printed in the sources. The pool is saved in
-   `indexes/suggestion_words.json` and picked again only when the sources
-   or the router model change.
-2. **Every time questions are needed** (when a project opens, for each new
-   empty chat, and for "What can you do for me?"): each template is filled
-   up to three times with files, themes, topics and terms chosen at
-   random. No model is called, so this is instant and the examples change
-   every time. A question with an unfilled placeholder is left out; a code
-   project's questions name only code files.
+1. **Obtain a word pool on demand.** When generation is permitted and no
+   valid pool exists, the router reads short descriptions of up to twelve
+   eligible files (the first two ranked files and a random sample of the
+   rest). It proposes up to three themes (one subject of up to four words
+   each, such as "Alzheimer's disease"), ten topics and ten exact terms.
+   Only words and phrases verified in eligible indexed passages are kept.
+   A successful result is saved in `indexes/suggestion_words.json`.
+   Reuse requires a supported format and a matching fingerprint of indexed
+   chunk identifiers (filtered to document candidates for non-code projects),
+   router model ID and code/document selection policy. Changing these inputs
+   invalidates the pool but does not itself trigger generation.
+2. **Fill templates whenever examples are requested.** Each template is
+   filled up to three times with files, themes, topics and terms chosen at
+   random from the available values. Filling itself uses no model. A
+   question with an unfilled placeholder is left out; code projects
+   prefer code files when present.
+
+`RAGSession.question_suggestions()` and `RAGSession.welcome_prompts()`
+accept `generate=False` to use a valid saved pool without router inference,
+or `generate=True` (the default) to permit generation when needed. The GUI
+uses the non-generating form when opening projects or empty conversations.
+An explicit assistant-guide request can generate a missing or invalid pool.
+Without a valid pool, templates that need only available filenames can still
+be filled; configured fallback prompts also remain available.
 
 `welcome_templates` is a list of fill-in headings for the top of an empty
 chat, such as `"What would you like to understand about {theme}?"`, with
@@ -442,8 +451,11 @@ per intent and ends with how to add files (drag them onto **sources** in
 the Workspace panel, or attach them with **+** in the message box) and how
 to remove one. A question about files, such as "how to drag files", gets
 only these steps; a project without sources gets them first, followed by
-the fixed `suggestions`. No model is called. After the answer, the desktop
-app briefly flashes the **+** button and then the **sources** folder.
+the fixed `suggestions`. The guide formats its answer without an answering
+model call; obtaining examples may invoke the router to generate the word
+pool. A file-help request uses deterministic instructions only. After the
+answer, the desktop app briefly flashes the **+** button and then the
+**sources** folder.
 
 An intent can override inherited prompt/history/retrieval settings, specify
 shortcut regexes and select a registered tool. The parser gives missing
@@ -517,7 +529,7 @@ parameters. Missing values have validated core defaults; packaged
 literature intent values are documented in
 [Retrieval pipeline](retrieval_pipeline.md#per-intent-source-first-configuration).
 An existing project can change them through its validated per-intent
-`project_behavior.json` overrides, without modifying the packaged type.
+`project_behavior.json` overrides, without modifying the registered type.
 Changes affect subsequent retrieval, not previously saved answers.
 A tool-backed intent instead uses its tool's validated settings and does
 not automatically execute source-first retrieval. See the tool precedence
@@ -559,10 +571,10 @@ routing still selects the configured default intent and its policy.
 The control uses the selected model's existing `enable_thinking`
 chat-template argument. Templates or models that do not support this control
 cannot be made non-thinking by this setting; no model fallback or output
-filter is added. Restart after editing a packaged project-type JSON because
-validated types are cached. Existing workspaces use the updated intent policy
-on subsequent requests after restart; saved answers are not rewritten and no
-profile update or reindexing is needed.
+filter is added. Restart after editing a registered project-type definition
+because validated types are cached. Existing workspaces use the updated
+intent policy on subsequent requests after restart; saved answers are not
+rewritten and no profile update or reindexing is needed.
 
 Saved turn parameters keep `thinking` as the configured value used to restore
 a conversation. Direct model answers additionally record `thinking_effective`
@@ -620,8 +632,8 @@ reported, not silently substituted with unknown settings.
 
 By default GUI preferences live in a per-user configuration directory;
 `KILIN_PREFERENCES_FILE` is an explicit **absolute-path** override for that
-user preferences file (despite its historic name). It does **not** point to
-the immutable shipped defaults during normal use.
+user preferences file. It does **not** point to the immutable shipped
+defaults during normal use.
 
 A recognized development checkout defaults GUI workspaces to its repository
 `sandbox/`; an installed package suggests `KíLín` under the OS Documents

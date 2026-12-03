@@ -48,11 +48,10 @@ or full-document extraction.
 Opening a project never initializes or reconciles metadata. For an existing
 workspace missing the semantic manifest, call
 `kilin.initialize_source_manifest(project)` explicitly. This establishes
-revision one under the same current format, not a migration from an old
-index filename. A valid existing manifest is not replaced. Malformed or
-unsupported metadata raises a diagnostic and remains intact. Back it up and
-resolve the problem deliberately; never recover by overwriting it with an
-empty graph.
+revision one in the supported format. A valid existing manifest is not
+replaced. Malformed or unsupported metadata raises a diagnostic and remains
+intact. Back it up and resolve the problem deliberately; never recover by
+overwriting it with an empty graph.
 
 Accepted settings contain the captured project-type identifier, implementation
 SemVer, schema generation, definition origin and SHA-256 of its exact JSON
@@ -60,9 +59,8 @@ bytes. The small saved vocabulary includes the default role, all relation
 behaviors, automatic rule declarations and detector identities. It does not
 snapshot the entire project type, tool registry or model configuration.
 The installed `latex_bibliography` detector has identity `1`. A different
-saved identity, including the earlier placeholder `not-implemented`, is not
-automatically reinterpreted. Explicit detector adoption previews the new
-behavior.
+saved identity is not automatically reinterpreted. Explicit detector
+adoption previews the new behavior.
 
 ### Initializing missing organization metadata
 
@@ -76,9 +74,8 @@ metadata for an active session. Physical index reuse is independent of this
 initialization.
 
 An existing malformed or unsupported manifest is rejected and preserved.
-Earlier semantic generations are not migrated or reinterpreted. The current
-contract requires the project's real `sources/` directory, and supports moving
-the entire current workspace without changing its relative binding.
+The contract requires the project's real `sources/` directory and supports
+moving the entire workspace without changing its relative binding.
 
 [Tutorial 160](../tutorials/160_project_types.ipynb) demonstrates accepted
 roles, automatic bibliography links, shared supplements, restricted views
@@ -89,10 +86,10 @@ and stale-view rejection using fictional sources and no model inference.
 The format authority is `kilin.SOURCE_ORGANIZATION_FORMAT`, with value
 `kilin-source-manifest-v2`, reported as `source_organization` by
 `kilin.version_info()`. It is independent of the managed-import
-`kilin.workspace.SOURCE_MANIFEST_VERSION`. Generation 2 fixes the binding to
-`project:sources` and removes the retired `root_rebound` state. Generation 1
-is rejected without modification or migration. JSON contains precisely these
-fields. An illustrative complete manifest (the digest is illustrative):
+`kilin.workspace.SOURCE_MANIFEST_VERSION`. The supported semantic format
+requires the canonical `project:sources` binding. Unsupported formats and
+bindings are rejected without modification. JSON contains precisely the
+following fields. A complete example (with an illustrative digest):
 
 ```json
 {
@@ -200,12 +197,14 @@ result = kilin.apply_source_manifest(project, preview)
 assert result.snapshot == kilin.read_source_manifest(project)
 ```
 
-`read_source_manifest()` parses only the saved state and returns an immutable
-snapshot with the original-byte SHA-256. `inspect_source_manifest()` refreshes
-the profile, scans the selected inventory and reports active assignments,
-active relationships, pending selected paths and inactive records. Unsupported
-source layouts and saved bindings are rejected, including when filenames match
-an earlier corpus. Neither read writes or consults today's project-type defaults.
+`read_source_manifest()` validates the saved manifest and returns an
+immutable snapshot with the original-byte SHA-256. It does not refresh the
+profile or scan sources. `inspect_source_manifest()` refreshes the saved
+profile, validates the live source layout, scans the selected inventory and
+reports active assignments, active relationships, pending selected paths and
+inactive records. A matching filename cannot authorize a noncanonical source
+root. Neither operation writes metadata or adopts installed project-type
+defaults.
 
 `preview_source_manifest(project, edits)` validates the entire proposed batch
 without writing. `apply_source_manifest(project, preview)` revalidates it under
@@ -391,8 +390,8 @@ the existing indexed chunks and saved word pool without a model call. It
 neither prepares physical indexes nor prepares source cards. The session's
 conversation, chunks, vectors, cards and models are retained. Subsequent
 ordinary or bounded retrieval resolves a new view from the accepted metadata
-and loaded index. The existing physical suggestion eligibility policy remains
-in effect until the suggestion services adopt views.
+and loaded index. Suggestion generation uses physical-file eligibility,
+independently of role-aware retrieval views.
 
 ## Write safety, tracing and replay
 
