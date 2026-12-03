@@ -2015,7 +2015,7 @@ def history_messages(
         text is included. Thinking text is removed, and citation numbers
         become ``HISTORY_CITATION_MARKER``: the evidence they referred to is
         not in the prompt, but the answers still show the citing style.
-        Incomplete turns and legacy thinking-only replies are omitted as
+        Incomplete turns and thinking-only replies are omitted as
         complete question/answer pairs; stored turn numbering is unchanged.
 
     """

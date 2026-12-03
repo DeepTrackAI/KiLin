@@ -83,10 +83,10 @@ _MAX_CONVERSATION_BYTES: Final[int] = 128 * 1024 * 1024
 _MAX_MESSAGE_CHARS: Final[int] = 12_000
 _BATCH_SIZE: Final[int] = 24
 _WORDS: Final[re.Pattern[str]] = re.compile(r"\s+")
-# Validate each observed conversation snapshot in this process, including a
-# snapshot matching an index built before current schema enforcement. Cache
-# only that verified observation, never records or source text. Diagnostic
-# edits can then reuse vectors without rewriting an otherwise current index.
+# Validate each newly observed conversation snapshot in this process, even
+# when it matches a persisted index. Cache only that verified observation,
+# never records or source text. Diagnostic edits can then reuse vectors
+# without rewriting an otherwise current index.
 _OBSERVED_MANIFESTS: OrderedDict[
     tuple[str, str], tuple[
         tuple[tuple[str, int, int], ...], str, str, tuple[int, int]

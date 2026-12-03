@@ -136,7 +136,7 @@ __all__ = [
     "run_tool",
 ]
 
-# Bundled tools retain their identifiers during the migration.
+# Canonical identifiers of bundled tools.
 TOOL_PROJECT_INVENTORY: Final[ToolName] = "project_inventory"
 TOOL_SCAN_AND_LIST: Final[ToolName] = "scan_and_list"
 TOOL_BATCH_CLASSIFY: Final[ToolName] = "batch_classify"
@@ -171,8 +171,8 @@ _BUILTIN_TOOL_ORDER: Final[tuple[ToolName, ...]] = (
 )
 
 
-# Preserve the historical mapping iteration order separately from chooser
-# order. Neither preference list controls which packages are discovered.
+# Define registry iteration order separately from chooser order. Neither
+# preference list controls which packages are discovered.
 _BUILTIN_REGISTRY_ORDER: Final[tuple[ToolName, ...]] = (
     TOOL_PROJECT_INVENTORY,
     TOOL_SCAN_AND_LIST,

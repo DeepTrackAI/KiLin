@@ -13,8 +13,10 @@ load models according to project settings. The process entry point enables
 complete diagnostic tracing, which can retain conversation and source
 content.
 
-Commands are processed sequentially. Cancellation in the desktop window
-terminates the engine process rather than interrupting a model call in place.
+Ordinary commands are processed sequentially. A dedicated input thread
+signals answer cancellation immediately while dispatch and interactive tool
+choices consume commands from a shared queue. Cooperative cancellation keeps
+loaded models available; a process-level stop terminates the engine instead.
 
 Key Features
 ------------
@@ -399,7 +401,6 @@ class ChatEngine:
         Emit progress, saved answer, and evidence events.
     cancel_answer()
         Stop the running answer at its next generated token.
-        Keep how long an answer took, as the page showed it.
     preview_reference(turn_index, citation)
         Show nearby source lines for one saved answer citation.
 

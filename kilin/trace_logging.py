@@ -2073,9 +2073,10 @@ def _numbered_record_offset(records: object, pattern: str) -> int:
 
     Notes
     -----
-    Use the highest number rather than the number of records: saved traces may
-    contain gaps, legacy names, or keys wider than the usual padding. The
-    result is captured once per logger so repeated writes use a fixed offset.
+    Use the highest matching number rather than the number of records:
+    numbering can contain gaps, and keys can exceed the usual numeric
+    padding. The result is captured once per logger so repeated writes use
+    a fixed offset.
 
     """
 

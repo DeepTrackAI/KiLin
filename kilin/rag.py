@@ -9,9 +9,13 @@ user prompt. Returned ``Evidence`` records identify the supplied excerpts;
 the module checks citation identifiers against the supplied evidence
 without attempting to judge whether claims are scientifically supported.
 
-Before retrieval, a router chat model (by default the answering model)
-assigns each question one of the project type's configured intents. The
-intent's configuration, not the router, then selects the history policy,
+When routing is required, a router chat model assigns the question one of
+the project type's configured intents. Its model is selected from the
+explicit ``router_model`` argument, the saved project setting, or the
+packaged backend default, in that order. It shares the answering session
+when the model identifiers match; otherwise it loads a separate session
+on demand.
+The intent's configuration, not the router, then selects the history policy,
 the retrieval mode (search, one document, reused evidence, or none), and
 optionally a tool that writes the answer itself. An unusable router reply
 falls back to the project type's default intent.
@@ -29,11 +33,12 @@ The shared project trace retains its activation and ownership through
 conversation switches. Failed initialization closes loaded models even when
 the final readiness diagnostics or progress callback raise.
 
-History and expanded evidence are not summarized automatically. Source-first
-intents enforce hard passage and estimated evidence-token budgets after
-expansion and related-turn additions; other strategies keep their existing
-behavior. The budgets do not cover chat history or guarantee exact model
-context-token accounting. Explicit cleanup releases model and trace resources.
+History and expanded evidence are not summarized for the answering prompt.
+Compact representations of eligible answers support subsequent routing.
+Source-first intents enforce hard passage and estimated evidence-token budgets
+after expansion and related-turn additions. These budgets do not cover chat
+history or guarantee exact model context-token accounting. Explicit cleanup
+releases owned model and trace resources.
 
 Key Features
 ------------
@@ -1054,6 +1059,10 @@ class RAGSession:
     router_model: str | None, optional
         Chat model that classifies each question's intent. None uses the
         saved project router or core router default. Defaults to ``None``.
+    project_trace: TraceSink | None, optional
+        Caller-owned shared project diagnostic sink. Defaults to ``None``,
+        creating an owned project logger when conversation tracing is enabled.
+        Cleanup leaves caller-owned sinks open.
 
     Attributes
     ----------
@@ -1127,9 +1136,12 @@ class RAGSession:
     Construction acquires exclusive ownership of the conversation file and
     releases it on failure or close. A rebuilt index reads selected source
     contents and writes index/manifest metadata. Detailed traces and
-    resumable state can contain complete source excerpts and conversations. No
-    automatic evidence-token budget, answer validation, or history
-    summarization is supplied. Close explicitly to release owned resources.
+    resumable state can contain complete source excerpts and conversations.
+    Source-first retrieval enforces passage and estimated evidence-token
+    budgets. Completion and citation-ID checks do not verify the semantic
+    support of claims. Conversation history is not compressed automatically;
+    routing can use compact answer summaries. Close explicitly to release
+    owned resources.
 
     """
 

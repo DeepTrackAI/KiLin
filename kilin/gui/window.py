@@ -7,8 +7,11 @@ owns repository access, model loading, generation, and conversation storage.
 
 The page's local-content access to remote URLs is disabled. This setting is
 not a network prohibition for the engine, which may download model files.
-Stopping a task kills the engine process, discards queued commands, and
-starts a fresh process; it is not a resumable model-generation pause.
+Stopping an answer requests cooperative cancellation, retaining the engine
+and loaded models when cancellation succeeds. If no terminal answer event
+arrives within the grace period, the window stops and restarts the engine.
+A process-level stop kills the engine, discards queued commands, and starts
+a fresh process; it is not a resumable model-generation pause.
 
 Key Features
 ------------
@@ -259,9 +262,9 @@ class ChatBridge(QObject):
     previewReference(turn_index, citation)
         Request source context for one saved answer citation.
     resetConversation()
-        Archive the current conversation in the backend process.
+        Open a new empty conversation, retaining the previous one.
     newConversation()
-        Create and open a separate empty conversation.
+        Open an unused empty conversation, creating one if needed.
     branchConversation(turn_count)
         Branch the active conversation, keeping its first turns.
     viewConversation(conversation_id)
@@ -831,12 +834,12 @@ class ChatBridge(QObject):
 
     @Slot()
     def resetConversation(self) -> None:
-        """Archive the current conversation in the backend process.
+        """Open a new empty conversation in the backend process.
 
         Notes
         -----
-        The engine reset action creates a new conversation rather than erasing
-        the previous one.
+        The engine reset action creates a new registered conversation. The
+        previous conversation remains selectable and is not archived.
 
         """
 
@@ -844,7 +847,7 @@ class ChatBridge(QObject):
 
     @Slot()
     def newConversation(self) -> None:
-        """Create and open a separate empty conversation."""
+        """Open an unused empty conversation, creating one if needed."""
 
         self.commandRequested.emit({"action": "new_conversation"})
 
