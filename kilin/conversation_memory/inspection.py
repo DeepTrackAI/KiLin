@@ -195,58 +195,109 @@ def inspect_memory_messages(
     )
 
 
-def _trace_answer_summary(
-    payload: dict[str, object], number: int
-) -> str | None:
-    """Read the current, potentially edited summary from a trace turn.
+def _trace_operations(
+    trace_turn: object, stage: str,
+) -> dict[str, object]:
+    """Read a diagnostic stage's operations without requiring completeness.
+
+    Parameters
+    ----------
+    trace_turn: object
+        One grouped diagnostic turn, potentially incomplete.
+    stage: str
+        Canonical readable stage key.
+
+    Returns
+    -------
+    dict[str, object]
+        Operations in the stage, or an empty mapping if unavailable.
+
+    """
+
+    stages = (
+        trace_turn.get("stages") if isinstance(trace_turn, dict) else None
+    )
+    group = stages.get(stage) if isinstance(stages, dict) else None
+    operations = group.get("operations") if isinstance(group, dict) else None
+    return operations if isinstance(operations, dict) else {}
+
+
+def _trace_answer_summaries(
+    payload: dict[str, object],
+) -> dict[str, str]:
+    """Associate full diagnostic summaries with committed turn identities.
 
     Parameters
     ----------
     payload: dict[str, object]
         Entire conversation trace, including grouped diagnostic operations.
-    number: int
-        One-based position of the requested saved turn.
 
     Returns
     -------
-    str | None
-        The complete trace summary (including a deliberately emptied one),
-        or None if the operation is absent (for example, on a branch).
+    dict[str, str]
+        Summaries keyed by unambiguously committed conversation turn UUID,
+        including deliberately emptied summaries. Missing or ambiguous
+        associations are omitted so the caller can use saved representations.
+
+    Notes
+    -----
+    Diagnostic turn numbers also count failed attempts and need not match
+    saved turn positions, especially in branches or after reopening a file.
+    Only a completed checkpoint event establishes a diagnostic association.
 
     """
 
     sessions = payload.get("sessions", {})
     if not isinstance(sessions, dict):
-        return None
+        return {}
     session = sessions.get(CONVERSATION_SESSION_KEY, {})
     if not isinstance(session, dict):
-        return None
+        return {}
     turns = session.get("turns", {})
     if not isinstance(turns, dict):
-        return None
-    trace_turn = turns.get(f"turn_{number:04d}", {})
-    if not isinstance(trace_turn, dict):
-        return None
-    stages = trace_turn.get("stages", {})
-    if not isinstance(stages, dict):
-        return None
-    question = stages.get("01_question", {})
-    if not isinstance(question, dict):
-        return None
-    operations = question.get("operations", {})
-    if not isinstance(operations, dict):
-        return None
-    for key, operation in reversed(list(operations.items())):
-        if not key.endswith("_conversation_turn_representation"):
-            continue
-        details = operation.get("details", {}) if isinstance(
-            operation, dict
-        ) else {}
-        if isinstance(details, dict) and isinstance(
-            details.get("summary"), str
-        ):
-            return details["summary"]
-    return None
+        return {}
+
+    summaries: dict[str, str] = {}
+    seen: set[str] = set()
+    for trace_turn in turns.values():
+        identifiers: list[str] = []
+        generation = _trace_operations(trace_turn, "05_generation")
+        for operation in generation.values():
+            if not isinstance(operation, dict):
+                continue
+            event = operation.get("event")
+            details = operation.get("details")
+            if (not isinstance(event, dict)
+                    or event.get("event_type") != (
+                        "state.checkpoint.committed"
+                    )
+                    or event.get("status") != "completed"
+                    or not isinstance(details, dict)
+                    or details.get("immutable_state_saved") is not True):
+                continue
+            identifier = details.get("conversation_turn_uuid")
+            if isinstance(identifier, str):
+                identifiers.append(identifier)
+        # A diagnostic turn must identify exactly one committed answer.
+        # Conflicting or repeated associations must not choose a summary.
+        for identifier in identifiers:
+            if identifier in seen or len(identifiers) != 1:
+                summaries.pop(identifier, None)
+            else:
+                operations = _trace_operations(trace_turn, "01_question")
+                for key, operation in reversed(list(operations.items())):
+                    if not key.endswith("_conversation_turn_representation"):
+                        continue
+                    details = operation.get("details", {}) if isinstance(
+                        operation, dict
+                    ) else {}
+                    if isinstance(details, dict) and isinstance(
+                        details.get("summary"), str
+                    ):
+                        summaries[identifier] = details["summary"]
+                        break
+            seen.add(identifier)
+    return summaries
 
 
 def read_memory_summaries(
@@ -267,7 +318,8 @@ def read_memory_summaries(
     list[dict[str, str]]
         One entry per accessible message, with ``turn_uuid``, ``role`` and
         untruncated ``text``. Question text comes from the checkpoint;
-        answer summaries prefer the trace's representation operation.
+        answer summaries prefer the representation associated with the
+        committed turn UUID in the trace.
 
     Raises
     ------
@@ -277,9 +329,10 @@ def read_memory_summaries(
     Notes
     -----
     A trace is read on every invocation, without embedding or model calls.
-    Inherited branch checkpoints can lack the original diagnostic operation;
-    the saved compact representation then supplies the available summary.
-    No summary is written to message provenance or another cache.
+    Diagnostic associations are resolved once per trace during the request.
+    Inherited branch checkpoints and incomplete recordings can lack an
+    unambiguous association; the saved compact representation then supplies
+    the available summary. No summary is persisted in another cache.
 
     """
 
@@ -287,6 +340,7 @@ def read_memory_summaries(
         raise ValueError("Invalid memory summary request.")
     available = {item.conversation_id for item in store.conversations()}
     snapshots: dict[str, dict[str, object] | None] = {}
+    trace_summaries: dict[str, dict[str, str]] = {}
     results: list[dict[str, str]] = []
     for reference in references:
         if not isinstance(reference, dict) or set(reference) != {
@@ -334,7 +388,9 @@ def read_memory_summaries(
                 current = turn["question"]
                 break
             else:
-                current = _trace_answer_summary(payload, number)
+                if name not in trace_summaries:
+                    trace_summaries[name] = _trace_answer_summaries(payload)
+                current = trace_summaries[name].get(identifier)
                 if current is not None:
                     break
                 params = turn["parameters"]

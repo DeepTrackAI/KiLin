@@ -10,6 +10,7 @@ Tests use active saved checkpoints without opening a GUI or loading models.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -66,6 +67,29 @@ class TestMemoryInspection(unittest.TestCase):
             }],
         } for role in ("user", "assistant")]
 
+    def _diagnostic_turn(self, summary, identifier=None):
+        """Construct a grouped summary and its canonical commit event."""
+
+        return {"stages": {
+            "01_question": {"operations": {
+                "02_conversation_turn_representation": {
+                    "details": {"summary": summary},
+                },
+            }},
+            "05_generation": {"operations": {
+                "01_state_checkpoint_committed": {
+                    "event": {
+                        "event_type": "state.checkpoint.committed",
+                        "status": "completed",
+                    },
+                    "details": {
+                        "immutable_state_saved": True,
+                        "conversation_turn_uuid": identifier,
+                    },
+                },
+            }},
+        }}
+
     def test_dynamic_trace_summary_is_complete_and_refreshes(self):
         """Use an edited full trace summary without rewriting the file."""
 
@@ -77,11 +101,9 @@ class TestMemoryInspection(unittest.TestCase):
             "summary": summary[:200], "turn_id": 1,
         }
         payload["sessions"]["05_conversations"]["turns"] = {
-            "turn_0001": {"stages": {"01_question": {"operations": {
-                "02_conversation_turn_representation": {
-                    "details": {"summary": summary},
-                },
-            }}}},
+            "turn_0001": self._diagnostic_turn(
+                summary, self.turn.conversation_turn_uuid,
+            ),
         }
         path.write_text(json.dumps(payload), encoding="utf-8")
         references = self._summary_references()
@@ -154,6 +176,118 @@ class TestMemoryInspection(unittest.TestCase):
             with self.subTest(malformed=malformed):
                 with self.assertRaises(ValueError):
                     read_memory_summaries(self.store, malformed)
+
+    def test_full_summary_at_different_diagnostic_ordinal(self):
+        """Resolve the full summary by UUID, not by the saved position."""
+
+        path = self.store.state_path(self.conversation)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        turn = conversation_state(payload)["turns"][0]
+        full = "The complete diagnostic representation " * 20
+        turn["parameters"]["representation"] = {"summary": full[:200]}
+        payload["sessions"]["05_conversations"]["turns"] = {
+            "turn_0001": self._diagnostic_turn("Unrelated", uuid4().hex),
+            "turn_0007": self._diagnostic_turn(
+                full, self.turn.conversation_turn_uuid,
+            ),
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        before = path.read_bytes()
+        references = self._summary_references()
+        self.assertEqual(read_memory_summaries(
+            self.store, references,
+        )[1]["text"], full)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_unassociated_trace_summary_uses_saved_representation(self):
+        """Never infer a commit association from a diagnostic ordinal."""
+
+        path = self.store.state_path(self.conversation)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        turn = conversation_state(payload)["turns"][0]
+        turn["parameters"]["representation"] = {"summary": "Saved summary"}
+        identifier = self.turn.conversation_turn_uuid
+        diagnostic = self._diagnostic_turn("Unrelated summary", identifier)
+        for reason in ("missing", "wrong_uuid", "uncommitted", "failed",
+                       "wrong_event", "malformed"):
+            with self.subTest(reason=reason):
+                candidate = deepcopy(diagnostic)
+                operations = candidate["stages"]["05_generation"][
+                    "operations"
+                ]
+                event = operations["01_state_checkpoint_committed"]
+                if reason == "missing":
+                    operations.clear()
+                elif reason == "wrong_uuid":
+                    event["details"]["conversation_turn_uuid"] = uuid4().hex
+                elif reason == "uncommitted":
+                    event["details"]["immutable_state_saved"] = False
+                elif reason == "failed":
+                    event["event"]["status"] = "failed"
+                elif reason == "wrong_event":
+                    event["event"]["event_type"] = "state.checkpoint.failed"
+                else:
+                    event["details"] = None
+                payload["sessions"]["05_conversations"]["turns"] = {
+                    "turn_0001": candidate,
+                }
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertEqual(read_memory_summaries(
+                    self.store, self._summary_references(),
+                )[1]["text"], "Saved summary")
+
+    def test_ambiguous_trace_commit_uses_saved_representation(self):
+        """Do not pick between conflicting diagnostic associations."""
+
+        path = self.store.state_path(self.conversation)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        turn = conversation_state(payload)["turns"][0]
+        turn["parameters"]["representation"] = {"summary": "Saved summary"}
+        identifier = self.turn.conversation_turn_uuid
+        first = self._diagnostic_turn("First diagnostic summary", identifier)
+        other = self._diagnostic_turn("Other diagnostic summary", identifier)
+        for same_group in (False, True):
+            with self.subTest(same_group=same_group):
+                diagnostic = deepcopy(first)
+                groups = {"turn_0001": diagnostic}
+                if same_group:
+                    diagnostic["stages"]["05_generation"]["operations"][
+                        "02_state_checkpoint_committed"
+                    ] = other["stages"]["05_generation"]["operations"][
+                        "01_state_checkpoint_committed"
+                    ]
+                else:
+                    groups["turn_0002"] = other
+                payload["sessions"]["05_conversations"]["turns"] = groups
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertEqual(read_memory_summaries(
+                    self.store, self._summary_references(),
+                )[1]["text"], "Saved summary")
+
+    def test_inherited_summary_prefers_matching_parent_diagnostics(self):
+        """A branch fallback does not hide an accessible full summary."""
+
+        path = self.store.state_path(self.conversation)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        turn = conversation_state(payload)["turns"][0]
+        full = "A complete scientific summary " * 20
+        turn["parameters"]["representation"] = {"summary": full[:200]}
+        payload["sessions"]["05_conversations"]["turns"] = {
+            "turn_0001": self._diagnostic_turn(
+                full, self.turn.conversation_turn_uuid,
+            ),
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        branch = self.store.create(
+            branch_from=self.conversation.conversation_id, turn_count=1,
+        )
+        references = self._summary_references()
+        references[1]["origins"].insert(0, {
+            "conversation_id": branch.conversation_id, "turn_number": 1,
+        })
+        self.assertEqual(read_memory_summaries(
+            self.store, references,
+        )[1]["text"], full)
 
     def test_inventory_includes_messages_not_indexed_by_policy(self):
         page = self._inspect()
