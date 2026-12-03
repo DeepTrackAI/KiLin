@@ -108,8 +108,8 @@ need not be accessible on the inspection machine. Incidental regular
 by validation and replay verification. Links, nonregular entries, missing
 recorded files and all other unexpected files remain subject to the existing
 checks. No metadata files are removed from the workspace. Final file
-comparisons use the same policy; version-1 publication receipts retain their
-existing `.DS_Store` exclusion.
+comparisons use the same policy. Reference-publication receipts omit
+regular `.DS_Store` files from their artifact fingerprints.
 
 Conversation identities, branch prefixes, saved question/checkpoint
 identities and final saved content hashes are checked against the operation
@@ -259,9 +259,11 @@ inputs. New conversation and turn IDs are allocated normally; branch
 prefixes must consist of the corresponding replayed turns. Explicit names,
 feedback, exclusions, memory synchronization, archive operations, selection,
 reset, project reopenings and card regeneration are replayed through the
-same engine. A validated project rename is replayed through the normal
-close and explicit resume commands, restoring the mapped active conversation
-without renaming the replay directory. Normal resume can also emit a
+same engine. The reset command creates and selects a new registered empty
+conversation, leaving the previous conversation selectable; it does not
+invoke `RAGSession.reset()`. A validated project rename is replayed through
+the normal close and explicit resume commands, restoring the mapped active
+conversation without renaming the replay directory. Normal resume can also emit a
 source-change diagnostic that the original internal reopening did not emit.
 The relocation provenance and this normalization are reported separately
 from effective settings differences. Automatic titles, answers, index files,
@@ -396,17 +398,18 @@ Supported-format reports remain readable without this optional field.
 ### Context, tool coverage and independent inspection
 
 Each side's independent event inventory and saved-question observations are
-retained even without alignment. Comparison report format 2 requires
-independent event counts reconciling with each side's event total. These
-counts are not inferred from aligned stages or outside-command observations.
-Regenerate unsupported or incomplete reports using the current comparison
-implementation; older reports are not migrated in place. Unverified saved
-text from an invalid recording is labeled as such; unmatched questions do
-not contribute to paired metrics. Aligned history selections resolve branch-local turn numbers through
-validated saved prefixes and the reconstructed identity map. Memory inventories
-compare mapped turn/role identities and origins without regard to inventory
-order; retrieval order, content fingerprints, priorities and scores remain
-separate. Missing observations and unknown identities are unavailable, not
+retained even without alignment. The supported comparison report format
+is 2 and requires independent event counts reconciling with each side's
+event total. These counts are not inferred from aligned stages or
+outside-command observations. Regenerate unsupported or incomplete reports
+using the current comparison implementation; the loader rejects unsupported
+formats rather than migrating them in place. Unverified saved text from an
+invalid recording is labeled as such; unmatched questions do not contribute
+to paired metrics. Aligned history selections resolve branch-local turn
+numbers through validated saved prefixes and the reconstructed identity
+map. Memory inventories compare mapped turn/role identities and origins
+without regard to inventory order; retrieval order, content fingerprints,
+priorities and scores remain separate. Missing observations and unknown identities are unavailable, not
 empty selections.
 
 In addition to raw rendered prompts, structured-input comparisons normalize
@@ -467,9 +470,13 @@ category and logger clock domain are merged to avoid counting nested spans
 more than once. Categories overlap and are not additive; measurements are
 reported with span coverage and no automatic performance thresholds. The
 recorded output-event generation duration is used when the duplicate detail
-is omitted. Generation and reply throughput use only actual recorded generated
-token counts with positive corresponding durations, as a ratio of total
-covered tokens to total covered time. Neither is necessarily decoding-only
+is omitted. Generation and reply throughput use measured generated-token
+counts from either MLX (`generated_tokens`) or PyTorch
+(`generated_token_ids`) with positive corresponding durations, as a ratio
+of total covered tokens to total covered time. Estimated counts (including
+`retokenized_decoded_text`), unknown count sources and missing measurements
+are excluded from these rates. Recorded output-token totals can still
+include estimated counts. Neither rate is necessarily decoding-only
 throughput. Missing samples remain unavailable. Hardware/cache conditions
 are not controlled by these observations.
 
@@ -539,7 +546,7 @@ The [module map](module_map.md) lists the package modules and their tests.
 
 ## Managed replay and reference publication
 
-The low-level `Experiment.replay()` still requires an absent destination.
+The low-level `Experiment.replay()` requires an absent destination.
 Use the managed API to make the policy for an existing replay explicit:
 
 ```python
@@ -550,18 +557,22 @@ action = experiment.run_replay(existing_replay="archive")
 print(action.status, action.archived_workspace, action.error)
 ```
 
-`retain` (the default) leaves an existing replay unchanged; `archive` moves
-it into a unique directory under `_replay_archive` outside workspace
-discovery before creating a fresh replay; `error` refuses an existing replay.
-The original must validate before a previous replay is moved. An archive
-uses a same-filesystem rename, not copy-and-delete. A failed replay preserves
-both the previous archive and the partial new recording. No policy overwrites
-an original. A nonstandard archive directory must be separate from the
+The original must validate before applying the requested replay policy.
+`retain` (the default) leaves an existing replay unchanged and inspects its
+recorded execution provenance without executing another replay or checking
+live plugin eligibility. `archive` establishes plugin eligibility before
+moving an existing replay into a unique directory under `_replay_archive`
+outside workspace discovery and executing a fresh replay. `error` refuses
+an existing replay. An archive uses a same-filesystem rename, not
+copy-and-delete. A failed replay preserves the previous archive and any
+partial new recording. No policy overwrites an original. A nonstandard archive directory must be separate from the
 workspace discovery directory, and only directories with the `_replay`
 suffix can be archived. Close both projects before invoking this API.
 
 A `ManagedReplay` distinguishes a completed execution, retained recording,
-and failed action. Only a successful fresh execution writes an exclusive
+and failed action. A `retained` action status does not certify recording
+validity or equivalence to the original. Inspect validation and comparison
+results independently. Only a successful fresh execution writes an exclusive
 `logs/system_testing_execution.json` receipt, containing the recorded input
 and output trace fingerprints, package content digest, available Git revision
 and dirty status, Python/platform information, and UTC execution bounds.
@@ -604,11 +615,12 @@ detect changes that have been restored before inspection.
 
 ## Scripted references and notebook batch workflows
 
-The optional workflow modules consolidate the former KiLinSystemTests
-Python helpers. The experimental repository owns the experiment recipes,
-local fixtures and results, not another copy of system-testing logic or
-notebook templates. Existing recordings and version-1 comparison reports
-retain their format and interpretation.
+KíLín owns the recording, validation, replay, comparison and analysis
+interfaces and the packaged notebook templates. The experimental repository
+owns trusted experiment recipes, local source fixtures, reference and replay
+workspaces, and experimental results. Comparison reports use format 2;
+reference-publication and replay-execution receipts are independently
+versioned and each currently uses format 1.
 
 - `kilin.system_testing.generation` provides `Recorder`,
   `generate_reference`, `check_output` and `reference_overview`. Recipes
