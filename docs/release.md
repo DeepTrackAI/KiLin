@@ -191,8 +191,16 @@ It packages `KiLin-<version>-macos-arm64.dmg`,
 Beta (`b`) and release-candidate (`rc`) tags create GitHub prereleases;
 stable tags create ordinary releases. The publisher creates the GitHub
 Release only after **both** platform jobs succeed, or attaches to a
-pre-existing release without replacing any asset. Existing assets must
-be dealt with explicitly; reruns do not silently replace binaries.
+pre-existing release without replacing any asset. The tag validator and
+both native builders enforce the canonical version syntax in the
+[versioning policy](versioning.md#application-version). Before uploading,
+the publisher checks that the tag still resolves to the validated source
+commit, the existing release (if any) has the matching prerelease status,
+and none of the three intended asset names is already present. API errors
+stop publication rather than being treated as absence. Existing assets must
+be dealt with explicitly; reruns do not silently replace binaries. The
+preflight is not an atomic transaction with GitHub: do not concurrently
+change a tag, release, or its assets.
 
 The publishing job alone receives `contents: write` permission. Native
 build/test jobs run read-only and upload temporary Actions artifacts.
