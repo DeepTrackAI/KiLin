@@ -1,8 +1,8 @@
 """Check that the tutorial notebooks remain runnable source examples.
 
-Most tests inspect notebook JSON as data. The source-organization example
-also executes its model-free cells in a temporary directory. No test loads
-models, downloads files or touches a real user's project.
+Most tests inspect notebook JSON as data. Selected model-free exercises
+also execute their actual code cells in temporary directories. No test
+loads models, downloads files or touches a real user's project.
 
 """
 
@@ -15,8 +15,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -272,6 +274,122 @@ class TestTutorials(unittest.TestCase):
         self.assertFalse(
             (TUTORIALS / "data" / "180_research_pilot").exists()
         )
+
+    def test_conversation_memory_tutorial_runs_without_models(self) -> None:
+        """Exercise saved conversations, feedback, recall and branching."""
+
+        from kilin.conversation_format import validate_conversation_payload
+
+        notebook = json.loads((
+            TUTORIALS / "170_conversation_memory.ipynb"
+        ).read_text(encoding="utf-8"))
+        with TemporaryDirectory() as directory:
+            namespace = {"root": Path(directory), "Path": Path,
+                         "__name__": __name__}
+            # Skip only the checkout and environment preparation cells.
+            for cell in notebook["cells"]:
+                if (cell["cell_type"] != "code"
+                        or cell["id"] in {"memory-02", "memory-03"}):
+                    continue
+                exec(compile("".join(cell["source"]), cell["id"],
+                             "exec"), namespace)
+                if cell["id"] == "memory-08":
+                    original = namespace["path"].read_bytes()
+
+            # Feedback and branch archival must not rewrite saved messages.
+            path = namespace["path"]
+            self.assertEqual(path.read_bytes(), original)
+            state = validate_conversation_payload(json.loads(original))
+            self.assertIsInstance(state["system_prompt"], str)
+            self.assertEqual(len(state["turns"]), 2)
+            self.assertEqual(
+                [turn["conversation_turn_uuid"] for turn in state["turns"]],
+                [turn.conversation_turn_uuid for turn in namespace["turns"]],
+            )
+            self.assertEqual([turn["evidence"] for turn in state["turns"]],
+                             [[], []])
+            self.assertEqual(len(namespace["index"].records), 3)
+            self.assertFalse(namespace["embedding"].queries)
+            self.assertTrue(all(
+                len(record.origins) == 1
+                for record in namespace["index"].records
+            ))
+
+    def test_custom_tool_tutorial_runs_without_models(self) -> None:
+        """Exercise a managed workspace and real scoped report services."""
+
+        import kilin
+
+        notebook = json.loads((
+            TUTORIALS / "180_create_custom_tool.ipynb"
+        ).read_text(encoding="utf-8"))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Force the bundled PDF fallback without accessing the article
+            # corpus. Copy the trusted custom-tool package into the fixture.
+            fixture = Path("tests/fixtures/pdfs/patil25deep.pdf")
+            paper = root / fixture
+            paper.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / fixture, paper)
+            original = paper.read_bytes()
+            example = Path("examples/plugins/tools/word_count")
+            shutil.copytree(ROOT / example, root / example)
+            namespace = {"root": root, "Path": Path, "__name__": __name__}
+            # Skip environment setup and the display-only IPython cell.
+            # Guard the default-off real-model exercise against model loading.
+            with patch.object(kilin, "ChatSession", side_effect=AssertionError(
+                "The tutorial must not load a real model by default."
+            )):
+                for cell in notebook["cells"]:
+                    if (cell["cell_type"] != "code" or cell["id"] in {
+                        "cell-02", "cell-03", "cell-04", "t160-31-10",
+                    }):
+                        continue
+                    exec(compile("".join(cell["source"]), cell["id"],
+                                 "exec"), namespace)
+
+            project = namespace["project"]
+            result = namespace["result"]
+            self.assertTrue(result.summary["valid"])
+            self.assertEqual(result.summary["template"], "lab_summary")
+            saved = project.root / result.summary["saved"]
+            self.assertEqual(saved.parent, project.root / "outputs")
+            self.assertTrue(saved.is_file())
+            self.assertEqual(paper.read_bytes(), original)
+            copied = project.source / paper.name
+            self.assertEqual(copied.read_bytes(), original)
+            briefing = namespace["templates"] / "research_briefing.md"
+            self.assertEqual(briefing.read_bytes(),
+                             namespace["briefing_file"].read_bytes())
+            self.assertEqual(
+                namespace["word_count_result"].summary["count"],
+                len(saved.read_text(encoding="utf-8").split()),
+            )
+
+            # The stand-in host resolves real views without a retrieval
+            # index. Empty restrictions and stale identities fail closed.
+            bind = namespace["bind_sources"]
+            policy = kilin.SourcePolicy()
+            member = Path(paper.name)
+            services = bind(policy, kilin.SourceScope(
+                "restricted", (member,),
+            ))
+            self.assertEqual(services.view.targets, (member,))
+            self.assertTrue(services.chunks)
+            self.assertEqual(services.read_bytes(member), original)
+            empty = bind(policy, kilin.SourceScope("restricted"))
+            self.assertEqual(empty.chunks, ())
+            self.assertEqual(empty.files, ())
+            with self.assertRaises(kilin.SourceViewConflict):
+                empty.read_bytes(member)
+            with self.assertRaises(RuntimeError):
+                services.rank("a question")
+            copied.write_bytes(original + b"\n")
+            with self.assertRaises(kilin.SourceViewConflict):
+                services.validate()
+            with self.assertRaises(kilin.SourceViewConflict):
+                services.read_bytes(member)
+            self.assertEqual(paper.read_bytes(), original)
 
 
 if __name__ == "__main__":
