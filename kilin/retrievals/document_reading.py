@@ -91,6 +91,7 @@ from pathlib import Path
 import re
 from typing import Final, Literal, TypeAlias
 
+from kilin.source_eligibility import bibliography_lookup, document_candidate
 from kilin.chunking import Chunk
 from kilin.defaults import load_defaults_section, require_default_int
 from kilin.retrievals.code_graph import CodeGraph
@@ -217,6 +218,7 @@ def read_document(
     max_tokens: int,
     top: int = 20,
     path: Path | None = None,
+    include_bibliographies: bool | None = None,
 ) -> DocumentSelection | None:
     """Choose one document for a question and fit it to a token budget.
 
@@ -242,6 +244,10 @@ def read_document(
         the user did). Takes precedence over named functions and search
         ranking. Defaults to ``None``.
 
+    include_bibliographies: bool | None, optional
+        Explicit lookup eligibility from a resolved operation. None retains
+        deterministic bibliography recognition from the question and path.
+
     Returns
     -------
     DocumentSelection | None
@@ -250,6 +256,14 @@ def read_document(
 
     """
 
+    if include_bibliographies is None:
+        include_bibliographies = bibliography_lookup(
+            question, (path,) if path else ()
+        )
+    if not include_bibliographies:
+        chunks = [item for item in chunks if document_candidate(item.path)]
+        ranked = [item for item in ranked
+                  if document_candidate(item.chunk.path)]
     if not chunks:
         return None
 

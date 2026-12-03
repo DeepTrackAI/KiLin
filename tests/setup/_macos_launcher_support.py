@@ -67,7 +67,8 @@ class LauncherSandbox:
         self.root = Path(self.temporary.name)
         self.support = self.root / "Application Support" / "kilin"
         self.runtime_root = self.support / "runtime"
-        self.runtime = self.runtime_root / "app"
+        # Reserved for tests that must preserve an obsolete installation.
+        self.legacy_runtime = self.runtime_root / "app"
         self.spec = spec
         self.wheel_sha = wheel_sha
         self.uv_calls = self.root / "uv-calls.txt"
@@ -207,6 +208,45 @@ class LauncherSandbox:
         )
         digest = hashlib.sha256(build.encode("utf-8")).hexdigest()
         return self.runtime_root / "releases" / digest
+
+    @staticmethod
+    def tree_state(path: Path) -> dict[str, tuple[object, ...]]:
+        """Capture entries and contents without traversing symbolic links.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            Directory or single filesystem entry to inspect.
+
+        Returns
+        -------
+        dict[str, tuple[object, ...]]
+            Relative paths, modes, modification times and file contents or
+            link targets. Access times are excluded because reads change
+            them on some filesystems.
+
+        """
+
+        result = {}
+
+        def visit(entry: Path) -> None:
+            info = entry.lstat()
+            if entry.is_symlink():
+                content = os.readlink(entry)
+            elif entry.is_file():
+                content = entry.read_bytes()
+            else:
+                content = None
+            result[entry.relative_to(path).as_posix()] = (
+                info.st_mode, info.st_mtime_ns, content,
+            )
+            if not entry.is_symlink() and entry.is_dir():
+                for child in sorted(entry.iterdir()):
+                    visit(child)
+
+        if path.exists() or path.is_symlink():
+            visit(path)
+        return result
 
     def run(
         self, environment: dict[str, str] | None = None,

@@ -22,7 +22,7 @@ from unittest.mock import Mock, patch
 from kilin.chunking import Chunk
 from kilin.project_type import project_type
 from kilin.tools._contract import ToolRequest
-from kilin.tools._registry import TOOL_GENERATE_PAPER_SUMMARY, TOOL_REGISTRY
+from kilin.tools import TOOL_GENERATE_PAPER_SUMMARY, registered_tools
 from kilin.tools._shared.references import ReferenceLayout
 from kilin.tools.generate_paper_summary import (
     REFERENCE_LAYOUT,
@@ -39,6 +39,7 @@ from kilin.tools.generate_paper_summary import (
 )
 from kilin.tools.generate_paper_summary import _configuration as config
 from kilin.tools.generate_paper_summary.tool import choose_paper
+from tests.kilin.tools._shared._support import bind_sources
 from kilin.workspace_resources import templates_folder
 
 
@@ -53,15 +54,17 @@ class TestGeneratePaperSummary(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.folder = templates_folder(self.root)
-        self.folder.mkdir()
+        self.folder = templates_folder(
+            self.root, TOOL_GENERATE_PAPER_SUMMARY
+        )
+        self.folder.mkdir(parents=True)
 
     def test_tool_registry_points_to_package(self) -> None:
         """Resolve parser, runner and resource declarations by identity.
 
         """
 
-        tool = TOOL_REGISTRY[TOOL_GENERATE_PAPER_SUMMARY]
+        tool = registered_tools()[TOOL_GENERATE_PAPER_SUMMARY]
         self.assertIs(tool.parse_settings, parse_settings)
         self.assertIs(tool.run, run)
         self.assertIs(tool.workspace_resources, workspace_resources)
@@ -160,7 +163,8 @@ class TestGeneratePaperSummary(unittest.TestCase):
             {
                 "template", "part_tokens",
                 "repair_attempts", "max_model_calls",
-                "confirmation", "large_batches",
+                "confirmation", "large_batches", "target_roles",
+                "evidence_roles", "related_evidence",
             },
         )
 
@@ -219,7 +223,8 @@ class TestGeneratePaperSummary(unittest.TestCase):
         resources = workspace_resources(settings)
         self.assertEqual(len(resources), 1)
         self.assertEqual(
-            resources[0].destination, "templates/technical_summary.md"
+            resources[0].destination,
+            "templates/generate_paper_summary/technical_summary.md"
         )
         self.assertEqual(
             resources[0].source,
@@ -341,7 +346,7 @@ class TestGeneratePaperSummary(unittest.TestCase):
         )
         request = ToolRequest("Make a paper summary", "Make a paper summary")
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_paper"
+            "kilin.tools.generate_paper_summary.tool._choose_paper"
         ) as choose_paper:
             result = run(SummarySettings(), request, context)
         choose_paper.assert_not_called()
@@ -364,7 +369,7 @@ class TestGeneratePaperSummary(unittest.TestCase):
         )
         request = ToolRequest("Summarize that paper", "Summarize that paper")
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_paper",
+            "kilin.tools.generate_paper_summary.tool._choose_paper",
             return_value="No matching paper",
         ) as choose_paper:
             result = run(SummarySettings(), request, context)
@@ -399,7 +404,7 @@ class TestChoosePaper(unittest.TestCase):
             choose=None,
         )
         chosen = patch(
-            "kilin.tools.generate_paper_summary.tool.choose_document",
+            "kilin.tools._shared.group_reading.choose_document",
             return_value=(Path("smith20.pdf"), "named in the question",
                           False),
         )
@@ -411,6 +416,7 @@ class TestChoosePaper(unittest.TestCase):
 
         """
 
+        bind_sources(self.context)
         return choose_paper(ToolRequest(question, question), self.context)
 
     def test_source_named_by_file_name_is_not_a_saved_report(self) -> None:
@@ -592,7 +598,7 @@ class TestChoosePaper(unittest.TestCase):
         from kilin.tools._shared.choose_document import choose_document
 
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_document",
+            "kilin.tools._shared.group_reading.choose_document",
             choose_document,
         ):
             path, passages, reason, guessed = self._choose(
@@ -645,12 +651,12 @@ class TestChoosePaper(unittest.TestCase):
 
         self.context.chunks = []
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_document",
+            "kilin.tools._shared.group_reading.choose_document",
             choose_document,
         ):
             response = self._choose("Summarize this PDF.")
         self.assertIsInstance(response, str)
-        self.assertIn("couldn't tell which file", response)
+        self.assertIn("no eligible indexed document", response)
 
     def test_this_pdf_with_multiple_saved_pdfs_requests_a_name(
         self,

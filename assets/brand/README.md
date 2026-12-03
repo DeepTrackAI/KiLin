@@ -8,6 +8,9 @@ copies under `kilin/gui/icons/` instead of loading files from this folder.
 
 - `kilin-mascot-master.png` and `kilin-head-master.png`: full mascot and
   head artwork from which presentation and icon variants are prepared.
+- `kilin-qilin-head.png` and `kilin-qilin-head-dark.png`: cropped head
+  variants for light and dark backgrounds, retained as portable artwork
+  rather than packaged GUI resources.
 - `kilin-light.png` and `kilin-dark.png`: light/dark application icon exports.
 - `01-mark-light.svg` through `04-mark-white.svg`: mascot-and-mark variants,
   including monochrome black and white versions.

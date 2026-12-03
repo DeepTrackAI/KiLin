@@ -99,6 +99,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from io import BytesIO
 import re
 from typing import Final
 import unicodedata
@@ -269,7 +270,7 @@ class ReferenceMatch:
 def paper_identity(
     path: Path,
     passages: Sequence[Chunk],
-    file: Path | None,
+    file: Path | bytes | None,
     rules: MatchRules,
 ) -> PaperIdentity:
     """Return what identifies a project file.
@@ -280,7 +281,7 @@ def paper_identity(
         The file, as indexed (``Chunk.path``).
     passages: Sequence[Chunk]
         The file's passages, in order.
-    file: pathlib.Path | None
+    file: pathlib.Path | bytes | None
         The file on disk, for its PDF metadata; None when unknown or not a
         PDF.
     rules: MatchRules
@@ -600,12 +601,12 @@ def _same_citation(entry: str, first_page: str) -> bool:
     return bool(years & printed) and any(n in printed for n in numbers)
 
 
-def _metadata(file: Path | None) -> tuple[str, str]:
+def _metadata(file: Path | bytes | None) -> tuple[str, str]:
     """Return a PDF's metadata title and authors, or empty strings.
 
     Parameters
     ----------
-    file: pathlib.Path | None
+    file: pathlib.Path | bytes | None
         The file on disk.
 
     Returns
@@ -616,13 +617,17 @@ def _metadata(file: Path | None) -> tuple[str, str]:
 
     """
 
-    if file is None or file.suffix.lower() != ".pdf" or not file.is_file():
+    if file is None or (isinstance(file, Path) and (
+        file.suffix.lower() != ".pdf" or not file.is_file()
+    )):
         return "", ""
 
     try:
         from pypdf import PdfReader
 
-        metadata = PdfReader(file).metadata or {}
+        metadata = PdfReader(
+            BytesIO(file) if isinstance(file, bytes) else file
+        ).metadata or {}
     except Exception:  # Unreadable metadata: identify by text only.
         return "", ""
 

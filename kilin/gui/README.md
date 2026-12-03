@@ -72,10 +72,14 @@ and converts bridge calls into JSON-line commands. Engine responses are
 relayed to JavaScript as JSON events. Unexpected diagnostic output is kept
 separate from protocol messages where the bridge implements that handling.
 
-`engine.py` handles commands synchronously, invokes KíLín's APIs, and emits
-project, progress, answer, reference, and failure events. `model_catalog.py`
-contains suggested model records and distribution-presence checks. A cache
-entry or an installed distribution is not proof that a model can load or run.
+`engine.py` processes ordinary commands sequentially, invokes KíLín's APIs,
+and emits project, progress, answer, reference, and failure events. A
+separate input thread signals cooperative answer cancellation even while
+answer generation is busy. Successful cooperative cancellation retains
+loaded models; a process-level stop terminates the engine instead.
+`model_catalog.py` contains suggested model records and distribution-presence
+checks. A cache entry or an installed distribution is not proof that a
+model can load or run.
 
 For the existing GUI command/event names, payloads, and recovery rules,
 see [the desktop protocol reference](../../docs/gui_protocol.md).
@@ -102,7 +106,12 @@ preserving explicit line breaks and indentation. Other code blocks retain
 their horizontal scrolling behavior.
 Files attached to a message are first added to the project's sources and
 indexed, without the add dialog; the question then lists their `sources/`
-paths. The question shows them as chips that open the workspace tree there.
+paths under `Attached files:`. The question shows valid managed-relative
+paths as chips that open the workspace tree there. Other attachment text is
+displayed literally, without workspace actions.
+If an attached source still needs a role, KíLín instead opens the source
+organization editor and keeps the question and imported paths in the composer.
+Review the roles, close the editor, and send the draft explicitly.
 
 ## Source selection and workspace preparation
 
@@ -129,7 +138,7 @@ reject drops. A confirmation explains the copy and index update before any
 import command is sent. Direct empty and oversized files are left out,
 missing or linked source paths are rejected, and same-name imports show
 their distinct destination names. Confirmed imports use saved filters,
-update the source manifest and indexes, and restore the active conversation.
+update the managed import inventory and indexes, and restore the active conversation.
 On resume, the GUI checks imported originals for changes and asks which
 files to update, preserve as versions, keep, or remove. A kept copy whose
 original has disappeared remains detached; restoring the original offers
@@ -137,7 +146,8 @@ explicit reconciliation without silently overwriting the kept copy.
 Sync rejects updates that exceed the project's saved file-size limit.
 
 Right-clicking a file or folder inside `sources` (not `sources` itself or any
-other workspace item) offers deletion. After confirmation the workspace copy
+other workspace item) offers deletion. Selected source files also offer
+**Organize this source** when the source-root binding matches the tree. After confirmation the workspace copy
 is deleted and the project is reopened, so the index drops the removed files;
 originals outside the workspace and saved chats are untouched.
 
@@ -180,15 +190,10 @@ creates it. A chosen folder that is missing or not mounted is skipped with
 a note, and setup asks again. Changing it restarts the engine, so it is
 offered only on the start screen. Existing projects are never moved.
 
-For installed versions upgraded from before 7 November 2026, KíLín also
-checks the previous user-data `workspaces/` location for a direct subfolder
-containing `profile.ini`. If found, setup offers **Use existing projects**
-and displays the old directory; the user must explicitly select it. The
-folder is rechecked before saving and the engine restarts to discover its
-projects normally. This only changes the saved projects-folder preference:
-there is no automatic copy, deletion, or migration of sources, indexes, or
-conversations. A saved choice (or `KILIN_WORKSPACES_DIR`) remains authoritative.
-Projects with outdated or invalid profiles may still require separate repair.
+Browse can explicitly select any existing projects folder. Projects must
+satisfy the current profile and workspace format. KíLín does not search
+other locations or automatically convert project files. A saved choice
+(or `KILIN_WORKSPACES_DIR`) remains authoritative.
 Cancelling Browse and failures when choosing a folder return to setup so the
 user can choose again.
 
@@ -233,16 +238,73 @@ downloaded from Settings with their Download buttons. Literature defaults
 permit larger files than code defaults; the profile and current GUI fields
 remain the effective configuration.
 
+## Source organization
+
+Use **Organize sources** in Workspace, right-click an eligible source file,
+or choose **Source organization settings** in Settings > General. This edits
+semantic metadata, not the source files or physical indexes. The Workspace
+entry shows the number of selected files and pending role assignments.
+Role labels beside selected source files reflect accepted state only. A chain
+button identifies active relationships; hover to see the other files,
+directions, types and origins, or activate it to manage those relationships.
+Dependent files have subdued names while remaining visible and openable in
+the same physical folders. A symmetric association alone does not dim a file.
+A dependent shared by several parents remains subdued until its last active
+dependency is disconnected.
+
+- Right-click a selected source for **Set role**, **Link to** (choose the other
+  source, type and dependency direction), **Disconnect from** (choose an
+  individual active relationship), or **Manage relationships**. Role and
+  disconnect shortcuts open a focused preview, not an immediate mutation.
+  Disconnecting an automatic relationship suppresses its recreation.
+- When creating a project or adding or synchronizing sources introduces new
+  pending role assignments, a compact assignment dialog opens after the
+  engine reports that the project is ready. Select roles individually or in
+  batches. Sources with accepted defaults need no prompt. Closing without
+  applying leaves the pending roles visible; reopening alone does not repeat
+  the prompt. Pending attachments return the unsent question to the composer.
+- In the full editor, filter paths or show only pending assignments; select
+  multiple files to stage a shared explicit role or reset to the accepted
+  default. Select one source to inspect stored and suppressed relationships.
+  Stage links, disconnects, manual pins, or restoration of automatic
+  eligibility. Selected unresolved paths require explicit restoration or
+  reset before assignment. Inactive records and retained historical versions
+  remain visible.
+- Accepted organization settings provide a role list, default-role selector
+  and a mode selector for each configured discovery rule (apply, propose or
+  disable). Disabling removes that rule from the declaration; restore it in
+  Advanced settings or explicitly adopt the installed type's declarations.
+  Advanced settings retain relationship types, rule definitions, explicit
+  JSON mappings and detector adoption. All project sources use `sources/`;
+  the editor does not support changing the source root.
+  The core validates all declaration fields against the
+  [source organization schema](../../docs/PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
+- Review the ordered staged changes and choose **Preview / reconcile**. The
+  engine validates the batch and reports canonical differences, discovery
+  diagnostics and proposed automatic links. Stage a proposal as a manual link
+  if desired, then preview again. Only **Apply preview** commits changes;
+  closing or discarding the draft does not alter accepted metadata. A stale
+  preview or uncertain outcome requires fresh inspection, never automatic retry.
+
+The editor can initialize genuinely missing metadata only after confirmation.
+It does not overwrite malformed metadata. Opening and refreshing inspection
+are read-only; a semantic commit does not rebuild physical indexes. Role and
+relationship choices survive reopening and synchronization according to the
+[manifest lifecycle](../../docs/source_manifest.md). Ordinary nested workspace
+imports, version retention, removal, and output/template operations continue
+to use their existing physical workflows.
+
 ## Project types
 
-Project types live in `kilin/project_types/`, one JSON file per type
-(currently `code.json`, `creative_brainstorming.json`,
+The six bundled project types live in `kilin/project_types/`, one JSON
+file per type (`code.json`, `creative_brainstorming.json`,
 `grounded_brainstorming.json`, `literature.json`, `reviewing.json`,
-and `writing.json`). The filename is the type ID; types
-are listed in filename order. After renaming the creative type to
-`creative_brainstorming`, `code` is the first (new-project default) type.
-Legacy saved creative projects need the explicit migration described in
-[Project workspaces](../../docs/project_workspaces.md). Each file sets the display name shown in the
+and `writing.json`). The filename stem is the type ID. The desktop app
+lists available types in catalog order and initially selects the first
+one. Saved projects retain their configured type ID; unknown or
+unavailable types are reported without modifying the workspace. See
+[Project workspaces](../../docs/project_workspaces.md) for the workspace
+contract. Each definition sets the display name shown in the
 type menu, a one-line description (shown to the router), default file
 suffixes and size limit for new projects, the retrieval instruction added
 to Qwen3-format embedding queries, the base system prompt, the answer
@@ -265,8 +327,10 @@ the router model, which subsequent empty chats reuse. Source phrases must
 occur in the indexed files, and document-oriented project types prioritize
 documents when source files contain both documents and code. Custom welcome
 prompts and suggested questions saved in the project settings always take
-precedence over generated text. Existing saved pools from older formats
-are generated again when explicitly needed.
+precedence over generated text. Saved pools are reused only when their
+format and dependency fingerprint match. Missing, invalid or outdated
+pools are regenerated when explicitly requested and a model and indexed
+sources are available.
 
 Each intent has a description, a system prompt added to the base prompt, an
 optional answer guidance that replaces the type's (and always applies, also
@@ -289,7 +353,7 @@ is loaded, and unknown settings are rejected. The tools are:
 
 - `project_inventory` (intent `project_inventory`): exact counts and lists
   of the project's files by type and folder, and which have no searchable
-  text, from the source manifest and index.
+  text, from the index source state and retrieval index.
 - `scan_and_list` (intent `mention_listing`): every exact mention of the
   question's terms, counted and listed with clickable lines, across all
   files or the one file the question names or describes.
@@ -350,6 +414,12 @@ Tutorial 160 explains
 project types and intents and builds a new type; tutorial 170 shows how to
 write and register a new tool.
 
+Ordinary source-first intents can opt into **Logical document groups** in
+the intent settings. Source limits then count logical anchors; the final
+passage and estimated-token limits continue to count physical evidence
+once. Grouping is off in the bundled defaults and does not alter the
+source files, physical indexes or card generation.
+
 ## Models and generation settings
 
 KíLín setup sits at the top of Settings. Below it, settings are grouped in
@@ -363,9 +433,9 @@ for light, `icons/kilin-dark.png` for dark, and the operating system's color
 scheme for System. Missing icon files leave Qt's default icon.
 The welcome screen displays the locally packaged, full-body
 Gaudí-inspired mosaic qilin (dragon head, deer body, cow tail).
-In an open project, the sidebar now shows the full mascot alone,
-without a separate wordmark, while the welcome card continues to
-use the refined vector KíLín logotype with evenly spaced letters
+In an open project, the sidebar shows the full mascot alone,
+without a separate wordmark, while the welcome card uses the
+vector KíLín logotype with evenly spaced letters
 and tapered accents above both i characters. Dark mode keeps the
 vivid ceramic colors against navy surfaces. The window and Dock
 use a close-up of the dragon head; `icons/README.md` documents the
@@ -509,13 +579,11 @@ settings remain authoritative: later changes to packaged defaults or user
 preferences affect new projects, not existing ones. To change an existing
 project's choices, use Settings rather than deleting its saved profile.
 
-Earlier KíLín versions stored effort levels, router models, and search depth
-in `effort_levels.json`, and model substitutions in `model_choices.json`.
-When opening an older project, the GUI imports compatible values into
-`profile.ini` and removes the legacy files after saving the settings.
-Customized per-level retrieval counts in legacy data can supply the new
-search-depth steps; unchanged legacy defaults do not override the current
-search-depth defaults. Changing a language model does not rebuild the index;
+Saved project effort levels and model choices are read from `profile.ini`.
+Any `effort_levels.json` or `model_choices.json` files are left untouched;
+use Settings to enter desired values from other files. An effort-level
+record contains only `name` and `model`; retrieval depth is configured
+separately. Changing a language model does not rebuild the index;
 changing the embedding model (also a dropdown of cached embedding models)
 or query format requires confirmation and rebuilds it. A note above the
 levels appears only when the selected backend's packages are not installed.
@@ -543,7 +611,7 @@ the shipped defaults. The file is not created just to read defaults.
 - Linux: `${XDG_CONFIG_HOME:-~/.config}/kilin/preferences.json`
 - Windows: `%APPDATA%/kilin/preferences.json` (with a home fallback)
 
-`KILIN_DEFAULTS_FILE` explicitly overrides the **writable preferences
+`KILIN_PREFERENCES_FILE` explicitly overrides the **writable preferences
 file**, not the packaged defaults. The override must be an absolute path (or
 a home-expanded `~/...` path). Existing complete settings files at that
 path are accepted and written as sparse overrides on the next update. Invalid
@@ -551,9 +619,9 @@ JSON, unsupported keys, and invalid values produce errors; the file is not
 silently reset. Updates use atomic replacement, and no package files are
 modified. When working from a source checkout, edits made directly to the
 shipped `defaults.json` remain readable as checkout defaults but are not
-copied into the user-preferences file. Before reinstalling an earlier KíLín
-version with edited installed defaults, manually preserve those edits.
-KíLín does not automatically migrate edits to installed package resources.
+copied into the user-preferences file. Preserve any manual edits to
+installed defaults before replacing the package. KíLín does not transfer
+edits to package resources into user preferences.
 
 **Generation defaults** for new projects are core-owned. Each bundled
 project type defines a nonzero `temperature` and `thinking=false` in its
@@ -608,8 +676,8 @@ switching chats keeps them, and another project loads its own values.
 The completed-turn model line is formatted by the core and includes the
 model ID, effective thinking mode (when recorded), temperature (`T=`),
 and maximum output tokens. The GUI reuses this saved description and
-falls back to saved fields for older conversations. A
-question never silently commits unconfirmed settings; it must wait until
+falls back to saved fields when the description is absent. A question never
+silently commits unconfirmed settings; it must wait until
 the corresponding profile save has been acknowledged.
 
 An ordinary answer intent can override thinking for that reply without
@@ -680,7 +748,7 @@ can share feedback and provide another active memory origin.
 Clicking an answer selects its evidence when the side panels are visible;
 selecting text does not change the current reference. The References panel
 identifies the selected answer as ``Turn N`` followed by its full saved
-router summary; older turns without a summary show a short question excerpt.
+router summary; turns without a summary show a short question excerpt.
 When fewer passages are cited than were read, the citation count appears on a
 separate line below the summary. Answers without evidence retain their
 no-sources notice. No additional model call is made for this display.

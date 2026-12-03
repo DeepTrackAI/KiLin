@@ -1,4 +1,26 @@
 {
+  "version": "0.1.0",
+  "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "material",
+      "paper",
+      "background",
+      "notes",
+      "data",
+      "supporting"
+    ],
+    "default_role": "material",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
   "display_name": "Brainstorming (Grounded)",
   "description": "An evidence-led scientific brainstorming workspace that develops original hypotheses, cross-disciplinary connections, and testable experiments from indexed research sources.",
   "extensions": [

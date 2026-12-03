@@ -25,6 +25,8 @@ from kilin.project_type import project_type
 from tests.kilin._rag_support import _answer_patches, _session, _turn
 from tests.kilin.test__conversation_memory_index import FakeEmbedding
 
+from tests.kilin._conversation_support import resumable_state
+
 
 class TestRAGHistoricalRecall(unittest.TestCase):
     def setUp(self):
@@ -42,9 +44,9 @@ class TestRAGHistoricalRecall(unittest.TestCase):
         )
         path = self.store.state_path(previous)
         data = json.loads(path.read_text())
-        conversation_state(data)["turns"] = [
+        conversation_state(data).update(resumable_state([
             rag._turn_to_data(self.turn)
-        ]
+        ]))
         path.write_text(json.dumps(data), encoding="utf-8")
         current = self.store.create()
         self.session = _session(self.root)
@@ -82,6 +84,11 @@ class TestRAGHistoricalRecall(unittest.TestCase):
         self.assertEqual(turn.parameters["retrieval_mode"], "none")
         self.assertEqual(turn.parameters["memory_references"][0]["role"],
                          "user")
+        self.assertIn("Memory M1 | user | Turn T1", prompt)
+        self.assertNotIn(self.turn.conversation_turn_uuid, prompt)
+        self.assertNotIn(self.previous.conversation_id, prompt)
+        self.assertEqual(turn.parameters["memory_references"][0]["turn_uuid"],
+                         self.turn.conversation_turn_uuid)
 
     def test_disliked_answer_does_not_create_false_conclusion(self):
         FeedbackStore(self.root).update(

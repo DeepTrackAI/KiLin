@@ -56,28 +56,34 @@ Examples
 
 from __future__ import annotations
 
-from kilin.tools._shared.model_results import partial_result
+from kilin.tools import partial_result
 from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.document_notes import (
     NOTHING,
-    plan_parts,
     take_notes,
 )
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import perf_counter
 from typing import Final
 
 from kilin.retrievals.document_reading import (
-    DOCUMENT_REASON_SEARCH,
+    DOCUMENT_REASON_NAMED_FUNCTION,
+    named_paths,
     estimate_tokens,
     read_document,
 )
-from kilin.tools._shared.choose_document import choose_document
+from kilin.retrievals._scope import scoped_graph
+from kilin.tools._shared.group_reading import (
+    choose_group, reading_policy, bind_group,
+)
+from kilin.tools import (
+    SourcePolicy, check_source_ids, require_source_services,
+)
 from kilin.tools._shared.term_filter import term_hits, term_label
-from kilin.tools.batch_review import _configuration as _config
-from kilin.tools._contract import (
+from . import _configuration as _config
+from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -85,7 +91,7 @@ from kilin.tools._contract import (
     check_int,
     reject_unknown,
 )
-from kilin.tools._shared.planning import (
+from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
@@ -95,6 +101,7 @@ from kilin.tools._shared.planning import (
 )
 
 __all__ = [
+    "source_policies",
     "ReviewSettings",
     "answer_prompt",
     "parse_settings",
@@ -125,12 +132,22 @@ class ReviewSettings:
         With ``when_large``, plans with more parts than this ask first
         (0-100).
 
+    target_roles: tuple[str, ...]
+        Eligible anchor roles; empty means unrestricted.
+    evidence_roles: tuple[str, ...]
+        Eligible related evidence roles; empty means unrestricted.
+    related_evidence: tuple[str, ...]
+        Accepted relation identifiers to expand; empty reads only the anchor.
+
     """
 
     part_tokens: int = _config.DEFAULT_PART_TOKENS
     max_model_calls: int = _config.DEFAULT_MAX_MODEL_CALLS
     confirmation: ConfirmationPolicy = _config.DEFAULT_CONFIRMATION
     large_batches: int = _config.DEFAULT_LARGE_BATCHES
+    target_roles: tuple[str, ...] = _config.DEFAULT_TARGET_ROLES
+    evidence_roles: tuple[str, ...] = _config.DEFAULT_EVIDENCE_ROLES
+    related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
 
 
 def parse_settings(data: dict, where: str) -> ReviewSettings:
@@ -163,6 +180,7 @@ def parse_settings(data: dict, where: str) -> ReviewSettings:
             "max_model_calls",
             "confirmation",
             "large_batches",
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
     defaults = ReviewSettings()
@@ -183,7 +201,29 @@ def parse_settings(data: dict, where: str) -> ReviewSettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 100
         ),
+        target_roles=check_source_ids(
+            where, data, "target_roles", defaults.target_roles
+        ),
+        evidence_roles=check_source_ids(
+            where, data, "evidence_roles", defaults.evidence_roles
+        ),
+        related_evidence=check_source_ids(
+            where, data, "related_evidence", defaults.related_evidence
+        ),
     )
+
+
+def source_policies(settings: ReviewSettings) -> tuple[SourcePolicy, ...]:
+    """Declare the reading policy for accepted vocabulary validation.
+
+    Parameters
+    ----------
+    settings: ReviewSettings
+        Validated settings for this tool.
+
+    """
+    return (reading_policy(settings.target_roles, settings.evidence_roles,
+                           settings.related_evidence),)
 
 
 def answer_prompt(
@@ -217,7 +257,8 @@ def answer_prompt(
 
     system = (
         "You answer questions for KíLín from notes taken while reading a "
-        "document in full. Use only the notes, and cite passage numbers "
+        "selected document and permitted related sources. Distinguish their "
+        "physical origins. Use only the notes, and cite passage numbers "
         "exactly as the notes give them, like [12]."
     )
     blocks = "\n\n".join(
@@ -254,7 +295,7 @@ def run(
     Returns
     -------
     ToolResult
-        The streamed answer, every passage of the document as evidence,
+        The streamed answer, successfully processed passages as evidence,
         and a summary with parts read, notes, and citation checks.
 
     Notes
@@ -267,50 +308,52 @@ def run(
 
     trace = context.trace
     context.progress("Finding the document to read")
-    ranked = context.rank(request.text)
-    selection = read_document(
-        request.text,
-        context.chunks,
-        context.graph,
-        ranked,
-        max_tokens=10**9,
-        top=context.retrieval_count,
+    policy = source_policies(settings)[0]
+    targets = require_source_services(
+        context, SourcePolicy(target_roles=policy.target_roles),
     )
     summary: dict[str, object] = {"name": "batch_review"}
-    if selection is not None and selection.reason == DOCUMENT_REASON_SEARCH:
-        # Only a search guessed the file: use the earlier turns, or ask.
-        chosen = choose_document(
-            request,
-            context,
+    # Exact functions remain a physical operation. Do not let an excluded
+    # file or graph endpoint influence the initial document choice.
+    selection = None
+    if targets.chunks and not named_paths(
+        request.question, targets.view.operation.inventory.selected
+    ):
+        ranked = targets.rank(request.text)
+        selection = read_document(
+            request.text, targets.chunks,
+            scoped_graph(context.graph, frozenset(targets.view.targets)),
+            ranked, max_tokens=10**9, top=context.retrieval_count,
+        )
+    if selection is not None and selection.reason == (
+        DOCUMENT_REASON_NAMED_FUNCTION
+    ):
+        reading = bind_group(
+            context, SourcePolicy(target_roles=policy.target_roles),
+            selection.path, selection.reason, False,
+        )
+        reading = replace(reading, chunks=tuple(selection.chunks),
+                          functions=selection.functions)
+    else:
+        reading = choose_group(
+            request, context, policy, targets=targets,
             question="Which document should I read in full?",
             example="read smith2020.pdf and say which software it uses",
         )
-        if isinstance(chosen, str):
-            context.done("No document chosen", evidence_count=0)
-            return ToolResult(chosen, (), summary)
-        summary["chosen"] = chosen[1]
-        selection = read_document(
-            request.text,
-            context.chunks,
-            context.graph,
-            ranked,
-            max_tokens=10**9,
-            top=context.retrieval_count,
-            path=chosen[0],
-        )
-    if selection is None:
-        context.done("No document found to read", evidence_count=0)
-        return ToolResult(
-            "I couldn't find a document to read. Name the file, for "
-            "example: read smith2020.pdf and say which software it uses.",
-            (),
-            summary,
-        )
-    passages = list(selection.chunks)
-    name = selection.path.name
-    if selection.functions:
-        name = f"{', '.join(selection.functions)} in {name}"
-    parts = plan_parts(passages, settings.part_tokens)
+    if isinstance(reading, str):
+        context.done("No document chosen", evidence_count=0)
+        return ToolResult(reading, (), summary)
+    if not reading.chunks:
+        context.done("No indexed passages", evidence_count=0)
+        summary["member_coverage"] = reading.coverage(())
+        return ToolResult("No indexed passages to read. " + reading.notice(()),
+                          (), summary)
+    passages = list(reading.chunks)
+    ranked = reading.services.rank(request.text)
+    name = reading.anchor.name
+    if reading.functions:
+        name = f"{', '.join(reading.functions)} in {name}"
+    parts = reading.parts(settings.part_tokens)
     to_read = parts[: settings.max_model_calls]
     texts = [chunk.text for chunk in passages]
     order = {chunk.identifier: index for index, chunk in enumerate(passages)}
@@ -319,25 +362,26 @@ def run(
         for result in ranked
         if result.chunk.identifier in order
     ]
+    if not relevant:
+        relevant = list(range(len(passages)))
     # Quick: the passages that mention the question's exact terms, when it
     # names any; otherwise the most relevant passages that fit one part.
     terms, hits = term_hits(request.question, context, passages)
-    quick_parts = (
-        [[hits[i] for i in part] for part in plan_parts(
-            [passages[i] for i in hits], settings.part_tokens
-        )]
-        if terms
-        else [sorted(_fit(relevant, texts, settings.part_tokens))]
-    )
+    quick_parts = reading.parts(
+        settings.part_tokens,
+        hits if terms else _fit(relevant, texts, settings.part_tokens),
+    )[:settings.max_model_calls]
     quick = [index for part in quick_parts for index in part]
     label, note = term_label(terms, hits) if terms else ("", "")
+    if terms and len(quick) < len(hits):
+        note += f"; the reading cap permits only {len(quick)}."
     plan = ToolPlan(
         tool="batch_review",
         summary=(
-            f"Read all {len(passages)} passages of {name} in "
+            f"Read all {len(passages)} passages for {name} in "
             f"{len(parts)} parts, then answer from the notes."
         ),
-        scope=f"{selection.path.as_posix()} ({selection.reason})",
+        scope=f"{reading.anchor.as_posix()} ({reading.reason})",
         items=len(passages),
         batches=len(parts),
         batches_to_run=len(to_read),
@@ -356,7 +400,8 @@ def run(
             1,
         ),
         details=(
-            f"About {selection.estimated_tokens:,} tokens",
+            f"About {sum(estimate_tokens(t) for t in texts):,} tokens",
+            reading.notice(()),
             f"Model: {context.model_id}",
         ),
         quick_label=label,
@@ -367,15 +412,16 @@ def run(
     )
     summary.update(
         {
-            "document": selection.path.as_posix(),
-            "functions": list(selection.functions),
-            "reason": selection.reason,
+            "document": reading.anchor.as_posix(),
+            "functions": list(reading.functions),
+            "reason": reading.reason,
             "passages": len(passages),
             "plan": plan.to_dict(),
             "choice": choice,
             "asked": asked,
         }
     )
+    summary["member_coverage"] = reading.coverage(())
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before reading", evidence_count=0)
         return ToolResult(
@@ -390,13 +436,22 @@ def run(
         context.done(f"No passage mentions {quoted}", evidence_count=0)
         summary.update({"terms": list(terms), "term_hits": 0})
         return ToolResult(
-            f"No passage of {name} mentions {quoted}; all {len(passages)} "
+            f"No indexed passage selected for {name} mentions {quoted}; "
+            f"all {len(passages)} available "
             "passages were checked for these words. Ask again and choose "
-            "Continue to read it in full for related wording.",
+            "Continue to read available passages for related wording. "
+            + reading.notice(()),
             (),
             summary,
         )
     runs = quick_parts if choice == PLAN_CHOICE_QUICK else to_read
+    if not runs:
+        context.done("No fitting indexed passages", evidence_count=0)
+        return ToolResult(
+            "No fitting indexed passages to read. " + reading.notice(()),
+            (), summary,
+        )
+    reading.validate()
     started = perf_counter()
     failures: list[dict[str, object]] = []
     notes = take_notes(
@@ -407,15 +462,22 @@ def run(
         context,
         what=(
             "function"
-            if selection.functions
+            if reading.functions
             else "paper"
-            if selection.path.suffix.lower() == ".pdf"
+            if reading.anchor.suffix.lower() == ".pdf"
             else "file"
         ),
-        whole=choice != PLAN_CHOICE_QUICK,
+        whole=choice != PLAN_CHOICE_QUICK and all(
+            row["complete"] for row in reading.coverage(
+                i for part in runs for i in part
+            )
+        ),
         failures=failures,
+        paths=[c.path for c in passages],
     )
     read = sorted(index for number, _ in notes for index in runs[number - 1])
+    summary["member_coverage"] = reading.coverage(read)
+    notice = reading.notice(read)
     if failures and not any(lines for _, lines in notes):
         return partial_result(
             ToolResult(
@@ -424,20 +486,27 @@ def run(
             failures, completed=False,
         )
     context.done(
-        f"Read {len(read)} of {len(passages)} passages of {name}",
+        f"Read {len(read)} of {len(passages)} passages for {name}",
         evidence_count=len(read),
     )
     system, prompt = answer_prompt(
         request.question, name, notes, len(runs), request.guidance
     )
+    if notice:
+        prompt += "\n\n" + notice
+    prompt += reading.part_sources(runs, notes)
     if failures:
         prompt += (
             "\n\nSome reading parts failed. Answer only from the supplied "
             "notes; do not infer absence from missing notes."
         )
+    reading.validate()
     answer = context.write(system, prompt, None)
+    reading.validate()
     citation_report = inspect_citations(answer, len(passages))
-    invalid = list(citation_report.invalid_numbers)
+    invalid = sorted(set(citation_report.invalid_numbers) | (
+        citation_report.valid - {i + 1 for i in read}
+    ))
     if choice == PLAN_CHOICE_QUICK or len(read) < len(passages):
         answer += (
             f"\n\n*Read {len(read)} of {len(passages)} passages of {name}"
@@ -452,10 +521,15 @@ def run(
             )
             + "*"
         )
+    if notice:
+        answer += "\n\n*" + notice + "*"
     summary.update(
         {
             "parts_read": len(notes),
             "passages_read": len(read),
+            "reading_complete": all(
+                row["complete"] for row in summary["member_coverage"]
+            ),
             "notes": sum(len(lines) for _, lines in notes),
             "parts_without_notes": [
                 part for part, lines in notes if not lines
@@ -490,7 +564,7 @@ def run(
             "cell": chunk.cell,
         }
         for index, chunk in enumerate(passages)
-        if not failures or index in read
+        if index in read
     )
     return partial_result(
         ToolResult(answer, evidence, summary, streamed=True), failures,
@@ -522,8 +596,8 @@ def _fit(
     used = 0
     for index in order:
         size = estimate_tokens(texts[index])
-        if chosen and used + size > part_tokens:
-            break
+        if used + size > part_tokens:
+            continue
         chosen.append(index)
         used += size
     return chosen

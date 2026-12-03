@@ -122,8 +122,13 @@ from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
 )
+from kilin.source_eligibility import is_bibliography
 from kilin.chunking import Chunk
-from kilin.tools._contract import (
+from kilin.tools import (
+    SourcePolicy,
+    SourceScope,
+    check_source_ids,
+    require_source_services,
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -137,8 +142,8 @@ from kilin.tools._shared._rating import (
     citation_suitability,
     suitability_stars,
 )
-from kilin.tools._shared.outputs import save_output_file
-from kilin.tools._shared.planning import (
+from kilin.tools import save_output_file
+from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
@@ -156,15 +161,15 @@ from kilin.tools._shared.references import (
     reference_lists,
 )
 from kilin.tools._shared.sentences import Sentence, split_sentences
-from kilin.tools.reference_check import _configuration as _config
-from kilin.tools.reference_check._resolution import (
+from . import _configuration as _config
+from ._resolution import (
     LookupPermission,
     ReferenceLink,
     offline_link,
     linkable_entry,
     resolve_links,
 )
-from kilin.tools.reference_check._citations import (
+from ._citations import (
     STYLE_AUTHOR_YEAR,
     STYLE_BRACKETS,
     STYLE_NONE,
@@ -175,8 +180,8 @@ from kilin.tools.reference_check._citations import (
     find_citations,
     superscript_runs,
 )
-from kilin.tools.reference_check._latex import latex_references
-from kilin.tools.reference_check._matching import (
+from ._latex import latex_references
+from ._matching import (
     MATCH_FOUND,
     MATCH_MISSING,
     MATCH_PROBABLE,
@@ -204,10 +209,7 @@ from kilin.tools._shared.claims import (
     verify_claim,
     quote_line_range,
 )
-from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
-from kilin.tools._shared.source_access import (
-    selected_paths, selected_source_file,
-)
+from kilin.tools._shared.source_access import optional_source_bytes
 
 __all__ = [
     "ReferenceCheckSettings",
@@ -215,6 +217,7 @@ __all__ = [
     "chat_answer",
     "check_references",
     "parse_settings",
+    "source_policies",
     "report_claims",
     "report_markdown",
     "run",
@@ -340,6 +343,25 @@ class ReferenceCheckSettings:
         Most missing entries offered for resolution in one operation
         (1-1000).
 
+    target_roles: tuple[str, ...]
+        Eligible roles of the citing document.
+        Empty means unrestricted roles.
+    candidate_roles: tuple[str, ...]
+        Eligible roles of independent publications.
+        Empty means unrestricted roles.
+    evidence_roles: tuple[str, ...]
+        Eligible roles of related supporting sources.
+        Empty means unrestricted roles.
+    lookup_roles: tuple[str, ...]
+        Eligible roles of related lookup sources.
+        Empty means unrestricted roles.
+    related_evidence: tuple[str, ...]
+        Relation types permitted for scientific support.
+        Empty means no related expansion.
+    related_lookup: tuple[str, ...]
+        Relation types permitted for bibliography lookup.
+        Empty means no related expansion.
+
     """
 
     max_listed: int = _config.DEFAULT_MAX_LISTED
@@ -354,6 +376,24 @@ class ReferenceCheckSettings:
     large_batches: int = _config.DEFAULT_LARGE_BATCHES
     online_lookup: bool = _config.DEFAULT_ONLINE_LOOKUP
     max_online: int = _config.DEFAULT_MAX_ONLINE
+    target_roles: tuple[str, ...] = (
+        _config.DEFAULT_TARGET_ROLES
+    )
+    candidate_roles: tuple[str, ...] = (
+        _config.DEFAULT_CANDIDATE_ROLES
+    )
+    evidence_roles: tuple[str, ...] = (
+        _config.DEFAULT_EVIDENCE_ROLES
+    )
+    lookup_roles: tuple[str, ...] = (
+        _config.DEFAULT_LOOKUP_ROLES
+    )
+    related_evidence: tuple[str, ...] = (
+        _config.DEFAULT_RELATED_EVIDENCE
+    )
+    related_lookup: tuple[str, ...] = (
+        _config.DEFAULT_RELATED_LOOKUP
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -476,6 +516,12 @@ def parse_settings(data: dict, where: str) -> ReferenceCheckSettings:
             "large_batches",
             "online_lookup",
             "max_online",
+            "target_roles",
+            "candidate_roles",
+            "evidence_roles",
+            "lookup_roles",
+            "related_evidence",
+            "related_lookup",
         ),
     )
     defaults = ReferenceCheckSettings()
@@ -526,17 +572,66 @@ def parse_settings(data: dict, where: str) -> ReferenceCheckSettings:
         max_online=check_int(
             where, data, "max_online", defaults.max_online, 1, 1000
         ),
+        target_roles=check_source_ids(
+            where, data, "target_roles", defaults.target_roles
+        ),
+        candidate_roles=check_source_ids(
+            where, data, "candidate_roles", defaults.candidate_roles
+        ),
+        evidence_roles=check_source_ids(
+            where, data, "evidence_roles", defaults.evidence_roles
+        ),
+        lookup_roles=check_source_ids(
+            where, data, "lookup_roles", defaults.lookup_roles
+        ),
+        related_evidence=check_source_ids(
+            where, data, "related_evidence", defaults.related_evidence
+        ),
+        related_lookup=check_source_ids(
+            where, data, "related_lookup", defaults.related_lookup
+        ),
+    )
+
+
+def source_policies(
+    settings: ReferenceCheckSettings,
+) -> tuple[SourcePolicy, ...]:
+    """Declare the effective source policies of this tool.
+
+    Parameters
+    ----------
+    settings: ReferenceCheckSettings
+        Validated tool settings, including project overrides.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        Policies requiring validation against the accepted vocabulary.
+
+    """
+    return (
+        SourcePolicy(
+            target_roles=settings.target_roles or None,
+            lookup_roles=settings.lookup_roles or None,
+            related_lookup=settings.related_lookup,
+        ),
+        SourcePolicy(
+            target_roles=settings.candidate_roles or None,
+            evidence_roles=settings.evidence_roles or None,
+            related_evidence=settings.related_evidence,
+        ),
     )
 
 
 def check_references(
     paper: Path,
     passages: Sequence[Chunk],
-    file: Path | None,
+    file: Path | bytes | None,
     others: Sequence[PaperIdentity],
     which: int = -1,
     *,
-    bibliography_files: Mapping[Path, Path] | None = None,
+    bibliography_files: Mapping[Path, Path | bytes] | None = None,
+    selected_bibliographies: tuple[Path, ...] | None = None,
 ) -> ReferenceReport:
     """Check one paper's references against the project's files.
 
@@ -548,7 +643,7 @@ def check_references(
         The citing paper, as indexed.
     passages: Sequence[Chunk]
         Its passages, in order.
-    file: pathlib.Path | None
+    file: pathlib.Path | bytes | None
         Authorized citing document on disk, for PDF column order and
         superscripts or the LaTeX setup; None when unavailable.
     others: Sequence[PaperIdentity]
@@ -557,9 +652,12 @@ def check_references(
         The reference list to check, as an index into the paper's lists
         (``ReferenceList.index``); ``-1``, the default, is the last.
         Citations are looked for in the text that cites that list.
-    bibliography_files: Mapping[pathlib.Path, pathlib.Path] | None, optional
+    bibliography_files: Mapping[pathlib.Path, Path | bytes] | None, optional
         Only explicitly selected and validated LaTeX bibliography sources,
         keyed by their source-relative path. Defaults to ``None``.
+    selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
+        Diagnostic-only selected names; enables accepted-link lookup.
+        Defaults to None for the standalone literal parser.
 
     Returns
     -------
@@ -576,6 +674,7 @@ def check_references(
         latex_references(
             passages, file, paper=paper,
             bibliography_files=bibliography_files,
+            selected_bibliographies=selected_bibliographies,
         )
         if paper.suffix.lower() == ".tex"
         else None
@@ -603,7 +702,7 @@ def check_references(
     )
     superscripts = (
         superscript_runs(file, _config.CITATION_RULES)
-        if file is not None and file.suffix.lower() == ".pdf"
+        if file is not None and paper.suffix.lower() == ".pdf"
         else None
     )
     body = latex.body if latex is not None else reference_body(passages, which)
@@ -993,6 +1092,8 @@ def run(
 
     """
 
+    citing_policy, support_policy = source_policies(settings)
+    citing = require_source_services(context, citing_policy)
     context.progress("Finding the paper")
     chosen = choose_document(
         request,
@@ -1000,49 +1101,64 @@ def run(
         question="Which paper's references should I check?",
         example="check the references of smith2020.pdf or paper.tex",
         prefer=(".pdf", ".tex"),
+        paper_only=True,
+        services=citing,
     )
     summary: dict[str, object] = {"name": "reference_check"}
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
     path, reason, guessed = chosen
-    selected = selected_paths(context)
+    selected = citing.view.operation.inventory.selected
     summary.update(
         {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
     )
-    if path not in selected:
-        context.done("Paper not selected", evidence_count=0)
+    if path.as_posix() not in {p.as_posix() for p in citing.view.targets}:
+        context.done("Paper not eligible", evidence_count=0)
         summary["status"] = "incomplete"
         return ToolResult(
-            "That paper is no longer in the project's selected sources. "
-            "Select it and refresh the indexes before checking references.",
+            "That paper is no longer an eligible selected source. "
+            "Check its selection and role before checking references.",
             (), summary,
         )
-
-    by_file: dict[Path, list[Chunk]] = defaultdict(list)
-    for chunk in context.chunks:
-        by_file[chunk.path].append(chunk)
+    citing = require_source_services(
+        context, citing_policy, SourceScope("restricted", (path,)),
+    )
+    passages = [chunk for chunk in citing.chunks if chunk.path == path]
+    original = (optional_source_bytes(citing, path)
+                if path.suffix.lower() in (".tex", ".pdf") else None)
 
     context.progress("Identifying the project's files")
+    candidates = require_source_services(context, replace(
+        support_policy, related_evidence=(), evidence_roles=None,
+    ))
+    by_file: dict[Path, list[Chunk]] = defaultdict(list)
+    for chunk in candidates.chunks:
+        if chunk.path in candidates.view.candidates and chunk.path != path:
+            by_file[chunk.path].append(chunk)
     others = [
         paper_identity(
-            other,
-            passages,
-            _source_file(other, context, selected),
+            other, chunks,
+            optional_source_bytes(candidates, other)
+            if other.suffix.lower() == ".pdf" else None,
             _config.MATCH_RULES,
         )
-        for other, passages in by_file.items()
-        if (
-            other != path and other in selected
-            and other.suffix.lower() not in {".bib", ".bbl"}
-        )
+        for other, chunks in by_file.items()
     ]
+    support = require_source_services(
+        context, support_policy,
+        SourceScope("restricted", tuple(by_file)),
+    )
+    by_file = {
+        group.anchor: [chunk for chunk in support.chunks
+                       if chunk.path in group.evidence and chunk.path != path]
+        for group in support.view.groups
+    }
 
     context.progress(f"Finding the reference lists of {path.name}")
     lists = reference_lists(
-        by_file.get(path, []),
-        _config.REFERENCE_LAYOUT,
-        _source_file(path, context, selected),
+        passages, _config.REFERENCE_LAYOUT,
+        original if path.suffix.lower() == ".pdf" else None,
         accept_short=linkable_entry,
     )
     chosen_list = _choose_list(lists, path, request.question, context)
@@ -1054,19 +1170,16 @@ def run(
     context.progress(f"Reading the references and citations of {path.name}")
     bibliography_files = {}
     if path.suffix.lower() == ".tex":
-        for name in selected:
-            if name.suffix.lower() not in {".bib", ".bbl"}:
-                continue
-            found = _source_file(name, context, selected)
-            if found is not None:
-                bibliography_files[name] = found
+        for name in citing.view.lookup:
+            if is_bibliography(name):
+                found = optional_source_bytes(citing, name)
+                if found is not None:
+                    bibliography_files[name] = found
     report = check_references(
-        path,
-        by_file.get(path, []),
-        _source_file(path, context, selected),
-        others,
-        which,
+        path, passages, original, others, which,
         bibliography_files=bibliography_files,
+        selected_bibliographies=tuple(p for p in selected
+                                      if is_bibliography(p)),
     )
     if list_note:
         report = replace(report, list_note=list_note)
@@ -1075,7 +1188,7 @@ def run(
     if settings.online_lookup or link_request:
         report = _lookup(report, settings, context)
     if settings.verify and not link_request:
-        report = _verify(report, by_file, settings, context)
+        report = _verify(report, by_file, settings, context, rank=support.rank)
 
     failures = [
         {
@@ -1089,6 +1202,8 @@ def run(
         for v in report.verdicts
         if v.verdict == VERDICT_FAILED
     ]
+    support.validate()
+    citing.validate()
     saved = (
         save_output_file(
             context.project_root,
@@ -1435,6 +1550,8 @@ def _verify(
     by_file: dict[Path, list[Chunk]],
     settings: ReferenceCheckSettings,
     context: ToolContext,
+    *,
+    rank: Callable[[str], list],
 ) -> ReferenceReport:
     """Check claims with the answering model, after an explicit cost plan.
 
@@ -1448,6 +1565,8 @@ def _verify(
         Passage selection, claim limit, and confirmation policy.
     context: ToolContext
         KíLín's services.
+    rank: Callable[[str], list]
+        Ranking bound to the eligible supporting evidence.
 
     Returns
     -------
@@ -1551,7 +1670,7 @@ def _verify(
 
     to_check = claims[: quick if choice == PLAN_CHOICE_QUICK else limit]
     verdicts: list[Verdict] = []
-    rank = cache(context.rank)
+    rank = cache(rank)
     calls: Counter[str] = Counter()
     attempts: Counter[str] = Counter()
     read_attempts = getattr(context, "model_attempt_count", None)
@@ -2197,9 +2316,13 @@ def _claim_block(
         lines += ["", f"*Why:* {_comment(verdict.comment)}"]
     if verdict.quote:
         cited = f" [{citation}]" if citation is not None else ""
+        label = "The cited paper says"
+        if (verdict.quote_chunk is not None
+                and verdict.quote_chunk.path != claim.cited):
+            label = f"Related source `{verdict.quote_chunk.path.as_posix()}`"
         lines += [
             "",
-            f"*The cited paper says:* “{_escape(verdict.quote)}”{cited}",
+            f"*{label}:* “{_escape(verdict.quote)}”{cited}",
         ]
     return lines
 
@@ -2238,9 +2361,12 @@ def _judgement(verdict: Verdict) -> list[str]:
             if chunk.section
             else f"lines {first}-{last}"
         )
+        label = "The cited paper says"
+        if chunk.path != verdict.claim.cited:
+            label = "Related source says"
         lines += [
             "",
-            f"*The cited paper says:* “{_escape(verdict.quote)}” "
+            f"*{label}:* “{_escape(verdict.quote)}” "
             f"({chunk.path.name}, {place})",
         ]
     return lines
@@ -2500,39 +2626,4 @@ def _where(sentence: Sentence) -> str:
         f"{section}, line {sentence.line}"
         if section
         else (f"line {sentence.line}")
-    )
-
-
-def _source_file(
-    path: Path,
-    context: ToolContext,
-    selected: frozenset[Path] | None = None,
-) -> Path | None:
-    """Return one authorized indexed source within the project workspace.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Source-relative file path as indexed.
-    context: ToolContext
-        Tool services, source root and active source manifest.
-    selected: frozenset[pathlib.Path] | None, optional
-        Previously read source inventory. Defaults to ``None``, which
-        reads the current selection from the context.
-
-    Returns
-    -------
-    pathlib.Path | None
-        Selected regular file under the saved source root, or ``None``.
-        No path outside the workspace or unselected candidate is opened.
-
-    """
-
-    root = Path(context.project_root)
-    source = getattr(context, "source_root", None)
-    if source is None:
-        source = root / PROJECT_SOURCES_DIRECTORY
-    return selected_source_file(
-        root, Path(source), path,
-        selected if selected is not None else selected_paths(context),
     )

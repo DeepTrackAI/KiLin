@@ -92,6 +92,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from io import BytesIO
 import re
 import statistics
 from typing import Final
@@ -391,13 +392,15 @@ def cited_numbers(marker: str, max_range: int) -> tuple[int, ...] | None:
     return tuple(numbers)
 
 
-def superscript_runs(file: Path, rules: CitationRules) -> Superscripts:
+def superscript_runs(
+    file: Path | bytes, rules: CitationRules,
+) -> Superscripts:
     """Return the digits a PDF prints as superscripts.
 
     Parameters
     ----------
-    file: pathlib.Path
-        The PDF on disk.
+    file: pathlib.Path | bytes
+        The PDF on disk or its verified content.
     rules: CitationRules
         For ``superscript_ratio`` and ``signature_characters``.
 
@@ -424,7 +427,10 @@ def superscript_runs(file: Path, rules: CitationRules) -> Superscripts:
             LTTextLine,
         )
 
-        pages = list(extract_pages(str(file), laparams=LAParams()))
+        pages = list(extract_pages(
+            BytesIO(file) if isinstance(file, bytes) else str(file),
+            laparams=LAParams(),
+        ))
     except Exception:  # Unreadable PDF: no superscripts are confirmed.
         return {}
 

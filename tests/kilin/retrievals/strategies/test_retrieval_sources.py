@@ -14,6 +14,7 @@ from pathlib import Path
 import unittest
 
 from kilin.chunking import Chunk
+from kilin.source_views import SourceGroup
 from kilin.retrievals.source_cards.index import SourceCardMatch
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.retrievals.strategies.retrieval_semantic import SemanticResult
@@ -106,6 +107,60 @@ class TestSourceFusion(unittest.TestCase):
              for item in ranks],
             [("a.pdf", 1), ("b.pdf", 2)],
         )
+
+    def test_shared_member_ties_and_votes_only_once_per_channel(self):
+        a, b, c, shared, bib, lookup = map(Path, (
+            "a.pdf", "b.pdf", "c.pdf", "supplement.pdf", "refs.bib",
+            "lookup.pdf",
+        ))
+        groups = (
+            SourceGroup(b, (b, shared), (bib, lookup)),
+            SourceGroup(a, (a, shared), (bib, lookup)),
+            SourceGroup(c, (c,), ()),
+        )
+        ranked = source_first_search(
+            semantic=_results(("bib", str(bib)), ("lookup", str(lookup)),
+                              ("si1", str(shared)), ("si2", str(shared)),
+                              ("a", str(a)), ("b", str(b)), ("c", str(c))),
+            lexical=_results(("si3", str(shared)), ("a", str(a))),
+            code=_results(("c", str(c)), ("si4", str(shared))),
+            cards=(SourceCardMatch(1.0, lookup, "scientific_paper"),
+                   SourceCardMatch(0.9, a, "scientific_paper"),
+                   SourceCardMatch(0.8, a, "other_kind")),
+            groups=groups,
+        )
+        by_anchor = {item.path: dict(item.channel_ranks) for item in ranked}
+        self.assertEqual(by_anchor, {
+            a: {"semantic": 1, "lexical": 1, "code": 2, "cards": 1},
+            b: {"semantic": 1, "lexical": 1, "code": 2},
+            c: {"semantic": 3, "code": 1},
+        })
+        tied = source_first_search(
+            semantic=_results(("si", str(shared))), groups=groups,
+        )
+        self.assertEqual([item.path for item in tied], [a, b])
+        self.assertEqual(tied[0].score, tied[1].score)
+        self.assertEqual(source_first_search(
+            lexical=_results(("bib", str(bib)), ("lookup", str(lookup))),
+            groups=groups,
+        ), [])
+
+    def test_relevance_depth_counts_groups_not_supplement_length(self):
+        a, b, si = map(Path, ("a.pdf", "b.pdf", "si.pdf"))
+        groups = (SourceGroup(a, (a, si), ()), SourceGroup(b, (b,), ()))
+        ranked = source_first_search(
+            semantic=_results(("si1", str(si)), ("si2", str(si)),
+                              ("si3", str(si)), ("b", str(b))),
+            groups=groups,
+        )
+        passages = [HybridResult(item.score, item.chunk, ("semantic",))
+                    for item in _results(("si1", str(si)),
+                                         ("si2", str(si)),
+                                         ("si3", str(si)), ("b", str(b)))]
+        self.assertEqual(relevant_sources(
+            ranked, passages, depth=2, groups=groups,
+        ), ranked)
+
 
     def test_duplicate_card_kinds_contribute_once(self):
         ranks = source_first_search(cards=(

@@ -11,9 +11,10 @@ by a small, read-only parser in
 The notebook supports two workflows:
 
 1. **Analyze saved traces (default):** point `EXISTING_TRACES` to explicit
-   conversation JSON files and run the notebook. No models or projects are
-   opened. Readable spans are extracted from the existing numbered session,
-   turn, stage, and operation hierarchy.
+   conversation or project JSON files and run the notebook. No models or
+   projects are opened. Recognized operations with valid recorded durations
+   are extracted from the numbered session, turn, stage, and operation
+   hierarchy.
 2. **Repeat standardized questions (opt-in):** create a separate KíLín project
    under `sandbox/`, configure its models in `profile.ini`, disable model
    downloads, and set `RUN_BENCHMARK = True`. Each repetition creates a new
@@ -50,7 +51,9 @@ subsequent questions are not independent of earlier answers.
    per-turn operations. The notebook displays a plot if matplotlib is already
    installed; it does not install packages.
 
-Each repetition creates and closes a fresh RAG session. It does not reset
+Each repetition creates and closes a fresh RAG session. Persisted indexes
+and source cards can be reused, and the first repetition may perform
+preparation that subsequent repetitions avoid. The notebook does not reset
 operating-system caches, so the result is **not** a controlled hardware cold
 start. The notebook sets commonly supported Hugging Face offline flags before
 loading KíLín; other third-party backends may not honor them. The actual
@@ -73,8 +76,14 @@ loading KíLín; other third-party backends may not honor them. The actual
 | `median_ms`, `min_ms`, `max_ms` | External per-question repeats | Median and observed range, separated by trace state |
 
 The notebook also produces an operation-level listing for initialization and
-other recorded spans, including `session.ready` and model-load spans. This
-allows inspection of startup components without introducing new counters.
+other recorded spans, including `session.ready` and model-load spans. These
+preparation operations are recorded in the shared `project.json`. In a live
+run, the notebook selects project operations by the project logger ID for
+each repetition so previous repetitions are not counted again. For read-only
+analysis, explicitly include the project trace under a separate label;
+`read_trace_operations` also accepts an optional `trace_id` filter. The filter
+is not part of the exported measurements. Omit the filter to inspect all
+recognized operations in the selected trace.
 
 A saved `ConversationTurn.timeline` also contains ordered, non-overlapping
 phase-based activities, independently of tracing. This is an end-user
@@ -93,9 +102,22 @@ Missing stages mean **not measured/not applicable**, not zero milliseconds.
 Incomplete or failed spans are not considered completed measurements.
 
 The output-token count is trace-dependent: it can be unavailable or derived
-from decoded text rather than backend token IDs. A turn generated through
-other tools may contain several calls or no LLM generation at all. The
-analysis labels these cases rather than assuming one generation per question.
+from decoded text rather than actual generated tokens. The lightweight parser
+reads the recorded count without retaining its provenance marker, so its
+recorded output-token throughput can include estimated counts. A turn
+produced through a tool may contain several calls or no LLM generation at
+all. The analysis reports the number of completed calls rather than
+assuming one generation per question.
+
+For structured comparisons of independently validated full workspaces, use
+[System testing](system_testing.md). Its performance observations include
+coverage counts, merge overlapping spans within each timing category and
+logger clock domain, and calculate generation and reply throughput only
+from measured generated-token counts and positive corresponding durations.
+These are separate, non-additive timing categories. The lightweight parser
+is intended for exploratory analysis: it does not validate recording
+completeness, command alignment, or all referenced artifacts. A successfully
+parsed trace is not necessarily a valid system-test reference.
 
 Time to first generated token, GUI-rendering latency, and actual hardware
 cold-start latency are not available from the current trace. They must not

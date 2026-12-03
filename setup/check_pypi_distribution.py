@@ -1,8 +1,10 @@
-"""Check built distribution descriptions against the generated PyPI README.
+"""Check built distribution descriptions, licences, and test exclusion.
 
 Run this after ``uv build`` and before publishing. The wheel metadata and
-source archive must come from the same tagged checkout description; a
-successful build alone does not establish this correspondence.
+source archive must come from the same tagged checkout description and carry
+the exact checkout licence; a successful build alone does not establish
+these contracts. Development tests require the complete repository and must
+not be distributed.
 
 """
 
@@ -10,7 +12,7 @@ from __future__ import annotations
 
 from email import policy
 from email.parser import BytesParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import tarfile
 import tomllib
@@ -52,19 +54,22 @@ def _one(paths: list[Path], label: str) -> Path:
 
 
 def verify_distributions(root: Path, dist: Path) -> None:
-    """Verify wheel and sdist metadata before publication.
+    """Verify wheel and sdist metadata, licences, and test exclusion.
 
     Parameters
     ----------
     root : Path
-        Repository checkout containing both READMEs and ``pyproject``.
+        Repository checkout containing both READMEs, ``LICENSE`` and
+        ``pyproject.toml``.
     dist : Path
         Directory holding built wheel and source distribution.
 
     Raises
     ------
     AssertionError
-        If an artifact is missing or does not embed the expected README.
+        If an artifact is missing, embeds an unexpected README, lacks an
+        exact copy of the nonempty checkout licence, or includes the
+        repository-level development test suite.
 
     """
 
@@ -78,12 +83,21 @@ def verify_distributions(root: Path, dist: Path) -> None:
     # Compare bytes as written: reading text would turn Windows CRLF
     # into LF and no longer match the sdist copy.
     generated = (root / "README.pypi.md").read_bytes()
+    licence = (root / "LICENSE").read_bytes()
+    if not licence:
+        raise AssertionError("The source LICENSE is empty")
     wheel = _one(sorted(dist.glob(f"kilin-{version}-*.whl")), "wheel")
     sdist = _one(sorted(dist.glob(f"kilin-{version}.tar.gz")), "sdist")
 
     with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+        if any(
+            PurePosixPath(name).parts[:1] == ("tests",)
+            for name in names
+        ):
+            raise AssertionError("Wheel contains development tests")
         files = [
-            item for item in archive.namelist()
+            item for item in names
             if item.endswith(".dist-info/METADATA")
         ]
         if len(files) != 1:
@@ -102,14 +116,34 @@ def verify_distributions(root: Path, dist: Path) -> None:
         if description.decode("utf-8").rstrip("\n") != expected.rstrip("\n"):
             raise AssertionError("Wheel description differs from PyPI README")
 
+        # Require the licence of this distribution, not another metadata
+        # directory. Compare raw bytes, including line endings.
+        licences = [
+            name for name in names
+            if len(PurePosixPath(name).parts) == 3
+            and PurePosixPath(name).parts[0].endswith(".dist-info")
+            and PurePosixPath(name).parts[1:] == ("licenses", "LICENSE")
+        ]
+        expected_path = str(
+            PurePosixPath(files[0]).parent / "licenses" / "LICENSE"
+        )
+        if licences != [expected_path] or archive.read(licences[0]) != licence:
+            raise AssertionError("Wheel LICENSE differs from source")
+
     with tarfile.open(sdist, mode="r:gz") as archive:
-        members = [item for item in archive if item.isfile()]
+        members = archive.getmembers()
+        if any(
+            PurePosixPath(item.name).parts[1:2] == ("tests",)
+            for item in members
+        ):
+            raise AssertionError("Sdist contains development tests")
+        source_files = [item for item in members if item.isfile()]
         for name, content in (
             ("README.md", original),
             ("README.pypi.md", generated),
         ):
             matches = [
-                item for item in members
+                item for item in source_files
                 if Path(item.name).name == name
                 and len(Path(item.name).parts) == 2
             ]
@@ -118,7 +152,23 @@ def verify_distributions(root: Path, dist: Path) -> None:
             stream = archive.extractfile(matches[0])
             if stream is None or stream.read() != content:
                 raise AssertionError(f"Sdist {name} differs from checkout")
+
+        licences = [
+            item for item in members
+            if len(PurePosixPath(item.name).parts) == 2
+            and PurePosixPath(item.name).parts[1] == "LICENSE"
+        ]
+        expected_path = PurePosixPath(f"kilin-{version}/LICENSE")
+        if (len(licences) != 1
+                or PurePosixPath(licences[0].name) != expected_path
+                or not licences[0].isfile()):
+            raise AssertionError("Source tarball must contain one LICENSE")
+        stream = archive.extractfile(licences[0])
+        if stream is None or stream.read() != licence:
+            raise AssertionError("Source tarball LICENSE differs from source")
     print(f"Verified PyPI README in kilin {version} wheel and sdist")
+    print("Verified wheel and source distribution licences")
+    print("Verified development-test exclusion from wheel and sdist")
 
 
 def main() -> int:
@@ -127,7 +177,8 @@ def main() -> int:
     Returns
     -------
     int
-        Zero when both distributions match the checked-out metadata.
+        Zero when both distributions match the checked-out metadata and
+        licence, and exclude the repository-level development test suite.
 
     """
 

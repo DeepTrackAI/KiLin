@@ -13,7 +13,9 @@ before installation.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -38,7 +40,8 @@ from kilin.tools.generate_paper_summary import (
     workspace_resources,
     SHIPPED_TEMPLATES_DIR,
 )
-from kilin.tools._registry import TOOL_REGISTRY, ToolUse
+from kilin.tools import ToolUse, registered_tools
+from kilin.tools import _registry
 from kilin.tools.project_summary import (
     SHIPPED_TEMPLATES_DIR as PROJECT_TEMPLATES_DIR,
 )
@@ -99,7 +102,10 @@ class TestProjectLayout(unittest.TestCase):
 
         """
 
-        tool = SimpleNamespace(workspace_resources=lambda _: resources)
+        tool = replace(
+            registered_tools()["generate_paper_summary"],
+            workspace_resources=lambda _: resources,
+        )
         definition = SimpleNamespace(
             intents={
                 "example": SimpleNamespace(
@@ -110,9 +116,9 @@ class TestProjectLayout(unittest.TestCase):
         with patch(
             "kilin.project_layout.project_type", return_value=definition
         ):
-            with patch.dict(
-                TOOL_REGISTRY, {"generate_paper_summary": tool}
-            ):
+            entries = dict(registered_tools())
+            entries["generate_paper_summary"] = tool
+            with patch.object(_registry, "_registry", entries):
                 return plan_project_layout("synthetic")
 
     def test_code_project_has_empty_templates_directory(self) -> None:
@@ -131,26 +137,27 @@ class TestProjectLayout(unittest.TestCase):
 
         root = self._project("literature")
         expected = (
-            "README.md",
-            "experimental_protocol.md",
-            "literature_table.md",
-            "popular_science_summary.md",
-            "project_overview.md",
-            "research_briefing.md",
-            "technical_summary.md",
+            "generate_paper_summary/README.md",
+            "generate_paper_summary/experimental_protocol.md",
+            "generate_paper_summary/popular_science_summary.md",
+            "generate_paper_summary/research_briefing.md",
+            "generate_paper_summary/technical_summary.md",
+            "project_summary/README.md",
+            "project_summary/literature_table.md",
+            "project_summary/project_overview.md",
         )
-        actual = tuple(
-            sorted(path.name for path in (root / "templates").iterdir())
-        )
+        folder = root / "templates"
+        actual = tuple(sorted(path.relative_to(folder).as_posix()
+                              for path in folder.rglob("*.md")))
         self.assertEqual(actual, expected)
-        self.assertEqual(len(plan_project_layout("literature").resources), 7)
-        for name in expected:
-            shipped = SHIPPED_TEMPLATES_DIR / name
-            if not shipped.exists():  # A project report template.
-                shipped = PROJECT_TEMPLATES_DIR / name
+        self.assertEqual(len(plan_project_layout("literature").resources), 8)
+        for relative in expected:
+            owner, name = relative.split("/")
+            shipped = (SHIPPED_TEMPLATES_DIR if owner ==
+                       "generate_paper_summary" else PROJECT_TEMPLATES_DIR)
             self.assertEqual(
-                (root / "templates" / name).read_bytes(),
-                shipped.read_bytes(),
+                (folder / relative).read_bytes(),
+                (shipped / name).read_bytes(),
             )
 
     def test_reopening_preserves_edited_deleted_and_added_templates(
@@ -159,9 +166,10 @@ class TestProjectLayout(unittest.TestCase):
         """Opening never silently restores deleted packaged resources."""
 
         root = self._project("literature")
-        edited = root / "templates/research_briefing.md"
-        deleted = root / "templates/technical_summary.md"
-        custom = root / "templates/lab_summary.md"
+        folder = templates_folder(root, "generate_paper_summary")
+        edited = folder / "research_briefing.md"
+        deleted = folder / "technical_summary.md"
+        custom = folder / "lab_summary.md"
         edited.write_text("# Edited by the user\n", encoding="utf-8")
         deleted.unlink()
         custom.write_text("# User template\n", encoding="utf-8")
@@ -177,7 +185,7 @@ class TestProjectLayout(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             choose_template(
-                "write a report", root / "templates", "technical_summary"
+                "write a report", folder, "technical_summary"
             )
 
     def test_existing_profile_without_templates_gets_empty_folder(
@@ -186,9 +194,7 @@ class TestProjectLayout(unittest.TestCase):
         """Legacy profiles get folders but never automatic templates."""
 
         root = self._project("literature")
-        for path in (root / "templates").iterdir():
-            path.unlink()
-        (root / "templates").rmdir()
+        shutil.rmtree(root / "templates")
         self.assertEqual(open_project(root).root.resolve(), root.resolve())
         self.assertFalse((root / "templates").exists())
         ensure_project_folders(root)
@@ -206,7 +212,7 @@ class TestProjectLayout(unittest.TestCase):
         self.assertTrue((project.root / "sources/paper.md").is_file())
         self.assertTrue((project.root / "outputs").is_dir())
         self.assertEqual(
-            len(list((project.root / "templates").glob("*.md"))), 7
+            len(list((project.root / "templates").rglob("*.md"))), 8
         )
 
     def test_mirrored_workspace_installs_selected_templates(self) -> None:
@@ -220,10 +226,11 @@ class TestProjectLayout(unittest.TestCase):
         self.assertTrue((workspace.root / "outputs").is_dir())
         self.assertTrue((workspace.root / "templates").is_dir())
         self.assertEqual(
-            len(list((workspace.root / "templates").glob("*.md"))), 7
+            len(list((workspace.root / "templates").rglob("*.md"))), 8
         )
         # Repeated synchronization cannot replace an edited template.
-        modified = workspace.root / "templates/research_briefing.md"
+        folder = templates_folder(workspace.root, "generate_paper_summary")
+        modified = folder / "research_briefing.md"
         modified.write_text("# Custom\n", encoding="utf-8")
         synchronize_project_workspace(original, workspace.root)
         self.assertEqual(modified.read_text(encoding="utf-8"), "# Custom\n")
@@ -236,7 +243,9 @@ class TestProjectLayout(unittest.TestCase):
         settings = SummarySettings(template="custom_lab_format")
         self.assertEqual(workspace_resources(settings), ())
         root = self._project("code")
-        custom = root / "templates/custom_lab_format.md"
+        folder = templates_folder(root, "generate_paper_summary")
+        folder.mkdir()
+        custom = folder / "custom_lab_format.md"
         custom.write_text("# Lab report\n", encoding="utf-8")
         self.assertTrue(custom.is_file())
 
@@ -252,24 +261,19 @@ class TestProjectLayout(unittest.TestCase):
             self.assertIn(f"{name}/", listed)
             self.assertNotIn(name, listed)
 
-    def test_root_source_excludes_metadata_not_external_files(self) -> None:
-        """Internal profile and manifests are excluded only at project root."""
+    def test_canonical_source_scan_keeps_user_metadata_names(self) -> None:
+        """Workspace metadata is outside sources; user names stay selected."""
 
         from kilin.project import configure_project
 
         root = self._project("code")
-        profile = root / "profile.ini"
-        profile.write_text(
-            profile.read_text(encoding="utf-8").replace(
-                "source = sources", "source = ."
-            ), encoding="utf-8",
-        )
         project = configure_project(
             root, {"extensions": [".py", ".ini", ".json"]}
         )
-        (root / "analysis.py").write_text("x = 1\n", encoding="utf-8")
         (root / "sources.json").write_text("{}\n", encoding="utf-8")
         (root / "source_snapshot.json").write_text("{}\n", encoding="utf-8")
+        for name in ("analysis.py", "profile.ini", "sources.json"):
+            (project.source / name).write_text("source", encoding="utf-8")
         report = scan_repository(
             project.source,
             extensions=project.profile.extensions,
@@ -277,8 +281,10 @@ class TestProjectLayout(unittest.TestCase):
                 project.root, project.source
             ),
         )
-        self.assertEqual(report["selected_files"], ["analysis.py"])
-
+        self.assertEqual(
+            report["selected_files"],
+            ["analysis.py", "profile.ini", "sources.json"],
+        )
         external = self.root / "external"
         external.mkdir()
         (external / "profile.ini").write_text("[external]\n", encoding="utf-8")
@@ -290,7 +296,8 @@ class TestProjectLayout(unittest.TestCase):
             external_report["selected_files"],
             ["profile.ini", "sources.json"],
         )
-
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(root, root)
 
     def test_managed_source_versions_are_not_automatically_scanned(
         self,
@@ -324,45 +331,37 @@ class TestProjectLayout(unittest.TestCase):
             report["selected_files"],
         )
 
-    def test_root_source_excludes_managed_templates_from_scans(self) -> None:
-        """Template Markdown is not indexed when source equals project root."""
+    def test_managed_templates_are_outside_canonical_source_scans(
+        self,
+    ) -> None:
+        """Only sources are scanned, including user-owned nested templates."""
 
         root = self._project("literature")
-        profile = root / "profile.ini"
-        text = profile.read_text(encoding="utf-8")
-        text = text.replace("source = sources", "source = .")
-        profile.write_text(text, encoding="utf-8")
         opened = open_project(root)
-        self.assertEqual(opened.source.resolve(), root.resolve())
-        (root / "study.md").write_text("# Source", encoding="utf-8")
+        (opened.source / "study.md").write_text("# Source", encoding="utf-8")
         (root / "memory/feedback.json").write_text(
             '{"records": "not a source"}', encoding="utf-8"
         )
         excluded = source_scan_exclusions(opened.root, opened.source)
         report = scan_repository(
-            opened.source,
-            extensions=(".md",),
-            exclude_paths=excluded,
+            opened.source, extensions=(".md",), exclude_paths=excluded,
         )
         self.assertEqual(report["selected_files"], ["study.md"])
-        self.assertIn("memory", excluded)
-        # An unrelated source directory named target is not managed.
-        target = root / "target"
+        self.assertEqual(excluded, (".kilin_versions",))
+        target = opened.source / "templates"
         target.mkdir()
         (target / "notes.md").write_text("# Notes", encoding="utf-8")
         report = scan_repository(
             opened.source, extensions=(".md",), exclude_paths=excluded,
         )
-        self.assertIn("target/notes.md", report["selected_files"])
-        self.assertEqual(
-            source_scan_exclusions(root, root / "external"), ()
-        )
+        self.assertIn("templates/notes.md", report["selected_files"])
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(root, root / "external")
 
-
-    def test_resolved_root_alias_still_excludes_managed_folders(
+    def test_resolved_workspace_alias_preserves_canonical_source_scans(
         self,
     ) -> None:
-        """Resolve filesystem aliases when applying source scan limits.
+        """A workspace alias still selects the same real sources directory.
 
         """
 
@@ -372,12 +371,23 @@ class TestProjectLayout(unittest.TestCase):
             alias.symlink_to(root, target_is_directory=True)
         except (NotImplementedError, OSError):
             self.skipTest("Symbolic links are unavailable")
-        exclusions = source_scan_exclusions(alias, root.resolve())
-        self.assertIn("templates", exclusions)
-        self.assertIn("outputs", exclusions)
-        self.assertEqual(
-            source_scan_exclusions(alias, self.root / "external"), ()
-        )
+        for project_path in (root, alias):
+            for source in (root.resolve() / "sources", alias / "sources"):
+                with self.subTest(root=project_path, source=source):
+                    exclusions = source_scan_exclusions(project_path, source)
+                    self.assertEqual(exclusions, (".kilin_versions",))
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(alias, self.root / "external")
+        # An alias of the source entry itself is not a workspace alias.
+        source = root / "sources"
+        alternate = root / "documents"
+        alternate.symlink_to(source, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(alias, alternate)
+        source.rename(root / "real_sources")
+        source.symlink_to(root / "real_sources", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            source_scan_exclusions(alias, alias / "sources")
 
     def test_template_accessor_has_no_side_effects(self) -> None:
         """A tool helper cannot create folders or install templates."""
@@ -391,14 +401,15 @@ class TestProjectLayout(unittest.TestCase):
 
         root = self.root / "preexisting"
         root.mkdir()
-        (root / "templates").mkdir()
-        template = root / "templates/research_briefing.md"
+        folder = templates_folder(root, "generate_paper_summary")
+        folder.mkdir(parents=True)
+        template = folder / "research_briefing.md"
         template.write_text("# Custom\n", encoding="utf-8")
         with self.assertRaises(ValueError):
             initialize_project(root, "literature")
         self.assertEqual(template.read_text(encoding="utf-8"), "# Custom\n")
         self.assertEqual(
-            len(list((root / "templates").glob("*.md"))), 1
+            len(list(folder.glob("*.md"))), 1
         )
         self.assertFalse((root / "profile.ini").exists())
 
@@ -406,7 +417,8 @@ class TestProjectLayout(unittest.TestCase):
         """A separate core operation can restore selected resources."""
 
         root = self._project("literature")
-        missing = root / "templates/technical_summary.md"
+        folder = templates_folder(root, "generate_paper_summary")
+        missing = folder / "technical_summary.md"
         missing.unlink()
         open_project(root)
         self.assertFalse(missing.exists())
@@ -420,7 +432,9 @@ class TestProjectLayout(unittest.TestCase):
         """Multiple intents sharing a template request only one copy."""
 
         source = SHIPPED_TEMPLATES_DIR / "research_briefing.md"
-        resource = WorkspaceResource(source, "templates/shared.md")
+        resource = WorkspaceResource(
+            source, "templates/generate_paper_summary/shared.md"
+        )
         planned = self._fake_plan(resource, resource)
         self.assertEqual(len(planned.resources), 1)
 
@@ -430,8 +444,12 @@ class TestProjectLayout(unittest.TestCase):
         sources = sorted(SHIPPED_TEMPLATES_DIR.glob("*.md"))
         with self.assertRaisesRegex(ValueError, "Conflicting"):
             self._fake_plan(
-                WorkspaceResource(sources[0], "templates/report.md"),
-                WorkspaceResource(sources[1], "templates/report.md"),
+                WorkspaceResource(
+                    sources[0], "templates/generate_paper_summary/report.md"
+                ),
+                WorkspaceResource(
+                    sources[1], "templates/generate_paper_summary/report.md"
+                ),
             )
 
     def test_generic_tool_resource_subdirectory_can_be_installed(
@@ -485,7 +503,9 @@ class TestProjectLayout(unittest.TestCase):
         foreign.write_text("# Outside\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "outside its package"):
             self._fake_plan(
-                WorkspaceResource(foreign, "templates/foreign.md")
+                WorkspaceResource(
+                    foreign, "templates/generate_paper_summary/foreign.md"
+                )
             )
         other_tool = (
             Path(__file__).resolve().parents[2]
@@ -493,7 +513,9 @@ class TestProjectLayout(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "outside its package"):
             self._fake_plan(
-                WorkspaceResource(other_tool, "templates/config.json")
+                WorkspaceResource(
+                    other_tool, "templates/generate_paper_summary/config.json"
+                )
             )
 
     def test_missing_packaged_resource_fails_during_planning(self) -> None:
@@ -504,7 +526,9 @@ class TestProjectLayout(unittest.TestCase):
         missing = self.root / "not_packaged.md"
         with self.assertRaisesRegex(ValueError, "packaged resource"):
             self._fake_plan(
-                WorkspaceResource(missing, "templates/missing.md")
+                WorkspaceResource(
+                    missing, "templates/generate_paper_summary/missing.md"
+                )
             )
         self.assertFalse((root / "profile.ini").exists())
 
@@ -514,14 +538,16 @@ class TestProjectLayout(unittest.TestCase):
         root = self._project("code")
         outside = self.root / "outside.md"
         outside.write_text("unchanged", encoding="utf-8")
-        link = root / "templates" / "unsafe.md"
+        folder = templates_folder(root, "generate_paper_summary")
+        folder.mkdir()
+        link = folder / "unsafe.md"
         try:
             link.symlink_to(outside)
         except (NotImplementedError, OSError):
             self.skipTest("Symbolic links are unavailable")
         layout = ProjectLayout((WorkspaceResource(
             SHIPPED_TEMPLATES_DIR / "research_briefing.md",
-            "templates/unsafe.md",
+            "templates/generate_paper_summary/unsafe.md",
         ),))
         with self.assertRaisesRegex(ValueError, "link"):
             install_project_resources(root, layout)

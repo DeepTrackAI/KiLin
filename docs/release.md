@@ -1,5 +1,8 @@
 # Building and validating KíLín for macOS and Windows
 
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
 ## Scope and limitations
 
 The macOS application is an Apple Silicon launcher containing `uv`, a
@@ -17,12 +20,12 @@ macOS uses ad-hoc signing rather than Developer ID signing and is **not
 notarized**; Windows is unsigned. Gatekeeper or SmartScreen may block
 ordinary installation. No signing credentials are used by this workflow.
 
-The release sequence is `0.1.0b1` → `0.1.0rc1` → `0.1.0`, with Git tags
-`v0.1.0b1`, `v0.1.0rc1`, and `v0.1.0`. Installer specs must match the
-exact PyPI version. On macOS, `CFBundleShortVersionString` uses the numeric
-base (`0.1.0` for all three), while `CFBundleVersion` distinguishes beta,
-RC, and stable builds using numeric release stages: `0.1.1001`, `0.1.2001`,
-and `0.1.3000`, respectively. Later patch numbers occupy higher ranges.
+The release sequence is `0.1.0b1` → `0.1.0b2` → `0.1.0rc1` → `0.1.0`,
+with matching immutable Git tags. Installer specs must match the exact
+PyPI version. On macOS, `CFBundleShortVersionString` uses the numeric base
+(`0.1.0` for all four), while `CFBundleVersion` distinguishes the release
+stages: `0.1.1001`, `0.1.1002`, `0.1.2001`, and `0.1.3000`, respectively.
+Later patch numbers occupy higher ranges.
 On Windows, update comparisons use the semantic order beta < RC < stable.
 
 To build from the published PyPI version or from a checkout wheel:
@@ -46,14 +49,22 @@ On an Apple Silicon Mac with Xcode command-line tools, `uv`, and Python
 python -m pytest -q
 python -m tests
 KILIN_SKIP_FINDER_LAYOUT=1 bash setup/macos/build_app.sh --wheel
-bash tests/setup/check_macos_app.sh
+bash tests/setup/check_macos_app.sh --wheel
 ```
 
 The checker examines the generated application and disk image: bundled
 `uv` architecture, expanded launcher, Info.plist, ad-hoc code signature,
 DMG integrity, and the application and Applications shortcut in the
-mounted image. It does **not** install Python packages, exercise the
-real GUI, or establish Gatekeeper acceptance.
+mounted image. It verifies both exact bundle version strings against
+`pyproject.toml`, checks the expanded launcher installation source, and
+compares the mounted application's plist, launcher and uv with the build.
+It verifies the ad-hoc code signature of both the built and mounted app.
+For a bundled wheel it verifies the filename, internal name/version metadata
+and the SHA-256 checksum from the launcher in both copies. Use `--wheel`
+for a checkout-wheel build to reject a missing wheel; omit it to check a
+PyPI-pinned build. The checker requires Python 3.12 or later. It does
+**not** install Python packages, exercise the real GUI, or establish
+Gatekeeper acceptance.
 
 The `.github/workflows/macos_app.yml` workflow performs this native
 build and inspection on an Apple Silicon runner, plus the deterministic
@@ -102,9 +113,11 @@ Before sharing with trusted testers:
 5. Verify MLX and PyTorch repair guidance in the app-managed runtime,
    including when `pip` is unavailable. Test an explicit model download
    and a basic model answer when hardware and weights are available.
-6. Upgrade from an earlier build; check activation of the new runtime,
-   preservation of the previous one, interrupted installation recovery,
-   and that failed updates do not silently run an old release.
+6. Upgrade from an earlier build using the versioned runtime layout; check
+   activation of the new runtime, preservation of the previous one,
+   interrupted installation recovery, and that failed updates do not
+   silently run an old release. Verify that an obsolete `runtime/app`
+   installation is left untouched and never selected.
 7. Stop and reopen a saved project; verify conversations, checkpoints,
    traces, and project files survive the upgrade.
 
@@ -135,7 +148,15 @@ The installer holds only uv, an icon and the optional wheel:
   CPU build otherwise (PyPI alone has only the CPU build on Windows). A
   failure stops Setup with a message and the log
   `%LOCALAPPDATA%\kilin\runtime\install.log`; an earlier version is
-  untouched. After an update, other versions' runtimes are removed.
+  untouched. During a same-version reinstall, Setup first renames the old
+  runtime to `<version>.rollback` and installs the replacement at the
+  original path (Python virtual environments contain absolute paths).
+  On a failed installation or cancellation before Setup finishes installing
+  its files, the previous runtime is restored at that path. After a
+  successful installation, Setup renames the backup to `<version>.retired`
+  before cleanup. If the rename fails, the intact backup is kept instead.
+  Other versions' runtimes and retired directories are removed when
+  possible; intact rollback directories are not recursively deleted.
 - There is no licence page. As on macOS, the welcome dialog shows the
   terms of use on first launch and records their acceptance.
 - The Start-menu shortcut opens `kilin-gui.exe` without a console window.
@@ -148,6 +169,19 @@ The installer holds only uv, an icon and the optional wheel:
 If KíLín is already installed, Setup first compares versions and offers
 to upgrade (a newer installer), reinstall (the same version, for example
 to repair it) or install the older version, or to remove KíLín.
+
+Close KíLín and any other process using its runtime before installing or
+repairing it. A named mutex serializes instances of the updated Setup
+within the same Windows session.
+If Windows prevents moving the existing runtime, Setup stops without
+removing it. If Setup is forcibly terminated during a reinstall, or a
+locked file prevents rollback, the intact `<version>.rollback` directory
+is retained; rerun the same-version installer after closing the application
+to recover it. Do not delete that directory manually. The shortcut may be
+unusable until recovery finishes. A complete replacement requires room for
+both runtimes during the installation. Failure or cancellation can still
+leave Python downloads or a partial cache, but does not intentionally
+modify projects, preferences or user plugins.
 
 While uv installs, a progress page shows the percentage, the size
 downloaded and an estimate of the time left, above a list of the large
@@ -169,25 +203,38 @@ separate decision like Apple notarization.
 
 The `.github/workflows/windows_app.yml` workflow builds the installer with
 a checkout wheel on a Windows runner, installs it silently, checks the
-runtime, the shortcut and the repair variables, and uninstalls it. Every
-run uploads the unsigned installer as an Actions artifact. Release-tag
+runtime using its own Python in isolated mode (`-I`), verifies the import
+origin and exact application/distribution/manifest version agreement,
+imports the GUI and backend dependencies, checks the shortcut and repair
+variables, forces a same-version reinstall to fail without network access
+or cached packages, verifies rollback after both ordinary failure and a
+simulated interrupted reinstall, then reinstalls successfully and uninstalls.
+Every run uploads the unsigned installer as an Actions artifact. Release-tag
 runs additionally use this validated artifact in the GitHub Release.
 Before relying on a build, also test on a real Windows PC: first install,
-update over an earlier version, an NVIDIA computer, a model download and
-a basic answer.
+update over an earlier version, a failed same-version reinstall and
+recovery, an NVIDIA computer, a model download and a basic answer.
 
 ## Automatic native release assets
 
 Push an annotated tag matching the version in `pyproject.toml`, such as
-`v0.1.0b1`, after validating the tagged commit. The tag workflow checks
+`v0.1.0b2`, after validating the tagged commit. The tag workflow checks
 the generated PyPI README and calls both reusable platform workflows.
 It packages `KiLin-<version>-macos-arm64.dmg`,
 `KiLin-Setup-<version>.exe`, and `SHA256SUMS.txt` for that same tag.
 Beta (`b`) and release-candidate (`rc`) tags create GitHub prereleases;
 stable tags create ordinary releases. The publisher creates the GitHub
 Release only after **both** platform jobs succeed, or attaches to a
-pre-existing release without replacing any asset. Existing assets must
-be dealt with explicitly; reruns do not silently replace binaries.
+pre-existing release without replacing any asset. The tag validator and
+both native builders enforce the canonical version syntax in the
+[versioning policy](versioning.md#application-version). Before uploading,
+the publisher checks that the tag still resolves to the validated source
+commit, the existing release (if any) has the matching prerelease status,
+and none of the three intended asset names is already present. API errors
+stop publication rather than being treated as absence. Existing assets must
+be dealt with explicitly; reruns do not silently replace binaries. The
+preflight is not an atomic transaction with GitHub: do not concurrently
+change a tag, release, or its assets.
 
 The publishing job alone receives `contents: write` permission. Native
 build/test jobs run read-only and upload temporary Actions artifacts.
@@ -200,6 +247,9 @@ as a draft, attaching assets does not automatically publish that draft.
 Published immutable releases cannot accept further assets; create the
 tag before publishing a release manually. See the
 [public prerelease procedure](development.md#public-prerelease-sequence).
+Verify both native jobs, the published native asset names and checksums
+before explicitly approving and separately publishing the reviewed wheel
+and source distribution to PyPI.
 
 ## Native signing and notarization (deferred)
 
@@ -218,6 +268,21 @@ tagged source and artwork rights before upload. Follow the
 [README publication contract](readme_publication.md) and the
 [release checklist](development.md#public-prerelease-sequence).
 
+
+## Plugin acceptance before release
+
+Run both complete repository test runners and the distribution workflow at
+the exact release head. The distribution check verifies the source authoring
+pack and executes it through the isolated installed wheel. The native smoke
+workflows exercise platform lifecycle behavior; the Windows installer also
+checks that user plugin files survive reinstall and uninstall. The macOS
+launcher upgrade regression checks user plugin preservation separately from
+runtime installation. On each supported native platform, additionally open
+Settings > Plugins, validate and install a trusted example, close all runtimes,
+restart, verify availability, then update and remove it. Verify saved
+workspaces and user plugins survive application upgrades/removal. See
+[plugin authoring](PLUGIN_AUTHORING.md). Native dialog and real-model checks
+are not established by the model-free checker alone.
 
 ## Related
 

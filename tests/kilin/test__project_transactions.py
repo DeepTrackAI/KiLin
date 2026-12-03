@@ -53,7 +53,8 @@ class TestProjectTransaction(unittest.TestCase):
         project = initialize_project(workspace, "literature")
         self.assertTrue((project.root / "profile.ini").is_file())
         self.assertTrue(
-            (project.root / "templates/research_briefing.md").is_file()
+            (project.root / "templates/generate_paper_summary"
+             / "research_briefing.md").is_file()
         )
 
     def test_partial_resource_copy_is_rolled_back(self) -> None:
@@ -74,7 +75,8 @@ class TestProjectTransaction(unittest.TestCase):
                 initialize_project(workspace, "literature")
         self.assertFalse((workspace / "profile.ini").exists())
         self.assertFalse(
-            (workspace / "templates/research_briefing.md").exists()
+            (workspace / "templates/generate_paper_summary"
+             / "research_briefing.md").exists()
         )
 
     def test_final_profile_commit_failure_preserves_user_files(self) -> None:
@@ -103,7 +105,8 @@ class TestProjectTransaction(unittest.TestCase):
 
         def inspect_commit(path, text):
             self.assertTrue(
-                (workspace / "templates/research_briefing.md").is_file()
+                (workspace / "templates/generate_paper_summary"
+                 / "research_briefing.md").is_file()
             )
             self.assertTrue((workspace / "outputs").is_dir())
             self.assertFalse((workspace / "profile.ini").exists())
@@ -160,7 +163,8 @@ class TestProjectTransaction(unittest.TestCase):
         root = self.root / "existing"
         root.mkdir()
         project = initialize_project(root, "literature")
-        deleted = project.root / "templates/research_briefing.md"
+        deleted = (project.root / "templates/generate_paper_summary"
+                   / "research_briefing.md")
         deleted.unlink()
         open_project(root)
         self.assertFalse(deleted.exists())

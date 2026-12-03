@@ -39,6 +39,7 @@ class TestSourceFirstBudget(unittest.TestCase):
             "memory", retrieval_count=1,
             source_first=(3, True), source_limits=budget,
             source_report=details,
+            scope_mode="project",
         )
         self.assertEqual(len({item.path for item in evidence}), 3)
         self.assertLessEqual(len(evidence), 5)
@@ -75,6 +76,8 @@ class TestSourceFirstBudget(unittest.TestCase):
             mocks.retrieve.call_args.kwargs["scope"],
             [Path("new.pdf"), Path("old.pdf")],
         )
+        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
+                         "restricted")
         self.assertEqual(session.chat_session.reply.call_count, 1)
 
     def test_oversized_chunks_do_not_bypass_expansion_budget(self):
@@ -93,6 +96,7 @@ class TestSourceFirstBudget(unittest.TestCase):
         session.indexes.lexical = build_lexical_index(session.chunks)
         evidence = session._retrieve(
             "memory", source_first=(3, True), source_limits=budget,
+            scope_mode="project",
         )
         self.assertLessEqual(len(evidence), 3)
         self.assertLessEqual(evidence_tokens(evidence), 100)
@@ -156,6 +160,8 @@ class TestSourceFirstBudget(unittest.TestCase):
         self.assertEqual(
             mocks.retrieve.call_args.kwargs["scope"], ()
         )
+        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
+                         "project")
         self.assertIn("1 of 2 requested sources", answer)
 
     def test_bounded_answer_does_not_claim_exhaustive_coverage(self):
@@ -180,7 +186,7 @@ class TestSourceFirstBudget(unittest.TestCase):
     def test_unindexed_sources_are_reported_separately(self):
         session = fixtures._session()
         session.chunks = [chunk("a", "first", path="a.pdf")]
-        session._current_source_manifest = {
+        session._current_index_source_state = {
             "files": {
                 "a.pdf": {"size_bytes": 10},
                 "scanned.pdf": {"size_bytes": 1000},

@@ -1,7 +1,7 @@
 """Verify core-owned router configuration without GUI or loaded models.
 
-Use temporary project settings to exercise precedence, legacy input,
-validation, and atomic persistence independently of desktop preferences.
+Use temporary project settings to exercise precedence, obsolete-file
+isolation, validation, and atomic persistence independently of the GUI.
 
 """
 
@@ -61,55 +61,35 @@ class TestRouterSettings(unittest.TestCase):
                 )
         self.assertNotIn("[router]", self.profile.read_text())
 
-    def test_saved_router_precedes_override_default_and_legacy(self) -> None:
-        """Saved router IDs are authoritative for core and GUI users."""
+    def test_saved_router_precedes_override_default(self) -> None:
+        """Use initial choices only for backends without a saved router."""
 
-        (self.root / "effort_levels.json").write_text(
-            json.dumps({"router": {BACKEND_MLX: "example/legacy"}}),
-            encoding="utf-8",
-        )
-        self.assertEqual(
-            model_settings.read_router_model(self.root, BACKEND_MLX),
-            "example/legacy",
-        )
-        model_settings.write_router_model(
-            self.root, BACKEND_MLX, " example/saved "
-        )
-        for reader in (model_settings.read_router_model,
-                       gui_settings.read_router_model,
-                       kilin.read_router_model):
-            self.assertEqual(
-                reader(
-                    self.root, BACKEND_MLX,
-                    default_model="example/application",
-                ),
-                "example/saved",
-            )
-        self.assertEqual(
-            model_settings.read_router_model(self.root, BACKEND_TORCH),
-            model_settings.default_router_model(BACKEND_TORCH),
-        )
-
-    def test_gui_preference_initializes_missing_saved_router(self) -> None:
-        """An initial preference does not override a saved model."""
-
-        self.assertEqual(
-            model_settings.read_router_model(
-                self.root, BACKEND_TORCH,
-                default_model="example/gui-preference",
-            ),
-            "example/gui-preference",
-        )
-        model_settings.write_router_model(
-            self.root, BACKEND_TORCH, "example/project"
-        )
-        self.assertEqual(
-            model_settings.read_router_model(
-                self.root, BACKEND_TORCH,
-                default_model="example/gui-preference",
-            ),
-            "example/project",
-        )
+        for backend in (BACKEND_MLX, BACKEND_TORCH):
+            with self.subTest(backend=backend):
+                self.assertEqual(
+                    model_settings.read_router_model(self.root, backend),
+                    model_settings.default_router_model(backend),
+                )
+                self.assertEqual(
+                    model_settings.read_router_model(
+                        self.root, backend,
+                        default_model="example/application",
+                    ),
+                    "example/application",
+                )
+                model_settings.write_router_model(
+                    self.root, backend, " example/saved "
+                )
+                for reader in (model_settings.read_router_model,
+                               gui_settings.read_router_model,
+                               kilin.read_router_model):
+                    self.assertEqual(
+                        reader(
+                            self.root, backend,
+                            default_model="example/application",
+                        ),
+                        "example/saved",
+                    )
 
     def test_atomic_write_preserves_unrelated_options(self) -> None:
         """Editing the router must not change other project options."""
@@ -157,24 +137,38 @@ class TestRouterSettings(unittest.TestCase):
         with self.assertRaises(ValueError):
             model_settings.read_router_model(self.root, BACKEND_MLX)
 
-    def test_legacy_configuration_does_not_modify_project(self) -> None:
-        """Read legacy router settings without performing migration."""
+    def test_obsolete_router_file_is_ignored_without_writes(self) -> None:
+        """Ignore valid and malformed sidecars, including saved routers."""
 
         old = self.root / "effort_levels.json"
-        old.write_text(
+        for contents in (
             json.dumps({"router": {BACKEND_TORCH: "example/old"}}),
-            encoding="utf-8",
+            "{invalid",
+        ):
+            with self.subTest(contents=contents):
+                old.write_text(contents, encoding="utf-8")
+                before = self.profile.read_bytes()
+                old_before = old.read_bytes()
+                self.assertEqual(
+                    model_settings.read_router_model(self.root, BACKEND_TORCH),
+                    model_settings.default_router_model(BACKEND_TORCH),
+                )
+                self.assertEqual(
+                    model_settings.read_router_model(
+                        self.root, BACKEND_TORCH,
+                        default_model="example/application",
+                    ),
+                    "example/application",
+                )
+                self.assertEqual(self.profile.read_bytes(), before)
+                self.assertEqual(old.read_bytes(), old_before)
+        model_settings.write_router_model(
+            self.root, BACKEND_TORCH, "example/saved"
         )
-        profile_before = self.profile.read_bytes()
         self.assertEqual(
             model_settings.read_router_model(self.root, BACKEND_TORCH),
-            "example/old",
+            "example/saved",
         )
-        self.assertEqual(self.profile.read_bytes(), profile_before)
-        self.assertTrue(old.exists())
-        old.write_text("{invalid", encoding="utf-8")
-        with self.assertRaises(json.JSONDecodeError):
-            model_settings.read_router_model(self.root, BACKEND_TORCH)
 
 
 if __name__ == "__main__":

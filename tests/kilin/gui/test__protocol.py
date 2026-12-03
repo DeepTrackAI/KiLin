@@ -19,7 +19,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from kilin._model_completion import GenerationCancelled
 from kilin.gui import engine
@@ -70,7 +70,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
         """Map existing command names to the corresponding engine calls."""
 
         samples = [
-            ({"action": "startup"}, "startup"),
             ({"action": "readiness"}, "readiness"),
             (
                 {"action": "install_required_models"},
@@ -111,14 +110,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
             (
                 {"action": "saved_projects", "workspace": "/parent"},
                 "list_saved_projects",
-            ),
-            (
-                {
-                    "action": "saved_project",
-                    "type_id": "code",
-                    "workspace": "/parent",
-                },
-                "find_saved_project",
             ),
             (
                 {
@@ -223,6 +214,33 @@ class TestGUIProtocolCommands(unittest.TestCase):
                 self.assertEqual(
                     getattr(worker, method).call_count, expected
                 )
+
+    def test_retired_discovery_commands_are_rejected(self) -> None:
+        """Reject retired commands and keep the catalog available."""
+
+        worker, events = self._run([
+            json.dumps({"action": "startup"}),
+            json.dumps({"action": "saved_project", "type_id": "code",
+                        "workspace": "/parent"}),
+            json.dumps({"action": "saved_projects", "workspace": ""}),
+        ])
+        self.assertEqual(events, [
+            {"event": "error", "message": "Unknown command."},
+            {"event": "error", "message": "Unknown command."},
+        ])
+        worker.list_saved_projects.assert_called_once_with("")
+        worker.startup.assert_not_called()
+        worker.find_saved_project.assert_not_called()
+
+    def test_semantic_source_command_forwards_exact_request(self):
+        """Preserve the command envelope through the JSON-line dispatcher."""
+        request = {"operation": "apply", "request_id": 3,
+                   "project": "/project", "preview_id": "opaque"}
+        worker, events = self._run([json.dumps({
+            "action": "source_organization", "request": request,
+        })])
+        worker.source_organization.assert_called_once_with(request)
+        self.assertFalse(any(event["event"] == "error" for event in events))
 
     def test_obsolete_timeline_writer_is_not_an_engine_command(
         self,
@@ -765,18 +783,118 @@ class TestGUIProtocolEvents(unittest.TestCase):
             "memory_status", "memory_sync_started", "memory_synced",
             "memory_sync_failed", "memory_messages", "memory_exclusion",
             "memory_summaries",
-            "message_feedback",
+            "message_feedback", "plugins",
             "progress", "projects", "projects_folder", "readiness",
             "question_suggestions",
             "projects_folder_cancelled", "projects_folder_failed",
             "reference_error",
             "reference_preview", "reset", "settings", "source_changes",
             "sources_checked", "status", "stopped", "tool_settings",
+            "source_organization", "source_organization_lifecycle",
             "settings_info", "settings_info_failed", "project_behavior",
             "terms_acceptance_failed", "terms_acceptance_saved",
             "trace_ready",
-            "usage_progress",
+            "usage_progress", "versions",
         })
+
+
+class TestWindowShutdown(unittest.TestCase):
+    """Exercise the window's process policy without starting a Qt window."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            cls.window = importlib.import_module("kilin.gui.window")
+        except ModuleNotFoundError as error:
+            if error.name and error.name.startswith("PySide6"):
+                raise unittest.SkipTest("PySide6 is not installed") from error
+            raise
+
+    def _window(self, state):
+        fake = MagicMock()
+        fake._closing = False
+        fake._stopping = False
+        fake._pending = [{"action": "readiness"}]
+        fake._stdout = bytearray()
+        fake.process.state.return_value = state
+        return fake
+
+    def test_shutdown_closes_input_and_waits_before_any_kill(self):
+        window = self.window
+        for state in (window.QProcess.ProcessState.Starting,
+                      window.QProcess.ProcessState.Running):
+            with self.subTest(state=state):
+                fake = self._window(state)
+                fake.process.waitForFinished.return_value = True
+                window.ChatWindow._shutdown_engine(fake)
+                self.assertTrue(fake._closing)
+                self.assertEqual(fake._pending, [])
+                fake._cancel_timer.stop.assert_called_once_with()
+                self.assertEqual(fake.process.mock_calls, [
+                    call.state(), call.closeWriteChannel(),
+                    call.waitForFinished(window.SHUTDOWN_GRACE_MS),
+                ])
+                # aboutToQuit may follow the window close event.
+                window.ChatWindow._shutdown_engine(fake)
+                fake.process.closeWriteChannel.assert_called_once_with()
+                fake.process.waitForFinished.assert_called_once_with(
+                    window.SHUTDOWN_GRACE_MS
+                )
+
+    def test_shutdown_timeout_kills_only_a_still_running_child(self):
+        window = self.window
+        fake = self._window(window.QProcess.ProcessState.Running)
+        fake.process.waitForFinished.side_effect = [False, True]
+        window.ChatWindow._shutdown_engine(fake)
+        self.assertEqual(fake.process.mock_calls, [
+            call.state(), call.closeWriteChannel(),
+            call.waitForFinished(window.SHUTDOWN_GRACE_MS),
+            call.state(), call.kill(),
+            call.waitForFinished(window.SHUTDOWN_GRACE_MS),
+        ])
+
+    def test_shutdown_handles_an_exit_during_the_wait(self):
+        window = self.window
+        state = window.QProcess.ProcessState
+        fake = self._window(state.Running)
+        fake.process.state.side_effect = [state.Running, state.NotRunning]
+        fake.process.waitForFinished.return_value = False
+        window.ChatWindow._shutdown_engine(fake)
+        fake.process.kill.assert_not_called()
+        fake.process.waitForFinished.assert_called_once_with(
+            window.SHUTDOWN_GRACE_MS
+        )
+
+    def test_shutdown_with_no_child_does_not_start_or_wait(self):
+        window = self.window
+        fake = self._window(window.QProcess.ProcessState.NotRunning)
+        window.ChatWindow._shutdown_engine(fake)
+        self.assertTrue(fake._closing)
+        self.assertEqual(fake._pending, [])
+        self.assertEqual(fake.process.mock_calls, [call.state()])
+        fake._start_engine.assert_not_called()
+
+    def test_closing_suppresses_commands_restarts_and_late_events(self):
+        window = self.window
+        fake = self._window(window.QProcess.ProcessState.Running)
+        fake._closing = True
+        fake._pending.clear()
+        fake._recovery_event = {"event": "backend_restarted"}
+        fake.process.readAllStandardOutput.return_value = (
+            b'{"event":"answered"}\n'
+        )
+        window.ChatWindow._send_command(fake, {"action": "readiness"})
+        window.ChatWindow._send_pending(fake)
+        window.ChatWindow._read_events(fake)
+        window.ChatWindow._process_started(fake)
+        window.ChatWindow._process_finished(fake)
+        window.ChatWindow._stop_operation(fake)
+        self.assertEqual(fake._pending, [])
+        self.assertEqual(fake._stdout, bytearray())
+        fake.process.write.assert_not_called()
+        fake.process.kill.assert_not_called()
+        fake._start_engine.assert_not_called()
+        fake.bridge.event.emit.assert_not_called()
 
 
 class TestGUIProtocolBridge(unittest.TestCase):
@@ -830,6 +948,17 @@ class TestGUIProtocolBridge(unittest.TestCase):
             },
         ])
 
+    def test_saved_project_catalog_is_the_only_discovery_slot(self):
+        """Forward the canonical catalog command, not a type-filtered one."""
+
+        self.bridge.listSavedProjects("")
+        self.bridge.listSavedProjects("/parent/project")
+        self.assertEqual(self.commands, [
+            {"action": "saved_projects", "workspace": ""},
+            {"action": "saved_projects", "workspace": "/parent/project"},
+        ])
+        self.assertFalse(hasattr(self.bridge, "findSavedProject"))
+
     def test_invalid_open_sources_emit_local_error(self) -> None:
         """Reject non-list sources before they enter the child process."""
 
@@ -842,6 +971,24 @@ class TestGUIProtocolBridge(unittest.TestCase):
             [json.loads(event) for event in self.events],
             [{"event": "error", "message": "Invalid sources."}],
         )
+
+    def test_source_organization_command_forwarding(self) -> None:
+        """Forward the exact envelope; leave semantic checks to the core."""
+        request = {
+            "project": "/project", "request_id": 1, "operation": "preview",
+            "revision": 0, "sha256": "a" * 64,
+            "edits": [{"kind": "role", "path": "nested/a.md",
+                       "role": "primary"}],
+        }
+        self.bridge.sourceOrganization(json.dumps(request))
+        self.assertEqual(self.commands, [{
+            "action": "source_organization", "request": request,
+        }])
+        self.bridge.sourceOrganization("{")
+        self.assertEqual(len(self.commands), 1)
+        self.assertEqual([json.loads(event) for event in self.events], [{
+            "event": "error", "message": "Invalid source command JSON.",
+        }])
 
     def test_tool_settings_command_payloads(self) -> None:
         """Ask for the tools; save one tool's settings as an object."""
@@ -1049,14 +1196,12 @@ class TestGUIProtocolBridge(unittest.TestCase):
             return_value=Path("/sandbox"),
         ), patch.object(
             window, "saved_workspace_folder", return_value="/Gone/Projects",
-        ), patch.object(
-            window, "available_legacy_workspace_directory", return_value=None,
         ):
             self.bridge.requestProjectsFolder()
         self.assertEqual(json.loads(self.events[-1]), {
             "event": "projects_folder", "folder": str(Path("/sandbox")),
             "standard": str(Path("/sandbox")), "saved": "/Gone/Projects",
-            "legacy": "", "missing": True,
+            "missing": True,
         })
         with patch.object(
             window, "standard_workspace_directory",
@@ -1066,36 +1211,22 @@ class TestGUIProtocolBridge(unittest.TestCase):
         self.assertEqual(chosen, [str(Path("/sandbox"))])
         self.assertEqual(self.commands, [])
 
-    def test_previous_projects_choice_is_explicit_and_revalidated(
-        self,
-    ) -> None:
-        """Only a real legacy candidate can be passed to folder selection."""
+    def test_browse_accepts_an_explicit_existing_folder(self) -> None:
+        """Browse can select any directory without a discovery feature."""
 
         window = importlib.import_module("kilin.gui.window")
-        old = Path("/previous/kilin/workspaces")
         chosen: list[str] = []
         self.bridge.projectsFolderChosen.connect(chosen.append)
-        with patch.object(
-            window, "available_legacy_workspace_directory",
-            return_value=old,
-        ):
-            self.bridge.requestProjectsFolder()
-            self.bridge.useLegacyProjectsFolder()
-        self.assertEqual(
-            json.loads(self.events[-1])["legacy"], str(old)
-        )
-        self.assertEqual(chosen, [str(old)])
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary).resolve() / "previous/workspaces"
+            folder.mkdir(parents=True)
+            with patch.object(window, "QFileDialog") as picker:
+                picker.getExistingDirectory.return_value = str(folder)
+                self.bridge.chooseProjectsFolder()
+            self.assertEqual(chosen, [str(folder)])
+            self.assertEqual(list(folder.iterdir()), [])
         self.assertEqual(self.commands, [])
-        with patch.object(
-            window, "available_legacy_workspace_directory",
-            return_value=None,
-        ):
-            self.bridge.useLegacyProjectsFolder()
-        self.assertEqual(chosen, [str(old)])
-        self.assertEqual(
-            json.loads(self.events[-1])["event"],
-            "projects_folder_failed",
-        )
+        self.assertEqual(self.events, [])
 
     def test_cancelled_projects_folder_dialog_emits_its_own_event(
         self,

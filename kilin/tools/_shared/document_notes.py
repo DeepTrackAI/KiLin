@@ -53,6 +53,8 @@ Examples
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from collections.abc import Mapping, Sequence
 import re
 from time import perf_counter
@@ -333,6 +335,7 @@ def take_notes(
     what: str = "document",
     whole: bool = True,
     failures: list[dict[str, object]] | None = None,
+    paths: Sequence[Path] | None = None,
 ) -> list[tuple[int, list[str]]]:
     """Take checked notes on each part of a document with the model.
 
@@ -359,6 +362,9 @@ def take_notes(
         Collect independent failed parts and continue when supplied. Failed
         parts are omitted from notes, never represented as NOTHING. None
         retains strict failure propagation.
+    paths: Sequence[Path] | None, optional
+        Physical identity for each passage. Group-reading callers plan
+        parts within a single member and retain global citation numbers.
 
     Returns
     -------
@@ -378,20 +384,22 @@ def take_notes(
 
     notes: list[tuple[int, list[str]]] = []
     for number, part in enumerate(parts, start=1):
+        member = paths[part[0]].as_posix() if paths is not None else name
         if not whole:
-            message = f"Reading the most relevant passages: {name}"
+            label = "selected" if paths is not None else "most relevant"
+            message = f"Reading {label} passages: {member}"
         elif len(parts) == 1:
-            message = f"Reading the whole {what}: {name}"
+            message = f"Reading the whole {what}: {member}"
         else:
             message = (
                 f"Reading the whole {what} (part {number} of "
-                f"{len(parts)}): {name}"
+                f"{len(parts)}): {member}"
             )
         context.progress(message, current=number, total=len(parts))
         started = perf_counter()
         system, prompt = notes_prompt(
             task,
-            name,
+            member,
             number,
             len(parts),
             [(index + 1, texts[index]) for index in part],
@@ -408,7 +416,7 @@ def take_notes(
             if failures is None:
                 raise
             failure = {
-                "item": f"{name}, reading part {number}",
+                "item": f"{member}, reading part {number}",
                 "part": number, "passages": len(part),
                 "passage_numbers": [index + 1 for index in part],
                 **error.to_dict(),
@@ -436,6 +444,8 @@ def take_notes(
             "notes": len(lines),
             "seconds": round(perf_counter() - started, 2),
         }
+        if paths is not None:
+            data["path"] = member
         if context.trace.include_content:
             data["raw"] = reply
         context.trace.emit(

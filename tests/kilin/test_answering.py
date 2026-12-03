@@ -13,6 +13,7 @@ loading models or accessing the network.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -866,6 +867,47 @@ class TestRouting(unittest.TestCase):
                     self.assertIn("set by the question's wording",
                                   decision.fallback)
 
+    def test_recorded_source_grounding_and_overview_requests(self) -> None:
+        """Preserve source-based drafting and ordinary evidence queries."""
+
+        cases = (
+            ("literature", "Summarize the acquisition and analysis "
+             "parameters reported in the new notes, with evidence for each.",
+             "question_answering", "question_answering"),
+            ("literature", "Summarize article.tex.",
+             "question_answering", "paper_overview"),
+            ("writing", "Write a concise abstract from study_a.txt. "
+             "Preserve the reported sample size, drift values and units; "
+             "identify the data as synthetic.", "writing", "grounded_writing"),
+            ("writing", "Suggest a clearer abstract for article.tex, keeping "
+             "its scientific meaning and LaTeX commands.",
+             "writing", "grounded_writing"),
+            ("writing", "Rewrite the paragraph about retrieval-augmented "
+             "generation in article.tex for clarity.",
+             "grounded_writing", "grounded_writing"),
+            ("writing", "Rewrite this abstract for clarity.",
+             "grounded_writing", "writing"),
+            ("creative_brainstorming", "Design a feasible first experiment "
+             "using the constraints in constraints.md and state a falsifying "
+             "result.", "develop_idea", "grounded_ideation"),
+            ("creative_brainstorming", "Invent three wild ideas from "
+             "imagination alone.", "open_ideation", "open_ideation"),
+        )
+        for kind, question, routed, expected in cases:
+            with self.subTest(kind=kind, question=question):
+                config = project_type(kind)
+                reply = json.dumps({"intent": routed, "standalone": True})
+                with patch.object(answering, "side_reply",
+                                  return_value=reply):
+                    decision = answering.route_question(
+                        object(), config, [], question,
+                    )
+                self.assertEqual(decision.intent, expected)
+                if expected in ("grounded_writing", "grounded_ideation"):
+                    self.assertEqual(
+                        config.intents[expected].retrieval_mode, "search",
+                    )
+
     def test_code_routing_cues_preserve_listing_and_generation(
         self,
     ) -> None:
@@ -956,6 +998,397 @@ class TestRouting(unittest.TestCase):
         self.assertTrue(decision.standalone)
         self.assertEqual(decision.related_turn_ids, ())
         self.assertEqual(decision.intent, self.config.default_intent)
+
+
+class TestHistoryPrerequisites(unittest.TestCase):
+    """Require usable active-chat history before offering follow-up intents."""
+
+    def setUp(self) -> None:
+        self.code = project_type("code")
+        self.question = (
+            "Where does KíLín decide which earlier turns enter the prompt?"
+        )
+        self.followups = (
+            "source_context", "refine_results", "conversation_followup",
+            "rephrase_previous",
+        )
+
+    def test_prompt_offers_only_eligible_intents_across_project_types(
+        self,
+    ) -> None:
+        """Exclude by declarations, not by project type or intent name."""
+        expected = {
+            "code": self.followups,
+            "literature": self.followups,
+            "reviewing": ("source_context",),
+            "writing": (),
+            "grounded_brainstorming": (),
+            "creative_brainstorming": (),
+        }
+        for kind, unavailable in expected.items():
+            with self.subTest(kind=kind):
+                config = project_type(kind)
+                reply = json.dumps({
+                    "intent": config.default_intent, "standalone": True,
+                })
+                with patch.object(answering, "side_reply",
+                                  return_value=reply) as router:
+                    decision = answering.route_question(
+                        object(), config, [], self.question,
+                    )
+                router.assert_called_once()
+                self.assertEqual(decision.intent, config.default_intent)
+                prompt = router.call_args.args[2]
+                for name in config.intents:
+                    self.assertEqual(f"- {name}:" in prompt,
+                                     name not in unavailable, name)
+                self.assertNotIn('Example for intent', prompt)
+
+    def test_rejects_followup_choices_without_eligible_history(self) -> None:
+        """Even an ignored prompt restriction cannot restore a follow-up."""
+        greeting = _turn("Hi", "Hello.", (), intent="small_talk")
+        useful = _turn("Explain fitting", "Fit a model.")
+        cases = (
+            ("empty", [], frozenset()),
+            ("small talk", [greeting], frozenset()),
+            ("rejected", [useful], frozenset({1})),
+            ("mixed skipped", [greeting, useful], frozenset({2})),
+        )
+        for label, turns, rejected in cases:
+            for name in self.followups:
+                with self.subTest(history=label, intent=name):
+                    reply = json.dumps({
+                        "intent": name, "standalone": True,
+                    })
+                    with patch.object(answering, "side_reply",
+                                      return_value=reply) as router:
+                        decision = answering.route_question(
+                            object(), self.code, turns, self.question,
+                            excluded_turn_ids=rejected,
+                        )
+                    self.assertEqual(decision.intent, "code_explanation")
+                    self.assertEqual(decision.related_turn_ids, ())
+                    self.assertIn("no eligible earlier turn",
+                                  decision.fallback)
+                    self.assertEqual(router.call_count, 2)
+                    for call in router.call_args_list:
+                        prompt = call.args[2]
+                        self.assertIn("Earlier turns:\nnone", prompt)
+                        for forbidden in self.followups:
+                            self.assertNotIn(f"- {forbidden}:", prompt)
+
+    def test_reroute_can_select_a_nondefault_eligible_intent(self) -> None:
+        """A wrong first choice does not force the default unnecessarily."""
+        replies = (
+            '{"intent": "source_context", "standalone": true}',
+            '{"intent": "debugging", "standalone": true}',
+        )
+        with patch.object(answering, "side_reply",
+                          side_effect=replies) as router:
+            decision = answering.route_question(
+                object(), self.code, [], self.question,
+            )
+        self.assertEqual(decision.intent, "debugging")
+        self.assertEqual(decision.raw, replies[0])
+        self.assertIn("source_context replaced by debugging",
+                      decision.fallback)
+        self.assertEqual(router.call_count, 2)
+
+    def test_retry_error_cannot_restore_an_unavailable_default(self) -> None:
+        """Use a safe fallback even if the second router call fails."""
+        config = replace(self.code, default_intent="conversation_followup")
+        replies = (
+            '{"intent": "source_context", "standalone": true}',
+            RuntimeError("router offline"),
+        )
+        with patch.object(answering, "side_reply",
+                          side_effect=replies) as router:
+            decision = answering.route_question(
+                object(), config, [], self.question,
+            )
+        self.assertEqual(decision.intent, "code_explanation")
+        self.assertEqual(decision.related_turn_ids, ())
+        self.assertEqual(router.call_count, 2)
+        self.assertIn("no eligible earlier turn", decision.fallback)
+
+    def test_wording_reroute_retains_hard_exclusions(self) -> None:
+        """A retry due to wording cannot choose a history-only tool."""
+        config = project_type("literature")
+        replies = (
+            '{"intent": "reference_check", "standalone": true}',
+            '{"intent": "source_context", "standalone": true}',
+        )
+        with patch.object(answering, "side_reply",
+                          side_effect=replies) as router:
+            decision = answering.route_question(
+                object(), config, [], "How does the sensor work?",
+            )
+        self.assertEqual(decision.intent, config.default_intent)
+        self.assertEqual(router.call_count, 2)
+        prompt = router.call_args.args[2]
+        self.assertNotIn("- reference_check:", prompt)
+        for name in self.followups:
+            self.assertNotIn(f"- {name}:", prompt)
+
+    def test_refinement_cue_cannot_bypass_missing_history(self) -> None:
+        """A built-in wording cue needs the same prerequisite as routing."""
+        config = project_type("literature")
+        question = "Of the passages you previously listed, which discuss X?"
+        reply = '{"intent": "question_answering", "standalone": true}'
+        for turns, expected in (
+            ([], "question_answering"),
+            ([_turn("List passages", "X is discussed [1].")],
+             "refine_results"),
+        ):
+            with self.subTest(history=bool(turns)), patch.object(
+                answering, "side_reply", return_value=reply
+            ) as router:
+                decision = answering.route_question(
+                    object(), config, turns, question,
+                )
+                self.assertEqual(decision.intent, expected)
+                self.assertEqual(decision.related_turn_ids,
+                                 (1,) if turns else ())
+                router.assert_called_once()
+
+    def test_eligible_cue_after_an_unavailable_cue_is_not_lost(self) -> None:
+        """Filter cue matches before applying their configured order."""
+        pattern = re.compile(r"\bcalibration\b", re.I)
+        intents = {
+            name: replace(self.code.intents[name], cues=(pattern,))
+            for name in ("source_context", "debugging")
+        }
+        intents["code_explanation"] = self.code.intents["code_explanation"]
+        config = replace(self.code, intents=intents)
+        reply = '{"intent": "code_explanation", "standalone": true}'
+        with patch.object(answering, "side_reply", return_value=reply):
+            decision = answering.route_question(
+                object(), config, [], "Explain calibration.",
+            )
+        self.assertEqual(decision.intent, "debugging")
+
+    def test_shortcut_cannot_bypass_missing_history(self) -> None:
+        """Custom whole-message shortcuts obey history prerequisites."""
+        pattern = re.compile(r"show the context", re.I)
+        followup = replace(self.code.intents["source_context"],
+                           shortcuts=(pattern,))
+        intents = {**self.code.intents, "source_context": followup}
+        config = replace(self.code, intents=intents)
+        reply = '{"intent": "code_explanation", "standalone": true}'
+        with patch.object(answering, "side_reply",
+                          return_value=reply) as router:
+            decision = answering.route_question(
+                object(), config, [], "Show the context.",
+            )
+        self.assertEqual(decision.intent, "code_explanation")
+        self.assertIsNone(decision.shortcut)
+        router.assert_called_once()
+
+    def test_followups_stay_available_with_one_usable_turn(self) -> None:
+        """An eligible answer need not be latest or contain citations."""
+        turns = [
+            _turn("Explain calibration", "It uses a fixed reference.", ()),
+            _turn("Thanks", "You're welcome.", (), intent="small_talk"),
+            _turn("Another answer", "Excluded."),
+        ]
+        for name in self.followups:
+            with self.subTest(intent=name):
+                reply = json.dumps({"intent": name, "standalone": False})
+                with patch.object(answering, "side_reply",
+                                  return_value=reply) as router:
+                    decision = answering.route_question(
+                        object(), self.code, turns, "Explain that further.",
+                        excluded_turn_ids=frozenset({3}),
+                    )
+                self.assertEqual(decision.intent, name)
+                self.assertEqual(decision.related_turn_ids, (1,))
+                self.assertFalse(decision.standalone)
+                prompt = router.call_args.args[2]
+                for allowed in self.followups:
+                    self.assertIn(f"- {allowed}:", prompt)
+                self.assertIn("Turn 1:", prompt)
+                self.assertNotIn("Turn 2:", prompt)
+                self.assertNotIn("Turn 3:", prompt)
+                router.assert_called_once()
+
+    def test_stored_no_history_policy_remains_authoritative(self) -> None:
+        """A saved source-free turn may have a changed current intent."""
+        turn = _turn("Old task", "Old answer.", (),
+                     intent="code_explanation")
+        turn.parameters.update({
+            "intent_history_policy": "none",
+            "intent_retrieval_mode": "none",
+            "intent_tool_used": False,
+        })
+        reply = '{"intent": "source_context", "standalone": true}'
+        with patch.object(answering, "side_reply",
+                          return_value=reply) as router:
+            decision = answering.route_question(
+                object(), self.code, [turn], self.question,
+            )
+        self.assertEqual(decision.intent, "code_explanation")
+        self.assertNotIn("Turn 1:", router.call_args.args[2])
+
+    def test_conditional_writing_tool_is_available_on_first_turn(self) -> None:
+        """Conditional follow-up metadata is not a hard prerequisite."""
+        for kind in ("literature", "reviewing", "writing"):
+            config = project_type(kind)
+            for question in (
+                "Check the grammar of draft.tex.",
+                "Rewrite line 75 of draft.tex.",
+            ):
+                with self.subTest(kind=kind, question=question):
+                    reply = '{"intent": "writing_check", "standalone": true}'
+                    with patch.object(answering, "side_reply",
+                                      return_value=reply) as router:
+                        decision = answering.route_question(
+                            object(), config, [], question,
+                        )
+                    self.assertEqual(decision.intent, "writing_check")
+                    self.assertEqual(decision.related_turn_ids, ())
+                    self.assertIn("- writing_check:",
+                                  router.call_args.args[2])
+                    router.assert_called_once()
+
+    def test_custom_tool_and_reuse_intent_use_the_same_contract(self) -> None:
+        """Use the registered tool declaration, not a built-in name list."""
+        name = "external_followup"
+        registry = dict(answering.registered_tools())
+        registry[name] = replace(registry["show_source"], name=name)
+        followup = self.code.intents["source_context"]
+        intents = {
+            "inspect_previous": replace(
+                followup, intent_id="inspect_previous",
+                tool=replace(followup.tool, name=name),
+            ),
+            "reuse_notes": replace(
+                self.code.intents["conversation_followup"],
+                intent_id="reuse_notes",
+            ),
+            "code_explanation": self.code.intents["code_explanation"],
+        }
+        config = replace(self.code, intents=intents)
+        for selected in ("inspect_previous", "reuse_notes"):
+            for turns in ([], [_turn("Explain X", "X is a value.")]):
+                with self.subTest(intent=selected, history=bool(turns)):
+                    reply = json.dumps({"intent": selected})
+                    with (
+                        patch.object(answering, "registered_tools",
+                                     return_value=registry),
+                        patch.object(answering, "side_reply",
+                                     return_value=reply) as router,
+                    ):
+                        decision = answering.route_question(
+                            object(), config, turns, "Explain that further.",
+                        )
+                    self.assertEqual(decision.intent, selected if turns
+                                     else "code_explanation")
+                    self.assertEqual(f"- {selected}:" in
+                                     router.call_args.args[2], bool(turns))
+
+    def test_unavailable_default_cannot_be_restored_by_invalid_reply(
+        self,
+    ) -> None:
+        """Reject an unavailable configured default on every fallback."""
+        config = replace(self.code, default_intent="source_context")
+        cases = (
+            RuntimeError("offline"), "not JSON", '{"intent": "missing"}',
+            '{"intent": "source_context", "standalone": true}',
+            '{"intent": 17}',
+            '{"intent": "code_explanation", "related_turns": "invalid"}',
+        )
+        for response in cases:
+            with self.subTest(response=response):
+                options = ({"side_effect": response}
+                           if isinstance(response, Exception)
+                           else {"return_value": response})
+                with patch.object(answering, "side_reply", **options) as rt:
+                    decision = answering.route_question(
+                        object(), config, [], self.question,
+                    )
+                self.assertEqual(decision.intent, "code_explanation")
+                self.assertEqual(decision.related_turn_ids, ())
+                self.assertIsNotNone(decision.fallback)
+                self.assertLessEqual(rt.call_count, 2)
+                for call in rt.call_args_list:
+                    self.assertNotIn("- source_context:", call.args[2])
+                    self.assertNotIn('Example: {"intent": "source_context"',
+                                     call.args[2])
+
+    def test_all_followup_configuration_fails_before_model_call(self) -> None:
+        """Do not invent an intent when no configured choice is eligible."""
+        config = replace(
+            self.code, default_intent="source_context",
+            intents={name: self.code.intents[name] for name in self.followups},
+        )
+        with patch.object(answering, "side_reply") as router:
+            with self.assertRaisesRegex(ValueError, "No available intents"):
+                answering.route_question(object(), config, [], self.question)
+        router.assert_not_called()
+
+    def test_tool_only_alternative_requires_a_valid_model_choice(self) -> None:
+        """An available tool can be chosen, but not silently guessed."""
+        config = replace(
+            self.code, default_intent="source_context",
+            intents={name: self.code.intents[name]
+                     for name in ("source_context", "project_inventory")},
+        )
+        first = '{"intent": "source_context", "standalone": true}'
+        second = '{"intent": "project_inventory", "standalone": true}'
+        with patch.object(answering, "side_reply",
+                          side_effect=(first, second)):
+            decision = answering.route_question(
+                object(), config, [], "Which files are in the project?",
+            )
+        self.assertEqual(decision.intent, "project_inventory")
+        with patch.object(answering, "side_reply", return_value=first):
+            with self.assertRaisesRegex(ValueError, "No suitable alternative"):
+                answering.route_question(object(), config, [], self.question)
+
+    def test_repeat_cannot_reinstate_unavailable_saved_route(self) -> None:
+        """A formerly source-free intent may now require earlier history."""
+        turn = _turn(self.question, "Old answer.", (), intent="source_context")
+        turn.parameters.update({
+            "intent_history_policy": "none",
+            "intent_retrieval_mode": "none",
+            "intent_tool_used": False,
+            "standalone": True, "related_turn_ids": [],
+        })
+        choose = Mock(return_value=0)
+        reply = '{"intent": "code_explanation", "standalone": true}'
+        with patch.object(answering, "side_reply", return_value=reply):
+            decision = answering.route_question(
+                object(), self.code, [turn], self.question, choose=choose,
+            )
+        choose.assert_not_called()
+        self.assertEqual(decision.intent, "code_explanation")
+        self.assertEqual(decision.repeated_turn, 1)
+
+    def test_another_way_keeps_history_prerequisites(self) -> None:
+        """Exclude both the repeated route and unavailable follow-up tools."""
+        turn = _turn(self.question, "Old answer.", (),
+                     intent="code_explanation")
+        turn.parameters.update({
+            "intent_history_policy": "none",
+            "intent_retrieval_mode": "none",
+            "intent_tool_used": False,
+            "standalone": True, "related_turn_ids": [],
+        })
+        choose = Mock(return_value=1)
+        reply = '{"intent": "source_context", "standalone": true}'
+        with patch.object(answering, "side_reply",
+                          return_value=reply) as router:
+            decision = answering.route_question(
+                object(), self.code, [turn], self.question, choose=choose,
+            )
+        choose.assert_called_once()
+        router.assert_called_once()
+        self.assertTrue(decision.another_way)
+        self.assertNotIn(
+            decision.intent, (*self.followups, "code_explanation")
+        )
+        for forbidden in (*self.followups, "code_explanation"):
+            self.assertNotIn(f"- {forbidden}:", router.call_args.args[2])
 
 
 class TestRepeatedQuestions(unittest.TestCase):

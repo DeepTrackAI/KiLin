@@ -57,12 +57,12 @@ from typing import Final
 from kilin.atomic_writes import atomic_write_text
 from kilin.project import open_project
 from kilin.project_type import (
-    PROJECT_TYPES_DIR,
     Intent,
     ProjectType,
     _parse_project_type,
     _unique_keys,
     project_type,
+    project_type_raw,
 )
 from kilin.trace_logging import NullTraceLogger, TraceSink
 
@@ -99,7 +99,8 @@ _INTENT_FIELDS: Final[frozenset[str]] = frozenset((
 _RETRIEVAL_FIELDS: Final[frozenset[str]] = frozenset((
     "mode", "strategy", "include_related_evidence", "prefer_source_code",
     "max_tokens", "max_sources", "passages_per_source", "max_passages",
-    "evidence_tokens", "coverage",
+    "evidence_tokens", "coverage", "related_evidence", "related_lookup",
+    "grouped",
 ))
 
 
@@ -220,6 +221,11 @@ def _intent_values(intent: Intent) -> dict[str, object]:
         "prefer_source_code": intent.prefer_source_code,
         "max_tokens": intent.max_tokens,
     }
+    if intent.tool is None:
+        retrieval.update({
+            "related_evidence": list(intent.related_evidence),
+            "related_lookup": list(intent.related_lookup),
+        })
     if (
         intent.retrieval_mode == "search"
         and intent.retrieval_strategy == "source_first"
@@ -232,6 +238,7 @@ def _intent_values(intent: Intent) -> dict[str, object]:
             "max_passages": limits.max_passages,
             "evidence_tokens": limits.max_tokens,
             "coverage": limits.coverage,
+            "grouped": intent.grouped,
         })
     return {
         "description": intent.description,
@@ -501,9 +508,7 @@ def _resolved(root: Path, type_id: str) -> tuple[ProjectType, str]:
         "global", "intents", "capabilities", "memory"
     )):
         return project_type(type_id), revision
-    path = PROJECT_TYPES_DIR / f"{type_id}.json"
-    raw = json.loads(path.read_text(encoding="utf-8"),
-                     object_pairs_hook=_unique_keys)
+    raw = project_type_raw(type_id)
     return _parse_project_type(
         type_id, _merge(raw, _merged_overrides(saved))
     ), revision
@@ -643,6 +648,7 @@ def save_project_behavior(
     project = open_project(directory)
     defaults = project_type(project.profile.type_id)
     saved, revision = _state(project.root, defaults.id)
+    before = json.loads(json.dumps(saved))
     if expected_revision is not None and expected_revision != revision:
         raise ValueError(
             "Project behavior changed since it was loaded. Reload and "
@@ -705,9 +711,7 @@ def save_project_behavior(
             "Choose a global, indexing, memory, or intent editor."
         )
     _check_override_shape(saved, defaults)
-    path = PROJECT_TYPES_DIR / f"{defaults.id}.json"
-    raw = json.loads(path.read_text(encoding="utf-8"),
-                     object_pairs_hook=_unique_keys)
+    raw = project_type_raw(defaults.id)
     _parse_project_type(defaults.id, _merge(raw, _merged_overrides(saved)))
     state = {
         "format": _FORMAT,
@@ -725,7 +729,10 @@ def save_project_behavior(
     sink = trace if trace is not None else NullTraceLogger()
     sink.emit(
         "project.behavior.saved", component="project",
-        data={"scope": scope, "intent": intent_id,
-              "revision": updated["revision"]},
+        data={
+            "scope": scope, "intent": intent_id,
+            "revision": updated["revision"], "previous_revision": revision,
+            "requested": values, "before": before, "saved": state,
+        },
     )
     return updated

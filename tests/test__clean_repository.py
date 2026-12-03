@@ -112,8 +112,10 @@ class TestCleanRepository(unittest.TestCase):
     def test_default_selection_uses_si_article(self) -> None:
         choices = self.helpers["ZIP_TOP_LEVEL_SELECTION"]
         self.assertTrue(choices["_si_article_/"])
+        self.assertIs(choices["examples/"], True)
         self.assertIs(choices["LICENSE"], True)
         self.assertIs(choices["README.pypi.md"], True)
+        self.assertIs(choices["CHANGELOG.md"], True)
         self.assertIs(choices["MANIFEST.in"], True)
         self.assertNotIn("benchmarks/", choices)
 
@@ -152,6 +154,48 @@ class TestCleanRepository(unittest.TestCase):
                     self.assertEqual(
                         archive.read(name), (self.root / name).read_bytes()
                     )
+
+    def test_source_zip_includes_current_root_changelog(self) -> None:
+        """Export tracked changelog bytes, including working-tree edits.
+
+        """
+
+        import zipfile
+
+        changelog = self.root / "CHANGELOG.md"
+        changelog.write_text("# Changelog\n", encoding="utf-8")
+        self.git("init", "-q")
+        self.git("add", "LICENSE", "CHANGELOG.md")
+        changelog.write_text("# Changelog\nUpdated\n", encoding="utf-8")
+        selection = {"LICENSE": True, "CHANGELOG.md": True}
+        files, untracked = self.helpers["list_source_files"](
+            self.root, selection
+        )
+        self.assertFalse(untracked)
+        self.assertIn("CHANGELOG.md", files)
+        output = self.root.parent / "changelog-export.zip"
+        self.helpers["export_source_zip"](
+            self.root, output, files, selection
+        )
+        with zipfile.ZipFile(output) as archive:
+            self.assertEqual(archive.read("CHANGELOG.md"),
+                             changelog.read_bytes())
+
+    def test_selected_changelog_must_exist_and_be_tracked(self) -> None:
+        """Fail closed instead of silently omitting the root changelog.
+
+        """
+
+        selection = {"LICENSE": True, "CHANGELOG.md": True}
+        self.git("init", "-q")
+        self.git("add", "LICENSE")
+        with self.assertRaisesRegex(RuntimeError, "Missing source file"):
+            self.helpers["list_source_files"](self.root, selection)
+        (self.root / "CHANGELOG.md").write_text("# Changelog\n",
+                                                 encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError,
+                                    "Git-tracked: CHANGELOG.md"):
+            self.helpers["list_source_files"](self.root, selection)
 
     def test_source_zip_requires_licence_selection(self) -> None:
         """Reject archive creation when the licence is disabled.

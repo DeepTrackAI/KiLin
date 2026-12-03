@@ -69,11 +69,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from kilin.tools._shared.model_results import partial_result
+from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools.filter_results import _configuration as _config
-from kilin.tools._contract import (
+from . import _configuration as _config
+from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -241,9 +241,10 @@ def run(
                 "item": f"Filter batch {index}",
                 "items": [number for number, _ in batch], **error.to_dict(),
             })
-    summary.update(
-        {"turn": turn.number, "items": len(items), "matched": len(picked)}
-    )
+    summary.update({
+        "turn": turn.number, "items": len(items), "matched": len(picked),
+        "source_origin": "earlier_turn",
+    })
     context.done(
         f"{len(picked)} of {len(items)} items match",
         evidence_count=len(picked),
@@ -251,7 +252,7 @@ def run(
 
     lines = [
         f"**{len(picked)} of {len(items)}** items from turn {turn.number} "
-        "match."
+        "match (using the saved items, not a new source search)."
     ]
     evidence = []
     for citation, number in enumerate(picked, start=1):

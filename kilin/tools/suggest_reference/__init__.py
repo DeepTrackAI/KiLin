@@ -18,6 +18,10 @@ Key Features
 Module Structure
 ----------------
 
+- ``PLUGIN``
+
+    Versioned descriptor discovered by the tool registry.
+
 - ``parse_settings`` and ``run``
 
     The registry entry points for this tool.
@@ -41,26 +45,43 @@ True
 
 """
 
-from kilin.tools.suggest_reference.tool import (
+from kilin.tools import Tool
+
+from .tool import (
     SuggestReferenceSettings,
     candidate_files,
     chat_answer,
     name_statement,
     named_subject,
     parse_settings,
+    source_policies,
     request_of,
     run,
     statement_of,
 )
 
 __all__ = [
+    "PLUGIN",
     "SuggestReferenceSettings",
     "candidate_files",
     "chat_answer",
     "name_statement",
     "named_subject",
     "parse_settings",
+    "source_policies",
     "request_of",
     "run",
     "statement_of",
 ]
+
+
+PLUGIN = Tool(
+    name="suggest_reference",
+    summary="Find the papers in the project that could be cited for a "
+    "statement, judging each with a quote from its own passages.",
+    parse_settings=parse_settings,
+    run=run,
+    source_policies=source_policies,
+    version="0.1.0",
+    api_version=1,
+)

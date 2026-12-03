@@ -112,7 +112,11 @@ class TestReleaseMetadata(unittest.TestCase):
         self.assertEqual(tuple(names), _EXPECTED_AUTHORS)
         self.assertEqual(project["name"], "kilin")
         self.assertEqual(project["readme"], "README.pypi.md")
-        self.assertEqual(project["version"], "0.1.0b1")
+        self.assertRegex(
+            project["version"],
+            r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+            r"(?:(?:b|rc)[1-9][0-9]{0,2})?$",
+        )
 
     def test_release_author_identities(self):
         """Reject unintended changes to the credited release authors.
@@ -129,13 +133,15 @@ class TestReleaseMetadata(unittest.TestCase):
         )
 
     def test_prerelease_and_lockfile_versions(self):
-        """Keep the first beta and editable uv package in agreement.
+        """Keep the application and editable uv package in agreement.
 
         """
 
         with (_ROOT / "pyproject.toml").open("rb") as stream:
             project = tomllib.load(stream)["project"]
-        self.assertEqual(project["version"], "0.1.0b1")
+        import kilin
+
+        self.assertEqual(project["version"], kilin.__version__)
         with (_ROOT / "uv.lock").open("rb") as stream:
             lock = tomllib.load(stream)
         local = [

@@ -166,6 +166,7 @@ class TestMemoryLifecycle(unittest.TestCase):
     def _write(self, info, turns):
         path = self.store.state_path(info)
         saved = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(saved)["system_prompt"] = "Use project sources."
         conversation_state(saved)["turns"] = [
             rag._turn_to_data(item) for item in turns
         ]

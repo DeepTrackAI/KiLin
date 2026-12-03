@@ -21,6 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      commit: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,7 +42,8 @@ jobs:
           with Path("pyproject.toml").open("rb") as stream:
               version = tomllib.load(stream)["project"]["version"]
           if not isinstance(version, str) or not re.fullmatch(
-              r"[0-9]+\.[0-9]+\.[0-9]+(?:b[0-9]+|rc[0-9]+)?",
+              r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+              r"(?:(?:b|rc)[1-9][0-9]{0,2})?",
               version,
           ):
               raise SystemExit(f"Unsupported release version: {version!r}")
@@ -55,6 +57,13 @@ jobs:
                   file=output,
               )
           PYTHON
+      - name: Record validated source commit
+        id: commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse --verify HEAD^{commit})
+          echo "sha=$commit" >> "$GITHUB_OUTPUT"
       - name: Verify tag-pinned PyPI description
         run: python -m setup.generate_pypi_readme --check
 
@@ -113,6 +122,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
           IS_PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
           set -euo pipefail
           assets=(
@@ -120,7 +130,87 @@ jobs:
             "release-assets/KiLin-Setup-${RELEASE_VERSION}.exe"
             "release-assets/SHA256SUMS.txt"
           )
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          # A failed API request is not evidence that a release is absent.
+          # Include draft releases and all pages of assets in the preflight.
+          existing=$(python3 - "${assets[@]}" <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          repo = f"repos/{os.environ['GH_REPO']}"
+          tag = os.environ["RELEASE_TAG"]
+          commit = os.environ["RELEASE_COMMIT"]
+          stage = os.environ["IS_PRERELEASE"]
+          if stage not in {"true", "false"}:
+              raise SystemExit("Invalid release classification")
+          prerelease = stage == "true"
+
+          def api(*args):
+              return json.loads(subprocess.check_output(
+                  ["gh", "api", *args], encoding="utf-8",
+              ))
+
+          def items(path):
+              pages = api("--paginate", "--slurp", path)
+              if not isinstance(pages, list) or not all(
+                  isinstance(page, list) for page in pages
+              ):
+                  raise SystemExit("Invalid paginated GitHub response")
+              return [item for page in pages for item in page]
+
+          releases = [
+              release for release in items(f"{repo}/releases?per_page=100")
+              if release["tag_name"] == tag
+          ]
+          if len(releases) > 1:
+              raise SystemExit("Multiple releases match the version tag")
+          if releases:
+              release = releases[0]
+              if release["prerelease"] is not prerelease:
+                  raise SystemExit("Existing release classification differs")
+              if release.get("immutable") is True:
+                  raise SystemExit("Existing release is immutable")
+              release_id = release["id"]
+              if type(release_id) is not int or release_id <= 0:
+                  raise SystemExit("Invalid existing release identity")
+              names = {
+                  asset["name"] for asset in items(
+                      f"{repo}/releases/{release_id}/assets?per_page=100"
+                  )
+              }
+              conflicts = names.intersection(Path(p).name for p in sys.argv[1:])
+              if conflicts:
+                  raise SystemExit(
+                      "Release assets already exist: "
+                      + ", ".join(sorted(conflicts))
+                  )
+
+          # Peel annotated tags to the commit actually used by the builds.
+          # Resolve the explicit tag ref rather than an ambiguous branch name.
+          if not re.fullmatch(r"[0-9a-f]{40}", commit):
+              raise SystemExit("Invalid validated source commit")
+          target = api(f"{repo}/git/ref/tags/{tag}")["object"]
+          seen = set()
+          while True:
+              sha = target["sha"]
+              if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha in seen:
+                  raise SystemExit("Invalid release tag target")
+              if target["type"] == "commit":
+                  break
+              if target["type"] != "tag":
+                  raise SystemExit("Release tag does not identify a commit")
+              seen.add(sha)
+              target = api(f"{repo}/git/tags/{sha}")["object"]
+          if sha != commit:
+              raise SystemExit("Release tag no longer identifies built commit")
+
+          print("true" if releases else "false")
+          PYTHON
+          )
+          if [[ "$existing" == "true" ]]; then
             # Do not overwrite published assets: a rerun must be reviewed.
             gh release upload "$RELEASE_TAG" "${assets[@]}"
           else

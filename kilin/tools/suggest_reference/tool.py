@@ -101,17 +101,22 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 import re
 from typing import Final
 
-from kilin.tools._shared.model_results import partial_result
+from kilin.tools import partial_result
+from kilin.source_eligibility import document_candidate
 from kilin.chunking import Chunk
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest
-from kilin.tools._contract import (
+from kilin.tools import (
+    SourcePolicy,
+    SourceScope,
+    check_source_ids,
+    require_source_services,
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -136,7 +141,7 @@ from kilin.tools._shared.claims import (
     quote_line_range,
     verdict_label,
 )
-from kilin.tools._shared.planning import (
+from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
@@ -144,7 +149,7 @@ from kilin.tools._shared.planning import (
     ToolPlan,
     confirm_plan,
 )
-from kilin.tools.suggest_reference import _configuration as _config
+from . import _configuration as _config
 from kilin.tools._shared._rating import (
     citation_suitability,
     suitability_stars,
@@ -157,6 +162,7 @@ __all__ = [
     "name_statement",
     "named_subject",
     "parse_settings",
+    "source_policies",
     "request_of",
     "run",
     "statement_of",
@@ -237,6 +243,16 @@ class SuggestReferenceSettings:
         With ``when_large``, plans with more papers than this ask first
         (0-1000).
 
+    candidate_roles: tuple[str, ...]
+        Eligible roles of independent publications.
+        Empty means unrestricted roles.
+    evidence_roles: tuple[str, ...]
+        Eligible roles of related supporting sources.
+        Empty means unrestricted roles.
+    related_evidence: tuple[str, ...]
+        Relation types permitted for scientific support.
+        Empty means no related expansion.
+
     """
 
     files: int = _config.DEFAULT_FILES
@@ -247,6 +263,15 @@ class SuggestReferenceSettings:
     large_batches: int = _config.DEFAULT_LARGE_BATCHES
     discovery_strategy: str = _config.DEFAULT_DISCOVERY_STRATEGY
     discovery_tokens: int = _config.DEFAULT_DISCOVERY_TOKENS
+    candidate_roles: tuple[str, ...] = (
+        _config.DEFAULT_CANDIDATE_ROLES
+    )
+    evidence_roles: tuple[str, ...] = (
+        _config.DEFAULT_EVIDENCE_ROLES
+    )
+    related_evidence: tuple[str, ...] = (
+        _config.DEFAULT_RELATED_EVIDENCE
+    )
 
 
 def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
@@ -278,6 +303,9 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
             "files", "passages", "passage_tokens",
             "quick_files", "confirmation", "large_batches",
             "discovery_strategy", "discovery_tokens",
+            "candidate_roles",
+            "evidence_roles",
+            "related_evidence",
         ),
     )
     defaults = SuggestReferenceSettings()
@@ -306,7 +334,39 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
             where, data, "discovery_tokens",
             defaults.discovery_tokens, 300, 16000,
         ),
+        candidate_roles=check_source_ids(
+            where, data, "candidate_roles", defaults.candidate_roles
+        ),
+        evidence_roles=check_source_ids(
+            where, data, "evidence_roles", defaults.evidence_roles
+        ),
+        related_evidence=check_source_ids(
+            where, data, "related_evidence", defaults.related_evidence
+        ),
     )
+
+
+def source_policies(
+    settings: SuggestReferenceSettings,
+) -> tuple[SourcePolicy, ...]:
+    """Declare the effective source policies of this tool.
+
+    Parameters
+    ----------
+    settings: SuggestReferenceSettings
+        Validated tool settings, including project overrides.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        Policies requiring validation against the accepted vocabulary.
+
+    """
+    return (SourcePolicy(
+        target_roles=settings.candidate_roles or None,
+        evidence_roles=settings.evidence_roles or None,
+        related_evidence=settings.related_evidence,
+    ),)
 
 
 def statement_of(
@@ -581,7 +641,8 @@ def candidate_files(
     picked: list[Path] = []
     for result in rank(statement):
         path = result.chunk.path
-        if path in by_file and path not in holding and path not in picked:
+        if (document_candidate(path) and path in by_file
+                and path not in holding and path not in picked):
             picked.append(path)
             if len(picked) == count:
                 break
@@ -653,8 +714,12 @@ def chat_answer(
             ]
             if support.quote and support.quote_chunk is not None:
                 evidence.append(support.quote_chunk)
+                label = "It says"
+                if support.quote_chunk.path != support.cited:
+                    label = ("Related source `"
+                             f"{support.quote_chunk.path.as_posix()}`")
                 lines.append(
-                    f"   *It says:* “{_escape(support.quote)}” "
+                    f"   *{label}:* “{_escape(support.quote)}” "
                     f"[{len(evidence)}]"
                 )
             if support.evidence_status in ("missing", "rejected"):
@@ -738,6 +803,20 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "suggest_reference"}
+    (policy,) = source_policies(settings)
+    candidates = require_source_services(context, replace(
+        policy, related_evidence=(), evidence_roles=None,
+    ))
+    by_file: dict[Path, list[Chunk]] = defaultdict(list)
+    for chunk in candidates.chunks:
+        if chunk.path in candidates.view.candidates:
+            by_file[chunk.path].append(chunk)
+    if not by_file:
+        context.done("No paper to check", evidence_count=0)
+        return ToolResult(
+            "The project has no eligible indexed paper to check.",
+            (), summary,
+        )
     # "Which paper should I cite for BRAPH2?" asks for the paper that
     # introduces BRAPH2, judged as a statement that it does.
     statement, name = request_of(
@@ -755,21 +834,13 @@ def run(
             (), summary,
         )
 
-    by_file: dict[Path, list[Chunk]] = defaultdict(list)
-    for chunk in context.chunks:
-        by_file[chunk.path].append(chunk)
     # The statement is ranked once, for the papers and for each paper's
     # passages.
-    rank = cache(context.rank)
+    rank = cache(candidates.rank)
 
     context.progress("Finding the papers most related to the statement")
     if settings.discovery_strategy == "source_first":
-        retrieve = getattr(context, "retrieve", None)
-        if retrieve is None:
-            raise RuntimeError(
-                "source_first discovery requires ToolContext.retrieve."
-            )
-        discovery = retrieve(RetrievalRequest(
+        discovery = candidates.retrieve(RetrievalRequest(
             query=statement,
             strategy="source_first",
             limits=EvidenceLimits(
@@ -779,14 +850,15 @@ def run(
                 max_tokens=settings.discovery_tokens,
             ),
             card_kinds=("scientific_paper",),
+            include_bibliographies=False,
+            view=candidates.view,
         ))
         files = [
             path for path in discovery.sources if path in by_file
         ][:settings.files]
         holding: list[Path] = []
         summary["discovery_coverage"] = discovery.coverage
-        # Verification still ranks original chunks independently, so this
-        # opt-in strategy can incur an extra query embedding.
+        # Verification ranks the supporting view using the same query cache.
         summary["discovery_passages"] = len(discovery.passages)
     else:
         files, holding = candidate_files(
@@ -830,11 +902,20 @@ def run(
         )
 
     to_check = files[:quick] if choice == PLAN_CHOICE_QUICK else files
+    support_sources = require_source_services(
+        context, policy, SourceScope("restricted", tuple(to_check)),
+    )
+    supporting = {
+        group.anchor: [chunk for chunk in support_sources.chunks
+                       if chunk.path in group.evidence]
+        for group in support_sources.view.groups
+    }
+    support_rank = cache(support_sources.rank)
     supports: list[Support] = []
     for index, path in enumerate(to_check, start=1):
         context.progress(f"Checking paper {index} of {len(to_check)}")
         passages = claim_passages(
-            (statement,), by_file[path], rank, settings.passages,
+            (statement,), supporting[path], support_rank, settings.passages,
             settings.passage_tokens,
         )
         support = judge_support(
@@ -863,6 +944,7 @@ def run(
             turn_id=context.trace_turn_id,
         )
 
+    support_sources.validate()
     notes = []
     if len(to_check) < len(files):
         notes.append(

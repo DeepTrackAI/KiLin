@@ -7,11 +7,11 @@ may contact the Hub.
 
 Repository presence does not prove that a particular revision is complete or
 loadable. Offline lookup accepts a resolved snapshot only when ``config.json``
-is present. Older ``huggingface_hub`` versions can report partial snapshots
-through ``IncompleteSnapshotError``; newer versions may simply return the
-cached directory. KíLín supports both behaviors while leaving model-specific
-file validation to the downstream loader. Custom cache directories are
-accepted by listing and availability checks, not by snapshot/download wrappers.
+is present. When ``huggingface_hub`` reports an incomplete snapshot through
+``IncompleteSnapshotError``, KíLín applies the same check to its local path.
+Model-specific file validation remains the responsibility of the downstream
+loader. Custom cache directories are accepted by listing and availability
+checks, not by snapshot/download wrappers.
 
 Key Features
 ------------
@@ -71,16 +71,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from huggingface_hub import CacheNotFound, scan_cache_dir, snapshot_download
+from huggingface_hub.errors import IncompleteSnapshotError
 import huggingface_hub.utils.tqdm as _HubTqdm
-
-try:
-    from huggingface_hub.errors import (
-        IncompleteSnapshotError as _IncompleteSnapshotError,
-    )
-except ImportError:
-
-    class _IncompleteSnapshotError(Exception):
-        """Compatibility placeholder for newer huggingface_hub versions."""
 
 
 __all__ = [
@@ -204,10 +196,10 @@ def cached_model_snapshot(
     """Return a locally cached model snapshot without downloading files.
 
     The lookup is delegated to ``huggingface_hub.snapshot_download`` with
-    ``local_files_only=True``. Across supported Hub versions, KíLín accepts
-    the resolved snapshot only when ``config.json`` is available. Older Hub
-    versions may signal a partial snapshot with ``IncompleteSnapshotError``;
-    newer versions can return the cached snapshot directory directly.
+    ``local_files_only=True``. The Hub may return a cached directory or
+    report an incomplete snapshot through ``IncompleteSnapshotError``.
+    In both cases, KíLín accepts the resolved snapshot only when
+    ``config.json`` is available.
 
     Parameters
     ----------
@@ -227,7 +219,8 @@ def cached_model_snapshot(
     ValueError
         If ``model_id`` is not a non-empty string.
     FileNotFoundError
-        If Hugging Face resolves a local snapshot without ``config.json``.
+        If the resolved local snapshot lacks ``config.json`` or the Hub
+        cannot locate a cached snapshot.
 
     Notes
     -----
@@ -254,7 +247,8 @@ def cached_model_snapshot(
             revision=revision,
             local_files_only=True,
         )
-    except _IncompleteSnapshotError as error:
+    except IncompleteSnapshotError as error:
+        # The loader may need only a subset of the repository's files.
         path = error.snapshot_path
 
     snapshot = Path(path)

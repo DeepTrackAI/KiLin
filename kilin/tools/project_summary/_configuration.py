@@ -19,7 +19,9 @@ Module Structure
 
 - ``DEFAULT_TEMPLATE``, ``DEFAULT_DOCUMENT_TOKENS``,
   ``DEFAULT_MAX_DOCUMENTS``, ``DEFAULT_REPAIR_ATTEMPTS``,
-  ``DEFAULT_CONFIRMATION`` and ``DEFAULT_LARGE_BATCHES``
+  ``DEFAULT_CONFIRMATION``, ``DEFAULT_LARGE_BATCHES``,
+  ``DEFAULT_TARGET_ROLES``, ``DEFAULT_EVIDENCE_ROLES`` and
+  ``DEFAULT_RELATED_EVIDENCE``
 
     Packaged settings, overridable by a project type.
 
@@ -66,11 +68,14 @@ from kilin.tools._model_calls import (
     ModelCallSettings,
     load_model_call_settings,
 )
-from kilin.tools._shared.planning import CONFIRMATION_CHOICES
+from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
 from kilin.tools._shared.report_templates import TemplateRules
 
 __all__ = [
     "CALL_SECONDS",
+    "DEFAULT_TARGET_ROLES",
+    "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_RELATED_EVIDENCE",
     "DEFAULT_CONFIRMATION",
     "DEFAULT_DOCUMENT_TOKENS",
     "DEFAULT_LARGE_BATCHES",
@@ -96,6 +101,7 @@ _GROUPS = {
     "SETTINGS": {
         "TEMPLATE", "DOCUMENT_TOKENS", "MAX_DOCUMENTS", "REPAIR_ATTEMPTS",
         "CONFIRMATION", "LARGE_BATCHES",
+        "TARGET_ROLES", "EVIDENCE_ROLES", "RELATED_EVIDENCE",
     },
     "READING": {"QUICK_DOCUMENT_TOKENS", "GROUP_TOKENS"},
     "TEMPLATE_VALIDATION": {"LIMIT_TOLERANCE", "MIN_TOTAL_WORDS"},
@@ -133,6 +139,16 @@ if DEFAULT_CONFIRMATION not in CONFIRMATION_CHOICES:
     raise ValueError(f"{_WHERE}.CONFIRMATION is not a supported policy.")
 DEFAULT_LARGE_BATCHES: Final[int] = require_int(
     _SETTINGS, "LARGE_BATCHES", _WHERE, 0, 1000
+)
+
+DEFAULT_TARGET_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "TARGET_ROLES"
+)
+DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "EVIDENCE_ROLES"
+)
+DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "RELATED_EVIDENCE"
 )
 
 _READING = require_section(_DEFAULTS, "READING", _TOOL)

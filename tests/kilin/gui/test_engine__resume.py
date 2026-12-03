@@ -55,7 +55,7 @@ class TestEngineResume(unittest.TestCase):
         activation = patch.object(self.engine, "_activate_project")
         self.activate = activation.start()
         self.addCleanup(activation.stop)
-        tracing = patch.object(self.engine, "_start_project_trace")
+        tracing = patch.object(self.engine, "_start_conversation_trace")
         self.start_trace = tracing.start()
         self.addCleanup(tracing.stop)
 
@@ -205,8 +205,11 @@ class TestEngineResume(unittest.TestCase):
                     self.engine, "_refresh_sources"
                 ) as refresh:
                     self.engine.sync_sources(decisions)
+                callback = sync.call_args.kwargs["on_organization"]
+                self.assertTrue(callable(callback))
                 sync.assert_called_once_with(
-                    self.project, decisions=decisions
+                    self.project, decisions=decisions,
+                    on_organization=callback,
                 )
                 refresh.assert_called_once_with(self.project)
                 errors = [

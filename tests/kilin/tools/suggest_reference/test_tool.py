@@ -27,7 +27,7 @@ from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
     assert_registry_entry,
 )
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 STATEMENT = "anomalous diffusion is common in living cells"
 DRAFT = (
@@ -242,6 +242,7 @@ class TestSuggestReferenceRun(unittest.TestCase):
             trace=SimpleNamespace(emit=Mock()), trace_turn_id=None,
             retrieve=retrieve,
         )
+        bind_sources(context)
         request = ToolRequest(question, question)
         return tool.run(
             tool.SuggestReferenceSettings(**settings), request, context

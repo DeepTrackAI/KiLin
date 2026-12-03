@@ -1,3 +1,15 @@
+include CHANGELOG.md
 include CITATION.cff
 include README.md
 include README.pypi.md
+include docs/versioning.md
+include docs/PLUGIN_API_CHANGELOG.md
+include docs/PROJECT_TYPE_SCHEMA_CHANGELOG.md
+include docs/TRACE_FORMAT_CHANGELOG.md
+include docs/PLUGIN_API.md
+include docs/PROJECT_TYPE_SCHEMA.md
+include docs/PLUGIN_AUTHORING.md
+recursive-include examples/plugins *.py *.json *.md
+
+# Development tests require the complete repository checkout.
+prune tests

@@ -24,7 +24,6 @@ import unittest
 from unittest.mock import patch
 
 from kilin import conversations as module
-from kilin.conversation_memory.models import new_turn_uuid
 from kilin.conversation_ownership import (
     ConversationFileLock,
     ConversationLockedError,
@@ -35,12 +34,18 @@ from kilin.conversation_format import (
     new_conversation_session,
 )
 
+from tests.kilin._conversation_support import (
+    checkpoint_state,
+    resumable_state,
+    saved_turn,
+)
+
 
 def _identified(turns: list[dict]) -> list[dict]:
-    """Give branching fixtures distinct current-format completed-turn IDs."""
+    """Build complete turns with explicit fields and independent identities."""
 
     return [
-        {"conversation_turn_uuid": new_turn_uuid(), **item}
+        {**saved_turn(), **item}
         for item in turns
     ]
 
@@ -142,9 +147,9 @@ class ConversationStoreFixture(unittest.TestCase):
             "name": "Saved conversation",
             "parent_conversation_id": None,
             "origin_checkpoint_id": None,
+            "origin_turn_count": None,
             "created_at_utc": "2026-10-10T09:00:00.000Z",
             "updated_at_utc": "2026-10-10T10:00:00.000Z",
-            "turns": [],
         }
         state.update(metadata)
         path = self.store.root / filename
@@ -329,7 +334,7 @@ class TestStoreDiscovery(ConversationStoreFixture):
     def test_scan_discards_non_dictionary_state_from_helper(self):
         """Retain a defensive guard if the format helper changes."""
         self._candidate("conversation_saved.json")
-        with patch("kilin.conversations.conversation_state",
+        with patch("kilin.conversations.validate_conversation_payload",
                    return_value=[]):
             self.store._scan()
         self.assertEqual(self.store.conversations(), [])
@@ -448,7 +453,7 @@ class TestStoreDiscovery(ConversationStoreFixture):
         missing = (
             "conversation_id", "name", "parent_conversation_id",
             "origin_checkpoint_id", "created_at_utc",
-            "updated_at_utc",
+            "updated_at_utc", "origin_turn_count",
         )
         for index, field in enumerate(missing):
             with self.subTest(field=field):
@@ -652,13 +657,11 @@ class TestStoreBranching(ConversationStoreFixture):
     def test_branch_copies_resume_state_but_not_trace_operations(self):
         parent = self.store.create()
         turns = _identified([{"question": "Original", "answer": "Yes"}])
-        self._persist(parent, {
-            "turns": turns,
-            "checkpoint_id": "checkpoint-123",
-            "checkpoint": {"parent_checkpoint_id": "before"},
-            "system_prompt": "Do science",
-            "profile": {"kind": "literature"},
-        })
+        turns[0]["parameters"] = {"profile": {"kind": "literature"}}
+        self._persist(parent, checkpoint_state(
+            "checkpoint-123", turns, system_prompt="Do science",
+            parent_checkpoint_id="before",
+        ))
         payload = self._saved(self.store.state_path(parent))
         session = payload["sessions"][CONVERSATION_SESSION_KEY]
         session["turns"] = {"turn_0001": {"title": "Parent event"}}
@@ -676,7 +679,8 @@ class TestStoreBranching(ConversationStoreFixture):
         self.assertEqual(saved["turns"], turns)
         self.assertEqual(saved["system_prompt"], "Do science")
         self.assertEqual(saved["checkpoint_id"], "checkpoint-123")
-        self.assertEqual(saved["profile"], {"kind": "literature"})
+        self.assertEqual(saved["turns"][0]["parameters"]["profile"],
+                         {"kind": "literature"})
         self.assertEqual(saved["conversation_id"], branch.conversation_id)
         branched = self._saved(self.store.state_path(branch))
         group = branched["sessions"][CONVERSATION_SESSION_KEY]
@@ -700,7 +704,7 @@ class TestStoreBranching(ConversationStoreFixture):
             {"question": "Q1", "answer": "A1", "timeline": activity},
             {"question": "Q2", "answer": "A2", "timeline": activity},
         ])
-        self._persist(parent, {"turns": turns})
+        self._persist(parent, resumable_state(turns))
         branch = self.store.create(
             branch_from=parent.conversation_id, turn_count=1
         )
@@ -714,10 +718,13 @@ class TestStoreBranching(ConversationStoreFixture):
 
     def test_branch_does_not_copy_parent_identity_or_metadata(self):
         parent = self.store.create()
-        self._persist(parent, {"checkpoint_id": "one", "custom": 4})
+        self._persist(parent, checkpoint_state(
+            "one", index_fingerprint="retained-index",
+        ))
         branched = self.store.create(branch_from=parent.conversation_id)
         state = self._state(branched)
-        self.assertEqual(state["custom"], 4)
+        self.assertEqual(state["checkpoint"]["index_fingerprint"],
+                         "retained-index")
         for key, value in asdict(branched).items():
             self.assertEqual(state[key], value)
         self.assertEqual(self._state(parent)["conversation_id"],
@@ -727,8 +734,7 @@ class TestStoreBranching(ConversationStoreFixture):
         turns = _identified([{"question": "Imported"}])
         source = self._candidate(
             "conversation_external.json",
-            checkpoint_id="source-checkpoint",
-            turns=turns,
+            **checkpoint_state("source-checkpoint", turns),
         )
         self.store.ensure()
         branch = self.store.create(branch_from="conversation_external")
@@ -767,15 +773,21 @@ class TestStoreBranching(ConversationStoreFixture):
         self.assertEqual(first.name, "Branch: " + "x" * 72)
         self.assertEqual(second.name, "Branch 2: " + "x" * 70)
 
-    def test_branches_without_valid_checkpoint_have_no_origin(self):
+    def test_branches_reject_invalid_checkpoint_without_mutation(self):
         parent = self.store.create()
         for value in (None, 23, "", [], {}):
             with self.subTest(value=value):
-                self._persist(parent, {"checkpoint_id": value})
-                branched = self.store.create(
-                    branch_from=parent.conversation_id
-                )
-                self.assertIsNone(branched.origin_checkpoint_id)
+                invalid = checkpoint_state()
+                invalid["checkpoint_id"] = value
+                self._persist(parent, invalid)
+                path = self.store.state_path(parent)
+                before = path.read_bytes()
+                paths = set(self.store.root.iterdir())
+                with self.assertRaisesRegex(ValueError, "checkpoint"):
+                    self.store.create(branch_from=parent.conversation_id)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertEqual(set(self.store.root.iterdir()), paths)
+                self.assertEqual(self.store.active(), parent)
 
     def test_branch_unknown_parent_does_not_create_file(self):
         before = list(self.store.root.glob("*.json")) if (
@@ -800,7 +812,9 @@ class TestStoreBranching(ConversationStoreFixture):
         """Unsupported previous turn formats are never silently upgraded."""
 
         parent = self.store.create()
-        self._persist(parent, {"turns": [{"question": "no identity"}]})
+        self._persist(parent, resumable_state(
+            [{"question": "no identity"}],
+        ))
         before = self.store.state_path(parent).read_bytes()
         paths = set(self.store.root.iterdir())
         with self.assertRaisesRegex(ValueError, "UUID4"):
@@ -811,7 +825,7 @@ class TestStoreBranching(ConversationStoreFixture):
     def test_branch_parent_with_missing_checkpoint_is_valid(self):
         parent = self.store.create()
         turns = _identified([{"question": "Q"}])
-        self._persist(parent, {"turns": turns})
+        self._persist(parent, resumable_state(turns))
         branch = self.store.create(branch_from=parent.conversation_id)
         self.assertIsNone(branch.origin_checkpoint_id)
         self.assertEqual(self._state(branch)["turns"], turns)
@@ -821,12 +835,9 @@ class TestStoreBranching(ConversationStoreFixture):
         turns = _identified([
             {"question": f"Q{index}"} for index in range(1, 4)
         ])
-        self._persist(parent, {
-            "turns": turns,
-            "checkpoint_id": "checkpoint-3",
-            "checkpoint": {"turn_count": 3},
-            "system_prompt": "Do science",
-        })
+        self._persist(parent, checkpoint_state(
+            "checkpoint-3", turns, system_prompt="Do science",
+        ))
         branch = self.store.create(
             branch_from=parent.conversation_id, turn_count=2
         )
@@ -849,7 +860,7 @@ class TestStoreBranching(ConversationStoreFixture):
     def test_branch_turn_count_from_none_to_all_turns(self):
         parent = self.store.create()
         turns = _identified([{"question": "Q1"}, {"question": "Q2"}])
-        self._persist(parent, {"turns": turns, "checkpoint_id": "two"})
+        self._persist(parent, checkpoint_state("two", turns))
         for turn_count, kept in ((0, []), (2, turns), (None, turns)):
             with self.subTest(turn_count=turn_count):
                 branch = self.store.create(
@@ -863,9 +874,9 @@ class TestStoreBranching(ConversationStoreFixture):
 
     def test_branch_turn_count_outside_saved_turns_creates_nothing(self):
         parent = self.store.create()
-        self._persist(parent, {
-            "turns": _identified([{"question": "Q1"}, {"question": "Q2"}])
-        })
+        self._persist(parent, resumable_state(
+            _identified([{"question": "Q1"}, {"question": "Q2"}]),
+        ))
         before = set(self.store.root.iterdir())
         for value in (-1, 3, True, 1.5, "1"):
             with self.subTest(value=value):
@@ -884,13 +895,19 @@ class TestStoreBranching(ConversationStoreFixture):
             self.store.create(turn_count=1)
         self.assertEqual(set(self.store.root.iterdir()), before)
 
-    def test_records_saved_before_branch_points_still_load(self):
-        self._candidate(
+    def test_records_missing_branch_points_are_rejected(self):
+        path = self._candidate(
             "conversation_older.json", parent_conversation_id="parent_01"
         )
-        item = self.store.ensure()
-        self.assertEqual(item.conversation_id, "conversation_older")
-        self.assertIsNone(item.origin_turn_count)
+        payload = self._saved(path)
+        conversation_state(payload).pop("origin_turn_count")
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            self.store.ensure()
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.store.conversations(), [])
+        self.assertIn(path, self.store.discovery_errors())
         self.assertIsNone(self.store.create().origin_turn_count)
 
 
@@ -914,13 +931,10 @@ class TestStoreMetadata(ConversationStoreFixture):
 
     def test_rename_preserves_saved_conversation_state(self):
         item = self.store.create()
-        self._persist(item, {
-            "turns": [{"question": "keep"}],
-            "checkpoint_id": "unchanged",
-        })
+        turns = _identified([{"question": "keep"}])
+        self._persist(item, checkpoint_state("unchanged", turns))
         self.store.rename(item.conversation_id, "Updated")
-        self.assertEqual(self._state(item)["turns"],
-                         [{"question": "keep"}])
+        self.assertEqual(self._state(item)["turns"], turns)
         self.assertEqual(self._state(item)["checkpoint_id"], "unchanged")
 
     def test_rename_rejects_grouped_legacy_field_without_rewriting(self):
@@ -968,7 +982,8 @@ class TestStoreMetadata(ConversationStoreFixture):
 
     def test_touch_updates_metadata_and_preserves_other_fields(self):
         item = self.store.create()
-        self._persist(item, {"turns": [1], "checkpoint_id": "one"})
+        turns = _identified([{"question": "Keep this turn"}])
+        self._persist(item, checkpoint_state("one", turns))
         with patch("kilin.conversations._utc_timestamp",
                    return_value="2026-10-12T15:00:00.000Z"):
             touched = self.store.touch(item.conversation_id)
@@ -976,7 +991,7 @@ class TestStoreMetadata(ConversationStoreFixture):
         self.assertEqual(touched.created_at_utc, item.created_at_utc)
         self.assertEqual(touched.updated_at_utc,
                          "2026-10-12T15:00:00.000Z")
-        self.assertEqual(self._state(touched)["turns"], [1])
+        self.assertEqual(self._state(touched)["turns"], turns)
         self.assertEqual(self._state(touched)["checkpoint_id"], "one")
         self.assertEqual(self.store.active(), touched)
 
@@ -1072,16 +1087,20 @@ class TestStoreEmptyState(ConversationStoreFixture):
 
     def test_saved_turns_are_not_empty(self):
         item = self.store.create()
-        self._persist(item, {"turns": [{"question": "Hello"}]})
+        self._persist(item, resumable_state(
+            _identified([{"question": "Hello"}]),
+        ))
         self.assertFalse(self.store.is_empty(item.conversation_id))
-        self._persist(item, {"turns": []})
+        self._persist(item, resumable_state([]))
         self.assertTrue(self.store.is_empty(item.conversation_id))
 
     def test_non_list_turns_are_rejected(self):
         item = self.store.create()
         for invalid in ({}, "hello", None, 2, False):
             with self.subTest(invalid=invalid):
-                self._persist(item, {"turns": invalid})
+                self._persist(item, {
+                    **resumable_state(), "turns": invalid,
+                })
                 with self.assertRaisesRegex(ValueError, "invalid"):
                     self.store.is_empty(item.conversation_id)
 
@@ -1380,6 +1399,123 @@ class TestStoreArchiving(ConversationStoreFixture):
         self.store.state_path(item).unlink()
         with self.assertRaises(OSError):
             self.store.archive(item.conversation_id)
+        self.assertEqual(self.store.active(), item)
+
+
+class TestStoreStrictState(ConversationStoreFixture):
+    """Reject corruption before selecting, replacing, or moving records."""
+
+    def test_only_invalid_files_do_not_create_an_empty_replacement(self):
+        path = self._candidate("conversation_broken.json")
+        data = self._saved(path)
+        conversation_state(data)["turns"] = []
+        path.write_text(json.dumps(data), encoding="utf-8")
+        before = {p: p.read_bytes() for p in self.store.root.iterdir()}
+        with self.assertRaisesRegex(ValueError, "no empty"):
+            self.store.ensure()
+        self.assertEqual(self.store.conversations(), [])
+        self.assertEqual(
+            {p: p.read_bytes() for p in self.store.root.iterdir()}, before,
+        )
+        errors = self.store.discovery_errors()
+        self.assertIn(path, errors)
+        errors.clear()
+        self.assertIn(path, self.store.discovery_errors())
+
+    def test_valid_sibling_remains_accessible_with_visible_errors(self):
+        good = self._candidate("conversation_good.json")
+        bad = self._candidate("conversation_bad.json", origin_turn_count=True)
+        before = bad.read_bytes()
+        selected = self.store.ensure()
+        self.assertEqual(self.store.state_path(selected), good)
+        self.assertIn(bad, self.store.discovery_errors())
+        self.assertEqual(bad.read_bytes(), before)
+
+    def test_core_only_files_remain_unregistered_without_data_changes(self):
+        self.store.root.mkdir(parents=True)
+        path = self.store.root / "conversation_core.json"
+        payload = {"sessions": {
+            CONVERSATION_SESSION_KEY: new_conversation_session(
+                checkpoint_state("core", [saved_turn()]),
+            ),
+        }}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        before = path.read_bytes()
+        named = self.store.ensure()
+        self.assertNotEqual(self.store.state_path(named), path)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.store.discovery_errors(), {})
+        self.assertEqual(self.store.conversations(), [named])
+
+    def test_corruption_rejects_registered_operations_without_changes(self):
+        item = self.store.create()
+        state = checkpoint_state("saved", [saved_turn()])
+        self._persist(item, state)
+        state["checkpoint"]["turn_count"] = True
+        self._persist(item, state)
+        path = self.store.state_path(item)
+        before, paths = path.read_bytes(), set(self.store.root.iterdir())
+        operations = (
+            lambda: self.store.select(item.conversation_id),
+            lambda: self.store.rename(item.conversation_id, "Changed"),
+            lambda: self.store.touch(item.conversation_id),
+            lambda: self.store.is_empty(item.conversation_id),
+            lambda: self.store.create(branch_from=item.conversation_id),
+            lambda: self.store.archive(item.conversation_id),
+            lambda: self.store.contains_turn(item.conversation_id,
+                                            state["turns"][0][
+                                                "conversation_turn_uuid"]),
+            self.store.ensure,
+        )
+        for operation in operations:
+            with self.subTest(operation=operation):
+                with self.assertRaises(ValueError):
+                    operation()
+                self.assertEqual(path.read_bytes(), before)
+                self.assertEqual(set(self.store.root.iterdir()), paths)
+                self.assertEqual(self.store.active(), item)
+                self.assertEqual(self.store.conversations(), [item])
+        self.assertFalse((self.store.root / ".deleted").exists())
+
+    def test_changed_registration_preserves_new_identity(self):
+        item = self.store.create()
+        self._persist(item, {"conversation_id": "external_identity"})
+        path = self.store.state_path(item)
+        before = path.read_bytes()
+        for operation in (self.store.touch, self.store.select):
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(ValueError, "registration"):
+                    operation(item.conversation_id)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertEqual(self.store.active(), item)
+
+    def test_duplicate_json_is_rejected_before_metadata_update(self):
+        item = self.store.create()
+        path = self.store.state_path(item)
+        original = path.read_text(encoding="utf-8")
+        text = original.replace('"origin_turn_count": null',
+                                '"origin_turn_count": 3, '
+                                '"origin_turn_count": null')
+        self.assertNotEqual(text, original)
+        path.write_text(text, encoding="utf-8")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.store.touch(item.conversation_id)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.store.active(), item)
+
+    def test_coordinated_writer_never_receives_invalid_saved_state(self):
+        item = self.store.create()
+        self._persist(item, {"checkpoint_id": "incomplete"})
+        path = self.store.state_path(item)
+        before = path.read_bytes()
+        writes = []
+        with ConversationFileLock(path) as owner:
+            with self.assertRaises(ValueError):
+                self.store.touch(item.conversation_id, ownership=owner,
+                                 state_writer=writes.append)
+        self.assertEqual(writes, [])
+        self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.store.active(), item)
 
 

@@ -1,4 +1,25 @@
 {
+  "version": "0.1.0",
+  "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "material",
+      "notes",
+      "background",
+      "data",
+      "supporting"
+    ],
+    "default_role": "material",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
   "display_name": "Brainstorming (Creative)",
   "description": "A creativity-first scientific brainstorming workspace for bold hypotheses, unexpected connections, radical thought experiments, and optional evidence-grounded exploration.",
   "extensions": [
@@ -90,6 +111,8 @@
     "grounded_ideation": {
       "description": "Create surprising and speculative research ideas using the indexed papers, notes, or source code as creative raw material, not boundaries. Examples: \"brainstorm wild ideas based on these papers\", \"use the project sources to find unexpected directions\", \"what new theories might explain these results?\". Cite premises, then explore beyond them. Not for reporting the literature alone or checking a specific claim.",
       "cues": [
+        "\\b(?:brainstorm|propose|design|suggest|generate|devise|develop|invent|elaborate|refine|ideas?|hypothes(?:is|es)|experiment)\\b[^\\n]{0,220}\\b(?:using|based\\s+on|from|drawing\\s+on|grounded\\s+in|according\\s+to|in\\s+light\\s+of)\\s+[^\\n]{0,100}?[\\w./\\\\-]+\\.(?:pdf|md|txt|tex|bib|bbl|docx?|ipynb|py|m|json|js|html?|r|csv|tsv|rst)\\b",
+        "\\b(?:brainstorm|propose|design|suggest|generate|devise|develop|invent|elaborate|refine|ideas?|hypothes(?:is|es)|experiment)\\b[^\\n]{0,220}\\b(?:using|based\\s+on|from|drawing\\s+on|grounded\\s+in|in\\s+light\\s+of)\\s+(?:(?:the|my|our|these|project|indexed)\\s+){0,3}(?:sources|papers|studies|documents|literature|references|evidence)\\b",
         "\\b(?:brainstorm|ideas?|hypothes(?:is|es)|proposals?|suggest|generate|devise)\\b.{0,170}\\b(?:using|based on|grounded in|drawing on|from|in light of)\\s+(?:(?:the|my|our|these|project|indexed)\\s+){0,2}(?:sources|papers|studies|documents|literature|references|evidence)\\b",
         "\\b(?:based on|using|drawing on|in light of)\\s+(?:(?:the|my|our|these|project|indexed)\\s+){0,2}(?:sources|papers|studies|documents|literature|references|evidence)\\b.{0,170}\\b(?:brainstorm|ideas?|hypothes(?:is|es)|proposals?|suggest|generate)\\b"
       ],

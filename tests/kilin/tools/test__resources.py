@@ -20,7 +20,7 @@ import unittest
 from kilin.project import initialize_project
 from kilin.project_layout import plan_project_layout
 from kilin.project_type import load_project_types, project_type
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import registered_tools
 from kilin.tools.generate_paper_summary import SHIPPED_TEMPLATES_DIR
 from kilin.tools.project_summary import (
     SHIPPED_TEMPLATES_DIR as PROJECT_TEMPLATES_DIR,
@@ -41,7 +41,7 @@ class TestToolResources(unittest.TestCase):
                 use = intent.tool
                 if use is None:
                     continue
-                declaration = TOOL_REGISTRY[use.name].workspace_resources
+                declaration = registered_tools()[use.name].workspace_resources
                 if declaration is None:
                     continue
                 package = Path(files(f"kilin.tools.{use.name}")).resolve()

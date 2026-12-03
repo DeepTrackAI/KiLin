@@ -19,7 +19,6 @@ import unittest
 
 from kilin._model_completion import GenerationCancelled
 from kilin.conversation_format import conversation_state
-from kilin.conversation_memory.models import new_turn_uuid
 from kilin.gui.engine import ChatEngine
 from kilin.project_behavior import (
     effective_project_type,
@@ -27,6 +26,7 @@ from kilin.project_behavior import (
 )
 from kilin.gui.model_catalog import MODEL_CHOICES
 from kilin.workspace import prepare_sources_workspace
+from tests.kilin._conversation_support import saved_turn
 
 
 @dataclass
@@ -134,8 +134,10 @@ class TestEngineWorkflow(unittest.TestCase):
         engine.close()
 
         prepare.assert_called_once_with(
-            ["/original"], "code", str(session.project.root)
+            ["/original"], "code", str(session.project.root),
+            on_organization=ANY,
         )
+        self.assertTrue(callable(prepare.call_args.kwargs["on_organization"]))
         self.assert_question_forwarded(session, "New question")
         session.reset.assert_not_called()
         session.switch_conversation.assert_called_once()
@@ -171,8 +173,9 @@ class TestEngineWorkflow(unittest.TestCase):
 
         prepare.assert_called_once_with(
             [], "literature", None, selected_files={},
-            workspace_root=self.root,
+            workspace_root=self.root, on_organization=ANY,
         )
+        self.assertTrue(callable(prepare.call_args.kwargs["on_organization"]))
         rag_session.assert_not_called()
         self.assertEqual(events[-1]["event"], "error")
         self.assertIn("allocation unavailable", events[-1]["message"])
@@ -629,10 +632,8 @@ class TestEngineWorkflow(unittest.TestCase):
         first = engine.active_conversation
         path = store.state_path(first)
         payload = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(payload)["turns"] = [{
-            "conversation_turn_uuid": new_turn_uuid(),
-            "question": "Asked",
-        }]
+        conversation_state(payload)["system_prompt"] = "Use project sources."
+        conversation_state(payload)["turns"] = [saved_turn("Asked")]
         path.write_text(json.dumps(payload), encoding="utf-8")
 
         engine.create_conversation()
@@ -660,11 +661,9 @@ class TestEngineWorkflow(unittest.TestCase):
         path = engine.conversation_store.state_path(parent)
         payload = json.loads(path.read_text(encoding="utf-8"))
         turns = [
-            {"conversation_turn_uuid": new_turn_uuid(),
-             "question": "First"},
-            {"conversation_turn_uuid": new_turn_uuid(),
-             "question": "Second"},
+            saved_turn("First"), saved_turn("Second"),
         ]
+        conversation_state(payload)["system_prompt"] = "Use project sources."
         conversation_state(payload)["turns"] = turns
         path.write_text(json.dumps(payload), encoding="utf-8")
 

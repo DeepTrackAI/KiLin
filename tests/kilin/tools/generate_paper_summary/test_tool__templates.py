@@ -23,6 +23,7 @@ from unittest.mock import Mock, patch
 from kilin.answering import _cued_intent
 from kilin.project_type import project_type, with_project_routing
 from kilin.tools._contract import ToolRequest
+from kilin.tools._shared.report_selection import sibling_report_entries
 from kilin.tools.generate_paper_summary import (
     SHIPPED_TEMPLATES_DIR,
     TEMPLATE_CHOOSE,
@@ -113,14 +114,19 @@ class _Project(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = TemporaryDirectory()
         self.root = Path(self.folder.name)
-        self.templates = self.root / "templates"
-        self.templates.mkdir()
+        self.templates = self.root / "templates/generate_paper_summary"
+        self.templates.mkdir(parents=True)
         for source in SHIPPED_TEMPLATES_DIR.glob("*.md"):
             shutil.copy(source, self.templates / source.name)
         (self.templates / "journal_club.md").write_text(JOURNAL_CLUB)
         (self.templates / "minutes.md").write_text(MINUTES)
         # A project report, which this tool leaves alone.
-        (self.templates / "lab_overview.md").write_text(LAB_OVERVIEW)
+        sibling = self.root / "templates/project_summary"
+        sibling.mkdir()
+        (sibling / "lab_overview.md").write_text(LAB_OVERVIEW)
+        self.other = sibling_report_entries(
+            self.root, "generate_paper_summary"
+        )
 
     def tearDown(self) -> None:
         self.folder.cleanup()
@@ -147,13 +153,15 @@ class TestGuide(unittest.TestCase):
                 SummarySettings(template=TEMPLATE_CHOOSE)
             )
         }
-        self.assertIn("templates/README.md", shipped)
-        self.assertIn("templates/research_briefing.md", shipped)
+        self.assertIn("templates/generate_paper_summary/README.md", shipped)
+        self.assertIn(
+            "templates/generate_paper_summary/research_briefing.md", shipped
+        )
         self.assertEqual(len(shipped), 5)
         # A fixed template installs only itself.
         self.assertEqual(
             [r.destination for r in workspace_resources(SummarySettings())],
-            ["templates/research_briefing.md"],
+            ["templates/generate_paper_summary/research_briefing.md"],
         )
 
 
@@ -246,10 +254,13 @@ class TestChoosing(_Project):
             choose_template("make a report of smith20", self.templates,
                             TEMPLATE_CHOOSE)
         # A project template is not a paper report.
-        self.assertIsNone(choose_template(
-            "write a lab overview of smith20", self.templates,
-            TEMPLATE_CHOOSE, Mock(return_value=None),
-        ))
+        chooser = Mock(return_value=None)
+        with self.assertRaisesRegex(ValueError, "whole-project reports"):
+            choose_template(
+                "write a lab overview of smith20", self.templates,
+                TEMPLATE_CHOOSE, chooser, other=self.other,
+            )
+        chooser.assert_not_called()
         # A fixed default is used without asking.
         self.assertEqual(
             choose_template("make a report", self.templates,
@@ -277,7 +288,8 @@ class TestChoosing(_Project):
             ("use lab_notes for smith20", "lab_notes"),
             ("use lab notes for smith20", "lab_notes"),
             ("use LAB-NOTES.MD for smith20", "lab_notes"),
-            ("use templates/lab_notes.md for smith20", "lab_notes"),
+            ("use templates/generate_paper_summary/lab_notes.md "
+             "for smith20", "lab_notes"),
             ("prepare a Lab Notes report", "lab_notes"),
             ("use lab.md for smith20", "lab"),
             ("use lab for smith20", "lab"),
@@ -309,8 +321,8 @@ class TestChoosing(_Project):
         (self.templates / "lab_notes.md").write_text(BROKEN)
         with self.assertRaisesRegex(ValueError, r"lab_notes.*author"):
             choose_template("use lab_notes.md", self.templates, "lab")
-        result = templates_answer(self.templates)
-        self.assertIn("`lab_notes.md` cannot be used", result)
+        result = templates_answer(self.templates, other=self.other)
+        self.assertIn("lab_notes.md` cannot be used", result)
 
     def test_callback_indices_are_validated(self) -> None:
         for value in (-1, 999, True, "1", None):
@@ -331,7 +343,7 @@ class TestListingAndChecking(_Project):
             choose=choose,
         )
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_paper"
+            "kilin.tools.generate_paper_summary.tool._choose_paper"
         ) as choose_paper:
             result = run(SummarySettings(template=TEMPLATE_CHOOSE),
                          ToolRequest(question, question), context)
@@ -340,22 +352,26 @@ class TestListingAndChecking(_Project):
     def test_list(self) -> None:
         (self.templates / "broken.md").write_text(BROKEN)
         (self.templates / "README.md").unlink()  # An older project.
-        answer = templates_answer(self.templates)
+        answer = templates_answer(self.templates, other=self.other)
         self.assertIn(
-            "- **Journal Club Handout** (`journal_club.md`): One-page "
-            "handout for a lab journal club discussion.", answer,
+            "- **Journal Club Handout** "
+            "(`templates/generate_paper_summary/journal_club.md`): "
+            "One-page handout for a lab journal club discussion.", answer,
         )
         self.assertIn("**Templates with problems**", answer)
-        self.assertIn("- `broken.md` cannot be used:", answer)
+        self.assertIn("broken.md` cannot be used:", answer)
         # An older project has no guide: the shipped one is named.
         self.assertIn("the guide shipped with KíLín", answer)
         shutil.copy(SHIPPED_TEMPLATES_DIR / "README.md", self.templates)
-        answer = templates_answer(self.templates)
-        self.assertIn("folder; `templates/README.md` explains", answer)
+        answer = templates_answer(self.templates, other=self.other)
+        self.assertIn("`templates/generate_paper_summary/README.md` "
+                      "explains", answer)
         # Project report templates are listed apart.
         self.assertNotIn("Lab Overview", answer.split("whole project")[0])
         self.assertIn("**Report templates for the whole project**\n\n- "
-                      "**Lab Overview** (`lab_overview.md`)", answer)
+                      "**Lab Overview** "
+                      "(`templates/project_summary/lab_overview.md`)",
+                      answer)
         result, choose_paper = self._run("which templates do I have?")
         choose_paper.assert_not_called()
         self.assertEqual(result.answer, answer)
@@ -366,12 +382,13 @@ class TestListingAndChecking(_Project):
         (self.templates / "broken.md").write_text(BROKEN)
         result, choose_paper = self._run("check my journal_club template")
         choose_paper.assert_not_called()
-        self.assertIn("**Journal Club Handout** (`journal_club.md`) can be "
-                      "used.", result.answer)
+        self.assertIn("**Journal Club Handout** "
+                      "(`templates/generate_paper_summary/journal_club.md`) "
+                      "can be used.", result.answer)
         self.assertIn("- The Question (60–90 words)", result.answer)
         self.assertIn("- Discussion Points (3–5 items)", result.answer)
         result, _ = self._run("check the broken template")
-        self.assertIn("`broken.md` cannot be used", result.answer)
+        self.assertIn("broken.md` cannot be used", result.answer)
         self.assertIn("{author}", result.answer)
 
     def test_cancelled_choice(self) -> None:
@@ -392,14 +409,16 @@ class TestListingAndChecking(_Project):
             with self.subTest(question=question):
                 result, choose_paper = self._run(question)
                 choose_paper.assert_not_called()
-                self.assertIn(f"(`{expected}`) can be used", result.answer)
+                self.assertIn(f"/{expected}`) can be used", result.answer)
         result, choose_paper = self._run(
             "check lab and lab_notes template"
         )
         choose_paper.assert_not_called()
         self.assertIn("Several report templates match", result.answer)
-        self.assertIn("`lab.md`", result.answer)
-        self.assertIn("`lab_notes.md`", result.answer)
+        self.assertIn("`templates/generate_paper_summary/lab.md`",
+                      result.answer)
+        self.assertIn("`templates/generate_paper_summary/lab_notes.md`",
+                      result.answer)
 
     def test_choice_is_announced_before_gui_callback(self) -> None:
         seen = []
@@ -426,7 +445,7 @@ class TestListingAndChecking(_Project):
             choose=choose,
         )
         with patch(
-            "kilin.tools.generate_paper_summary.tool.choose_paper"
+            "kilin.tools.generate_paper_summary.tool._choose_paper"
         ) as choose_paper:
             choose_paper.return_value = "No paper chosen."
             result = run(
@@ -446,10 +465,14 @@ class TestListingAndChecking(_Project):
             context.trace.emit.call_args_list[0].kwargs["turn_id"],
             "turn-1",
         )
-        self.assertEqual(
-            context.trace.emit.call_args_list[1].kwargs["data"],
-            {"index": 1, "asked": True},
-        )
+        proposed = context.trace.emit.call_args_list[0].kwargs["data"]
+        decided = context.trace.emit.call_args_list[1].kwargs["data"]
+        self.assertTrue(proposed["interaction_id"])
+        self.assertEqual(decided, {
+            "index": 1, "asked": True, "response": 1,
+            "interaction_id": proposed["interaction_id"],
+            "selected_option": "Journal Club Handout (journal_club)",
+        })
 
     def test_invalid_gui_choice_stops_before_paper_selection(self) -> None:
         for value in (-1, 100, True, "1", None):

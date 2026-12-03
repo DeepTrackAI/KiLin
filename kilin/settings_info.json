@@ -211,6 +211,21 @@
       "summary": "Allows evidence from related earlier turns to support this intent.",
       "description": "Adds eligible previously retrieved context where supported by the conversation and intent policies."
     },
+    "project_behavior.intents.retrieval.related_evidence": {
+      "title": "Linked source evidence",
+      "summary": "Declares relation types whose linked sources may support an ordinary intent.",
+      "description": "Selects declared relation IDs independently of evidence from earlier conversation turns. The accepted project vocabulary validates the policy. Tool-backed intents own their policies."
+    },
+    "project_behavior.intents.retrieval.related_lookup": {
+      "title": "Linked source lookup",
+      "summary": "Declares relation types whose linked sources may provide lookup material.",
+      "description": "Selects declared relation IDs for lookup rather than scientific support. The accepted project vocabulary validates the policy. Tool-backed intents own their policies."
+    },
+    "project_behavior.intents.retrieval.grouped": {
+      "title": "Logical document groups",
+      "summary": "Counts independent anchors rather than individual files in source-first retrieval.",
+      "description": "Opt in to anchor-centered ranking and evidence allocation. Related evidence uses the same passage and estimated-token budgets; lookup-only material does not vote. Defaults to false."
+    },
     "project_behavior.intents.retrieval.prefer_source_code": {
       "title": "Prefer source code",
       "summary": "Favors source-code passages where the intent supports this choice.",

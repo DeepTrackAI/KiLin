@@ -64,11 +64,11 @@ import re
 from time import perf_counter
 from typing import Final, Literal, TypeAlias
 
-from kilin.tools._shared.model_results import partial_result
+from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools.batch_classify import _configuration as _config
-from kilin.tools._contract import (
+from . import _configuration as _config
+from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -76,7 +76,7 @@ from kilin.tools._contract import (
     check_int,
     reject_unknown,
 )
-from kilin.tools._shared.planning import (
+from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
@@ -428,6 +428,8 @@ def run(
             },
             turn_id=context.trace_turn_id,
         )
+    if found.services is not None:
+        found.services.validate()
     classified = sorted(index for batch in runs for index in batch)
     evidence = classification_evidence(
         scan, labels, categories, settings.max_listed
@@ -442,6 +444,13 @@ def run(
         quick=choice == PLAN_CHOICE_QUICK,
         scope_note=found.scope_note,
     )
+    if found.unsearchable:
+        answer += (
+            "\n\nSelected files without searchable text were not "
+            "classified: " + ", ".join(
+                path.as_posix() for path in found.unsearchable
+            ) + "."
+        )
     counts = {category: 0 for category in [*categories, UNCLEAR]}
     for label in labels.values():
         counts[label.category] += 1

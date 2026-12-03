@@ -17,6 +17,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from huggingface_hub.errors import (
+    IncompleteSnapshotError,
+    LocalEntryNotFoundError,
+)
+
 from kilin import huggingface
 
 
@@ -148,35 +153,40 @@ class TestCachedModelSnapshot(unittest.TestCase):
                 with self.assertRaisesRegex(FileNotFoundError, "config.json"):
                     huggingface.cached_model_snapshot("group/model")
 
-    def test_legacy_incomplete_snapshot_uses_same_validation(self) -> None:
-        """Apply config validation to older Hub partial-snapshot errors."""
-
-        class PartialSnapshotError(Exception):
-            """Represent the legacy Hub exception with a snapshot path."""
-
-            def __init__(self, snapshot_path):
-                """Store the snapshot path reported by the Hub."""
-                self.snapshot_path = snapshot_path
+    def test_incomplete_snapshot_uses_same_validation(self) -> None:
+        """Apply config validation to the path reported by the Hub."""
 
         with TemporaryDirectory() as directory:
             snapshot = Path(directory)
-            error = PartialSnapshotError(str(snapshot))
-            with (
-                patch.object(
-                    huggingface,
-                    "_IncompleteSnapshotError",
-                    PartialSnapshotError,
-                ),
-                patch.object(
-                    huggingface, "snapshot_download", side_effect=error
-                ),
-            ):
+            error = IncompleteSnapshotError(
+                "Incomplete snapshot", snapshot_path=str(snapshot)
+            )
+            with patch.object(
+                huggingface, "snapshot_download", side_effect=error
+            ) as lookup:
                 with self.assertRaisesRegex(FileNotFoundError, "config.json"):
                     huggingface.cached_model_snapshot("group/model")
                 (snapshot / "config.json").write_text("{}", encoding="utf-8")
                 self.assertEqual(
                     huggingface.cached_model_snapshot("group/model"), snapshot
                 )
+                self.assertEqual(lookup.call_count, 2)
+                lookup.assert_called_with(
+                    repo_id="group/model",
+                    revision=None,
+                    local_files_only=True,
+                )
+
+    def test_missing_cached_snapshot_error_propagates(self) -> None:
+        """Preserve the Hub error when no local snapshot is available."""
+
+        error = LocalEntryNotFoundError("No cached snapshot")
+        with patch.object(
+            huggingface, "snapshot_download", side_effect=error
+        ):
+            with self.assertRaises(LocalEntryNotFoundError) as raised:
+                huggingface.cached_model_snapshot("group/model")
+        self.assertIs(raised.exception, error)
 
     def test_rejects_invalid_identifier_before_lookup(self) -> None:
         """Avoid Hub calls for invalid model identifiers."""

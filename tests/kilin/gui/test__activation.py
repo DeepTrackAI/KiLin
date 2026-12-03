@@ -17,7 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from kilin.gui import _activation
 from kilin.gui._activation import (
@@ -28,6 +28,7 @@ from kilin.gui._activation import (
     passkey_digest,
     remember_activation,
 )
+from kilin.plugins import PluginManagementError, _lifecycle
 
 
 class TestPasskey(unittest.TestCase):
@@ -64,7 +65,7 @@ class TestActivationRecord(unittest.TestCase):
     def test_record_sits_beside_preferences(self) -> None:
         preferences = self.folder / "custom" / "preferences.json"
         with patch.dict(
-            "os.environ", {"KILIN_DEFAULTS_FILE": str(preferences)}
+            "os.environ", {"KILIN_PREFERENCES_FILE": str(preferences)}
         ):
             self.assertEqual(
                 activation_record(), preferences.with_name("activation.json")
@@ -103,9 +104,18 @@ class TestActivationRecord(unittest.TestCase):
 class TestLaunchGate(unittest.TestCase):
     """Ask before the window is built, and stop when the user quits."""
 
-    def _main(self, accepted: bool) -> tuple[int, MagicMock]:
+    def _main(
+        self,
+        accepted: bool,
+        *,
+        startup_error: Exception | None = None,
+    ) -> tuple[int, MagicMock]:
+        """Exercise the launch gate without acquiring a real runtime lease."""
+
         window = MagicMock()
-        qt = SimpleNamespace(QApplication=MagicMock())
+        qt = SimpleNamespace(
+            QApplication=MagicMock(), QMessageBox=MagicMock()
+        )
         qt.QApplication.return_value.exec.return_value = 7
         modules = {
             "PySide6": SimpleNamespace(),
@@ -114,10 +124,53 @@ class TestLaunchGate(unittest.TestCase):
         }
         from kilin.gui import app
 
-        with patch.dict(sys.modules, modules), patch.object(
-            _activation, "ask_passkey", return_value=accepted
+        # Observe startup ordering while keeping the real management store
+        # and its process-lifetime locks outside this unit test.
+        order = MagicMock()
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(
+                _activation, "ask_passkey", return_value=accepted
+            ) as ask,
+            patch.object(
+                _lifecycle, "_ensure_runtime", side_effect=startup_error
+            ) as acquire,
         ):
-            return app.main(["kilin"]), window
+            order.attach_mock(ask, "ask")
+            order.attach_mock(acquire, "acquire")
+            order.attach_mock(window, "window")
+            code = app.main(["kilin"])
+        ask.assert_called_once_with()
+        application = qt.QApplication.return_value
+        connect = application.aboutToQuit.connect
+        critical = qt.QMessageBox.critical
+        if accepted and startup_error is None:
+            acquire.assert_called_once_with()
+            self.assertEqual(order.mock_calls[:3], [
+                call.ask(), call.acquire(), call.window(),
+            ])
+            connect.assert_called_once_with(
+                window.return_value._shutdown_engine
+            )
+            critical.assert_not_called()
+            application.exec.assert_called_once_with()
+        else:
+            connect.assert_not_called()
+            application.exec.assert_not_called()
+            window.assert_not_called()
+            if accepted:
+                acquire.assert_called_once_with()
+                self.assertEqual(order.mock_calls, [
+                    call.ask(), call.acquire(),
+                ])
+                critical.assert_called_once_with(
+                    None, "KíLín plugin startup", str(startup_error)
+                )
+            else:
+                acquire.assert_not_called()
+                critical.assert_not_called()
+                self.assertEqual(order.mock_calls, [call.ask()])
+        return code, window
 
     def test_quitting_the_dialog_opens_no_window(self) -> None:
         code, window = self._main(accepted=False)
@@ -128,6 +181,21 @@ class TestLaunchGate(unittest.TestCase):
         code, window = self._main(accepted=True)
         self.assertEqual(code, 7)
         window.return_value.show.assert_called_once_with()
+
+    def test_plugin_startup_failure_opens_no_window(self) -> None:
+        """Report lifecycle errors before constructing the desktop window."""
+
+        for error in (
+            PluginManagementError("Cannot acquire runtime lease."),
+            OSError("Plugin directory is inaccessible."),
+            ValueError("Invalid plugin directory."),
+        ):
+            with self.subTest(error=type(error).__name__):
+                code, window = self._main(
+                    accepted=True, startup_error=error
+                )
+                self.assertEqual(code, 1)
+                window.assert_not_called()
 
 
 if __name__ == "__main__":

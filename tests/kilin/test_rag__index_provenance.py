@@ -13,11 +13,11 @@ the tests. Each new embedding adapter represents a freshly loaded model.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -27,6 +27,7 @@ from kilin.retrievals import model_identity
 from kilin.retrievals.model_identity import embedding_model_identity
 from kilin.retrievals.persistence import load_indexes
 from kilin.trace_logging import NullTraceLogger
+from tests.kilin._rag_support import _source_project
 from tests.kilin.retrievals._support import FakeEmbeddings, chunk
 
 # Code passages are embedded with their file path in front.
@@ -43,7 +44,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
 
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(temporary.name).resolve()
         environment = patch.dict(
             os.environ, {"XDG_CACHE_HOME": str(root / "xdg")},
         )
@@ -102,13 +103,10 @@ class TestRAGIndexProvenance(unittest.TestCase):
         """
 
         session = object.__new__(RAGSession)
-        session.project = SimpleNamespace(
-            root=self.index_directory.parent,
-            source=self.source,
-            indexes=self.index_directory,
-            profile=SimpleNamespace(
-                extensions=(".py",), max_file_bytes=100000,
-            ),
+        project = _source_project(self.index_directory.parent)
+        session.project = replace(
+            project,
+            profile=replace(project.profile, max_file_bytes=100000),
         )
         session.trace = NullTraceLogger()
         session._emit_progress = Mock()
@@ -273,6 +271,65 @@ class TestRAGIndexProvenance(unittest.TestCase):
         self.assertEqual(second.calls, [])
         self.assertFalse(changes["configuration_changed"])
         self.assertEqual(loaded, original)
+
+    def test_obsolete_index_source_manifest_is_ignored(self) -> None:
+        """Rebuild if only the obsolete index-state filename is present.
+
+        """
+
+        first = self._embedding()
+        _, _, status, _ = self._prepare(self._coordinator(), first)
+        self.assertEqual(status, "rebuilt")
+        state_path = self.index_directory / "index_source_state.json"
+        old_path = self.index_directory / "source_manifest.json"
+        self.assertFalse(old_path.exists())
+        previous = state_path.read_bytes()
+        state_path.rename(old_path)
+
+        second = self._embedding()
+        _, _, status, _ = self._prepare(self._coordinator(), second)
+        self.assertEqual(status, "rebuilt")
+        self.assertEqual(second.calls, [[_CODE_TEXT]])
+        self.assertEqual(old_path.read_bytes(), previous)
+        self.assertEqual(
+            json.loads(state_path.read_text(encoding="utf-8")), self.manifest
+        )
+
+        third = self._embedding()
+        _, _, status, _ = self._prepare(self._coordinator(), third)
+        self.assertEqual(status, "reused")
+        self.assertEqual(third.calls, [])
+
+    def test_index_trace_retains_repository_manifest_fields(self) -> None:
+        """Keep the index trace contract independent of the cache filename.
+
+        """
+
+        coordinator = self._coordinator()
+        diagnostics = Mock(wraps=coordinator.trace)
+        coordinator.project_trace = diagnostics
+        self._prepare(coordinator, self._embedding())
+
+        checked = next(
+            call.kwargs["data"] for call in diagnostics.emit.call_args_list
+            if call.args == ("index.check.completed",)
+        )
+        self.assertEqual(checked["source_manifest"], self.manifest)
+        self.assertEqual(
+            checked["manifest_path"],
+            str(self.index_directory / "index_source_state.json"),
+        )
+
+        self.selected = []
+        self.manifest = {"selected_files": []}
+        coordinator = self._coordinator([])
+        coordinator.project_trace = diagnostics
+        self._prepare(coordinator, self._embedding())
+        empty = next(
+            call.kwargs["data"] for call in diagnostics.emit.call_args_list
+            if call.args == ("index.empty",)
+        )
+        self.assertEqual(empty["source_manifest"], self.manifest)
 
     def test_legacy_graph_format_forces_reindex(self) -> None:
         """A graph format change rejects otherwise reusable saved data."""
@@ -450,15 +507,20 @@ class TestRAGIndexProvenance(unittest.TestCase):
 
         coordinator = self._coordinator()
         coordinator.backend = "torch"
-        coordinator.project.profile = SimpleNamespace(
-            type_id="code",
-            extensions=(".py",),
-            max_file_bytes=100000,
-            target_tokens=500,
-            max_tokens=700,
-            overlap_tokens=80,
-            query_format="plain",
-            embedding_model=lambda backend: str(self.models),
+        coordinator.project = replace(
+            coordinator.project,
+            profile=replace(
+                coordinator.project.profile,
+                type_id="code",
+                extensions=(".py",),
+                max_file_bytes=100000,
+                target_tokens=500,
+                max_tokens=700,
+                overlap_tokens=80,
+                query_format="plain",
+                embedding_mlx=str(self.models),
+                embedding_torch=str(self.models),
+            ),
         )
         metadata = RAGSession._index_metadata(coordinator)
         self.assertNotIn("format_version", metadata)

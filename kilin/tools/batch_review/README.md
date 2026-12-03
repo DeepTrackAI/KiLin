@@ -1,6 +1,9 @@
 # batch_review
 
-This package owns the `batch_review` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
+This package owns the `batch_review` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+
+Independent document discovery excludes bibliography containers. Explicit
+lookup of a named bibliography remains possible as a physical-file operation.
 
 ## Defaults
 
@@ -49,7 +52,7 @@ may use an explicit smaller cap, never exceeding the user's maximum.
 Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
 forces thinking and bypasses local short-response caps. Restart after editing
 cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, the retained exceptions, and migration of obsolete keys.
+for precedence, output-limit exceptions, and configuration validation.
 
 ## Partial completion
 
@@ -59,3 +62,25 @@ synthesis receives a coverage warning. Useful completed work is returned with
 `status: partial` and `incomplete_items`. No usable notes means an incomplete
 result without synthesis. The shared internal adapter may retry unfinished,
 length-limited thinking once without thinking; final `write` is not retried.
+
+### Source organization settings
+
+- `TARGET_ROLES` (`target_roles`, default `[]`): eligible anchor roles.
+- `EVIDENCE_ROLES` (`evidence_roles`, default `[]`): eligible related roles.
+- `RELATED_EVIDENCE` (`related_evidence`, default `[]`): accepted relation
+  identifiers to expand. Empty disables expansion. Empty role lists impose
+  no extra role restriction. Project overrides retain their precedence.
+
+Only original indexed passages of the chosen target and explicitly permitted
+related evidence are used. Bibliography links are not scientific evidence.
+Coverage identifies each physical member; unindexed or omitted material is
+not negative evidence.
+
+Reading parts never mix physical members. The anchor is read first, then
+related members in relative-path order, each in indexed passage order.
+`max_model_calls` limits planned reading-part calls across the group; final
+synthesis/section calls and existing bounded recovery are separate.
+
+Quick reads return only completed original passage citations, with their
+original numbering. The coverage report distinguishes capped, unindexed,
+missing and completed members.

@@ -24,6 +24,11 @@ from tests.kilin.gui._frontend_support import (
 )
 
 from kilin.conversation_format import new_conversation_session
+from tests.kilin._conversation_support import (
+    conversation_metadata,
+    resumable_state,
+    saved_turn,
+)
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -68,16 +73,15 @@ class TestSavedConversationTurns(unittest.TestCase):
                 "phase": "generating", "label": "Generating answer",
                 "ms": 1200,
             }]}
-            first = {
-                "timestamp": "t1", "question": "Q1", "answer": "A1",
-                "timeline": timing,
-            }
-            second = {"timestamp": "t2", "question": "Q2", "answer": "A2"}
+            first = saved_turn("Q1", "A1", timestamp="t1", timeline=timing)
+            second = saved_turn("Q2", "A2", timestamp="t2")
             self._save(root, "conversation_1.json", {
-                "conversation_id": "other", "turns": [second],
+                **conversation_metadata("other"),
+                **resumable_state([second]),
             })
             self._save(root, "conversation_2.json", {
-                "conversation_id": "wanted", "turns": [first],
+                **conversation_metadata("wanted"),
+                **resumable_state([first]),
             })
             turns = self.read(root, "wanted")
             self.assertFalse(
@@ -96,7 +100,8 @@ class TestSavedConversationTurns(unittest.TestCase):
             (traces / "conversation_bad.json").write_text("{", "utf-8")
             self.assertIsNone(self.read(root, "wanted"))
             self._save(root, "conversation_3.json", {
-                "conversation_id": "wanted", "turns": "not a list",
+                **conversation_metadata("wanted"),
+                **resumable_state(), "turns": "not a list",
             })
             self.assertIsNone(self.read(root, "wanted"))
 

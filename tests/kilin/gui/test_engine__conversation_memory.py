@@ -55,6 +55,7 @@ class TestEngineConversationMemory(unittest.TestCase):
         )
         path = self.store.state_path(self.conversation)
         saved = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(saved)["system_prompt"] = "Use project sources."
         conversation_state(saved)["turns"] = [
             rag._turn_to_data(self.turn)
         ]
@@ -121,6 +122,37 @@ class TestEngineConversationMemory(unittest.TestCase):
         feedback = FeedbackStore(self.project.root).load()
         self.assertEqual(feedback.get(self.turn.conversation_turn_uuid,
                                       "assistant").reaction, "liked")
+
+    def test_invalid_revisions_cannot_mutate_feedback(self):
+        """Require the GUI revision before creating or changing feedback."""
+
+        feedback = FeedbackStore(self.project.root)
+        path = self.store.state_path(self.conversation)
+        checkpoint = path.read_bytes()
+        for revision in (None, "", True, 17, "0" * 63, "g" * 64):
+            with self.subTest(revision=revision, existing=False):
+                self.engine.save_message_feedback(
+                    self.request(revision=revision)
+                )
+                self.assertEqual(self.events[-1]["event"],
+                                 "message_feedback")
+                self.assertIn("error", self.events[-1])
+                self.assertFalse(feedback.path.exists())
+                self.assertEqual(path.read_bytes(), checkpoint)
+
+        # An intervening update must not be overwritten without a revision.
+        self.engine.save_message_feedback(self.request())
+        before = feedback.path.read_bytes()
+        for revision in (None, "", True, 17, "0" * 63, "g" * 64):
+            with self.subTest(revision=revision, existing=True):
+                self.engine.save_message_feedback(
+                    self.request(revision=revision, reaction="disliked")
+                )
+                self.assertEqual(self.events[-1]["event"],
+                                 "message_feedback")
+                self.assertIn("error", self.events[-1])
+                self.assertEqual(feedback.path.read_bytes(), before)
+                self.assertEqual(path.read_bytes(), checkpoint)
 
     def test_foreign_project_and_wrong_identity_are_rejected(self):
         """Never cross project boundaries or rate an unknown turn."""

@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 
 from kilin import rag
 from kilin.project_type import RETRIEVAL_MODE_NONE
-from kilin.tools import TOOL_REGISTRY, ToolResult, ToolUse
+from kilin.tools import ToolResult, ToolUse, registered_tools
 from tests.kilin._rag_support import _answer_patches, _intent, _session
 from tests.kilin.test_rag__tool_thinking import _run
 from tests.kilin.test_answering import _FakeChat
@@ -31,7 +31,7 @@ class TestToolUserBudgets(unittest.TestCase):
             "find_passages", "generate_paper_summary", "writing_check",
             "project_summary",
         }
-        for name in TOOL_REGISTRY:
+        for name in registered_tools():
             for thinking in (True, False):
                 for ceiling in (128, 2048, 16384):
                     with self.subTest(tool=name, thinking=thinking,

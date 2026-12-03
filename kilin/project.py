@@ -26,7 +26,9 @@ Key Features
 - **Validated profiles**
 
     Read backend, model, query-format, scan, chunk, retrieval, and generation
-    settings.
+    settings. Require every current core field and the immutable creation
+    provenance captured independently of the editable profile. Missing
+    persisted fields are errors, not requests for creation defaults.
 
 - **GUI-independent workspace layout**
 
@@ -43,9 +45,9 @@ Key Features
 Module Structure
 ----------------
 
-- ``PROJECT_TYPE_IDS``
+- ``project_type_ids``
 
-    All packaged type IDs in deterministic filename order, not an enum.
+    Available project-type IDs in catalog order, not an enum.
 
 - ``ProjectTypeId``
 
@@ -55,9 +57,13 @@ Module Structure
 
     Settings loaded from one project's profile.ini.
 
+- ``ProjectCreationProvenance``
+
+    Immutable application and project-type identity captured at creation.
+
 - ``QAProject``
 
-    Resolved paths and settings for one KíLín project.
+    Resolved paths, settings, and creation provenance for one project.
 
 - ``initialize_project``
 
@@ -105,14 +111,13 @@ Access submodule-only configuration helpers through their actual namespace:
 
 >>> import kilin.project
 >>> profile = kilin.project.default_project_profile(
-...     kilin.PROJECT_TYPE_IDS[0]
+...     kilin.project_type_ids()[0]
 ... )
 
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from configparser import ConfigParser
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -122,9 +127,13 @@ from math import isfinite
 from pathlib import Path
 import re
 import shutil
-from typing import Final, Iterator, cast
+from tempfile import NamedTemporaryFile
+from typing import Callable, Final, Iterator, Literal, TYPE_CHECKING, cast
 
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
+from kilin._source_ownership import (
+    read_mirror_manifest, source_ownership, validate_mirror_manifest,
+)
 from kilin._project_creation import (
     ProjectAlreadyExistsError,
     WorkspaceOccupiedError,
@@ -144,12 +153,17 @@ from kilin.model_defaults import (
     DEFAULT_EMBEDDING_MODEL_MLX,
     DEFAULT_EMBEDDING_MODEL_TORCH,
 )
-from kilin.project_type import ProjectTypeId, load_project_types
+from kilin.plugins._versioning import _require_semver
+from kilin.project_type import (
+    _ID_PATTERN, ProjectTypeId, load_project_types, project_type,
+    project_type_catalog,
+)
 from kilin.project_layout import (
     CORE_PROJECT_FOLDERS,
     ensure_project_folders,
     install_project_resources,
     plan_project_layout,
+    validate_project_sources,
 )
 from kilin.query_formats import (
     QUERY_FORMAT_CHOICES,
@@ -158,7 +172,6 @@ from kilin.query_formats import (
 )
 from kilin.repository import (
     build_repository_manifest,
-    compare_repository_manifests,
     normalize_extensions,
     scan_repository,
 )
@@ -172,10 +185,15 @@ from kilin.runtime import (
 from kilin.trace_logging import NullTraceLogger, TraceSink
 from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
+if TYPE_CHECKING:
+    from kilin.source_manifest import SourceLifecycleResult
+
+
 __all__ = [
-    "PROJECT_TYPE_IDS",
+    "project_type_ids",
     "ProjectTypeId",
     "ProjectProfile",
+    "ProjectCreationProvenance",
     "QAProject",
     "initialize_project",
     "ProjectAlreadyExistsError",
@@ -190,22 +208,6 @@ __all__ = [
 
 # Deleted projects are moved here, beside the projects themselves.
 DELETED_PROJECTS_FOLDER: Final[str] = ".deleted"
-
-# Loading rejects an empty or invalid registry before projects can open.
-PROJECT_TYPE_IDS: Final[tuple[ProjectTypeId, ...]] = tuple(
-    load_project_types()
-)
-
-_PROJECT_EXTENSIONS: Final[dict[ProjectTypeId, str]] = {
-    type_id: ", ".join(item.extensions)
-    for type_id, item in load_project_types().items()
-}
-_DEFAULT_FILE_LIMITS: Final[dict[ProjectTypeId, int]] = {
-    type_id: item.max_file_bytes
-    for type_id, item in load_project_types().items()
-}
-# Registered type identifiers as listed in error messages.
-_TYPE_ID_CHOICE_TEXT: Final[str] = ", ".join(PROJECT_TYPE_IDS)
 
 # These defaults are used only when generating a missing project profile;
 # existing ``profile.ini`` values always take precedence.
@@ -300,7 +302,6 @@ _EDITABLE_SETTINGS = {
 
 def _default_profile_text(
     type_id: ProjectTypeId,
-    source: str,
     extensions: str,
 ) -> str:
     """Format the built-in profile with shared core defaults.
@@ -309,8 +310,6 @@ def _default_profile_text(
     ----------
     type_id: ProjectTypeId
         Project category written to the profile.
-    source: str
-        Source path written to the profile.
     extensions: str
         Comma-separated source extensions written to the profile.
 
@@ -335,9 +334,9 @@ def _default_profile_text(
     )
     return _DEFAULT_PROFILE.format(
         type_id=type_id,
-        source=source,
+        source=PROJECT_SOURCES_DIRECTORY,
         extensions=extensions,
-        max_file_bytes=_DEFAULT_FILE_LIMITS[type_id],
+        max_file_bytes=definition.max_file_bytes,
         allow_download=str(_PROFILE_ALLOW_DOWNLOAD).lower(),
         target_tokens=_PROFILE_TARGET_TOKENS,
         max_tokens=_PROFILE_MAX_TOKENS,
@@ -356,13 +355,51 @@ def _default_profile_text(
     )
 
 
+def project_type_ids() -> tuple[ProjectTypeId, ...]:
+    """Return available project identifiers without an import-time snapshot.
+
+    Returns
+    -------
+    tuple[ProjectTypeId, ...]
+        Available project-type identifiers in catalog order.
+
+    """
+
+    return tuple(load_project_types())
+
+
+def _require_project_type(type_id: ProjectTypeId, field: str) -> None:
+    """Reject unknown or unavailable types before touching a workspace.
+
+    Parameters
+    ----------
+    type_id: ProjectTypeId
+        Type requested for creation or read from a saved profile.
+    field: str
+        Setting name used for validation diagnostics.
+
+    """
+
+    available = project_type_ids()
+    if type_id in available:
+        return
+    try:
+        project_type(type_id)
+    except ValueError as error:
+        raise ValueError(
+            f"{field} must be one of: {', '.join(available) or '<none>'}. "
+            f"{error}"
+        ) from error
+    raise ValueError(f"{field} is not available: {type_id!r}.")
+
+
 def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
     """Return the default profile for one registered project type.
 
     Parameters
     ----------
     type_id: ProjectTypeId
-        Registered project-type identifier from ``PROJECT_TYPE_IDS``.
+        Registered project-type identifier from ``project_type_ids()``.
 
     Returns
     -------
@@ -372,7 +409,7 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
     Raises
     ------
     ValueError
-        If ``type_id`` is not one of ``PROJECT_TYPE_IDS``.
+        If ``type_id`` is not one of ``project_type_ids()``.
 
     Notes
     -----
@@ -381,12 +418,11 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
 
     """
 
-    if type_id not in PROJECT_TYPE_IDS:
-        raise ValueError(f"type_id must be one of: {_TYPE_ID_CHOICE_TEXT}.")
-    extensions = _PROJECT_EXTENSIONS[type_id]
+    _require_project_type(type_id, "type_id")
+    extensions = ", ".join(load_project_types()[type_id].extensions)
     parser = ConfigParser()
     parser.read_string(
-        _default_profile_text(type_id, PROJECT_SOURCES_DIRECTORY, extensions)
+        _default_profile_text(type_id, extensions)
     )
     return _read_profile(parser)
 
@@ -487,8 +523,8 @@ class ProjectProfile:
     ----------
     type_id: ProjectTypeId
         Registered project-type identifier.
-    source: str
-        Source folder, relative to the project or absolute.
+    source: "sources"
+        Canonical project source directory; no other value is supported.
     extensions: tuple[str, ...]
         File extensions included during scanning.
     max_file_bytes: int
@@ -524,15 +560,15 @@ class ProjectProfile:
     block_unrequested_cjk: bool
         Whether to suppress unsolicited Chinese, Japanese, and Korean
         script tokens on a best-effort basis, using original user text for
-        permission. Profiles without the setting use
-        ``PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK``.
+        permission. Required in every saved profile; the packaged default
+        is used only when creating a new project.
 
     Attributes
     ----------
     type_id: ProjectTypeId
         Registered project-type identifier.
-    source: str
-        Source folder, relative to the project or absolute.
+    source: "sources"
+        Canonical project source directory; no other value is supported.
     extensions: tuple[str, ...]
         File extensions included during scanning.
     max_file_bytes: int
@@ -568,8 +604,8 @@ class ProjectProfile:
     block_unrequested_cjk: bool
         Whether to suppress unsolicited Chinese, Japanese, and Korean
         script tokens on a best-effort basis, using original user text for
-        permission. Profiles without the setting use
-        ``PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK``.
+        permission. Required in every saved profile; the packaged default
+        is used only when creating a new project.
 
     Methods
     -------
@@ -581,14 +617,16 @@ class ProjectProfile:
     Notes
     -----
     Values normally come from the validated INI reader. Direct dataclass
-    construction is not validated. Model accessors return the configured MLX
-    value only for backend="mlx" and the PyTorch value otherwise. Changes
-    require constructing a new profile; the dataclass fields are frozen.
+    construction requires every field and validates the source layout name.
+    Other setting values are validated by the INI reader. Model accessors
+    return the configured MLX value only for backend="mlx" and the PyTorch
+    value otherwise. Changes require constructing a new profile; the
+    dataclass fields are frozen.
 
     """
 
     type_id: ProjectTypeId
-    source: str
+    source: Literal["sources"]
     extensions: tuple[str, ...]
     max_file_bytes: int
     backend: Backend
@@ -605,7 +643,20 @@ class ProjectProfile:
     thinking: bool
     temperature: float
     max_new_tokens: int | None
-    block_unrequested_cjk: bool = _PROFILE_BLOCK_UNREQUESTED_CJK
+    block_unrequested_cjk: bool
+
+    def __post_init__(self) -> None:
+        """Reject noncanonical source names in directly constructed profiles.
+
+        Raises
+        ------
+        ValueError
+            If the source directory name is not exactly ``sources``.
+
+        """
+
+        if self.source != PROJECT_SOURCES_DIRECTORY:
+            raise ValueError("project.source must be exactly 'sources'.")
 
     def chat_model(self, backend: SelectedBackend) -> str:
         """Return the chat model configured for one selected backend.
@@ -649,6 +700,37 @@ class ProjectProfile:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectCreationProvenance:
+    """Describe the immutable origin of a project, not its current settings.
+
+    Attributes
+    ----------
+    created_with_kilin: str
+        Application version of the executing runtime at creation.
+    created_with_project_type: ProjectTypeId
+        Identifier of the originating project type.
+    created_with_project_type_version: str
+        Implementation version of the captured project-type definition.
+    created_with_project_type_schema_version: int
+        Schema generation of the captured definition.
+    created_with_project_type_sha256: str
+        SHA-256 digest of the captured definition's exact JSON bytes.
+
+    Notes
+    -----
+    These fields are historical evidence, not a request to pin a plugin or
+    require compatibility with a particular runtime.
+
+    """
+
+    created_with_kilin: str
+    created_with_project_type: ProjectTypeId
+    created_with_project_type_version: str
+    created_with_project_type_schema_version: int
+    created_with_project_type_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class QAProject:
     """Resolved paths and settings for one KíLín project.
 
@@ -664,6 +746,8 @@ class QAProject:
         Folder containing persistent conversation records.
     profile: ProjectProfile
         Parsed project settings.
+    creation_provenance: ProjectCreationProvenance
+        Required recorded origin, captured when the project was created.
 
     Attributes
     ----------
@@ -677,6 +761,8 @@ class QAProject:
         Folder containing persistent conversation records.
     profile: ProjectProfile
         Parsed project settings.
+    creation_provenance: ProjectCreationProvenance
+        Recorded origin, independent of the editable profile.
 
     """
 
@@ -685,11 +771,29 @@ class QAProject:
     indexes: Path
     logs: Path
     profile: ProjectProfile
+    creation_provenance: ProjectCreationProvenance
+
+    def __post_init__(self) -> None:
+        """Require a recorded creation identity for every project object.
+
+        Raises
+        ------
+        TypeError
+            If creation provenance is absent or is not the declared record.
+
+        """
+
+        if not isinstance(self.creation_provenance, ProjectCreationProvenance):
+            raise TypeError(
+                "creation_provenance must be a ProjectCreationProvenance."
+            )
 
 
 def initialize_project(
     directory: str | Path,
     type_id: ProjectTypeId,
+    *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Create one project in a nonexistent or empty directory.
 
@@ -701,6 +805,9 @@ def initialize_project(
     type_id: ProjectTypeId
         Registered project type. Every type gets the same ``sources/``
         subdirectory.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -728,10 +835,9 @@ def initialize_project(
 
     """
 
-    if type_id not in PROJECT_TYPE_IDS:
-        raise ValueError(f"type_id must be one of: {_TYPE_ID_CHOICE_TEXT}.")
+    _require_project_type(type_id, "type_id")
     root = destination_path(directory)
-    return _initialize_profile(root, type_id)
+    return _initialize_profile(root, type_id, on_organization=on_organization)
 
 
 class _InitializationJournal:
@@ -804,30 +910,63 @@ class _InitializationJournal:
                 continue
 
 
+def _creation_provenance(
+    type_id: ProjectTypeId,
+) -> ProjectCreationProvenance:
+    """Capture the executing application and selected catalog identity.
+
+    Parameters
+    ----------
+    type_id: ProjectTypeId
+        Available project type selected for creation.
+
+    Returns
+    -------
+    ProjectCreationProvenance
+        Complete origin of the new project.
+
+    Raises
+    ------
+    ValueError
+        If the application version is malformed or the catalog does not
+        provide a complete available identity.
+
+    """
+
+    import kilin
+
+    info = project_type_catalog().get(type_id)
+    if (info is None or not info.available or info.version is None
+            or info.schema_version is None or info.sha256 is None):
+        raise ValueError(f"Missing creation identity for {type_id!r}.")
+    app = _require_creation_application_version(kilin.__version__)
+    return ProjectCreationProvenance(
+        app, type_id, info.version, info.schema_version, info.sha256,
+    )
+
+
 def _prepared_profile(
     type_id: ProjectTypeId,
-    source: str,
     settings: dict[str, object] | None,
-) -> tuple[str, ProjectProfile]:
+) -> tuple[str, ProjectProfile, ProjectCreationProvenance]:
     """Validate and render the complete profile before filesystem writes.
 
     Parameters
     ----------
     type_id: ProjectTypeId
         Validated project-type identifier.
-    source: str
-        Initial source folder recorded in the profile.
     settings: dict[str, object] | None
         Optional overrides accepted by ``configure_project``.
 
     Returns
     -------
-    tuple[str, ProjectProfile]
-        Final profile text and parsed settings.
+    tuple[str, ProjectProfile, ProjectCreationProvenance]
+        Final profile text, parsed settings, and captured creation identity.
 
     """
 
-    text = _default_profile_text(type_id, source, _PROJECT_EXTENSIONS[type_id])
+    extensions = ", ".join(load_project_types()[type_id].extensions)
+    text = _default_profile_text(type_id, extensions)
     parser = ConfigParser()
     parser.read_string(text)
     if settings:
@@ -839,10 +978,14 @@ def _prepared_profile(
             if key == "extensions" and isinstance(value, (list, tuple)):
                 value = ", ".join(value)
             parser.set(section, option, str(value))
-        stream = StringIO()
-        parser.write(stream)
-        text = stream.getvalue()
-    return text, _read_profile(parser)
+    profile = _read_profile(parser)
+    provenance = _creation_provenance(type_id)
+    parser["metadata"] = {
+        key: str(value) for key, value in asdict(provenance).items()
+    }
+    stream = StringIO()
+    parser.write(stream)
+    return stream.getvalue(), profile, provenance
 
 
 @contextmanager
@@ -852,6 +995,7 @@ def _preparing_project(
     *,
     settings: dict[str, object] | None = None,
     allocate: bool = False,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> Iterator[tuple[QAProject, _InitializationJournal]]:
     """Reserve a new project, initialize resources, and publish its profile.
 
@@ -870,6 +1014,9 @@ def _preparing_project(
         Reserve a fresh numbered sibling if root already exists. Defaults
         to False, requiring root itself to be nonexistent or empty.
 
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
+
     Yields
     ------
     tuple[QAProject, _InitializationJournal]
@@ -883,8 +1030,10 @@ def _preparing_project(
 
     """
 
-    text, profile = _prepared_profile(
-        type_id, PROJECT_SOURCES_DIRECTORY, settings
+    if on_organization is not None and not callable(on_organization):
+        raise TypeError("on_organization must be callable or None.")
+    text, profile, provenance = _prepared_profile(
+        type_id, settings
     )
     layout = plan_project_layout(type_id)
     with claim_workspace(root, allocate=allocate) as actual_root:
@@ -907,8 +1056,17 @@ def _preparing_project(
                 indexes=root / "indexes",
                 logs=root / "logs",
                 profile=profile,
+                creation_provenance=provenance,
             )
             yield provisional, journal
+            # Accept the final copied source inventory inside this creation
+            # transaction, before publishing the profile to other readers.
+            from kilin.source_manifest import (
+                SOURCE_MANIFEST_FILE, _initialize_during_creation,
+            )
+
+            journal.note(root / SOURCE_MANIFEST_FILE)
+            organization = _initialize_during_creation(provisional)
             try:
                 atomic_create_text(profile_path, text)
             except FileExistsError as error:
@@ -916,9 +1074,17 @@ def _preparing_project(
         except BaseException:
             journal.rollback()
             raise
+    # Call adapters only after profile publication and creation ownership.
+    if on_organization is not None:
+        from kilin.source_manifest import _report_lifecycle
+
+        _report_lifecycle(organization, on_organization)
 
 
-def _initialize_profile(root: Path, type_id: ProjectTypeId) -> QAProject:
+def _initialize_profile(
+    root: Path, type_id: ProjectTypeId, *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
+) -> QAProject:
     """Create a project profile after successful resource initialization.
 
     Parameters
@@ -928,6 +1094,9 @@ def _initialize_profile(root: Path, type_id: ProjectTypeId) -> QAProject:
     type_id: ProjectTypeId
         Expected project type.
 
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
+
     Returns
     -------
     QAProject
@@ -935,7 +1104,7 @@ def _initialize_profile(root: Path, type_id: ProjectTypeId) -> QAProject:
 
     """
 
-    with _preparing_project(root, type_id):
+    with _preparing_project(root, type_id, on_organization=on_organization):
         pass
     return open_project(root)
 
@@ -944,6 +1113,8 @@ def prepare_project_workspace(
     source_directory: str | Path,
     type_id: ProjectTypeId,
     workspace_root: str | Path,
+    *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Create a fresh single-source mirror without reusing any workspace.
 
@@ -956,6 +1127,9 @@ def prepare_project_workspace(
     workspace_root: str | pathlib.Path
         Parent for project_<source-name>, then -2, -3, and subsequent free
         names. Existing directories are skipped even for the same source.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -980,8 +1154,7 @@ def prepare_project_workspace(
 
     """
 
-    if type_id not in PROJECT_TYPE_IDS:
-        raise ValueError(f"type_id must be one of: {_TYPE_ID_CHOICE_TEXT}.")
+    _require_project_type(type_id, "type_id")
     source = Path(source_directory).expanduser().resolve(strict=True)
     if not source.is_dir():
         raise NotADirectoryError(f"Choose a source folder: {source}")
@@ -996,26 +1169,31 @@ def prepare_project_workspace(
     safe_name = safe_name or "project"
     preferred = sandbox / f"project_{safe_name}"
     with _preparing_project(
-        preferred, type_id, allocate=True
+        preferred, type_id, allocate=True, on_organization=on_organization,
     ) as (project, journal):
-        _synchronize_snapshot(project, source, sandbox, journal)
+        plan = _plan_snapshot(project, source, sandbox, None)
+        _synchronize_snapshot(project, source, plan, journal)
     return open_project(project.root)
 
 
 def synchronize_project_workspace(
-    source_directory: str | Path, project_directory: str | Path
+    source_directory: str | Path, project_directory: str | Path,
+    *,
+    on_organization: Callable[[SourceLifecycleResult], None] | None = None,
 ) -> QAProject:
     """Deliberately synchronize a single-source mirror, not a new project.
 
     Parameters
     ----------
     source_directory: str | pathlib.Path
-        Original repository to scan. Its identity must match any valid saved
-        provenance. An unreadable manifest may be rebuilt from this explicit
-        source after profile and layout validation.
+        Original repository to scan. Its identity must match valid saved
+        mirror provenance. Missing or invalid provenance is never rebuilt.
     project_directory: str | pathlib.Path
         Existing mirror workspace. Missing or invalid profiles are errors;
         this operation never creates or changes the project profile.
+
+    on_organization: Callable[[SourceLifecycleResult], None] | None, optional
+        Receive the semantic outcome after publication. Defaults to None.
 
     Returns
     -------
@@ -1031,40 +1209,155 @@ def synchronize_project_workspace(
 
     Notes
     -----
-    Unlike cumulative add_project_sources, this explicit operation may replace
-    local snapshot edits and remove copies deleted from the original. The
-    copy is the project's saved source folder: ``sources/`` for new mirrors,
-    the original's name for older ones, which are never renamed. Existing
-    resource templates are not restored. Synchronization is not atomic across
-    all files; a failure may leave earlier snapshot changes in place.
+    This explicit operation may replace tracked local edits and remove
+    tracked copies deleted from the original. Untracked files are preserved;
+    an original added at an untracked local path is a conflict. Only the
+    canonical ``sources/`` directory is supported. Import ownership cannot
+    coexist with mirror ownership. Validation and collision checks precede
+    all writes. A later I/O failure preserves completed operations and their
+    provenance; synchronization is not atomic across the whole file batch.
 
     """
 
     requested = Path(project_directory).expanduser()
-    if requested.is_symlink():
+    if requested.is_symlink() or requested.is_junction():
         raise ValueError("Managed workspace root must not be a symbolic link.")
     project = open_project(project_directory)
+    saved = read_mirror_manifest(project.root)
     source = Path(source_directory).expanduser().resolve(strict=True)
     if not source.is_dir():
         raise NotADirectoryError(f"Choose a source folder: {source}")
     if source == project.root or source.is_relative_to(project.root):
         raise ValueError("The source must be outside the mirror workspace.")
-    saved = _read_json_if_possible(project.root / "source_snapshot.json")
-    if saved is not None and saved.get("source_directory") not in (
-        None, str(source)
-    ):
+    if saved["source_directory"] != str(source):
         raise ValueError("The source conflicts with saved mirror provenance.")
-    _synchronize_snapshot(project, source, project.root.parent, None)
+    plan = _plan_snapshot(project, source, project.root.parent, saved)
+    from kilin.source_manifest import _reconcile_source_operation
+
+    with _reconcile_source_operation(project, callback=on_organization):
+        _synchronize_snapshot(project, source, plan, None)
     return open_project(project.root)
 
 
-def _synchronize_snapshot(
+@dataclass(frozen=True)
+class _MirrorPlan:
+    """Record validated per-file mirror operations before any mutation.
+
+    Attributes
+    ----------
+    previous: dict[str, object] | None
+        Validated saved provenance, or None only during fresh creation.
+    current: dict[str, object]
+        Complete current inventory and original identity.
+    copies: tuple[str, ...]
+        Selected paths whose local bytes need creating or replacing.
+    removed: tuple[str, ...]
+        Previously owned paths no longer selected in the original.
+
+    """
+
+    previous: dict[str, object] | None
+    current: dict[str, object]
+    copies: tuple[str, ...]
+    removed: tuple[str, ...]
+
+
+def _mirror_target(
+    snapshot: Path, relative: str, *, allow_directory: bool = False,
+) -> Path:
+    """Check a mirror destination without traversing linked directories.
+
+    Parameters
+    ----------
+    snapshot: pathlib.Path
+        Canonical managed source directory.
+    relative: str
+        Validated source-relative filename from a mirror inventory.
+    allow_directory: bool, optional
+        Permit an ordinary leaf directory during read-only preflight. The
+        caller must establish that planned removals own all its contents.
+
+    Returns
+    -------
+    pathlib.Path
+        Missing, regular, or leaf-symlink target. An owned leaf symlink may
+        be replaced or unlinked without accessing its external target.
+
+    Raises
+    ------
+    ValueError
+        If a parent is linked or not a directory, or the target is neither
+        a regular file, a missing entry, nor a leaf symlink.
+
+    """
+    current = snapshot
+    if (current.is_symlink() or current.is_junction()
+            or not current.is_dir()):
+        raise ValueError("Managed sources must be an ordinary directory.")
+    parts = Path(relative).parts
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink() or current.is_junction():
+            raise ValueError(f"Mirror parent cannot be a link: {relative}")
+        if current.exists() and not current.is_dir():
+            raise ValueError(f"Mirror parent is not a folder: {relative}")
+    target = current / parts[-1]
+    directory = allow_directory and target.is_dir()
+    if target.is_junction() or (
+        target.exists() and not target.is_file() and not target.is_symlink()
+        and not directory
+    ):
+        raise ValueError(f"Mirror destination is not a file: {relative}")
+    return target
+
+
+def _removable_mirror_directory(
+    snapshot: Path, target: Path, removed: set[str],
+) -> bool:
+    """Check whether planned owned deletions will vacate a target folder.
+
+    Parameters
+    ----------
+    snapshot: pathlib.Path
+        Canonical managed source directory.
+    target: pathlib.Path
+        Ordinary directory occupying a newly selected original filename.
+    removed: set[str]
+        Previously tracked files scheduled for deletion.
+
+    Returns
+    -------
+    bool
+        True only when every file is a planned removal and each directory
+        is an ancestor of a planned removal. Untracked empty folders block
+        replacement just as untracked files do.
+
+    """
+    files = {snapshot / name for name in removed}
+    directories = {parent for path in files for parent in path.parents
+                   if parent.is_relative_to(snapshot) and parent != snapshot}
+    pending = [target]
+    while pending:
+        directory = pending.pop()
+        if directory not in directories:
+            return False
+        for path in directory.iterdir():
+            if path.is_junction():
+                return False
+            if not path.is_symlink() and path.is_dir():
+                pending.append(path)
+            elif path not in files:
+                return False
+    return True
+
+
+def _plan_snapshot(
     project: QAProject,
     source: Path,
     sandbox: Path,
-    journal: _InitializationJournal | None,
-) -> None:
-    """Apply the existing selected-file mirroring algorithm explicitly.
+    saved: dict[str, object] | None,
+) -> _MirrorPlan:
+    """Scan and validate all mirror operations without modifying anything.
 
     Parameters
     ----------
@@ -1073,140 +1366,203 @@ def _synchronize_snapshot(
     source: pathlib.Path
         Original source directory.
     sandbox: pathlib.Path
-        Workspace parent excluded when it lies inside the original source.
-    journal: _InitializationJournal | None
-        New-project rollback journal, or None for an intentional update.
+        Workspace parent excluded when inside the original directory.
+    saved: dict[str, object] | None
+        Complete saved provenance, or None during reserved fresh creation.
+
+    Returns
+    -------
+    _MirrorPlan
+        Checked tracked-file changes and copied-content repairs.
 
     """
-
-    root = project.root
-    # New mirrors copy into sources/; mirrors created before that convention
-    # keep the original's name and are never renamed. No other folder is
-    # accepted, because a rebuild replaces the whole copy.
-    snapshot = next(
-        (
-            path
-            for path in (root / PROJECT_SOURCES_DIRECTORY, root / source.name)
-            if path.resolve() == project.source
-        ),
-        None,
-    )
-    if snapshot is None:
-        raise ValueError(
-            "Managed workspace project.source must be "
-            f"{PROJECT_SOURCES_DIRECTORY}/ or, for an older mirror, "
-            f"{source.name}/."
-        )
-    if snapshot.is_symlink():
-        raise ValueError("Managed source copy must not be a symbolic link.")
-    excludes: tuple[str, ...] = ()
+    snapshot = validate_project_sources(project.root, project.source)
+    if saved is None and source_ownership(project.root) is not None:
+        raise ValueError("New mirror already has source ownership metadata.")
+    excludes = (".kilin_versions",)
     if sandbox.is_relative_to(source):
-        excludes = (sandbox.relative_to(source).as_posix(),)
-
+        excluded = project.root if sandbox == source else sandbox
+        excludes += (excluded.relative_to(source).as_posix(),)
     report = scan_repository(
         source,
         extensions=project.profile.extensions,
         exclude_paths=excludes,
         max_file_bytes=project.profile.max_file_bytes,
     )
-    current_manifest = build_repository_manifest(report)
-    snapshot_manifest_path = root / "source_snapshot.json"
-    saved_manifest = _read_json_if_possible(snapshot_manifest_path)
-    try:
-        changes = compare_repository_manifests(
-            saved_manifest,
-            current_manifest,
-        )
-    except ValueError:
-        saved_manifest = None
-        changes = compare_repository_manifests(None, current_manifest)
-
-    # The saved source manifest alone cannot detect edits to the managed
-    # copy. Verify selected copied bytes before using the incremental diff.
-    # A divergent snapshot is rebuilt, not synchronized on top of untrusted
-    # content (including unexpected selected files and symbolic links).
-    if saved_manifest is not None and not _snapshot_matches_manifest(
-        snapshot, project.profile, saved_manifest
-    ):
-        saved_manifest = None
-        changes = compare_repository_manifests(None, current_manifest)
-
-    if not bool(changes["matches"]):
-        if saved_manifest is None:
-            shutil.rmtree(snapshot)
-            snapshot.mkdir(parents=True, exist_ok=True)
-
-        for relative in changes["removed"]:
-            target = snapshot / str(relative)
-            if target.is_file() or target.is_symlink():
-                target.unlink()
-
-        for relative in [*changes["added"], *changes["modified"]]:
-            source_path = source / str(relative)
-            target = snapshot / str(relative)
-            if journal is not None:
-                journal.note(target)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source_path, target)
-
-        _remove_empty_directories(snapshot)
-
-    # Always record ownership, including the zero-file case.  This lets the
-    # next open distinguish different sources with the same basename.
-    manifest_payload = {
-        **current_manifest,
+    current = validate_mirror_manifest({
+        **build_repository_manifest(report),
         "source_directory": str(source),
-    }
-    if journal is not None:
-        journal.note(snapshot_manifest_path)
-    _write_json(snapshot_manifest_path, manifest_payload)
+    })
+    previous_files = {} if saved is None else saved["files"]
+    current_files = current["files"]
+    removed = set(previous_files) - set(current_files)
+    for relative in previous_files:
+        _mirror_target(snapshot, relative)
+    for relative in sorted(current_files):
+        if any(parent.as_posix() in removed
+               for parent in Path(relative).parents):
+            # A checked, tracked file will be removed before its name is
+            # used as a directory. Do not follow a replaced leaf symlink.
+            continue
+        target = _mirror_target(snapshot, relative, allow_directory=True)
+        if target.is_dir() and not target.is_symlink():
+            if not _removable_mirror_directory(snapshot, target, removed):
+                raise ValueError(
+                    f"Mirror destination is not a file: {relative}"
+                )
+            continue
+        if relative not in previous_files and (
+            target.exists() or target.is_symlink()
+        ):
+            raise ValueError(
+                f"New mirror source conflicts with untracked file: {relative}"
+            )
+    # Scan completeness remains required, but untracked bytes never grant
+    # ownership and need not be hashed to authorize tracked-file repairs.
+    copied = _snapshot_content(
+        snapshot, project.profile, set(previous_files) & set(current_files),
+    )
+    return _MirrorPlan(
+        saved, current,
+        tuple(name for name in sorted(current_files)
+              if copied.get(name) != current_files[name]),
+        tuple(sorted(removed)),
+    )
 
 
-def _snapshot_matches_manifest(
-    snapshot: Path,
-    profile: ProjectProfile,
-    manifest: dict[str, object],
-) -> bool:
-    """Verify that selected copied files still match their saved hashes.
+def _snapshot_content(
+    snapshot: Path, profile: ProjectProfile, tracked: set[str],
+) -> dict[str, object]:
+    """Hash only selected owned copies after a complete directory scan.
 
     Parameters
     ----------
     snapshot: pathlib.Path
-        Managed copy of the original source directory.
+        Canonical managed source directory.
     profile: ProjectProfile
-        Profile defining the literal extensions and file-size limit.
-    manifest: dict[str, object]
-        Previously validated source manifest used to construct the copy.
+        Current selected extensions and maximum file size.
+    tracked: set[str]
+        Owned paths still selected from the current original.
 
     Returns
     -------
-    bool
-        True when the selected copied content exactly matches the manifest.
-
-    Raises
-    ------
-    ValueError
-        If the snapshot cannot be scanned completely.
-    OSError
-        If files cannot be read or change while their hashes are computed.
-
-    Notes
-    -----
-    Selected files are rehashed on each workspace preparation, including
-    when the source manifest is unchanged. Unselected files are not part of
-    this integrity contract. A mismatched copy is rebuilt by the caller.
+    dict[str, object]
+        Content records for present, selected, regular tracked files.
 
     """
-
     report = scan_repository(
         snapshot,
         extensions=profile.extensions,
+        exclude_paths=(".kilin_versions",),
         max_file_bytes=profile.max_file_bytes,
     )
-    copied_manifest = build_repository_manifest(report)
-    return bool(compare_repository_manifests(manifest, copied_manifest)[
-        "matches"
-    ])
+    report["selected_files"] = [
+        name for name in report["selected_files"] if name in tracked
+    ]
+    return build_repository_manifest(report)["files"]
+
+
+def _synchronize_snapshot(
+    project: QAProject,
+    source: Path,
+    plan: _MirrorPlan,
+    journal: _InitializationJournal | None,
+) -> None:
+    """Apply a validated mirror plan and preserve completed provenance.
+
+    Parameters
+    ----------
+    project: QAProject
+        New provisional or explicitly opened mirror project.
+    source: pathlib.Path
+        Validated original source directory.
+    plan: _MirrorPlan
+        Read-only scan, ownership, collision and integrity decisions.
+    journal: _InitializationJournal | None
+        Fresh-project rollback journal, or None during explicit updates.
+
+    """
+    snapshot = project.root / PROJECT_SOURCES_DIRECTORY
+    manifest_path = project.root / "source_snapshot.json"
+    if plan.previous is not None:
+        if read_mirror_manifest(project.root) != plan.previous:
+            raise ValueError("Mirror provenance changed; synchronize again.")
+    elif journal is None or source_ownership(project.root) is not None:
+        raise ValueError("Missing reserved mirror creation ownership.")
+    previous = {} if plan.previous is None else plan.previous["files"]
+    completed = dict(previous)
+    current = plan.current["files"]
+    for relative in set(current) - set(plan.copies):
+        completed[relative] = current[relative]
+
+    def persist() -> None:
+        """Save the successful portion without claiming failed copies.
+
+        """
+        payload = {**plan.current, "files": completed}
+        if payload == plan.previous:
+            return
+        if plan.previous is not None:
+            if read_mirror_manifest(project.root) != plan.previous:
+                raise ValueError("Mirror provenance changed during sync.")
+        elif source_ownership(project.root) is not None:
+            raise ValueError("Mirror ownership appeared during creation.")
+        if journal is not None:
+            journal.note(manifest_path)
+        _write_json(manifest_path, payload)
+
+    try:
+        for relative in plan.removed:
+            target = _mirror_target(snapshot, relative)
+            target.unlink(missing_ok=True)
+            completed.pop(relative)
+            _remove_empty_directories(snapshot, (relative,))
+        for relative in plan.copies:
+            target = _mirror_target(snapshot, relative)
+            if relative not in previous and (
+                target.exists() or target.is_symlink()
+            ):
+                raise ValueError(
+                    "New mirror source conflicts with untracked file: "
+                    f"{relative}"
+                )
+            if journal is not None:
+                journal.note(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(
+                dir=target.parent, prefix=f".{target.name}.",
+                suffix=".tmp", delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
+            try:
+                original = _mirror_target(source, relative)
+                if original.is_symlink():
+                    raise ValueError(f"Original became a link: {relative}")
+                shutil.copy2(original, temporary)
+                copied = build_repository_manifest({
+                    "repository": str(temporary.parent), "complete": True,
+                    "selected_files": [temporary.name],
+                })["files"][temporary.name]
+                if copied != current[relative]:
+                    raise OSError(f"Original changed during copy: {relative}")
+                _mirror_target(snapshot, relative)
+                if relative in previous:
+                    temporary.replace(target)
+                else:
+                    # Publishing a new owned name must not overwrite an
+                    # untracked file appearing after the collision check.
+                    target.hardlink_to(temporary)
+                completed[relative] = current[relative]
+            finally:
+                temporary.unlink(missing_ok=True)
+    except BaseException as error:
+        try:
+            persist()
+        except BaseException as failure:
+            error.add_note(f"Mirror provenance update failed: {failure!r}")
+        raise
+    else:
+        persist()
 
 
 def open_project(directory: str | Path) -> QAProject:
@@ -1233,12 +1589,39 @@ def open_project(directory: str | Path) -> QAProject:
 
     Notes
     -----
-    The root and configured source must already be directories and profile.ini
-    must exist. A profile may name an absolute source outside the project. The
-    function validates any existing managed folders, rejecting links and
-    nondirectories, but never creates missing folders or restores templates.
-    It loads no models. A pending creation marker is an error, not permission
-    to finish or repair a partial project.
+    The project and its real ``sources`` directory must already exist, and
+    ``project.source`` must be exactly ``sources``. Alternative roots and
+    linked sources are rejected without moving or changing files. The
+    function validates every current core field, complete creation metadata,
+    and any existing managed folders. It rejects links and nondirectories
+    without creating missing folders or restoring templates. It loads no
+    models. A pending creation marker is an error, not permission to finish
+    or repair a partial project.
+
+    """
+
+    return _read_project(directory, require_registered_type=True)
+
+
+def _read_project(
+    directory: str | Path, *, require_registered_type: bool,
+) -> QAProject:
+    """Inspect a project with an explicit execution-eligibility policy.
+
+    Parameters
+    ----------
+    directory: str | pathlib.Path
+        Existing workspace containing a saved profile.
+    require_registered_type: bool
+        Require the current runtime's available project type. False is
+        reserved for read-only project inspection; it still validates
+        the identifier syntax, settings and filesystem layout, but must
+        not initialize the current plugin catalogs.
+
+    Returns
+    -------
+    QAProject
+        Resolved paths and validated saved profile, not an active session.
 
     """
 
@@ -1256,13 +1639,11 @@ def open_project(directory: str | Path) -> QAProject:
 
     parser = ConfigParser()
     parser.read(profile_path, encoding="utf-8")
-    profile = _read_profile(parser)
-    source = Path(profile.source).expanduser()
-    if not source.is_absolute():
-        source = root / source
-    source = source.resolve(strict=True)
-    if not source.is_dir():
-        raise NotADirectoryError(f"Choose a source folder: {source}")
+    profile = _read_profile(
+        parser, require_registered_type=require_registered_type,
+    )
+    provenance = _read_creation_provenance(parser)
+    source = validate_project_sources(root)
 
     for name in CORE_PROJECT_FOLDERS:
         folder = root / name
@@ -1278,6 +1659,7 @@ def open_project(directory: str | Path) -> QAProject:
         indexes=indexes,
         logs=logs,
         profile=profile,
+        creation_provenance=provenance,
     )
 
 
@@ -1337,36 +1719,6 @@ def delete_project(directory: str | Path) -> Path:
     return destination
 
 
-def _read_json_if_possible(path: Path) -> dict[str, object] | None:
-    """Return one JSON object, or ``None`` when it is missing or invalid.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Local JSON path to read or replace.
-
-    Returns
-    -------
-    dict[str, object] | None
-        Decoded dictionary when an existing file can be read as a JSON object,
-        otherwise None.
-
-    Notes
-    -----
-    This helper deliberately treats missing, unreadable, and malformed JSON as
-    an unavailable baseline.
-
-    """
-
-    if not path.is_file():
-        return None
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
 def _write_json(path: Path, value: dict[str, object]) -> None:
     """Atomically write one readable JSON object.
 
@@ -1390,40 +1742,49 @@ def _write_json(path: Path, value: dict[str, object]) -> None:
     )
 
 
-def _remove_empty_directories(root: Path) -> None:
-    """Remove empty snapshot directories left after deleted source files.
+def _remove_empty_directories(root: Path, removed: tuple[str, ...]) -> None:
+    """Prune empty parents of removed owned files, preserving other folders.
 
     Parameters
     ----------
     root: pathlib.Path
-        Directory whose empty descendant directories should be removed.
+        Canonical source directory, which is never removed.
+    removed: tuple[str, ...]
+        Source-relative owned files successfully removed by this operation.
 
     Notes
     -----
-    Directories are attempted deepest first. Nonempty or otherwise unremovable
-    directories are left in place; OSError is suppressed.
+    Only affected parents are considered, deepest first. Unrelated empty
+    folders and nonempty parents are preserved. Cleanup failures are benign.
 
     """
-
-    directories = sorted(
-        (path for path in root.rglob("*") if path.is_dir()),
-        key=lambda path: len(path.parts),
-        reverse=True,
-    )
-    for directory in directories:
+    directories = {
+        parent for name in removed for parent in (root / name).parents
+        if parent != root and parent.is_relative_to(root)
+    }
+    for directory in sorted(
+        directories, key=lambda path: len(path.parts), reverse=True,
+    ):
+        if directory.is_symlink() or directory.is_junction():
+            continue
         try:
             directory.rmdir()
         except OSError:
             pass
 
 
-def _read_profile(parser: ConfigParser) -> ProjectProfile:
+def _read_profile(
+    parser: ConfigParser, *, require_registered_type: bool = True,
+) -> ProjectProfile:
     """Read and validate every supported project setting.
 
     Parameters
     ----------
     parser: ConfigParser
         ConfigParser containing the profile sections and values.
+    require_registered_type: bool, optional
+        Validate against the live catalog (default). False checks only the
+        identifier grammar, for offline historical inspection.
 
     Returns
     -------
@@ -1444,11 +1805,15 @@ def _read_profile(parser: ConfigParser) -> ProjectProfile:
 
     """
 
+    source = _required(parser, "project", "source")
+    if source != PROJECT_SOURCES_DIRECTORY:
+        raise ValueError("project.source must be exactly 'sources'.")
+
     type_id_value = _required(parser, "project", "type_id")
-    if type_id_value not in PROJECT_TYPE_IDS:
-        raise ValueError(
-            f"project.type_id must be one of: {_TYPE_ID_CHOICE_TEXT}."
-        )
+    if require_registered_type:
+        _require_project_type(type_id_value, "project.type_id")
+    elif not _ID_PATTERN.fullmatch(type_id_value):
+        raise ValueError("Invalid project.type_id in saved profile.")
     type_id = cast("ProjectTypeId", type_id_value)
 
     extensions = tuple(
@@ -1507,7 +1872,7 @@ def _read_profile(parser: ConfigParser) -> ProjectProfile:
 
     return ProjectProfile(
         type_id=type_id,
-        source=_required(parser, "project", "source"),
+        source=cast('Literal["sources"]', source),
         extensions=extensions,
         max_file_bytes=_positive_integer(
             parser,
@@ -1540,13 +1905,99 @@ def _read_profile(parser: ConfigParser) -> ProjectProfile:
             "generation",
             "max_new_tokens",
         ),
-        # Optional, so profiles written before this setting stay valid.
-        block_unrequested_cjk=(
-            _boolean(parser, "generation", "block_unrequested_cjk")
-            if parser.has_option("generation", "block_unrequested_cjk")
-            else _PROFILE_BLOCK_UNREQUESTED_CJK
+        block_unrequested_cjk=_boolean(
+            parser, "generation", "block_unrequested_cjk",
         ),
     )
+
+
+def _require_creation_application_version(value: object) -> str:
+    """Validate the application release recorded in project provenance.
+
+    Parameters
+    ----------
+    value: object
+        Application version to capture or read from saved metadata.
+
+    Returns
+    -------
+    str
+        Original canonical release string, without normalization.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a supported canonical release spelling.
+
+    Notes
+    -----
+    Historical versions are not compared with the current runtime or the
+    native build limits. Only the canonical stable, beta and RC syntax
+    defined in the versioning policy is required.
+
+    """
+
+    number = r"(?:0|[1-9][0-9]*)"
+    pattern = rf"{number}\.{number}\.{number}(?:(?:b|rc)[1-9][0-9]*)?"
+    if not isinstance(value, str) or re.fullmatch(pattern, value) is None:
+        raise ValueError(
+            "Invalid metadata.created_with_kilin: "
+            f"{value!r} is not a canonical KíLín release version."
+        )
+    return value
+
+
+def _read_creation_provenance(
+    parser: ConfigParser,
+) -> ProjectCreationProvenance:
+    """Read historical creation metadata without consulting the catalog.
+
+    Parameters
+    ----------
+    parser: ConfigParser
+        Existing project profile, already read without modifying files.
+
+    Returns
+    -------
+    ProjectCreationProvenance
+        Complete recorded identity required by every persisted project.
+
+    Raises
+    ------
+    ValueError
+        If the creation record is absent, incomplete, or malformed.
+
+    Notes
+    -----
+    Historical versions need not equal the currently supported versions.
+    Absent or invalid records are rejected without rewriting or replacing
+    them with the active identity.
+
+    """
+
+    section = "metadata"
+    app = _require_creation_application_version(
+        _required(parser, section, "created_with_kilin"),
+    )
+    type_id = _required(parser, section, "created_with_project_type")
+    if _ID_PATTERN.fullmatch(type_id) is None:
+        raise ValueError("Invalid metadata.created_with_project_type.")
+    version = _require_semver(
+        _required(parser, section, "created_with_project_type_version"),
+        "metadata.created_with_project_type_version",
+    )
+    schema = _required(
+        parser, section, "created_with_project_type_schema_version",
+    )
+    if re.fullmatch(r"[1-9][0-9]*", schema) is None:
+        raise ValueError(
+            "Invalid metadata.created_with_project_type_schema_version."
+        )
+    digest = _required(parser, section, "created_with_project_type_sha256")
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("Invalid metadata.created_with_project_type_sha256.")
+    return ProjectCreationProvenance(app, type_id, version, int(schema),
+                                     digest)
 
 
 def _required(parser: ConfigParser, section: str, option: str) -> str:

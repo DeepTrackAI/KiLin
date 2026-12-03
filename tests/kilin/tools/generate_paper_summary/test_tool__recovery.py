@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 from kilin._model_completion import IncompleteModelResponse
 from kilin.tools._shared.document_notes import take_notes
 from kilin.tools._shared.outputs import save_output_file
+from kilin.tools._shared.group_reading import GroupReading
 from kilin.tools.generate_paper_summary import tool
 from kilin.tools.generate_paper_summary._report_template import (
     ReportTemplate,
@@ -120,11 +121,12 @@ class TestReportRecovery(unittest.TestCase):
         passages = [chunk("1", "Failed input."),
                     chunk("2", "Verified later observation.", line=10)]
         self.stack.enter_context(patch.object(
-            tool, "choose_paper", return_value=(
-            Path("paper.md"), passages, "named", False,
+            tool, "_choose_paper", return_value=GroupReading(
+            Path("paper.md"), tuple(passages), (Path("paper.md"),),
+            (), "named", False,
         )))
         self.stack.enter_context(patch.object(
-            tool, "plan_parts", return_value=[[0], [1]]
+            GroupReading, "parts", return_value=[[0], [1]]
         ))
         self.notes.side_effect = take_notes
         self.context.ask_model = Mock(side_effect=[

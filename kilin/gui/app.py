@@ -62,7 +62,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     """
 
     try:
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QMessageBox
 
         from kilin.gui._activation import ask_passkey
         from kilin.gui.window import ChatWindow
@@ -81,6 +81,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
     app.setApplicationName("KíLín")
     if not ask_passkey():
         return 0
+    from kilin.plugins import PluginManagementError
+    from kilin.plugins._lifecycle import _ensure_runtime
+
+    try:
+        _ensure_runtime()
+    except (PluginManagementError, OSError, ValueError) as error:
+        QMessageBox.critical(None, "KíLín plugin startup", str(error))
+        return 1
     window = ChatWindow()
+    app.aboutToQuit.connect(window._shutdown_engine)
     window.show()
     return app.exec()

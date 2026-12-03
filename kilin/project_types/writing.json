@@ -1,4 +1,39 @@
 {
+  "version": "0.1.0",
+  "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "document",
+      "draft",
+      "reference",
+      "bibliography",
+      "figure",
+      "supporting"
+    ],
+    "default_role": "document",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      },
+      "bibliography_for": {
+        "behavior": "dependency"
+      },
+      "supplement_to": {
+        "behavior": "dependency"
+      }
+    },
+    "automatic_rules": [
+      {
+        "id": "latex_bibliography",
+        "detector": "latex_bibliography",
+        "relation": "bibliography_for",
+        "mode": "apply"
+      }
+    ]
+  },
   "display_name": "Writing Assistant",
   "description": "A scientific writing workspace for drafting, revising, researching, and checking manuscript text.",
   "extensions": [
@@ -67,7 +102,7 @@
       }
     },
     "templated_report": {
-      "description": "Write a report on one document with one of the project's report templates (Markdown files in templates/), named by its title or file name, and save it to outputs/; also list the project's templates or check one. Examples: \"write a journal club summary of smith20\", \"fill the lab notes template for patil25\", \"which templates do I have?\", \"check my journal_club template\". When no template is named, the user chooses one. Not for a short informal summary (paper_overview).",
+      "description": "Write a report on one document with one of the project's report templates (Markdown files in templates/generate_paper_summary/), named by its title or file name, and save it to outputs/; also list the project's templates or check one. Examples: \"write a journal club summary of smith20\", \"fill the lab notes template for patil25\", \"which templates do I have?\", \"check my journal_club template\". When no template is named, the user chooses one. Not for a short informal summary (paper_overview).",
       "history": {
         "policy": "none"
       },
@@ -84,17 +119,17 @@
         "large_batches": 3
       },
       "cues": [
-        "\\b(?:using|with|from|in|into|per)\\s+(?:the\\s+|my\\s+|our\\s+|this\\s+|a\\s+)?[\\w\\s-]{0,40}?\\btemplate\\b",
-        "\\btemplate\\b[\\s\\S]{0,40}?\\b(?:for|of|on)\\b",
-        "\\b(?:list|which|what|show|available)\\b[^\\n]{0,40}\\btemplates\\b|\\btemplates\\b[^\\n]{0,40}\\b(?:do\\s+(?:i|we)\\s+have|available)\\b",
-        "\\b(?:check|validate|test|verify)\\b[^\\n]{0,40}\\btemplate\\b"
+        "\\b(?:use|using|with|from|in|into|per)\\s+(?:the\\s+|my\\s+|our\\s+|this\\s+|a\\s+)?[\\w\\s-]{0,40}?(?<![\\w.-])\\btemplate\\b(?![\\w-]|\\.[\\w.-])",
+        "(?<![\\w.-])\\btemplate\\b(?![\\w-]|\\.[\\w.-])[\\s\\S]{0,40}?\\b(?:for|of|on)\\b",
+        "\\b(?:list|which|what|show|available)\\b[^\\n]{0,40}(?<![\\w.-])\\btemplates\\b(?![\\w-]|\\.[\\w.-])|(?<![\\w.-])\\btemplates\\b(?![\\w-]|\\.[\\w.-])[^\\n]{0,40}\\b(?:do\\s+(?:i|we)\\s+have|available)\\b",
+        "\\b(?:check|validate|test|verify)\\b[^\\n]{0,40}(?<![\\w.-])\\btemplate\\b(?![\\w-]|\\.[\\w.-])"
       ],
       "requires": [
         "\\b(?:templates?|reports?|briefings?|summar(?:y|ies)|protocols?|notes|write|prepare|make|generate|create|produce|draft|fill)\\b"
       ]
     },
     "templated_project_report": {
-      "description": "Write one report on all the documents of the project with a project report template (scope: project, in templates/), reading every document, and save it to outputs/: a project overview, a literature table, or a template of the user's. Examples: \"write a project overview\", \"summarize the whole project\", \"make a literature table of all the papers\", \"wrap up everything in the collection\". When no template is named, the user chooses one. Not for an overview of one topic across the papers (report_generation), nor for one document (paper reports).",
+      "description": "Write one report on all the documents of the project with a project report template (scope: project, in templates/project_summary/), reading every document, and save it to outputs/: a project overview, a literature table, or a template of the user's. Examples: \"write a project overview\", \"summarize the whole project\", \"make a literature table of all the papers\", \"wrap up everything in the collection\". When no template is named, the user chooses one. Not for an overview of one topic across the papers (report_generation), nor for one document (paper reports).",
       "cues": [
         "\\b(?:summar\\w*|overview|report|tables?|wrap\\s*up|synthes\\w*|review)\\b[^\\n]{0,60}?\\b(?:whole|entire|all)\\s+(?:of\\s+)?(?:the\\s+|this\\s+|my\\s+|our\\s+)?(?:project|collection|papers|documents|articles|sources)\\b",
         "\\b(?:whole|entire)\\s+(?:project|collection)\\b[^\\n]{0,40}?\\b(?:summar\\w*|overview|report)\\b",
@@ -120,6 +155,8 @@
     "grounded_writing": {
       "description": "Write or expand manuscript text using indexed project sources when the requested scientific or technical details are not already established by the supplied text or conversation. Examples: \"write a section describing the architecture using project documentation\", \"draft a methods overview from the indexed sources\", \"expand this section with evidence\", \"write a technical section on indexing\". Retrieve evidence before drafting and identify unsupported details. Not for purely stylistic editing or drafting from adequate supplied notes (writing), a standalone factual question (research), or a claim check without drafting (verification).",
       "cues": [
+        "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve|suggest|edit|proofread|rephrase|shorten|tighten)\\b[^\\n]{0,220}\\b(?:from|of|in|for|using|based\\s+on|drawing\\s+on|grounded\\s+in)\\s+[^\\n]{0,100}?[\\w./\\\\-]+\\.(?:pdf|md|txt|tex|bib|bbl|docx?|ipynb|py|m|json|js|html?|r|csv|tsv|rst)\\b",
+        "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:revise|rewrite|update|polish|improve|edit|proofread|rephrase|shorten|expand|tighten)\\s+[`\"\\']?[\\w./\\\\-]+\\.(?:pdf|md|txt|tex|bib|bbl|docx?|ipynb|py|m|json|js|html?|r|csv|tsv|rst)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve)\\b[^\\n]{0,220}\\b(?:based\\s+on|using|from|grounded\\s+in|supported\\s+by|drawing\\s+on)\\s+(?:(?:the|my|our)\\s+)?(?:(?:indexed|project|attached|provided|retrieved)\\s+)?(?:sources|papers|documents|docs|documentation|evidence|references)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve)\\b[^\\n]{0,180}\\b(?:source[- ]grounded|evidence[- ]grounded|evidence[- ]based|fact[- ]checked)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop)\\s+(?:(?:an?|the|my|our)\\s+)?(?:(?:scientific|technical)\\s+)?(?:section|subsection|paragraph|overview|introduction|abstract|background|methods)\\s+(?:on|about|describing|explaining|covering|of|to)\\b"
@@ -130,6 +167,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 16,
@@ -166,6 +205,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 16,
@@ -187,6 +228,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 18,

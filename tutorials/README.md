@@ -25,13 +25,13 @@ require network access even when model downloads are disabled. Install
 dependencies before working offline and review setup commands if
 automatic package installation is not acceptable.
 
-The notebooks that load models now use `ALLOW_DOWNLOAD = False` by default.
+The notebooks that load models use `ALLOW_DOWNLOAD = False` by default.
 Set it to `True` only when you intend to access the network and download
 missing weights. The Hugging Face cache is shared outside the checkout.
 An already-cached model may still require a substantial first load.
 Tutorials 140 and 150 use the download setting saved in each project
 profile: newly created tutorial projects disable downloads, while
-resuming a project preserves its existing setting.
+reopening an existing project preserves its saved setting.
 
 ## Tutorials
 
@@ -48,12 +48,14 @@ resuming a project preserves its existing setting.
 - [110 · Hybrid ranking](./110_hybrid_ranking.ipynb): Combine semantic, lexical, and code-aware rankings.
 - [120 · Retrieval expansion](./120_context_expansion.ipynb): Add context for explicitly named files, functions, and code relationships.
 - [130 · Source cards](./130_source_cards.ipynb): Inspect scientific-paper cards, provenance, independent persistence, and four-channel source-first retrieval without loading a model.
-- [140 · Project chat](./140_project_chat.ipynb): Prepare or resume a project and ask questions with citations and saved history.
+- [140 · Project chat](./140_project_chat.ipynb): Prepare or synchronize a project, explicitly resume a saved conversation, and ask questions with citations.
 - [150 · Execution traces](./150_logging_trace.ipynb): Inspect the recorded inputs, outputs, retrieval steps, and timings of a session.
-- [160 · Project types](./160_project_types.ipynb): Customize project types, instructions, and intents using JSON configuration.
+- [160 · Project types](./160_project_types.ipynb): Author and validate a JSON user project type, inspect intent routing, and exercise accepted source roles, relationships and scoped views without a model.
 - [170 · Conversation memory](./170_conversation_memory.ipynb): Explore project-local indexing, Save/Like/Dislike, exclusion, branch origins, and verified historical recall using a model-free example.
-- [180 · Custom tools](./180_create_custom_tool.ipynb): Explore a paper-summary tool and build a custom tool.
+- [180 · Custom tools](./180_create_custom_tool.ipynb): Explore a paper-summary tool and test a user tool package with the public plugin API.
 - [190 · Research-assistant capstone](./190_end_to_end_research_assistant.ipynb): Create a literature project from bundled example notes, evaluate offline retrieval and citations, and optionally run a complete RAG session.
+- [200 · Develop project types with an LLM](./200_develop_project_types_with_llm.ipynb): Specify, generate, review, validate, and evaluate a JSON project type using a reproducible reference draft.
+- [210 · Develop tools with an LLM](./210_develop_tools_with_llm.ipynb): Generate and test a bounded CSV statistics tool and bind it to a project type using only the public plugin API.
 
 ## Choose a learning path
 
@@ -66,9 +68,11 @@ resuming a project preserves its existing setting.
 | Combine evidence and examine retrieval guarantees | [110](./110_hybrid_ranking.ipynb), [120](./120_context_expansion.ipynb) | Embedding |
 | Inspect source-card indexing and source-first retrieval | [130](./130_source_cards.ipynb) | No |
 | Use the complete project-question-answering workflow | [140](./140_project_chat.ipynb), [150](./150_logging_trace.ipynb) | Chat and embedding |
+| Organize manuscripts, supplements and bibliographies | [160, source organization exercise](./160_project_types.ipynb) | No |
 | Configure project behavior and conversation memory | [160](./160_project_types.ipynb), [170](./170_conversation_memory.ipynb) | No for the memory exercise (deterministic stand-in vectors) |
 | Design tools for research workflows | [180](./180_create_custom_tool.ipynb) | No for the main example; real-model section optional |
 | Apply and verify the complete research workflow | [190](./190_end_to_end_research_assistant.ipynb) | No for the core checks; chat and embedding models optional |
+| Develop plugins with an LLM | [200](./200_develop_project_types_with_llm.ipynb), [210](./210_develop_tools_with_llm.ipynb) | No for reference checks; external LLM optional |
 
 If you only want an introduction to KíLín as an end user, start with 10,
 20, and 140, then try the integrated example in 190. The intermediate
@@ -92,12 +96,23 @@ Tutorials 150 and 180 use literature PDFs:
   selected. If neither location exists, the notebook raises an informative
   `FileNotFoundError` instead of silently choosing unrelated documents.
 
+Tutorial 160 creates a new uniquely named demonstration workspace
+under `sandbox/` for the source organization exercise. Its fictional files
+are generated locally; no model is loaded by this exercise. You can reopen
+the resulting project in the GUI to inspect the accepted roles and links.
+
 Tutorial 170 uses fictional saved conversation turns and a deterministic
 stand-in embedding model; it does not download weights or call an LLM.
 Tutorial 190 instead uses four small, fictional Markdown research notes
 from `tutorials/data/190_research_pilot/`. Its deterministic steps work
 without a language model; the full RAG run is explicitly opt-in. The
 fictional measurements must not be cited as research findings.
+
+Tutorials 200 and 210 use reference JSON, a bounded Python CSV tool, and
+fictional input in `tutorials/data/200_210_llm_plugins/`. They are
+self-contained; using an external LLM is optional. Structural checks use
+a temporary plugin store, and lifecycle and trusted execution checks are
+explicitly opt-in.
 
 For a real project, replace the example source directory with your own
 existing code or literature folder. The original source files are input;
@@ -112,9 +127,20 @@ after checking the smaller examples. Some notebooks use embedding batches
 to avoid processing the entire corpus in one model call.
 
 Example workspaces and indexes are created below `sandbox/`, not in the
-original source directory. Tutorials 150, 170, 180, and 190 automatically
-choose a new numbered workspace if an earlier run exists; they do not
-recursively delete an earlier one. The other tutorials may write to documented paths below `sandbox/`; inspect these paths before changing them. Do not add
+original source directory. Tutorial 140 creates a new managed mirror by
+default. To synchronize an existing mirror, set `RESUME_WORKSPACE` and
+select its original source directory. Synchronization may replace local
+edits to tracked source copies. Reopening a workspace does not resume its
+conversation history. To resume a saved chat, also set
+`RESUME_CONVERSATION` to its existing `session.conversation_path` (absolute
+or relative to that workspace). Leave it as `None` for a new conversation.
+
+Tutorials 150, 170, 180, and 190 automatically choose a new numbered
+workspace if an earlier run exists; they do not
+recursively delete an earlier one. Tutorials 200 and 210 create a fresh
+draft folder under `sandbox/` and run their optional acceptance tests in a
+disposable store. Other tutorials may write to documented paths below
+`sandbox/`; inspect these paths before changing them. Do not add
 `sandbox/`, Hugging Face model caches, or source PDFs to version control.
 
 Traces may contain prompts, retrieved passages, model output, paths, and
@@ -125,12 +151,17 @@ sharing them. Disable detailed tracing in Tutorial 140 if not needed.
 
 ## After a tutorial
 
-Every notebook closes model sessions used by its example. It is safe to
-restart the notebook kernel to release remaining memory. Saved indexes,
-project files, generated reports, and cached model weights are separate
-from the live model session. Deleting an example workspace discards its
+The model-using notebooks include cleanup cells that close the sessions when
+executed successfully. If execution is interrupted before cleanup, run the
+applicable cleanup cell explicitly or restart the notebook kernel to release
+remaining resources. Saved indexes, project files, generated reports, and
+cached model weights are separate from the live model session. Deleting an example workspace discards its
 saved outputs and any conversation history in it; do so only intentionally.
 
 The [developer documentation](../docs/README.md) explains the core
 architecture, configuration precedence, project data ownership, retrieval,
-and extension interfaces in greater detail.
+and extension interfaces in greater detail. The [plugin authoring guide](../docs/PLUGIN_AUTHORING.md)
+and [copyable examples](../examples/plugins/README.md) cover managed installation
+and testing without modifying the host package. Tutorials do not automatically
+install plugins in the regular user store; optional disposable-store tests
+stage reviewed examples.

@@ -15,8 +15,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
-from kilin import rag
+from kilin import answering, rag
 from kilin.answering import RouteDecision
+from kilin.plugins import list_tools
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
     RETRIEVAL_MODE_DOCUMENT,
@@ -26,8 +27,7 @@ from kilin.project_type import (
     project_type,
 )
 from kilin.retrievals import DocumentSelection
-from kilin.tools import ToolResult, ToolUse
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
 from tests.kilin.retrievals._support import chunk, ranked
 
@@ -373,6 +373,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                          [Path("one.py"), Path("two.py")])
         self.assertEqual(mocks.retrieve.call_args.kwargs["scope"],
                          (Path("one.py"),))
+        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
+                         "restricted")
 
     def test_document_answer_keeps_document_metadata(self) -> None:
         """Retain selected-document provenance and answer parameters."""
@@ -1155,6 +1157,47 @@ class TestRAGRoutingAndTools(unittest.TestCase):
             "Followup", config, False, "turn", report
         ).standalone)
 
+    def test_first_code_question_rejects_followup_tool(self) -> None:
+        """The RAG routing boundary uses the eligible fallback and trace."""
+        with TemporaryDirectory() as root:
+            session = _session(Path(root))
+            config = project_type("code")
+            session._router_chat = Mock(return_value=sentinel.router)
+            session.trace = MagicMock()
+            session.trace.include_content = True
+            reply = '{"intent": "source_context", "standalone": true}'
+            report = Mock()
+            with patch.object(answering, "side_reply",
+                              return_value=reply) as router:
+                decision = session._route(
+                    "Where does KíLín decide which earlier turns to use?",
+                    config, True, "turn", report,
+                )
+            self.assertEqual(decision.intent, "code_explanation")
+            self.assertEqual(decision.related_turn_ids, ())
+            self.assertEqual(router.call_count, 2)
+            event = next(
+                call for call in session.trace.emit.call_args_list
+                if call.args[0] == "intent.classification.decided"
+            )
+            self.assertEqual(
+                event.kwargs["data"]["resolved"]["retrieval_mode"],
+                RETRIEVAL_MODE_SEARCH,
+            )
+            self.assertIn("no eligible earlier turn",
+                          event.kwargs["data"]["fallback"])
+
+    def test_routing_off_preserves_explicit_default(self) -> None:
+        """The hard exclusions apply only to automatic routing."""
+        session = _session()
+        config = replace(project_type("code"),
+                         default_intent="conversation_followup")
+        session._router_chat = Mock()
+        decision = session._route("Question", config, False, "turn", Mock())
+        self.assertEqual(decision.intent, config.default_intent)
+        self.assertEqual(decision.fallback, "routing off")
+        session._router_chat.assert_not_called()
+
     def test_writing_without_router_uses_grounded_default(self) -> None:
         """Use evidence-based writing when intent routing is disabled.
 
@@ -1327,9 +1370,8 @@ class TestRAGRoutingAndTools(unittest.TestCase):
             session._earlier_turns = Mock(return_value=())
             trace = MagicMock()
             session.trace = trace
-            settings = TOOL_REGISTRY["project_inventory"].parse_settings(
-                {}, "test"
-            )
+            descriptor = registered_tools()["project_inventory"]
+            settings = descriptor.parse_settings({}, "test")
             use = ToolUse("project_inventory", settings)
             result = ToolResult("result", (), {"ok": True})
             with patch.object(rag, "run_tool", return_value=result) as runner:
@@ -1339,11 +1381,22 @@ class TestRAGRoutingAndTools(unittest.TestCase):
                 )
         ran = runner.call_args.args[0]
         self.assertEqual(ran.settings.max_listed, 7)
+        identity = next(
+            info.identity() for info in list_tools()
+            if info.name == use.name and info.available
+        )
+        self.assertEqual(identity["name"], "project_inventory")
+        self.assertEqual(identity["origin"], "distribution")
+        descriptor = registered_tools()[use.name]
+        self.assertEqual(identity["version"], descriptor.version)
+        self.assertEqual(identity["api_version"], descriptor.api_version)
+        self.assertRegex(identity["sha256"], r"^[0-9a-f]{64}$")
         trace.span.assert_any_call(
             "tool.run",
             component="tool",
             data={
                 "name": "project_inventory",
+                "plugin": identity,
                 "settings": asdict(ran.settings),
                 # The tool's own fixed values, from its defaults.json.
                 "internal": {"MODEL_CALLS": {"THINKING": "inherit"}},

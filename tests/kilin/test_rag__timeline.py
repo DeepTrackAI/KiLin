@@ -322,12 +322,14 @@ class TestRAGAnswerTimeline(unittest.TestCase):
             self.session.turns[0].timeline.elapsed_ms,
         )
 
-    def test_absent_timeline_remains_a_readable_conversation_turn(self):
-        """Keep untimed turns readable without migrating GUI sidecars."""
+    def test_timeline_must_be_explicit_even_for_untimed_turns(self):
+        """Accept explicit null timing and reject absent persisted fields."""
         turn = rag.ConversationTurn("now", "Q", "A", (), {})
         payload = rag._turn_to_data(turn)
-        payload.pop("timeline")
         self.assertIsNone(rag._turn_from_data(payload).timeline)
+        payload.pop("timeline")
+        with self.assertRaisesRegex(ValueError, "turn fields"):
+            rag._turn_from_data(payload)
         payload["timeline"] = {"elapsed_ms": 1, "steps": []}
         with self.assertRaisesRegex(ValueError, "durations do not add up"):
             rag._turn_from_data(payload)

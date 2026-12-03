@@ -6,6 +6,9 @@ sections, checks their structure and length, and saves the report to the
 project's `outputs/` directory. The model can still make factual errors:
 validation checks structure, not scientific correctness.
 
+Bibliography containers (`.bib` and `.bbl`) are excluded from paper
+selection. Explicit saved-output operands retain their existing behavior.
+
 ## Selecting the source paper or a saved output
 
 An explicitly named file in `outputs/` can be used as input to a new report.
@@ -58,13 +61,13 @@ The tool is a self-contained package:
 ## Configuration and precedence
 
 The `SETTINGS` section supplies defaults for the tool's
-`SummarySettings`. Each intent's `tool` entry in
-`kilin/project_types/<type>.json` may override these six settings.
-Missing keys use this tool's packaged defaults, **not** values from
-`kilin_defaults.json`. The remaining sections are tool-internal
-heuristics and estimation parameters; they are not project-type settings.
-Project-type overrides of unrelated core KíLín defaults are not yet
-supported and belong to a separate configuration-precedence change.
+`SummarySettings`. The selected project-type intent's `tool` entry can
+override the documented settings, and saved project-specific overrides take
+precedence for exposed settings. Omitted keys retain the preceding layer's
+value. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources).
+Tool defaults are independent of `kilin_defaults.json`. The remaining
+sections are tool-internal configuration, not per-intent or saved project
+overrides.
 
 All packaged values are validated before the tool is usable. Values are
 read once per Python process; edits require restarting KíLín. No tool
@@ -74,7 +77,7 @@ uses the global README to define its settings.
 
 | Key | Default | Meaning and validation |
 | --- | --- | --- |
-| `TEMPLATE` | `research_briefing` | Default template ID when no format is named; a safe filename stem, without `.md` or directory separators. |
+| `TEMPLATE` | `research_briefing` | Default template ID when no format is named; a safe filename stem, without `.md` or directory separators, or `choose` for automatic selection of the only valid template or an explicit choice. |
 | `PART_TOKENS` | 6000 | Approximate paper tokens read per model call; integer, 1000–16000. |
 | `REPAIR_ATTEMPTS` | 1 | Allowed targeted revisions of a nonconforming section; integer, 0–4. |
 | `MAX_MODEL_CALLS` | 20 | Limit on paper-reading parts; integer, 1–200. |
@@ -175,7 +178,8 @@ controls whether a PDF renderer is available through `ToolContext`.
 
 An intent whose `template` setting is `"choose"` (`templated_report`, in the
 Literature and Writing Assistant project types) uses any template in the
-project's `templates/` folder, so anyone can add a report format by adding
+project's `templates/generate_paper_summary/` folder, so anyone can add a
+report format by adding
 a Markdown file there, without editing a project type:
 
 - **Routing.** Before each question is routed, `routing(settings,
@@ -188,21 +192,32 @@ a Markdown file there, without editing a project type:
   for smith20"). Templates that another intent of the project type names
   (the four fixed Literature intents) are left to that intent.
 - **Choosing.** A complete template ID, filename (with or without `.md`),
-  or title names the format. Spaces, underscores, and hyphens in names are
-  interchangeable; a shorter name within a longer one is not a second
+  or title names the format. Use the qualified workspace path to resolve
+  ambiguous names across report tools. For example, use the complete path
+  in backticks: `templates/generate_paper_summary/lab notes.md`.
+  Single or double quotes also delimit a path. Unquoted qualified paths
+  end at the first complete `.md` suffix; quote paths with punctuation or
+  an embedded `.md` that could be mistaken for the end of the filename.
+  Include `.md` in an unquoted path followed by other words. In unqualified
+  names, spaces, underscores, and hyphens are interchangeable; a shorter
+  name within a longer one is not a second
   match. If two distinct templates are named, KíLín asks for exactly one
-  filename instead of silently picking the first. When none is named,
-  the project's only valid template is used, or the user chooses one
-  (`ToolContext.choose`). The desktop GUI receives the choices through
-  the shared, traced `ask_choice` protocol before waiting for a selection;
-  cancellation or an invalid response stops the report. Without an
-  interactive callback, the answer lists the templates and how to name one.
+  filename instead of silently picking the first. A uniquely named template
+  takes precedence over the configured default; an invalid named template
+  is rejected. When none is named, a fixed configured template is loaded
+  and validated. With `choose`, the project's only valid template is used,
+  or the user chooses among several (`ToolContext.choose`). No valid
+  template produces a diagnostic. The desktop GUI receives the choices
+  through the shared, traced `ask_choice` protocol before waiting for a
+  selection; cancellation or an invalid response stops the report. Without
+  an interactive callback, the answer lists the templates and how to name
+  one.
 - **Listing and checking.** "Which templates do I have?" lists each
   template with its description, and those that break a rule with the
   problem (`templates_answer`). "Check my journal_club template" says
   whether it can be used, with its sections and limits, or what to fix.
   Neither reads a document.
-- **The format guide.** `templates/README.md` (shipped in
+- **The format guide.** `templates/generate_paper_summary/README.md` (shipped in
   `templates/` here and installed with the templates) explains the format
   for people writing a template by hand, with a complete example that the
   tests check is valid. `template_names` skips it.
@@ -216,7 +231,8 @@ for an intent using any template (`"choose"`) every bundled template and
 `README.md`.
 The core deduplicates repeated declarations and copies only required files.
 An unbundled custom template name results in no packaged resource:
-users can create the Markdown file manually in `templates/`.
+users can create the Markdown file manually in
+`templates/generate_paper_summary/`.
 
 Opening an existing project never replaces, recreates, or deletes its
 project-owned templates. Edited and custom files take precedence over the
@@ -267,7 +283,7 @@ may use an explicit smaller cap, never exceeding the user's maximum.
 Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
 forces thinking and bypasses local short-response caps. Restart after editing
 cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, the retained exceptions, and migration of obsolete keys.
+for precedence, output-limit exceptions, and configuration validation.
 
 ## Partial completion
 
@@ -279,3 +295,27 @@ sections. If useful checked sections remain, the tool saves a labelled
 `*_summary_partial.md` with `status: partial`, `valid: false`, omissions and no
 PDF. Existing complete outputs remain intact. With no usable notes/sections,
 no report is published. Normal report validation remains unchanged.
+
+### Source organization settings
+
+- `TARGET_ROLES` (`target_roles`, default `[]`): eligible anchor roles.
+- `EVIDENCE_ROLES` (`evidence_roles`, default `[]`): eligible related roles.
+- `RELATED_EVIDENCE` (`related_evidence`, default `[]`): accepted relation
+  identifiers to expand. Empty disables expansion. Empty role lists impose
+  no extra role restriction. Project overrides retain their precedence.
+
+Only original indexed passages of the chosen target and explicitly permitted
+related evidence are used. Bibliography links are not scientific evidence.
+Coverage identifies each physical member; unindexed or omitted material is
+not negative evidence.
+
+Reading parts never mix physical members. The anchor is read first, then
+related members in relative-path order, each in indexed passage order.
+`max_model_calls` limits planned reading-part calls across the group; final
+synthesis/section calls and existing bounded recovery are separate.
+
+Reports with incomplete reading coverage use the partial Markdown filename
+and produce no PDF. Bibliographic metadata and reference entries come only
+from the anchor. Group reports include a physical passage-number source map
+in addition to the template-controlled body. The explicit output operand
+remains a separate single-file read and is never imported or indexed.

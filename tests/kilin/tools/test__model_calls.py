@@ -17,7 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from kilin.tools import TOOL_REGISTRY
+from kilin.tools import registered_tools
 from kilin.tools._model_calls import (
     ModelCallSettings,
     load_model_call_settings,
@@ -95,8 +95,8 @@ class TestModelCallSettings(unittest.TestCase):
             "find_passages", "generate_paper_summary", "writing_check",
             "project_summary",
         }
-        self.assertEqual(len(TOOL_REGISTRY), 15)
-        for name, tool in TOOL_REGISTRY.items():
+        self.assertEqual(len(registered_tools()), 15)
+        for name, tool in registered_tools().items():
             with self.subTest(tool=name):
                 config = importlib.import_module(
                     f"kilin.tools.{name}._configuration"

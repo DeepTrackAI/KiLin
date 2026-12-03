@@ -1,0 +1,15 @@
+{
+  "format": "settings-info-v1",
+  "settings": {
+    "max_options": {
+      "title": "Maximum source options",
+      "summary": "Limits the number of eligible sources offered.",
+      "description": "From 1 to 20; sources are ordered by relative path. The default is 5."
+    },
+    "max_chars": {
+      "title": "Maximum excerpt length",
+      "summary": "Skips complete indexed fragments above this length.",
+      "description": "From 100 to 10000 characters. The default is 2000. Quotes are never truncated to fit."
+    }
+  }
+}

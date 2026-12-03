@@ -21,7 +21,7 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import _registry, registered_tools
 from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
     assert_registry_entry,
@@ -49,7 +49,9 @@ class TestContractSupport(unittest.TestCase):
             workspace_resources=None,
             follows_up=False,
         )
-        with patch.dict(TOOL_REGISTRY, {"test_only": entry}):
+        original = registered_tools()
+        entries = {**original, "test_only": entry}
+        with patch.object(_registry, "_registry", entries):
             assert_registry_entry(
                 self, "test_only", package, non_followup=True
             )
@@ -62,6 +64,9 @@ class TestContractSupport(unittest.TestCase):
                 assert_registry_entry(
                     self, "test_only", package, non_followup=True
                 )
+
+        self.assertNotIn("test_only", original)
+        self.assertEqual(registered_tools(), original)
 
     def test_packaged_defaults_detect_value_drift(self) -> None:
         with TemporaryDirectory() as folder:
