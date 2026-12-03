@@ -71,7 +71,6 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 from typing import Final
 
-from kilin._source_manifest import SOURCE_MANIFEST_FILE
 from kilin.project_type import project_type
 from kilin.tools import Tool, registered_tools
 from kilin.workspace_resources import (
@@ -89,6 +88,7 @@ __all__ = [
     "install_project_resources",
     "plan_project_layout",
     "source_scan_exclusions",
+    "validate_project_sources",
 ]
 
 CORE_PROJECT_FOLDERS: Final[tuple[str, ...]] = (
@@ -96,14 +96,6 @@ CORE_PROJECT_FOLDERS: Final[tuple[str, ...]] = (
 )
 _RESERVED_RESOURCE_ROOTS: Final[frozenset[str]] = frozenset(
     (PROJECT_SOURCES_DIRECTORY, "indexes", "logs", "memory", "outputs")
-)
-_PROJECT_SOURCE_EXCLUDES: Final[tuple[str, ...]] = (
-    *CORE_PROJECT_FOLDERS,
-    "profile.ini",
-    "sources.json",
-    "source_snapshot.json",
-    SOURCE_MANIFEST_FILE,
-    f".{SOURCE_MANIFEST_FILE}.lock",
 )
 
 
@@ -393,41 +385,94 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
                     ) from None
 
 
+def validate_project_sources(
+    root: Path, source: Path | None = None,
+) -> Path:
+    """Validate the single source directory owned by a current project.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Existing project directory. Workspace aliases are resolved first.
+    source: pathlib.Path | None, optional
+        Previously captured source path to check against the current layout.
+        Ancestor aliases are accepted when the real directory is the same.
+        Defaults to None, validating the canonical directory alone.
+
+    Returns
+    -------
+    pathlib.Path
+        Absolute, real ``sources`` directory inside the project.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the project or its sources directory is absent.
+    NotADirectoryError
+        If the project or its sources entry is not a directory.
+    ValueError
+        If the source path is noncanonical, a symbolic link, or a junction.
+
+    Notes
+    -----
+    This read-only check never repairs missing folders. Validate before
+    resolving the sources entry so links cannot become accepted aliases.
+
+    """
+
+    resolved_root = Path(root).resolve(strict=True)
+    if not resolved_root.is_dir():
+        raise NotADirectoryError(f"Choose a project folder: {resolved_root}")
+    canonical = resolved_root / PROJECT_SOURCES_DIRECTORY
+    if source is not None:
+        captured = Path(source)
+        # Resolve ancestors only; the source entry must still be canonical.
+        if (
+            captured.name != PROJECT_SOURCES_DIRECTORY
+            or not captured.parent.is_dir()
+            or captured.parent.resolve(strict=True) != resolved_root
+        ):
+            raise ValueError(
+                "Project source must be the project's sources folder."
+            )
+    if canonical.is_symlink() or canonical.is_junction():
+        raise ValueError(f"Project sources must not be a link: {canonical}")
+    canonical = canonical.resolve(strict=True)
+    if not canonical.is_dir():
+        raise NotADirectoryError(f"Choose a source folder: {canonical}")
+    return canonical
+
+
 def source_scan_exclusions(root: Path, source: Path) -> tuple[str, ...]:
-    """Exclude managed project folders when scanning the project root.
+    """Exclude unrecorded versions from a canonical project source scan.
 
     Parameters
     ----------
     root: pathlib.Path
         Absolute root of an opened KíLín project.
     source: pathlib.Path
-        Resolved source folder recorded in the project profile.
+        Canonical source folder recorded in the project profile.
 
     Returns
     -------
     tuple[str, ...]
-        Managed top-level folders to exclude when source is the project
-        root; the reserved version folder for managed sources; the exact
-        semantic manifest and sidecar when source contains the project;
-        otherwise an empty tuple.
+        The reserved version folder. Recorded retained copies are selected
+        separately using their ownership metadata.
+
+    Raises
+    ------
+    ValueError
+        If the project source layout is noncanonical or linked.
+    OSError
+        If the canonical source directory is absent or not a directory.
 
     Notes
     -----
-    Source folders of unrelated repositories named ``templates`` or
-    ``outputs`` are not excluded globally. Managed version files are added
-    separately from ``sources.json`` so only recorded versions are indexed.
+    General repository scans remain independent of project layout and have
+    no project-specific exclusions. Names such as ``templates`` or
+    ``sources.json`` inside sources are ordinary user source names.
 
     """
 
-    resolved_root = Path(root).resolve()
-    resolved_source = Path(source).resolve()
-    if resolved_root == resolved_source:
-        return _PROJECT_SOURCE_EXCLUDES
-    if resolved_source == resolved_root / PROJECT_SOURCES_DIRECTORY:
-        return (".kilin_versions",)
-    if resolved_root.is_relative_to(resolved_source):
-        prefix = resolved_root.relative_to(resolved_source)
-        return tuple((prefix / name).as_posix() for name in (
-            SOURCE_MANIFEST_FILE, f".{SOURCE_MANIFEST_FILE}.lock",
-        ))
-    return ()
+    validate_project_sources(root, source)
+    return (".kilin_versions",)

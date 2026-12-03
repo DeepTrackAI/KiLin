@@ -39,25 +39,24 @@ JavaScript, and R code passages are embedded and lexically indexed with
 file paths in front and, for Python, the first line of the module docstring
 (`_retrieval_text` in `rag.py`). This helps find functions by module purpose
 even when their names and bodies use different words. Evidence, citations,
-and the answering model retain the original passage text. Prose citations
-such as `[source 3]` are normalized to `[3]` in both streamed and saved
-answers, without rewriting inline or fenced Markdown code examples.
+and the answering model retain the original passage text.
 The search-text format is recorded in index settings (`retrieval_text`);
-changing that format rebuilds saved indexes. The `code_path_languages`
-marker additionally
-invalidates old JavaScript/R text indexes.
+index reuse requires compatible settings, including the applicable
+`code_path_languages` marker for code-path indexing.
 
-In project types with the `document_headers` capability (the packaged
-`literature` type), each document passage is indexed after a short header:
-the document's title, its first author and file name, and the section
-heading and page it comes from
-(`retrievals/document_headers.py`). Titles and first authors come from
-PDF metadata when plausible, from the first `#`
-heading of a Markdown file, or else from the file name; section headings
-are recognized by name ("Methods", "Data availability") or numbering
-("3.1. Software architecture"). A methods paragraph is then found for a
-question about its paper even when it never repeats the paper's name. The
-header format is recorded in the index settings (`document_headers`).
+In project types with the `document_headers` capability enabled, eligible
+document passages are indexed after a short header: the document title,
+first author when known, file name, and available section and page
+information (`retrievals/document_headers.py`). PDF and Word metadata
+provide titles and first-author surnames when plausible. Markdown and Word
+passages can supply a suitable level-one heading when no metadata title is
+available; LaTeX uses
+its `\title` declaration. The fallback title is the filename stem.
+Section headings come from the extracted sections or recognized names
+("Methods", "Data availability") and numbering ("3.1. Software architecture").
+This helps find a methods paragraph for a question about its paper even
+when the passage never repeats the paper's name. The header format is
+recorded in the index settings (`document_headers`).
 
 ## Lexical channel
 
@@ -140,15 +139,16 @@ Related functions compete for `RETRIEVAL.RELATED_PASSAGES_MAX` passages,
 using the **same validated cosine scores** already computed by semantic
 search. Non-unit embeddings retain the ordinary cosine contract. No extra
 query embedding, vector conversion, or rescoring is performed for expansion.
-The current loop backend already sorts all chunks; RAG retains that ranking
-and slices each channel's intended depth before fusion, so reuse does not
-silently deepen the fused semantic channel. Scores live only for one query.
+RAG retains the complete eligible semantic ranking for expansion and uses
+the configured channel depth for ordinary fusion. Reusing the scores does
+not by itself deepen the fused semantic channel. Scores are query-local.
 
-Explicit files and named functions are included in full. Every direct
-neighbor requested by a relationship question contributes context outside
-the shared passage budget, but each long related function is still limited
-to `RELATED_CHUNKS_MAX` chunks (currently two). Those chunks prioritize call
-sites and question terms. Zero means unlimited for either passage cap;
+Within the authorized membership, explicit code files and named functions
+are included in full by context expansion, subject to the final evidence
+limits. Every eligible direct neighbor requested by a relationship
+question contributes context outside the shared passage budget, but each
+long related function is still limited to `RELATED_CHUNKS_MAX` chunks
+(currently two). Those chunks prioritize call sites and question terms. Zero means unlimited for either passage cap;
 these settings are not a promise that every related function is included
 in full. Alternatives follow supported related passages in the shared budget.
 
@@ -162,20 +162,25 @@ because they use a question's words more often.
 
 ### Requested targets and broader evidence
 
-A named-file scope is a **focus**, not a hard exclusion of other files.
-The requested file's best passages seed retrieval; expansion can still find
-helpers, tests, documentation, and plausible alternatives elsewhere. The
-full semantic ranking is reused when ranking a focused file, preserving
-passages outside the original top results without another embedding call.
+Retrieval resolves an explicit source scope before ranking. A `project`
+scope considers eligible project-wide members; a `preferred` scope
+prioritizes explicit operands while permitting other eligible candidates;
+a `restricted` scope admits only the authorized members. Semantic, lexical,
+card and graph ranking and subsequent context expansion must stay within
+that membership. Related helpers, tests, documentation and alternatives
+can contribute only when admitted by the resolved view. The complete
+eligible semantic ranking can be reused without another embedding call.
+See [Source views and operation snapshots](#source-views-and-operation-snapshots)
+for the membership and validation contracts.
 
 Final RAG evidence prioritizes requested targets, retains the existing
 ordering within each relevance group, and labels `context_role` as `direct`,
 `related`, or `alternative`. Direct targets win over other labels. The prompt
 instructs the model to attribute alternatives to their actual paths and
 symbols, not to equate differently qualified names without evidence. The
-optional label is persisted with evidence and included in traces; older
-records without it load as unclassified (`None`). When evidence is reused
-from an earlier turn, its old direct-target label becomes related; an
+optional label is persisted with evidence and included in traces; an
+absent label means unclassified (`None`). When evidence is reused
+from an earlier turn, its direct-target label becomes related; an
 alternative warning is retained. Source text is unchanged.
 
 ## Hybrid combination: ranks rather than scores
@@ -222,10 +227,9 @@ A kind's deterministic `precheck` may rule out clearly ineligible sources;
 positive results are only candidates, with full eligibility deferred to the
 kind's generation/verification logic. Project JSON never imports kind code.
 
-The generic contracts, independent index, dedicated generation adapter,
-scientific-paper kind and indexing coordinator are implemented. The
-packaged literature intents use four-channel `source_first` retrieval.
-No migration layer for the removed paper-card cache is provided.
+The registered scientific-paper kind uses the independent source-card
+index and dedicated generation adapter. Bundled Literature source-first
+intents can use all four ranking channels.
 
 ### Independent source-card index
 
@@ -261,8 +265,7 @@ transaction; concurrent writers still need higher-level coordination.
 prepared vectors. A caller supplies a query embedding; it does not construct
 one, start a model, or add card text to the evidence presented to an answer.
 The default `source_first` strategy incorporates the card-vector search
-as a fourth source-ranking channel. The persistence format does not
-read the older `paper_cards.json` file.
+as a fourth source-ranking channel.
 
 ### Dedicated generation adapter
 
@@ -283,11 +286,11 @@ runs card generation.
 
 ### Scientific-paper cards
 
-`source_cards/kinds/scientific_paper.py` implements the first trusted kind,
-`scientific_paper` (schema version 1, validation version 1). It retains the
-original paper-card summary fields: `abstract`, `aim`, `methods`, `data`,
-`findings`, and `limitations`. Bibliographic metadata additionally records
-`title`, `authors`, `year`, `venue`, and `identifiers` when available. Each
+`source_cards/kinds/scientific_paper.py` implements the trusted kind
+`scientific_paper` (schema version 1, validation version 1). Its substantive
+summary fields are `abstract`, `aim`, `methods`, `data`, `findings`, and
+`limitations`. Bibliographic metadata records `title`, `authors`, `year`,
+`venue`, and `identifiers` when available. Each
 nonempty substantive statement must cite original chunk IDs; the generated
 card is never direct evidence for an answer.
 
@@ -296,8 +299,9 @@ methods papers and scientific-software papers. File extensions alone do not
 establish eligibility. A deterministic precheck rejects bibliography
 containers (`.bib` and `.bbl`) and sources with no extracted chunks or usable
 text. Bibliography containers are excluded before card-generation planning;
-previously cached paper cards for them are not reused or ranked. For the remaining candidates, **one**
-dedicated-model call jointly decides applicability and produces the card.
+cards for them are not reused or ranked. For the remaining candidates,
+**one** dedicated-model call jointly decides applicability and produces
+the card.
 An explicit non-paper verdict yields `not_applicable`; malformed, ambiguous,
 truncated or unsupported responses yield `failed`, not a speculative card.
 No separate eligibility or provenance model call is made. Non-paper sources
@@ -317,10 +321,8 @@ statement is semantically entailed by that chunk.
 The indexing coordinator invokes this generator when scientific-paper
 cards need to be built; generated text never replaces source passages as
 answer evidence.
-The registry and generic persistence also allow future, independently
-validated kinds for grant proposals, patents, CVs, slide decks, technical
-manuals, policy documents, and other sources when needed. These kinds
-are **not** implemented or inferred from file extensions.
+The generic registry and persistence support independently validated
+registered kinds; a file extension alone never selects a content kind.
 
 ## Automatic source-card indexing
 
@@ -329,10 +331,10 @@ After normal extraction, chunking and semantic/lexical/graph indexing,
 `RAGSession` calls `reconcile_source_cards()` in
 `retrievals/source_cards/indexing.py` on both project opening and
 `refresh_sources()`. The coordinator checks source hashes, card-kind schema
-and validation versions, and existing records before calling the separate
-Qwen3-8B generation model. It generates only missing or outdated cards,
-then embeds only missing or stale card search texts with the current
-embedding session. The card-generation session is released before loading
+and validation versions, and existing records before calling the configured
+source-card generation model (whose packaged default is Qwen3-8B).
+It generates only missing or outdated cards, then embeds only missing or
+stale card search texts with the current embedding session. The card-generation session is released before loading
 the interactive answering model on initial project opening. A failed or
 ineligible card does not prevent normal passage search.
 
@@ -345,9 +347,7 @@ generation model, while vector groups are rebuilt if the embedding model
 or search-text projection changes. A failed generation attempt can be
 retried on a source, schema, model or generation-settings change;
 a cached `not_applicable` result is reused until its source or kind
-validation changes. The prerelease implementation does not migrate or read
-`paper_cards.json`; the inactive standalone implementation has been
-removed and its relevant tests cover the new source-card pipeline.
+validation changes.
 
 Project-type `capabilities.source_cards` defines default `enabled`, `kind`
 and `automatic` values. Project-level overrides are saved in
@@ -361,8 +361,7 @@ cards can be searched, but missing and outdated cards are not generated.
 See [Configuration](configuration.md#source-card-indexing-policy).
 
 For each valid `scientific_paper` card, the kind projects three search
-texts (abstract/aim, methods/data, findings/limitations), retaining
-the three-group representation used by document retrieval. The default
+texts (abstract/aim, methods/data, findings/limitations). The default
 `source_first` strategy uses these vectors as one source-ranking channel.
 Card text is never answer evidence: answers cite original source chunks.
 
@@ -383,8 +382,8 @@ documents ("the hinton paper", "the architecture document"), "notebook" for
 notebooks, "module" or "script" for other files ("the chat module"). "File"
 is not enough: "the configuration file" in a question, or in text pasted
 into it, does not name `configuration.md`, and "the config file" does not
-name `config.py`. A named file limits the search to that file, so a weak
-match would silently leave the rest of the project out.
+name `config.py`. Explicit names affect final scope resolution, so weak
+matches could incorrectly narrow or prioritize the search.
 
 Which document a follow-up means (`document_scope` in
 `tools/_shared/choose_document.py`) is decided by its wording when that is
@@ -407,11 +406,15 @@ description ambiguous.
 
 Named and described targets are combined. For comparisons, all reliably
 identified sources are retained, including the earlier turn's document
-when the question says "it". When a comparison identifies only one of its
-targets ("compare these articles with the 2017 paper"), document scoping
-is withheld and the wider retrieval remains available. This conservative
-fallback prevents an inferred target from excluding an unresolved one;
-it does not guarantee that every requested source fits the evidence budget.
+when the question says "it". The `document_scope()` helper can withhold a
+narrow scope when only one comparison target is recognized. The final
+`RAGSession._ordinary_source_view()` resolution preserves explicitly named
+operands rather than losing them in that intermediate result. When a
+comparison search resolves to one eligible documentary operand,
+it uses a preferred scope so other eligible targets can still be discovered.
+Otherwise, a nonempty resolved scope is restricted to its authorized
+membership. No scope resolution guarantees that every requested source fits
+the evidence budget.
 
 ## Four-channel source-first retrieval and evidence budgets
 
@@ -443,9 +446,13 @@ evidence count), and the source whose card ranks first. A comparison
 keeps at least two sources, and a question naming a number of sources
 ("review the five articles", `requested_source_count`) at least that many
 (the next ranked ones when fewer qualify).
-Exhaustive questions ("all five papers") and several named sources skip
-this cut. The trace event `retrieval.sources.ranked` lists the sources
-left out as `unrelated`.
+Explicit operands are retained by the relevance filter. Exhaustive
+coverage bypasses the filter. In grouped mode, relevance depth counts
+distinct logical anchors reached through their evidence members rather
+than physical passage positions. Minimum representation targets apply
+only when sufficient ranked candidates exist and remain subject to the
+final evidence limits. The trace event `retrieval.sources.ranked` lists
+the sources filtered out as `unrelated`.
 
 `retrievals/evidence_budget.py` adds validated per-intent **hard evidence
 limits** for source-first retrieval. Each selected source receives one
@@ -479,31 +486,32 @@ strategies).
 | `coverage` | `"bounded"` or `"exhaustive"` | Coverage policy; default `"bounded"`. |
 | `include_related_evidence` | Boolean | Earlier cited passages compete for the **same** limits. |
 
-For example, literature comparisons have the following settings:
+For example, the following retrieval object illustrates a source-first
+comparison intent using the bundled Literature settings:
 
 ```json
 {
+  "related_evidence": [
+    "supplement_to"
+  ],
+  "related_lookup": [
+    "bibliography_for"
+  ],
   "mode": "search",
   "strategy": "source_first",
-  "max_sources": 8,
-  "passages_per_source": 2,
-  "max_passages": 16,
-  "evidence_tokens": 9000,
+  "max_sources": 12,
+  "passages_per_source": 3,
+  "max_passages": 32,
+  "evidence_tokens": 16000,
   "coverage": "bounded",
   "include_related_evidence": true
 }
 ```
 
-The three built-in literature model-answering intents use:
-
-| Intent | Sources | Target per source | Hard passages | Evidence tokens |
-| --- | ---: | ---: | ---: | ---: |
-| `question_answering` | 3 | 1 | 8 | 5000 |
-| `compare_sources` | 8 | 2 | 16 | 9000 |
-| `report_generation` | 8 | 1 | 12 | 8000 |
-
-These are **packaged project-type defaults**, not universal limits on
-project size, the number of indexed sources, or standalone tools.
+Consult the registered project-type definition for its per-intent defaults
+(for Literature, [`literature.json`](../kilin/project_types/literature.json)).
+These settings are not universal limits on project size, the number of
+indexed sources, or standalone tools.
 
 ### Coverage meaning and failure behavior
 
@@ -512,7 +520,8 @@ It **does not** claim every source was checked. `exhaustive` attempts to
 represent every requested source with at least one original passage.
 Questions explicitly asking about *all*, *each*, or *every* source request
 exhaustive mode for that turn, regardless of the configured bounded default.
-When a request names several documents, the explicit scope is strict.
+A restriction to several resolved documentary operands admits only their
+authorized members.
 
 If not every requested source can be represented in exhaustive mode,
 KíLín appends a deterministic **Coverage incomplete** notice to the
@@ -547,10 +556,10 @@ Tools selected by `tool` replace this ordinary retrieval path. A tool
 continues to own its own validated `part_tokens`, batch and model-call
 limits, configured in that tool's `defaults.json`, the project-type
 intent's `tool` object, or saved `[tool.<name>]` overrides (where exposed).
-The reusable `EvidenceLimits`/`allocate_evidence` helper permits future
-tools to adopt equivalent evidence budgeting, but existing tools do not
-silently inherit these new source-first values. Registered tools can
-use `ToolContext.retrieve()` without changing `ToolContext.rank()`.
+Tools can use `EvidenceLimits` and `allocate_evidence` for equivalent
+evidence budgeting, but do not inherit ordinary intent limits implicitly.
+Registered tools can use `ToolContext.retrieve()` without changing
+`ToolContext.rank()`.
 
 The supported answering retrieval strategies are `hybrid` and
 `source_first`. Literature project defaults use `source_first`.
@@ -601,17 +610,15 @@ Two checks address different failure modes:
 
 Backend/library versions are not all encoded in the index identity. A source
 snapshot alone does not guarantee semantic compatibility after changing
-models or indexing parameters. Older index formats without recorded model
-snapshot identity can require a full rebuild.
+models or indexing parameters. Index reuse requires compatible formats and
+model-snapshot identity.
 
 The RAG coordinator stores the selected physical-file repository manifest
-in `indexes/index_source_state.json`. It contains the same hash and size
-records as before; its name distinguishes derived index state from managed
-imports (`sources.json`) and the [project-root semantic manifest](source_manifest.md).
-The obsolete `indexes/source_manifest.json` is neither read nor written.
-If only the old cache exists, the next nonempty index preparation rebuilds
-through the normal missing-metadata path. User sources and artifacts, as
-well as the obsolete cache file itself, are left untouched.
+in `indexes/index_source_state.json`. Its hash and size records describe
+derived index state, separate from managed imports (`sources.json`) and
+the [project-root semantic manifest](source_manifest.md). Missing or
+incompatible index metadata prevents cache reuse. Rebuilding derived
+indexes does not modify original sources or user artifacts.
 
 ### Incremental updates
 
@@ -669,8 +676,9 @@ changing retrieval. Further optimization requires reproducible measurements
 and evidence-order invariance checks, not only fewer model calls.
 
 Progress wording describes actual work, not project IDs. Relationship
-search is announced only when the graph has entities, with actual result
-counts; otherwise the message explicitly reports that it was skipped.
+search runs when the scoped graph contains entities and the question names
+code. The progress messages report the actual result count or explain
+which condition caused the channel to be skipped.
 
 ## Change impact and verification
 
@@ -685,9 +693,10 @@ Run [retrieval algorithms and persistence](../tests/kilin/retrievals/),
 [retrieval corrections](../tests/kilin/test_rag__retrieval_corrections.py)
 and [empty workspaces](../tests/kilin/test_rag__empty_workspace.py).
 Check stable source coordinates, tie ordering, direct/related/alternative
-labels, old-cache rejection and explicit failure cases. A deterministic
-unit substitute validates structure, not live embedding quality; evaluate
-ranking quality separately before claiming a retrieval improvement.
+labels, incompatible-cache rejection and explicit failure cases. A
+deterministic unit substitute validates structure, not live embedding
+quality; evaluate ranking quality separately before claiming a retrieval
+improvement.
 
 ## Source views and operation snapshots
 
@@ -695,11 +704,11 @@ ranking quality separately before claiming a retrieval improvement.
 files, consulting installed project-type defaults, constructing models or
 changing indexes. The records and services are also exported through
 `kilin.tools`. Ordinary RAG search, complete-document reading, current
-reference reuse, bounded tool retrieval and remaining source-aware tools
-now enforce these views. The
-session captures the accepted manifest and its loaded physical generation
-before retrieval. The view is read-only: no role assignment, discovery,
-index construction or new embedding model is needed to resolve it.
+reference reuse, bounded tool retrieval and source-aware tools enforce
+these views. The session captures the accepted manifest and its loaded
+physical generation before retrieval. The view is read-only: no role
+assignment, discovery, index construction or new embedding model is needed
+to resolve it.
 
 ### Scope and purpose
 
@@ -760,9 +769,9 @@ Membership and availability differ: a selected file without extracted
 passages can be a member, reported as `unindexed`. A missing or unresolved
 related path is reported as `unselected` or `unresolved` and is not included
 in usable membership. `raw_unavailable` identifies missing captured byte
-identity or a source root outside the workspace; it need not imply that
-indexed evidence is absent. The view does not assert that a source was read
-or that its content supports a claim.
+identity; it need not imply that indexed evidence is absent. Noncanonical
+source roots are rejected before creating a view. The view does not assert
+that a source was read or that its content supports a claim.
 
 ### Capturing and validating an operation
 
@@ -894,19 +903,19 @@ reads supply no evidence. Actual model calls and estimated prompt costs
 include repeated shared excerpts, while final physical source identities
 are deduplicated. See the [project-summary guide](../kilin/tools/project_summary/README.md).
 
-New ordinary turns record `evidence_source_sha256` in saved parameters.
+Ordinary turns record `evidence_source_sha256` in saved parameters.
 Current reuse or related-turn merging retains only evidence in the active
 view with matching captured source hashes, exact indexed chunk text and
 coordinates, and unchanged on-disk source bytes. Only files actually reused
-are hashed, not the full corpus. Older or otherwise unverifiable evidence is
-not reused as current support; historical citations remain unchanged.
+are hashed, not the full corpus. Unverifiable evidence is not reused as
+current support; historical citations remain unchanged.
 
 ### Logical-group retrieval
 
 Set `grouped: true` on an ordinary source-first search intent, or supply a
 resolved view with `SourcePolicy(grouped=True)` to a bounded retrieval
-request. The bundled defaults are unchanged (`false`); comparison alone
-never enables grouping. Grouped views have documentary purpose. An ordinary
+request. The bundled default is `false`; comparison alone never enables
+grouping. Grouped views have documentary purpose. An ordinary
 explicit bibliography lookup instead uses a physical lookup view.
 
 Each eligible evidence member can contribute its best channel position to
@@ -978,15 +987,20 @@ by this setting.
 ## Tool-owned bounded retrieval
 
 The core `RetrievalRequest` and `RetrievalResult` records in
-`retrievals/requests.py` provide an explicit, model-free retrieval boundary
-for registered tools. `ToolContext.retrieve(request)` delegates to the same
-`RAGSession._retrieve()` path used by ordinary answering. The request owns
+`retrievals/requests.py` provide a bounded retrieval interface independent
+of answer generation and intent routing. Request construction and validation
+require no model, but semantic retrieval can require query embedding.
+`ToolContext.retrieve(request)` delegates to the same `RAGSession._retrieve()`
+path used by ordinary answering. The request owns
 its strategy (`hybrid` or `source_first`), `EvidenceLimits`, explicit
 source-relative scope, comparison behavior, and optional registered
 source-card-kind filter. Omitted `scope` is project-wide; `scope=()` is an
 empty restriction. `scope_mode` explicitly selects the scope, or defaults
 to preferred for a single comparison operand and restricted for other
 explicit operands. Use `request.source_scope` for the normalized record.
+The private retrieval entry point requires an explicit normalized scope
+mode; there is no separate implicit named-document ranking path. Source
+selection prioritizes operands within the already authorized rankings.
 The current coordinator validates explicit operands against the captured
 physical inventory and handles empty restrictions without querying models.
 Both strategies support nonempty restricted and preferred operands and
@@ -1014,8 +1028,8 @@ and `True` permits bibliography text. No value admits bibliography paper
 cards. Reference suggestions explicitly use `False`.
 
 See [Tool retrieval and settings](tool_packages.md#tool-retrieval-and-settings)
-and [suggest_reference](../kilin/tools/suggest_reference/README.md) for the
-first opt-in consumer.
+and [suggest_reference](../kilin/tools/suggest_reference/README.md) for a
+concrete consumer.
 
 ### Remaining tool consumers
 
@@ -1039,7 +1053,7 @@ quotation still matches its original coordinate. Otherwise it labels the
 saved quotation as historical evidence. `filter_results` classifies saved
 items without fresh retrieval. Neither historical operation turns earlier
 text into verified current evidence. Physical project inventory and assistant
-guide retain their existing physical-inventory contracts.
+guide operate on the physical inventory.
 
 ### Regeneration and memory-safe refresh
 

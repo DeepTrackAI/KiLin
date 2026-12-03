@@ -13,8 +13,10 @@ load models according to project settings. The process entry point enables
 complete diagnostic tracing, which can retain conversation and source
 content.
 
-Commands are processed sequentially. Cancellation in the desktop window
-terminates the engine process rather than interrupting a model call in place.
+Ordinary commands are processed sequentially. A dedicated input thread
+signals answer cancellation immediately while dispatch and interactive tool
+choices consume commands from a shared queue. Cooperative cancellation keeps
+loaded models available; a process-level stop terminates the engine instead.
 
 Key Features
 ------------
@@ -88,7 +90,6 @@ from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.model_settings import (
     SourceCardGenerationSettings,
-    default_source_card_generation_settings,
     read_source_card_generation_settings,
     write_source_card_generation_settings,
 )
@@ -151,6 +152,7 @@ from kilin.gui.model_catalog import (
 )
 from kilin import RAGSession, prepare_sources_workspace
 from kilin.workspace import (
+    _source_records,
     add_project_sources,
     default_workspace_path,
     find_source_changes,
@@ -175,7 +177,10 @@ from kilin.project_files import (
     remove_project_files,
     replace_project_file,
 )
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+)
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.inspection import (
     inspect_memory_messages,
@@ -201,6 +206,7 @@ from kilin.project import (
     delete_project,
     open_project,
 )
+from kilin.project_layout import validate_project_sources
 from kilin.repository import DEFAULT_EXTENSIONS, scan_repository
 from kilin.repository_reason_codes import (
     SELECTION_REASON_CODES,
@@ -341,8 +347,6 @@ class ChatEngine:
 
     **Startup and model configuration.**
 
-    startup()
-        Suggest the most recently used valid sandbox project.
     readiness()
         Report runtime packages and the preferred models' availability.
     use_installed_models()
@@ -361,9 +365,7 @@ class ChatEngine:
     **Project discovery and sources.**
 
     list_saved_projects(workspace)
-        Report valid projects of all registered types, newest first.
-    find_saved_project(type_id, workspace)
-        Refresh Resume for the selected type and workspace folder.
+        Report recognized projects, including unavailable types, newest first.
     resume_project(directory, conversation_id=None)
         Reopen a saved project and optionally restore its exact chat.
     preview(sources, extensions, max_file_bytes, workspace)
@@ -399,7 +401,6 @@ class ChatEngine:
         Emit progress, saved answer, and evidence events.
     cancel_answer()
         Stop the running answer at its next generated token.
-        Keep how long an answer took, as the page showed it.
     preview_reference(turn_index, citation)
         Show nearby source lines for one saved answer citation.
 
@@ -780,16 +781,6 @@ class ChatEngine:
             **event_fields,
         )
 
-    def startup(self) -> None:
-        """Suggest the most recently used valid sandbox project."""
-
-        project = self._find_saved_project(None, "")
-        if project is not None:
-            folder, type_id = project
-            self._send("startup", project=str(folder), type_id=type_id)
-        else:
-            self._send("startup", project=None)
-
     def readiness(self) -> None:
         """Report runtime packages and the preferred models' availability.
 
@@ -1101,7 +1092,8 @@ class ChatEngine:
         Parameters
         ----------
         workspace: str
-            Workspace containing saved projects.
+            Explicit workspace path, or an empty string to discover saved
+            projects in the engine workspace root.
 
         """
 
@@ -1123,87 +1115,27 @@ class ChatEngine:
             })
         self._send("projects", projects=projects)
 
-    def find_saved_project(self, type_id: str, workspace: str) -> None:
-        """Refresh Resume for the selected type and workspace folder.
-
-        A chosen workspace is checked directly. Without one, the most recent
-        valid sandbox project of the selected type is suggested.
-
-        Parameters
-        ----------
-        type_id: str
-            Requested registered project-type identifier. Discovery helpers
-            also accept None to search all registered types.
-        workspace: str
-            Explicit workspace path string. An empty string requests discovery
-            or default allocation under the engine workspace root.
-
-        """
-
-        project = self._find_saved_project(type_id or None, workspace)
-        self._send(
-            "saved_project",
-            project=str(project[0]) if project is not None else None,
-            type_id=type_id,
-            workspace=workspace,
-        )
-
-    def _find_saved_project(
-        self, type_id: str | None, workspace: str
-    ) -> tuple[Path, str] | None:
-        """Find a current project, ignoring deleted or incomplete folders.
-
-        Parameters
-        ----------
-        type_id: str | None
-            Requested registered project-type identifier. Discovery helpers
-            also accept None to search all registered types.
-        workspace: str
-            Explicit workspace path string. An empty string requests discovery
-            or default allocation under the engine workspace root.
-
-        Returns
-        -------
-        tuple[pathlib.Path, str] | None
-            Pair (workspace_path, project_type_id) for the most recently used
-            valid candidate, or None.
-
-        Notes
-        -----
-        Discovery inspects profile/source existence and profile/conversation
-        modification times without loading a model. Invalid candidate profiles
-        are skipped; the whole project schema is checked later when opening.
-
-        """
-
-        available = set(project_type_ids())
-        projects = [
-            item for item in self._saved_projects(workspace, type_id)
-            if item[2] in available
-        ]
-        if not projects:
-            return None
-        _, folder, saved_type_id = max(
-            projects, key=lambda item: (item[0], str(item[1]))
-        )
-        return folder, saved_type_id
-
     def _saved_projects(
-        self, workspace: str, type_id: str | None = None
+        self, workspace: str
     ) -> list[tuple[float, Path, str]]:
         """Recognize saved projects independently of type availability.
 
         Parameters
         ----------
         workspace: str
-            Workspace containing saved projects.
-        type_id: str | None, optional
-            Project-type identifier to filter by. Defaults to ``None``.
+            Explicit workspace path, or an empty string to discover saved
+            projects in the engine workspace root.
 
         Returns
         -------
         list[tuple[float, Path, str]]
             Recognized saved projects ordered from newest to oldest.
+
+        Notes
+        -----
+        Discovery checks profiles, source layouts and modification times of
+        profiles and conversations without loading a model. Invalid candidate
+        profiles are skipped; the full project schema is checked when opening.
 
         """
 
@@ -1231,16 +1163,9 @@ class ChatEngine:
                 source_text = parser.get("project", "source")
                 if not _ID_PATTERN.fullmatch(saved_type_id):
                     continue
-                if type_id is not None and saved_type_id != type_id:
+                if source_text != PROJECT_SOURCES_DIRECTORY:
                     continue
-                if not source_text.strip():
-                    continue
-                source = Path(source_text).expanduser()
-                source_path = (
-                    source if source.is_absolute() else folder / source
-                )
-                if not source_path.is_dir():
-                    continue
+                validate_project_sources(folder)
                 chat_records = tuple(
                     (folder / "logs" / "traces").glob("conversation_*.json")
                 )
@@ -1262,6 +1187,47 @@ class ChatEngine:
             reverse=True,
         )
 
+    def _preflight_source_project(
+        self, directory: str | Path, message: str, *,
+        allow_mirror: bool = True, **event_fields: object,
+    ) -> QAProject | None:
+        """Validate current source authority before GUI side effects.
+
+        Parameters
+        ----------
+        directory: str | pathlib.Path
+            Workspace whose profile and ownership are checked by the core.
+        message: str
+            Context for a frontend-only error response.
+        allow_mirror: bool, optional
+            Permit mirrors for activation, inspection and local removal.
+            False requires cumulative-import or manual ownership.
+        **event_fields: object
+            Additional response fields, such as resume recovery state.
+
+        Returns
+        -------
+        QAProject | None
+            Current project, or None after reporting a rejected operation.
+
+        Notes
+        -----
+        A rejected preflight never opens a conversation, initializes GUI
+        settings, changes the live session, or appends a project trace.
+        Schema and filesystem policy remain entirely in the core readers.
+
+        """
+        try:
+            project = open_project(directory)
+            _source_records(project.root, allow_mirror=allow_mirror)
+        except Exception as error:
+            self._send(
+                "error", message=f"{message}: {error}", trace_path=None,
+                **event_fields,
+            )
+            return None
+        return project
+
     def resume_project(
         self, directory: str, conversation_id: str | None = None
     ) -> None:
@@ -1279,7 +1245,12 @@ class ChatEngine:
 
         previous_released = False
         try:
-            project = open_project(directory)
+            project = self._preflight_source_project(
+                directory, "Could not resume the project",
+                resume_released=False,
+            )
+            if project is None:
+                return
             # Once closing starts, the previous UI cannot assume its
             # session remains usable if a subsequent load fails.
             previous_released = True
@@ -2270,6 +2241,7 @@ class ChatEngine:
 
         """
 
+        _source_records(project.root, allow_mirror=True)
         options: dict[str, object] = {
             "progress_callback": lambda progress: self._send(
                 "progress", **asdict(progress)
@@ -2701,6 +2673,30 @@ class ChatEngine:
         return root
 
     @staticmethod
+    def _require_feedback_revision(revision: object) -> None:
+        """Require the revision returned by the project feedback reader.
+
+        Parameters
+        ----------
+        revision: object
+            Expected SHA-256 digest of the saved feedback bytes.
+
+        Raises
+        ------
+        ValueError
+            If the revision is not a lowercase SHA-256 digest.
+
+        Notes
+        -----
+        GUI mutations must not opt out of the core's locked comparison.
+
+        """
+
+        if (not isinstance(revision, str)
+                or re.fullmatch(r"[0-9a-f]{64}", revision) is None):
+            raise ValueError("Feedback revision must be a SHA-256 value.")
+
+    @staticmethod
     def _feedback_entries(snapshot: object) -> dict[str, dict[str, dict]]:
         """Convert a validated feedback snapshot to a JSON object.
 
@@ -2739,7 +2735,8 @@ class ChatEngine:
         Notes
         -----
         The core FeedbackStore owns authorization, locking and persistence.
-        An invalid or stale write leaves conversation history unchanged.
+        GUI requests must supply a revision; the core compares it under
+        the feedback lock. Invalid or stale writes leave history unchanged.
 
         """
 
@@ -2760,6 +2757,7 @@ class ChatEngine:
                 raise ValueError("Invalid message feedback request.")
             if type(request_id) is not int or request_id < 1:
                 raise ValueError("Invalid message feedback request ID.")
+            self._require_feedback_revision(identity["revision"])
             if self._answering:
                 raise RuntimeError("Finish the current answer first.")
             root = self._memory_project(project)
@@ -2879,6 +2877,7 @@ class ChatEngine:
         -----
         An exclusion is kept in the authoritative feedback file. Existing
         Save/Like/Dislike selections are preserved under the same file lock.
+        GUI requests must supply the expected feedback revision.
         The next ordinary memory sync removes excluded index records.
 
         """
@@ -2900,6 +2899,7 @@ class ChatEngine:
                     or data["request_id"] < 1
                     or type(data["excluded"]) is not bool):
                 raise ValueError("Invalid memory exclusion request.")
+            self._require_feedback_revision(data["revision"])
             if self._answering:
                 raise RuntimeError("Finish the current answer first.")
             root = self._memory_project(data["project"])
@@ -3076,6 +3076,16 @@ class ChatEngine:
             if not isinstance(revision, str):
                 raise ValueError("Invalid project behavior revision.")
             if scope == "capabilities":
+                try:
+                    current = open_project(root)
+                    _source_records(current.root, allow_mirror=True)
+                except Exception as error:
+                    self._send(
+                        "project_behavior", project=project, error=str(error),
+                        scope=scope, intent_id=intent_id,
+                        request_id=request_id,
+                    )
+                    return
                 recovery_root = root
                 path = root / PROJECT_BEHAVIOR_FILE
                 previous_content = (
@@ -3194,10 +3204,9 @@ class ChatEngine:
             if self.session is not None:
                 project = self.session.project
                 reply["project"] = str(project.root)
-                if project.creation_provenance is not None:
-                    reply["creation_provenance"] = asdict(
-                        project.creation_provenance
-                    )
+                reply["creation_provenance"] = asdict(
+                    project.creation_provenance
+                )
             reply["inventory"] = kilin.version_info()
         except Exception as error:
             reply["error"] = str(error)
@@ -3381,6 +3390,12 @@ class ChatEngine:
         try:
             if self.session is None:
                 raise RuntimeError("Open a project first.")
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not check the sources",
+                allow_mirror=False,
+            )
+            if project is None:
+                return
             if (
                 not sources
                 or not isinstance(sources, list)
@@ -3389,7 +3404,6 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Choose source files or folders.")
-            project = self.session.project
             plan = preview_project_sources(project, sources)
             changes = {"added": [], "changed": [], "deleted": [], "edited": []}
             existing = [
@@ -3456,6 +3470,12 @@ class ChatEngine:
         try:
             if self.session is None or self.active_conversation is None:
                 raise RuntimeError("Open a project first.")
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not finish adding sources",
+                allow_mirror=False,
+            )
+            if project is None:
+                return
             if (
                 not sources
                 or not isinstance(sources, list)
@@ -3464,7 +3484,7 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Choose source files or folders.")
-            root = self.session.project.root
+            root = project.root
             conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
                 "gui.sources.add.requested",
@@ -3488,7 +3508,7 @@ class ChatEngine:
             # A folder without a single file of the project's types cannot
             # be copied, and a source already in the project changes only
             # through the user's choices; the check told the user both.
-            plan = preview_project_sources(self.session.project, sources)
+            plan = preview_project_sources(project, sources)
             new = [
                 value
                 for value, item in zip(plan["sources"], plan["add"])
@@ -3501,7 +3521,7 @@ class ChatEngine:
                 options = {
                     "trace": self.project_trace,
                     "on_organization": self._organization_observer(
-                        self.session.project, "add"),
+                        project, "add"),
                 }
                 if selected_files is not None:
                     options["selected_files"] = selected_files
@@ -3510,7 +3530,7 @@ class ChatEngine:
                 options = {
                     "decisions": decisions,
                     "on_organization": self._organization_observer(
-                        self.session.project, "sync"),
+                        project, "sync"),
                 }
                 if self.project_trace.enabled:
                     options["trace"] = self.project_trace
@@ -3568,7 +3588,12 @@ class ChatEngine:
         try:
             if self.session is None or self.active_conversation is None:
                 raise RuntimeError("Open a project first.")
-            root = self.session.project.root
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not remove sources",
+            )
+            if project is None:
+                return
+            root = project.root
             conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
                 "gui.sources.remove.requested",
@@ -3579,9 +3604,9 @@ class ChatEngine:
                 "status", message="Removing sources and updating the index…"
             )
             removed = remove_workspace_sources(
-                self.session.project, paths, trace=self.project_trace,
+                project, paths, trace=self.project_trace,
                 on_organization=self._organization_observer(
-                    self.session.project, "remove"),
+                    project, "remove"),
             )
             self.project_trace.emit(
                 "gui.sources.remove.completed", component="gui_engine",
@@ -3638,6 +3663,12 @@ class ChatEngine:
         try:
             if self.session is None:
                 raise RuntimeError("Open a project first.")
+            project = self._preflight_source_project(
+                self.session.project.root, "Could not update sources",
+                allow_mirror=False,
+            )
+            if project is None:
+                return
             if decisions is not None and not (
                 isinstance(decisions, dict)
                 and all(
@@ -3646,7 +3677,6 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Source decisions must map paths to actions.")
-            project = self.session.project
             self._send(
                 "status", message="Updating sources and the index…"
             )
@@ -3751,6 +3781,7 @@ class ChatEngine:
             Triggering refresh or recovery operation.
 
         """
+        _source_records(project.root, allow_mirror=True)
         self._source_organization_commands.clear()
         self.session.refresh_sources(
             project, on_organization=self._organization_observer(
@@ -3795,6 +3826,7 @@ class ChatEngine:
 
         """
 
+        _source_records(project.root, allow_mirror=True)
         self._close_traces()
         store = ConversationStore(project.root)
         store.ensure()
@@ -4184,7 +4216,7 @@ class ChatEngine:
 
         """
 
-        def add(total: dict[str, int], parameters: object) -> None:
+        def add(total: dict[str, int], parameters: object) -> bool:
             """Accumulate token counts and answer count from a usage record.
 
             Parameters
@@ -4194,6 +4226,11 @@ class ChatEngine:
             parameters: object
                 Model usage record, expected to contain a usage dictionary.
 
+            Returns
+            -------
+            bool
+                True when a complete valid usage record was accumulated.
+
             """
 
             usage = (
@@ -4202,9 +4239,17 @@ class ChatEngine:
                 else None
             )
             if isinstance(usage, dict):
-                total["input_tokens"] += int(usage.get("input_tokens", 0))
-                total["output_tokens"] += int(usage.get("output_tokens", 0))
+                counts = [usage.get(key) for key in (
+                    "input_tokens", "output_tokens",
+                )]
+                if any(type(value) is not int or value < 0
+                       for value in counts):
+                    return False
+                total["input_tokens"] += counts[0]
+                total["output_tokens"] += counts[1]
                 total["answers"] += 1
+                return True
+            return False
 
         empty = {"input_tokens": 0, "output_tokens": 0, "answers": 0}
         chat = dict(empty)
@@ -4213,22 +4258,19 @@ class ChatEngine:
             return {"chat": chat, "project": project}
         for turn in self.session.turns:
             add(chat, getattr(turn, "parameters", None))
-        seen: set[tuple[str, str]] = set()
+        seen: set[str] = set()
         traces = self.session.project.root / "logs" / "traces"
         for path in sorted(traces.rglob("conversation_*.json")):
             try:
                 state = conversation_state(
-                    json.loads(path.read_text(encoding="utf-8"))
+                    read_conversation_json(path.read_text(encoding="utf-8"))
                 )
             except (OSError, ValueError):
                 continue  # An unreadable file is left out of the total.
-            for turn in state.get("turns", []) or []:
-                if not isinstance(turn, dict):
-                    continue
-                key = (str(turn.get("timestamp")), str(turn.get("question")))
-                if key not in seen:
+            for turn in state.get("turns", []):
+                key = turn["conversation_turn_uuid"]
+                if key not in seen and add(project, turn["parameters"]):
                     seen.add(key)
-                    add(project, turn.get("parameters"))
         return {"chat": chat, "project": project}
 
     def _confirm_plan(self, plan: ToolPlan) -> PlanChoice:
@@ -4396,8 +4438,13 @@ class ChatEngine:
             return
 
         try:
+            source_root = validate_project_sources(
+                self.session.project.root, self.session.project.source,
+            )
+            current = open_project(self.session.project.root)
+            _source_records(current.root, allow_mirror=True)
             report = {
-                "repository": str(self.session.project.source),
+                "repository": str(source_root),
                 "selected_files": [evidence.path.as_posix()],
             }
             # Read as the index read it, so line numbers match.
@@ -4857,6 +4904,11 @@ class ChatEngine:
         try:
             if self.session is None or getattr(self.session, "_closed", False):
                 raise RuntimeError("Open a project before changing cards.")
+            current = self._preflight_source_project(
+                self.session.project.root, "Could not update source cards",
+            )
+            if current is None:
+                return
             policy, models = self._validate_source_card_settings(request)
             session = self.session
             root = session.project.root
@@ -4917,6 +4969,11 @@ class ChatEngine:
         try:
             if self.session is None or getattr(self.session, "_closed", False):
                 raise RuntimeError("Open a project before regenerating.")
+            current = self._preflight_source_project(
+                self.session.project.root, "Could not regenerate source cards",
+            )
+            if current is None:
+                return
             self._send("status", message="Regenerating source cards…")
             self.session.regenerate_source_cards()
             self._send(
@@ -4958,13 +5015,18 @@ class ChatEngine:
         try:
             if self.session is None:
                 raise RuntimeError("Open a project before changing indexing.")
+            current = self._preflight_source_project(
+                self.session.project.root, "Could not apply indexing settings",
+            )
+            if current is None:
+                return
             if (
                 not isinstance(settings, dict)
                 or not settings
                 or not set(settings) <= _INDEXING_SETTINGS
             ):
                 raise ValueError("Invalid indexing settings.")
-            root = self.session.project.root
+            root = current.root
             profile_text = (root / PROFILE_FILE).read_text(encoding="utf-8")
             conversation_id = self.active_conversation.conversation_id
             self._send("status", message="Rebuilding the index…")
@@ -5936,18 +5998,12 @@ def main() -> None:
                         engine.apply_model_settings(command["settings"])
                     elif action == "download_model":
                         engine.download(command["model_id"])
-                    elif action == "startup":
-                        engine.startup()
                     elif action == "readiness":
                         engine.readiness()
                     elif action == "install_required_models":
                         engine.install_required_models()
                     elif action == "use_installed_models":
                         engine.use_installed_models()
-                    elif action == "saved_project":
-                        engine.find_saved_project(
-                            command["type_id"], command["workspace"]
-                        )
                     elif action == "saved_projects":
                         engine.list_saved_projects(command["workspace"])
                     elif action == "resume":

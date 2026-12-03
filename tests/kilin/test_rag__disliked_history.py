@@ -31,8 +31,9 @@ from tests.kilin._rag_support import (
     _intent,
     _session,
     _turn,
-    _type_config,
 )
+
+from tests.kilin._conversation_support import resumable_state
 
 
 class TestRAGDislikedHistory(unittest.TestCase):
@@ -55,9 +56,9 @@ class TestRAGDislikedHistory(unittest.TestCase):
                   {"related_turn_ids": [2]}),
         ]
         payload = json.loads(self.path.read_text(encoding="utf-8"))
-        conversation_state(payload)["turns"] = [
+        conversation_state(payload).update(resumable_state([
             rag._turn_to_data(turn) for turn in self.turns
-        ]
+        ]))
         self.path.write_text(json.dumps(payload), encoding="utf-8")
         self.session = _session(self.root)
         self.session.conversation_path = self.path

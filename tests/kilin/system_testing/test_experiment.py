@@ -671,7 +671,11 @@ class TestExperiment(unittest.TestCase):
                      if "resume_state" in s)
         state["turns"][0]["answer"] = "Altered"
         path.write_text(json.dumps(data), encoding="utf-8")
-        self.assertInvalid("conversation.state")
+        before = path.read_bytes()
+        # Shared schema validation rejects the stale content hash before
+        # recording-history comparison can consume the altered answer.
+        self.assertInvalid("conversation.invalid")
+        self.assertEqual(path.read_bytes(), before)
 
     def test_invalid_interaction_label(self):
         self.fixture.commands.append({"action": "plan_choice",

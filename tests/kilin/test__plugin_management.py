@@ -54,7 +54,7 @@ class TestPluginManagement(unittest.TestCase):
         self.env = dict(
             os.environ, KILIN_PLUGINS_DIR=str(self.store),
             KILIN_WORKSPACES_DIR=str(self.root / "workspaces"),
-            KILIN_DEFAULTS_FILE=str(self.root / "preferences.json"),
+            KILIN_PREFERENCES_FILE=str(self.root / "preferences.json"),
         )
         self.drafts = self.root / "drafts"
         self.drafts.mkdir()

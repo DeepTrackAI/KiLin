@@ -590,7 +590,9 @@ def _operation(
 
     """
     if not inspection.binding_matches:
-        raise SourceViewConflict("Source root changed; rebind the manifest.")
+        raise SourceViewConflict(
+            "Source root does not match the project sources directory."
+        )
     if type(inventory) is not SourceInventory or type(policy) is not (
         SourcePolicy
     ) or type(scope) is not SourceScope:
@@ -762,8 +764,7 @@ def resolve_source_view(
             state = states[member]
             if not state.indexed and policy.purpose != "raw":
                 unavailable.append(UnavailableMember(member, "unindexed"))
-            if (state.sha256 is None
-                    or operation.source_root.base != "project"):
+            if state.sha256 is None:
                 unavailable.append(UnavailableMember(
                     member, "raw_unavailable"
                 ))

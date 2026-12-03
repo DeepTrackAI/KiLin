@@ -32,6 +32,7 @@ from tests.kilin._rag_support import (
     _evidence,
     _intent,
     _session,
+    _source_project,
     _turn,
 )
 
@@ -383,12 +384,17 @@ class TestRAGEvidenceHelpers(unittest.TestCase):
         self.assertEqual(payload["evidence"][0]["path"], "src/a.py")
         self.assertEqual(payload["evidence"][0]["cell"], 4)
         self.assertEqual(rag._turn_from_data(payload), original)
-        legacy = json.loads(json.dumps(payload))
-        del legacy["evidence"][0]["cell"]
-        self.assertIsNone(rag._turn_from_data(legacy).evidence[0].cell)
-        legacy["evidence"][0]["citation"] = "2"
-        self.assertEqual(rag._turn_from_data(legacy).evidence[0].citation,
-                         2)
+        missing = json.loads(json.dumps(payload))
+        del missing["evidence"][0]["cell"]
+        with self.assertRaisesRegex(ValueError, "evidence fields"):
+            rag._turn_from_data(missing)
+        missing["evidence"][0]["cell"] = None
+        self.assertIsNone(rag._turn_from_data(missing).evidence[0].cell)
+        missing["evidence"][0]["citation"] = "2"
+        with self.assertRaisesRegex(ValueError, "citation"):
+            rag._turn_from_data(missing)
+        missing["evidence"][0]["citation"] = 2
+        self.assertEqual(rag._turn_from_data(missing).evidence[0].citation, 2)
 
     def test_turn_deserialization_rejects_invalid_records(self) -> None:
         """Reject malformed persisted turn and evidence records."""
@@ -397,10 +403,12 @@ class TestRAGEvidenceHelpers(unittest.TestCase):
             rag._turn_from_data({**payload, "evidence": "bad"})
         with self.assertRaisesRegex(ValueError, "parameters"):
             rag._turn_from_data({**payload, "parameters": []})
-        with self.assertRaises(KeyError):
+        with self.assertRaises(ValueError):
             rag._turn_from_data({**payload, "question": None,
                                  "timestamp": None, "answer": None,
                                  "evidence": [{}]})
+        with self.assertRaisesRegex(ValueError, "evidence fields"):
+            rag._turn_from_data({**payload, "evidence": [{}]})
         with self.assertRaises(ValueError):
             rag._turn_from_data({
                 **payload, "evidence": [
@@ -654,7 +662,9 @@ class TestRAGSessionConstruction(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         (self.root / "logs").mkdir()
-        from kilin.project import QAProject, default_project_profile
+        from kilin.project import (
+            QAProject, _creation_provenance, default_project_profile,
+        )
 
         self.project = QAProject(
             self.root,
@@ -662,6 +672,7 @@ class TestRAGSessionConstruction(unittest.TestCase):
             self.root / "indexes",
             self.root / "logs",
             default_project_profile("code"),
+            _creation_provenance("code"),
         )
 
     @contextmanager
@@ -886,7 +897,12 @@ class TestRAGSessionConstruction(unittest.TestCase):
     def test_constructor_closes_both_models_on_restore_failure(self) -> None:
         """Close loaded models if conversation restoration fails."""
         with self._construction_patches() as mocks:
-            mocks.loaded.side_effect = ValueError("bad conversation")
+            mocks.loaded.return_value = (
+                [{"role": "system", "content": "Saved"}], [], None,
+            )
+            mocks.chat.return_value.restore_history.side_effect = (
+                ValueError("bad conversation")
+            )
             with self.assertRaisesRegex(ValueError, "bad conversation"):
                 rag.RAGSession(self.root)
         mocks.embeddings.return_value.close.assert_called_once()
@@ -979,7 +995,12 @@ class TestRAGSessionConstruction(unittest.TestCase):
         """Attempt each cleanup step without masking restoration errors."""
 
         with self._construction_patches() as mocks:
-            mocks.loaded.side_effect = ValueError("invalid history")
+            mocks.loaded.return_value = (
+                [{"role": "system", "content": "Saved"}], [], None,
+            )
+            mocks.chat.return_value.restore_history.side_effect = (
+                ValueError("invalid history")
+            )
             mocks.chat.return_value.close.side_effect = OSError(
                 "chat cleanup failed"
             )
@@ -1081,12 +1102,15 @@ class TestRAGAdditionalBranches(unittest.TestCase):
     ) -> None:
         """Preserve a caller-owned trace after constructor failure."""
         with TemporaryDirectory() as directory:
-            from kilin.project import QAProject, default_project_profile
+            from kilin.project import (
+                QAProject, _creation_provenance, default_project_profile,
+            )
             root = Path(directory)
             (root / "logs").mkdir()
             project = QAProject(
                 root, root / "sources", root / "indexes", root / "logs",
                 default_project_profile("code"),
+                _creation_provenance("code"),
             )
             trace = MagicMock()
             with patch.object(
@@ -1110,8 +1134,9 @@ class TestRAGDefensiveFallbacks(unittest.TestCase):
         """Create isolated state and arrange test-specific fixtures."""
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.session = _session(self.root)
+        self.session.project = _source_project(self.root)
         self.session.project.indexes.mkdir()
         self.session.project.source.mkdir()
         self.embedding = FakeEmbeddings()

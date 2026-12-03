@@ -13,6 +13,16 @@ if ($env:OS -ne "Windows_NT") {
 }
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+# Validate the manifest before inspecting build tools or touching staging.
+$match = Select-String -LiteralPath (Join-Path $root "pyproject.toml") -Pattern '^version = "(.*)"$' |
+    Select-Object -First 1
+if (-not $match) { throw "Cannot find the KiLin version in pyproject.toml." }
+$version = $match.Matches[0].Groups[1].Value
+$releasePattern = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:(?:b|rc)[1-9][0-9]{0,2})?\z'
+if ($version -cnotmatch $releasePattern) {
+    throw "Unsupported KiLin release version: $version"
+}
+
 Push-Location $root
 $stage = Join-Path $root "dist\.kilin-windows"
 try {
@@ -45,11 +55,6 @@ try {
     if (-not $iscc) {
         throw "Inno Setup 6 is needed (https://jrsoftware.org/isinfo.php)."
     }
-
-    $match = Select-String -Path "pyproject.toml" -Pattern '^version = "(.*)"$' |
-        Select-Object -First 1
-    if (-not $match) { throw "Cannot find the KiLin version in pyproject.toml." }
-    $version = $match.Matches[0].Groups[1].Value
 
     # Build in a fresh folder; earlier installers in dist\ stay untouched.
     if (Test-Path -LiteralPath $stage) { Remove-Item -Recurse -Force $stage }

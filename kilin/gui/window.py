@@ -7,8 +7,11 @@ owns repository access, model loading, generation, and conversation storage.
 
 The page's local-content access to remote URLs is disabled. This setting is
 not a network prohibition for the engine, which may download model files.
-Stopping a task kills the engine process, discards queued commands, and
-starts a fresh process; it is not a resumable model-generation pause.
+Stopping an answer requests cooperative cancellation, retaining the engine
+and loaded models when cancellation succeeds. If no terminal answer event
+arrives within the grace period, the window stops and restarts the engine.
+A process-level stop kills the engine, discards queued commands, and starts
+a fresh process; it is not a resumable model-generation pause.
 
 Key Features
 ------------
@@ -85,7 +88,10 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QWidget
 
 from kilin._project_creation import cleanup_stopped_creation
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+)
 from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.gui._paths import (
     default_workspace_directory,
@@ -230,10 +236,8 @@ class ChatBridge(QObject):
         Forward a correlated semantic source command to the engine.
     renameProject(name)
         Ask the backend to rename the active project directory.
-    findSavedProject(type_id, workspace)
-        Refresh Resume for the selected project type and workspace.
     listSavedProjects(workspace)
-        List all valid saved projects without loading their models.
+        List recognized saved projects without loading their models.
     resumeProject(directory)
         Open a saved project without changing its source snapshot.
     resumeProjectConversation(directory, conversation_id)
@@ -258,9 +262,9 @@ class ChatBridge(QObject):
     previewReference(turn_index, citation)
         Request source context for one saved answer citation.
     resetConversation()
-        Archive the current conversation in the backend process.
+        Open a new empty conversation, retaining the previous one.
     newConversation()
-        Create and open a separate empty conversation.
+        Open an unused empty conversation, creating one if needed.
     branchConversation(turn_count)
         Branch the active conversation, keeping its first turns.
     viewConversation(conversation_id)
@@ -830,12 +834,12 @@ class ChatBridge(QObject):
 
     @Slot()
     def resetConversation(self) -> None:
-        """Archive the current conversation in the backend process.
+        """Open a new empty conversation in the backend process.
 
         Notes
         -----
-        The engine reset action creates a new conversation rather than erasing
-        the previous one.
+        The engine reset action creates a new registered conversation. The
+        previous conversation remains selectable and is not archived.
 
         """
 
@@ -843,7 +847,7 @@ class ChatBridge(QObject):
 
     @Slot()
     def newConversation(self) -> None:
-        """Create and open a separate empty conversation."""
+        """Open an unused empty conversation, creating one if needed."""
 
         self.commandRequested.emit({"action": "new_conversation"})
 
@@ -1463,36 +1467,15 @@ class ChatBridge(QObject):
 
         QGuiApplication.clipboard().setText(text)
 
-    @Slot(str, str)
-    def findSavedProject(self, type_id: str, workspace: str) -> None:
-        """Refresh Resume for the selected project type and workspace.
-
-        Parameters
-        ----------
-        type_id: str
-            Project category string forwarded to the backend engine.
-        workspace: str
-            Workspace path string, possibly empty when the engine should
-            discover or allocate a default.
-
-        """
-
-        self.commandRequested.emit(
-            {
-                "action": "saved_project",
-                "type_id": type_id,
-                "workspace": workspace,
-            }
-        )
-
     @Slot(str)
     def listSavedProjects(self, workspace: str) -> None:
-        """List all valid saved projects without loading their models.
+        """List recognized saved projects without loading their models.
 
         Parameters
         ----------
         workspace: str
-            Workspace containing saved projects.
+            Explicit workspace path, or an empty string to discover saved
+            projects in the engine workspace root.
 
         """
 
@@ -1681,17 +1664,13 @@ def saved_conversation_turns(
             continue
         try:
             state = conversation_state(
-                json.loads(path.read_text(encoding="utf-8"))
+                read_conversation_json(path.read_text(encoding="utf-8"))
             )
         except (OSError, ValueError):
             continue
         turns = state.get("turns", [])
         if state.get("conversation_id") != conversation_id:
             continue
-        if not isinstance(turns, list):
-            return None
-        if not all(isinstance(turn, dict) for turn in turns):
-            return None
         return turns
     return None
 

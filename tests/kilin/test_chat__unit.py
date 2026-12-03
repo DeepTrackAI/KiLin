@@ -782,7 +782,7 @@ class TestChatReply(unittest.TestCase):
         generate.assert_called_once_with([4, 5, 6], 29)
 
     def test_mlx_dispatch_includes_trace_turn(self) -> None:
-        """Forward trace correlation and callbacks to MLX generation."""
+        """Keep trace correlation in orchestration, not MLX dispatch."""
 
         trace = Mock()
         trace.enabled = True
@@ -806,10 +806,22 @@ class TestChatReply(unittest.TestCase):
                 "Answer",
             )
         generate.assert_called_once_with(
-            [4, 5, 6], 29, trace_turn_id="turn-1",
-            token_callback=callback,
+            [4, 5, 6], 29, token_callback=callback,
         )
         callback.assert_not_called()
+        self.assertEqual(trace.emit.call_count, 2)
+        first, second = trace.emit.call_args_list
+        self.assertEqual(first.args[0], TRACE_EVENT_LLM_CALL_INPUT)
+        self.assertEqual(second.args[0], TRACE_EVENT_LLM_CALL_OUTPUT)
+        self.assertEqual(first.kwargs["turn_id"], "turn-1")
+        self.assertEqual(second.kwargs["turn_id"], "turn-1")
+        self.assertEqual(trace.span.call_count, 1)
+        self.assertEqual(trace.span.call_args.args[0], "llm.call")
+        self.assertEqual(trace.span.call_args.kwargs["turn_id"], "turn-1")
+        call_id = first.kwargs["data"]["call_id"]
+        self.assertEqual(second.kwargs["data"]["call_id"], call_id)
+        self.assertEqual(trace.span.call_args.kwargs["data"]["call_id"],
+                         call_id)
 
     def test_closed_session_rejects_reply(self) -> None:
         """Fail before accessing tokenizer when resources are released."""
@@ -1217,6 +1229,57 @@ class TestChatTracing(unittest.TestCase):
             first.kwargs["data"]["call_id"],
         )
         trace.artifact.assert_not_called()
+
+    def test_traced_mlx_generation_keeps_call_and_turn_ids(self) -> None:
+        """Correlate actual streaming generation with or without a callback."""
+
+        for streaming in (True, False):
+            with self.subTest(streaming=streaming):
+                trace = self._trace(content=True, tokens=True)
+                session = _session(trace=trace, max_new_tokens=8)
+                session.backend = "mlx"
+                session._tokenizer.apply_chat_template.side_effect = [
+                    "rendered prompt", [4, 5, 6],
+                ]
+                mlx_lm = Mock()
+                mlx_lm.stream_generate.return_value = iter([
+                    SimpleNamespace(text="A", finish_reason=None),
+                    SimpleNamespace(text="", finish_reason=None),
+                    SimpleNamespace(text="B", finish_reason="stop"),
+                ])
+                sampling = Mock()
+                modules = {"mlx_lm": mlx_lm,
+                           "mlx_lm.sample_utils": sampling}
+                callback = Mock() if streaming else None
+                with patch.object(
+                    chat, "import_module", side_effect=modules.get
+                ):
+                    answer = session.reply(
+                        "Hello", trace_turn_id="turn-1",
+                        token_callback=callback,
+                    )
+                self.assertEqual(answer, "AB")
+                mlx_lm.stream_generate.assert_called_once()
+                self.assertEqual(session.input_token_total, 3)
+                self.assertEqual(session.output_token_total, 3)
+                self.assertEqual(trace.emit.call_count, 2)
+                first, second = trace.emit.call_args_list
+                self.assertEqual(first.args[0], TRACE_EVENT_LLM_CALL_INPUT)
+                self.assertEqual(second.args[0], TRACE_EVENT_LLM_CALL_OUTPUT)
+                for event in (first, second, trace.span.call_args):
+                    self.assertEqual(event.kwargs["turn_id"], "turn-1")
+                    self.assertEqual(event.kwargs["data"]["call_id"],
+                                     "llm-call-1")
+                data = second.kwargs["data"]
+                self.assertEqual(data["output_token_count"], 3)
+                self.assertEqual(data["output_token_count_source"],
+                                 "generated_tokens")
+                self.assertEqual(data["finish_reason"], "stop")
+                self.assertEqual(data["answer_artifact"]["value"], "AB")
+                session._tokenizer.encode.assert_not_called()
+                if callback is not None:
+                    self.assertEqual([c.args for c in callback.call_args_list],
+                                     [("A",), ("B",)])
 
     def test_content_and_token_flags_create_artifacts(self) -> None:
         """Record structured input, rendered prompt, and answer content."""

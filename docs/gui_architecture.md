@@ -32,8 +32,10 @@ constraint, which matters for integration test isolation.
 `resumeProjectConversation`, `previewSources`, `choosePlan`, and
 `stopOperation`. The bridge translates typed and JSON-encoded arguments into
 backend commands or handles native OS actions itself. The engine reads
-commands sequentially, writes structured JSON events and forwards runtime
-output to diagnostic tracing instead of mixing arbitrary text into stdout.
+ordinary commands sequentially from a shared queue, writes structured JSON
+events and forwards runtime output to diagnostic tracing instead of mixing
+arbitrary text into stdout. A dedicated stdin reader applies cancellation
+as soon as a `cancel_answer` command arrives.
 
 The page's `onEvent` consumes the events and updates transient view state;
 backend `opened`/`answered`/`conversations` events are not replaced by
@@ -59,8 +61,10 @@ proof it will load. Model downloads are explicit GUI operations. Source
 preview and the core workspace-creation stage do not load inference models;
 subsequent session activation is a separate stage.
 
-The page receives validated `type_id` entries from the core registry, selects
-the first in filename order and keeps prompt-selection state for each type.
+The page receives available `type_id` entries from the core registry, retains
+the current selection if available and otherwise selects the first returned
+type. It keeps prompt-selection state for each type. Distribution entries
+precede user entries, with deterministic filename order within each group.
 Labels and welcome content come from the type definition, with generic
 source-independent fallbacks. Packaged definitions are examples,
 not a GUI allowlist.
@@ -70,8 +74,9 @@ through the explicit-file path. The page uses `reason_code`, not display
 wording, for selection decisions; exact eligibility and payload fields are
 owned by the [source-preview protocol](gui_protocol.md#source-preview-contract).
 Confirmed sources and settings are passed to core creation and indexing.
-An explicit workspace permits an empty source selection; the engine never
-substitutes an example repository.
+Empty source selections are supported with either an explicit workspace or
+an automatically allocated destination. The engine never substitutes an
+example repository.
 
 ### Creation, conflicts and activation
 
@@ -91,8 +96,10 @@ A conflict leaves the current session and protected destination unchanged,
 including trace bytes. Failures before switching are displayed without
 writing an error to the previous project's trace. After creation, ordinary
 session activation opens the shared project and conversation sinks and loads
-models; a model-load failure does not
-delete the valid newly created project.
+models; a model-load failure does not delete the valid newly created project.
+Resume similarly distinguishes preflight failures, which preserve the
+current session, from failures after session release has begun. The
+`resume_released` error field identifies that boundary.
 
 Saved projects are listed and resumed without recopying their original
 sources. Later additions use `add_project_sources`, not a creation function.
@@ -152,9 +159,8 @@ user state. A development checkout and an installed distribution can have
 different suggested workspace parents. The exact path overrides and
 preferences rules are owned by
 [Configuration](configuration.md#gui-defaults-and-writable-preferences).
-The GUI uses the saved or explicitly selected projects folder without
-scanning former default locations. Selecting a folder does not move or
-migrate its projects.
+The GUI uses the saved or explicitly selected projects folder. Selecting
+a folder changes the catalog location without moving project files.
 
 `gui/_activation.py` implements the desktop passkey check. It is called
 from `gui/app.py`'s `main` after the Qt application exists and before
@@ -164,10 +170,9 @@ settings or workspace files.
 
 An existing project's profile remains authoritative. `gui/model_settings.py`
 stores GUI-specific effort/search/router choices there rather than replacing
-them from current global defaults. Only missing settings are initialized;
-obsolete sidecars are not read or removed. For changes to the saved source
-tree or resources,
-use the [workspace APIs](project_workspaces.md#creation-opening-and-explicit-updates).
+them from current global defaults. Only missing GUI settings are initialized.
+Unrelated workspace files are not read as settings or removed. For changes
+to the saved source tree or resources, use the [workspace APIs](project_workspaces.md#creation-opening-and-explicit-updates).
 
 ## Operation lifecycle and answer display
 
@@ -183,26 +188,32 @@ request to answer:
    `answered`; the page only renders these and the live progress display.
 
 For a large tool plan, the backend can request a user choice **while the
-answer is running**. The engine's `read_command` uses the same stdin iterator
-for plan choices and ordinary dispatch; while awaiting a choice, unrelated
-commands are consumed with an error rather than queued. Arbitrary parallel
-command execution is not the current design. The page disables relevant
-controls during model/index operations to reduce conflicting requests.
+answer is running**. Ordinary dispatch and the engine's `read_command`
+consume the same queue populated by the stdin reader. Cancellation is
+applied immediately by that reader and also queued to end a choice wait.
+Unrelated commands encountered during the wait are consumed with an error
+rather than deferred. Ordinary commands execute sequentially. The page
+disables relevant controls during model/index operations to reduce
+conflicting requests.
 
 A numeric citation becomes a source-preview link only when it corresponds
 to the answer's saved evidence record. Preview requests carry turn index
-and citation number; the engine returns exact contextual source excerpts or
-a `reference_error` if the reference cannot be resolved.
+and citation number. The engine attempts to read current source context,
+falling back to the saved evidence when needed. Notebook previews use saved
+cell-local excerpts. A `reference_error` reports an invalid or unresolved
+citation identity.
 
 ## Conversations, Stop and recovery
 
 `ConversationStore` manages the local conversation catalog and metadata.
 The engine can select, create, branch, rename, archive/delete or reset a
-conversation. A branch copies the whole conversation, or only its first
-turns. Each message's **Branch from here** keeps the turns up to that answer;
-on a question it keeps the turns before it and puts the question back in the
-message box. Empty chats are not listed, so New chat, or a branch from the
-first question, reopens an unused empty chat instead of adding another file.
+conversation. A branch copies all or a prefix of the saved turns, including
+their UUIDs and timelines, but not the parent's diagnostic sessions. Each
+message's **Branch from here** keeps the turns up to that answer; on a
+question it keeps the turns before it and puts the question back in the
+message box. Unused empty chats are hidden, but the chat generating its
+first answer remains visible. New chat, or branching from the first question,
+can reopen an unused empty chat instead of adding another file.
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends
 `conversation_viewed`, and the page shows it read-only, keeping the running
@@ -210,8 +221,10 @@ answer in its own chat. An answer that finishes meanwhile marks its chat
 unread in the sidebar until it is opened.
 Existing answer-model sessions and indexes are reused when
 switching conversations within the same project, subject to backend state.
-The GUI stores answer timing as optional presentation metadata; it is not the
-same thing as the diagnostic trace or the core `ConversationTurn`.
+The core owns completed answer timing in `ConversationTurn.timeline`. Its
+serialized field is required and may be `null` for an untimed turn. Browser
+timers provide transient display estimates; diagnostic traces are separate
+from the persisted timeline.
 
 Answer Stop requests cooperative cancellation first. An acknowledged
 cancellation retains the project and loaded models without committing the
@@ -290,8 +303,7 @@ user can disable source cards and avoid loading the generation model. Cards
 are derived and independently regenerable; changing their model does not
 invalidate valid cached cards. Failed card generation leaves ordinary
 semantic, lexical, and graph retrieval available. Per-source settings remain
-in the core-owned `source_card_sources.json` file, without an editor in the
-initial GUI integration.
+in the core-owned `source_card_sources.json` file and have no GUI editor.
 
 ## Related
 

@@ -74,7 +74,7 @@ __all__ = [
     "standard_workspace_directory",
 ]
 
-PREFERENCES_ENVIRONMENT: Final[str] = "KILIN_DEFAULTS_FILE"
+PREFERENCES_ENVIRONMENT: Final[str] = "KILIN_PREFERENCES_FILE"
 WORKSPACES_ENVIRONMENT: Final[str] = "KILIN_WORKSPACES_DIR"
 
 # Set by the macOS .app launcher; the CLI must use that exact bundled wheel
@@ -227,7 +227,7 @@ def preferences_path() -> Path:
     Returns
     -------
     pathlib.Path
-        Explicit absolute ``KILIN_DEFAULTS_FILE`` path, or a user
+        Explicit absolute ``KILIN_PREFERENCES_FILE`` path, or a user
         configuration file. The packaged defaults are never the default.
 
     Raises

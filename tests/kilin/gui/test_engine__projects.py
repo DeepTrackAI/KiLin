@@ -25,6 +25,7 @@ from kilin.gui.engine import ChatEngine
 from kilin.project import configure_project, open_project
 
 from kilin.workspace import prepare_sources_workspace
+from tests.kilin._conversation_support import saved_turn
 
 
 @dataclass
@@ -33,6 +34,9 @@ class Turn:
     answer: str
     parameters: dict = field(default_factory=dict)
     evidence: tuple = ()
+    timestamp: str = "2026-01-01T00:00:00Z"
+    conversation_turn_uuid: str = ""
+    timeline: dict | None = None
 
 
 class FakeSession:
@@ -106,11 +110,9 @@ class TestEngineProjectRecovery(unittest.TestCase):
         self.active = store.ensure()
         self.history_path = store.state_path(self.active)
         payload = json.loads(self.history_path.read_text(encoding="utf-8"))
+        conversation_state(payload)["system_prompt"] = "Use project sources."
         conversation_state(payload)["turns"] = [
-            {
-                "question": "Original question",
-                "answer": "Original answer.",
-            }
+            saved_turn("Original question", "Original answer.")
         ]
         self.history_path.write_text(json.dumps(payload), encoding="utf-8")
         # Ensure the selected chat is not the most recently created one.

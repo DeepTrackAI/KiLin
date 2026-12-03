@@ -1,15 +1,13 @@
 # Project and conversation diagnostic traces
 
 The project and conversation traces share a single event-number namespace
-within each workspace. The existing grouped JSON format remains the diagnostic
-format; there is no second journal of event payloads.
+within each workspace. Event payloads are stored in grouped JSON diagnostics.
 
 ## Files and ownership
 
 - `logs/traces/project.json` holds project-level diagnostic sessions.
-- Conversation trace files retain the existing conversation checkpoint and
-  grouped diagnostic sessions. Their existing exclusive writer ownership
-  is unchanged.
+- Conversation trace files hold the conversation checkpoint and grouped
+  diagnostic sessions under exclusive writer ownership.
 - `logs/traces/.sequence.json` contains only the trace format version,
   allocation high-water mark, and a persistent incomplete-recording flag.
   It must accompany a copied test workspace. Its lock companion, like other
@@ -17,28 +15,28 @@ format; there is no second journal of event payloads.
 
 The project trace and allocation counter take short write leases. Each
 project-trace writer replaces only its own hierarchical session projection;
-other writers' sessions are preserved. No workspace-wide session lock is
-introduced. A project trace does not own a conversation checkpoint.
+other writers' sessions are preserved. Project-trace writes do not acquire a
+workspace-wide session lock. A project trace does not own a conversation
+checkpoint.
 
 ### Readable JSON layout
 
 Project and conversation traces share the private `_trace_json` formatter.
 Arrays containing at least sixteen integers use sixteen values per line;
-other values retain the standard two-space JSON layout. This reduces token
-array whitespace without removing events, changing values or adding a storage
-format. Booleans, floating-point values and mixed arrays retain their original
-layout. The standard JSON encoder still owns escaping and validation.
+other values use the standard two-space JSON layout, including booleans,
+floating-point values and mixed arrays. The standard JSON encoder owns
+escaping and validation.
 
-This layout changes only whitespace outside JSON strings. Event identities,
-token identifiers, Unicode text, scalar types, mapping and array order, and
-conversation resume state are unchanged. Canonical event fingerprints and
-reference receipts therefore remain identical. The writers retain their
-existing atomic replacement, ownership and failure policies. Existing files
-are not proactively reformatted; ordinary future writes use the shared layout.
+Integer-array grouping affects only whitespace outside JSON strings. It
+preserves event identities, token identifiers, Unicode text, scalar types,
+mapping and array order, and conversation resume state. Canonical event
+fingerprints and reference receipts are independent of this formatting.
+Writers use atomic replacement under their ownership and failure policies.
+Files are formatted when written; reading a file does not reformat it.
 
 ## Event identity
 
-Each newly recorded event in a managed project receives a positive project-wide
+Each recorded event in a managed project receives a positive project-wide
 `sequence` number before publication. This order is allocation order, not a
 claim that operations in different processes completed sequentially. A process
 can reserve a number and fail before its event reaches disk. Sequence gaps or
@@ -48,23 +46,25 @@ or investigate a recording rather than silently reordering or renumbering it.
 The hierarchical projection includes explicit event type, component, event ID,
 trace ID, sequence, timing and correlation metadata. An operation span retains
 its start metadata in `event` and its terminal metadata in `completion`.
-The original status of the start is retained as `started_status`; the existing
+The original status of the start is retained as `started_status`; the
 summary status and completion time remain available for inspection. Sampled
 progress checkpoints retain event identity as well. Top-level event counts
-continue to describe the publishing logger run, not the entire history.
+describe the publishing logger run, not the entire history.
 
 Conversation archival preserves the event numbers in the archived file. The
 new active conversation does not re-emit those historical events. Standalone
 loggers outside a managed project retain local numbering (`sequence_scope`
 `logger`).
 
-The `trace_format_version` and `sequence_scope` distinguish the new project
-recordings from earlier diagnostics. Existing historical recordings are not
-renumbered and must not be assumed replayable. A missing or malformed shared
-counter for an already project-numbered workspace is not repaired by guessing
-new numbers. Optional trace-write failures retain the existing warning/raise
-policy; the incomplete flag is persisted on a best-effort basis. The replay
-validator must independently check for gaps and missing data.
+The `trace_format_version` and `sequence_scope` identify the format and
+numbering scope. Replay validation requires the supported format and project
+scope; the presence of diagnostic events alone does not establish replay
+eligibility. Saved events are never renumbered to repair a recording. A
+missing or malformed shared counter for an already project-numbered workspace
+is not repaired by guessing new numbers. Optional trace-write failures follow
+the configured warning/raise policy; the incomplete flag is persisted on a
+best-effort basis. The replay validator independently checks for gaps and
+missing data.
 
 Missing-counter discovery includes managed JSON traces with custom names and
 case variants such as `conversation.json` or `custom.JSON`, including archived
@@ -76,7 +76,7 @@ trace history.
 ## Recording coverage
 
 The GUI maintains a project trace alongside the active conversation trace.
-Conversation switching and archival retain their existing ownership rules.
+Conversation switching and archival follow their ownership rules.
 Before archival, pending diagnostics are published; a trace that already
 contains all recorded events is left byte-for-byte unchanged.
 
@@ -113,7 +113,7 @@ replacement, deletion, or manual resource edits may destroy historical inputs.
 Index preparation, including model loading, index reuse/rebuild decisions,
 source-card reconciliation, and preparation progress, is recorded in the
 project trace. The physical repository manifest already computed by indexing
-is included under the existing `source_manifest` field in
+is included under the `source_manifest` field in
 `index.check.completed` or `index.empty`; it records relative filenames,
 sizes, and SHA-256 digests without rereading files for tracing. The
 `manifest_path` field, where present, points to
@@ -149,7 +149,7 @@ any independent reconciliation error. The question-request span captures
 `source_organization_error`) at request start without rescanning source text.
 These are observations, not a guarantee that no external edit will occur
 while answering; tool source-operation records describe actual bound views.
-The existing physical index `source_manifest` field is unchanged. Replay
+The physical index `source_manifest` is recorded independently. Replay
 reissues the recorded explicit decisions chronologically against live preview
 identities and compares the resulting semantic observations independently.
 
@@ -222,19 +222,18 @@ persistent index or cache.
 The lock order is project publication lease, then short sequence lease;
 ordinary events release the sequence lease before taking the publication
 lease. A failed publication releases the project lease before applying the
-existing recording-health and warning/raise policy. The two files are not a
-multi-file atomic transaction. Do not mix older and newer concurrent writers.
+recording-health and warning/raise policy. The two files are not a multi-file
+atomic transaction. Concurrent writers must use the same trace format and
+reference rules.
 
 System-testing inspection resolves references in global sequence order,
 checks their digest and latest-full-snapshot identity, and supplies independent
 copies of the complete payload to validation, timeline reconstruction, replay
 and comparison. Publication receipts fingerprint these decoded payloads, so a
 full configuration and its compact representation have the same trace-prefix
-digest. Invalid references are blocking recording issues. Original
-files are not rewritten. Full observations remain part of the current
-format. The earlier prerelease `configuration_reference` payload is no longer
-supported; regenerate recordings that use it. The trace hierarchy and
-counter format remain unchanged.
+digest. Invalid references are blocking recording issues. Inspection does not
+rewrite the original files. The current format supports both full observations
+and `configuration_content_reference` payloads.
 
 ### Repeated source snapshots
 
@@ -258,18 +257,19 @@ failed or incomplete full observations do not become reference targets. The
 next complete observation is retained in full after such an observation.
 These group references are local to one project trace and one event type,
 and are used only when the canonical compact representation is smaller.
-Empty-index and conversation events keep their existing formats. Semantic
-commits and completed applications additionally support the independent
-manifest representation below. Historical event values are not compacted
-retroactively.
+Source-snapshot compaction does not apply to empty-index or conversation
+events. Semantic commits and completed applications additionally support the
+independent manifest representation below. Historical event values are not
+compacted retroactively.
 
 The inspector expands source snapshots before validation, replay, comparison,
 and publication-receipt fingerprinting, checking that the target is the latest
 preceding full observation of the same event type. Missing, ambiguous, forward,
 chained, superseded, mixed full/reference, and digest-mismatched references are
 blocking recording issues. A compact observation is never reconstructed from
-the current source files or manifest. Older full-snapshot recordings remain
-readable; direct JSON readers must understand the new reference field.
+the current source files or manifest. The current format supports both full
+and compact source snapshots. Direct JSON readers must also handle
+`source_snapshot_reference`.
 
 Local analysis details also use the recording reader, so references have the
 same meaning in event inventories and exact-text lookup as in replay and
@@ -297,7 +297,7 @@ only when smaller. An incomplete or failed full semantic observation requires
 fresh full evidence. A reference never becomes a target, including an opening
 observation using `source_snapshot_reference`.
 
-Opening observations continue to use their existing complete source-group
+Opening observations use complete source-group
 compaction; they supply full manifest targets but do not emit semantic-only
 references. This preserves savings across repeated GUI openings and avoids
 making a later source-group reference depend indirectly on a semantic
@@ -374,14 +374,16 @@ conversation ID, persistent turn UUID, role, and committed rating/revision.
 Manual memory updates have project-level spans; automatic memory updates
 have turn-level spans. Result metadata describes the eligible records,
 origins, fingerprints, priorities, and index counts without duplicating the
-message texts or vectors. Memory remains derived from the authoritative
-conversation and feedback state.
+message texts or vectors. Model-call diagnostics can separately contain
+retrieved memories in recorded prompts. Memory remains derived from the
+authoritative conversation and feedback state; see
+[conversation memory](conversation_memory.md).
 
 ### Recording completeness
 
 The creation event carries `operation_recording_version` in addition to the
-structural trace-format version. Workspaces created before full operation
-recording do not acquire this marker on reopening. A fresh workspace with
+structural trace-format version. Opening a workspace does not add a missing
+creation marker or reconstruct unrecorded operations. A fresh workspace with
 tracing enabled throughout is required for a reference experiment. The
 marker is necessary but not sufficient: independent validation must also
 check event coverage, sequence continuity, command completion, referenced
@@ -390,8 +392,8 @@ traces alone. Interrupted or unsuccessful commands are not silently treated
 as completed replay inputs.
 
 These records are the inputs to timeline reconstruction and independent replay,
-implemented in the system-testing package. See [Trace recording](trace_recording.md) for
-activation and failure policy.
+implemented in the system-testing package. See
+[Trace recording](trace_recording.md) for activation and failure policy.
 
 For offline inspection of a closed workspace, see
 [System testing](system_testing.md). The validator expands compact span

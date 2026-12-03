@@ -64,7 +64,9 @@ class TestGeneration(unittest.TestCase):
 
     def test_existing_paths_refuse_before_engine_construction(self):
         for path in (self.original, self.workspaces / "recipe_replay",
-                     self.staged, receipt_path(self.original)):
+                     self.staged,
+                     self.staged.with_name("recipe_relocated_recording"),
+                     receipt_path(self.original)):
             with self.subTest(path=path):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("protected", encoding="utf-8")
@@ -75,6 +77,80 @@ class TestGeneration(unittest.TestCase):
                 self.assertEqual(path.read_text(encoding="utf-8"),
                                  "protected")
                 path.unlink()
+
+    def test_existing_directories_refuse_before_engine_construction(self):
+        for path in (self.original, self.workspaces / "recipe_replay",
+                     self.staged,
+                     self.staged.with_name("recipe_relocated_recording"),
+                     receipt_path(self.original)):
+            with self.subTest(path=path):
+                path.mkdir(parents=True)
+                sentinel = path / "protected.txt"
+                sentinel.write_bytes(b"protected")
+                with patch("kilin.system_testing.generation.Recorder") as r:
+                    with self.assertRaises(FileExistsError):
+                        self.generate(Mock())
+                    r.assert_not_called()
+                self.assertEqual(list(path.iterdir()), [sentinel])
+                self.assertEqual(sentinel.read_bytes(), b"protected")
+                sentinel.unlink()
+                path.rmdir()
+
+    def test_dangling_links_refuse_before_engine_construction(self):
+        target = self.root / "missing"
+        for path in (self.original, self.workspaces / "recipe_replay",
+                     self.staged,
+                     self.staged.with_name("recipe_relocated_recording"),
+                     receipt_path(self.original)):
+            with self.subTest(path=path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    path.symlink_to(target)
+                except (OSError, NotImplementedError) as error:
+                    self.skipTest(f"Cannot create a symbolic link: {error}")
+                with patch("kilin.system_testing.generation.Recorder") as r:
+                    with self.assertRaises(FileExistsError):
+                        self.generate(Mock())
+                    r.assert_not_called()
+                self.assertTrue(path.is_symlink())
+                # Windows may return an extended-length target path.
+                link_target = path.readlink()
+                self.assertTrue(link_target.is_absolute())
+                self.assertEqual(link_target.name, target.name)
+                self.assertTrue(link_target.parent.samefile(target.parent))
+                self.assertFalse(target.exists())
+                path.unlink()
+
+    def test_historical_staging_does_not_block_publication(self):
+        # Older locations are outside the current publication lifecycle.
+        historical = [self.workspaces / name for name in (
+            "recipe_recording", "recipe_relocated_recording",
+        )]
+        for path in historical:
+            path.mkdir()
+            (path / "protected.txt").write_bytes(path.name.encode())
+
+        fixture = test_replay.TestReplay()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.engine.close()
+
+        def record(recorder):
+            recorder.open()
+            recorder.ask("Q01", "What is saved?")
+
+        with fixture._model():
+            recorder, report = self.generate(record)
+        self.assertTrue(report.valid, report.issues)
+        self.assertEqual(recorder.directory, self.original)
+        self.assertFalse(self.staged.exists())
+        self.assertEqual(inspect_receipt(self.original, report)["status"],
+                         "unchanged")
+        for path in historical:
+            self.assertTrue(path.is_dir())
+            sentinel = path / "protected.txt"
+            self.assertEqual(list(path.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_bytes(), path.name.encode())
 
     def test_failure_closes_engine_and_preserves_staging(self):
         def fail(recorder):

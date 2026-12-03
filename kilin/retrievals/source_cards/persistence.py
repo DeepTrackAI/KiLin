@@ -9,8 +9,9 @@ partial updates without trusting stale vectors from a previous card version.
 Files are atomically replaced one at a time using the existing core writer.
 There is no cross-file transaction or inter-process writer coordination.
 If indexing stops between writes, card content remains readable and vector
-groups inconsistent with that content are discarded on load. Missing files
-are empty indexes, not an invitation to read obsolete paper-card formats.
+groups inconsistent with that content are discarded on load. A missing card
+file represents an empty content index; a missing vector file provides no
+reusable vectors.
 
 Key Features
 ------------
@@ -24,9 +25,9 @@ Key Features
     Reject malformed or incorrectly checksummed payloads, and ignore stale
     vector groups.
 
-- **No migration**
+- **Format validation**
 
-    Read only the new source-card formats; older paper caches are unaffected.
+    Accept only supported source-card formats and reject incompatible data.
 
 Module Structure
 ----------------

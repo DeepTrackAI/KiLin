@@ -61,13 +61,13 @@ The tool is a self-contained package:
 ## Configuration and precedence
 
 The `SETTINGS` section supplies defaults for the tool's
-`SummarySettings`. Each intent's `tool` entry in
-`kilin/project_types/<type>.json` may override these six settings.
-Missing keys use this tool's packaged defaults, **not** values from
-`kilin_defaults.json`. The remaining sections are tool-internal
-heuristics and estimation parameters; they are not project-type settings.
-Project-type overrides of unrelated core KíLín defaults are not yet
-supported and belong to a separate configuration-precedence change.
+`SummarySettings`. The selected project-type intent's `tool` entry can
+override the documented settings, and saved project-specific overrides take
+precedence for exposed settings. Omitted keys retain the preceding layer's
+value. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources).
+Tool defaults are independent of `kilin_defaults.json`. The remaining
+sections are tool-internal configuration, not per-intent or saved project
+overrides.
 
 All packaged values are validated before the tool is usable. Values are
 read once per Python process; edits require restarting KíLín. No tool
@@ -77,7 +77,7 @@ uses the global README to define its settings.
 
 | Key | Default | Meaning and validation |
 | --- | --- | --- |
-| `TEMPLATE` | `research_briefing` | Default template ID when no format is named; a safe filename stem, without `.md` or directory separators. |
+| `TEMPLATE` | `research_briefing` | Default template ID when no format is named; a safe filename stem, without `.md` or directory separators, or `choose` for automatic selection of the only valid template or an explicit choice. |
 | `PART_TOKENS` | 6000 | Approximate paper tokens read per model call; integer, 1000–16000. |
 | `REPAIR_ATTEMPTS` | 1 | Allowed targeted revisions of a nonconforming section; integer, 0–4. |
 | `MAX_MODEL_CALLS` | 20 | Limit on paper-reading parts; integer, 1–200. |
@@ -202,12 +202,16 @@ a Markdown file there, without editing a project type:
   names, spaces, underscores, and hyphens are interchangeable; a shorter
   name within a longer one is not a second
   match. If two distinct templates are named, KíLín asks for exactly one
-  filename instead of silently picking the first. When none is named,
-  the project's only valid template is used, or the user chooses one
-  (`ToolContext.choose`). The desktop GUI receives the choices through
-  the shared, traced `ask_choice` protocol before waiting for a selection;
-  cancellation or an invalid response stops the report. Without an
-  interactive callback, the answer lists the templates and how to name one.
+  filename instead of silently picking the first. A uniquely named template
+  takes precedence over the configured default; an invalid named template
+  is rejected. When none is named, a fixed configured template is loaded
+  and validated. With `choose`, the project's only valid template is used,
+  or the user chooses among several (`ToolContext.choose`). No valid
+  template produces a diagnostic. The desktop GUI receives the choices
+  through the shared, traced `ask_choice` protocol before waiting for a
+  selection; cancellation or an invalid response stops the report. Without
+  an interactive callback, the answer lists the templates and how to name
+  one.
 - **Listing and checking.** "Which templates do I have?" lists each
   template with its description, and those that break a rule with the
   problem (`templates_answer`). "Check my journal_club template" says
@@ -279,7 +283,7 @@ may use an explicit smaller cap, never exceeding the user's maximum.
 Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
 forces thinking and bypasses local short-response caps. Restart after editing
 cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, the retained exceptions, and migration of obsolete keys.
+for precedence, output-limit exceptions, and configuration validation.
 
 ## Partial completion
 

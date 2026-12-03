@@ -17,7 +17,6 @@ resources="$contents/Resources"
 support=${KILIN_APP_SUPPORT:-"$HOME/Library/Application Support/kilin"}
 # Only what the app installs; projects and preferences stay beside it.
 runtime_root="$support/runtime"
-legacy_runtime="$runtime_root/app"
 releases="$runtime_root/releases"
 active_file="$runtime_root/active"
 log="$runtime_root/install.log"
@@ -51,6 +50,25 @@ export KILIN_APP_SPEC="$spec"
 # What is installed: the spec, plus the wheel's checksum, so a rebuilt
 # wheel with an unchanged version and file name is installed too.
 build="$spec${KILIN_WHEEL_SHA:+ $KILIN_WHEEL_SHA}"
+# Validate managed directory entries without rejecting aliases of their
+# ancestors (for example /var on macOS). Never traverse a linked runtime
+# or releases directory, especially when cleaning an incomplete release.
+validate_runtime_layout() {
+    if [ -L "$runtime_root" ]; then
+        fail "KíLín's runtime folder must not be a symlink."
+    fi
+    if [ -e "$runtime_root" ] && [ ! -d "$runtime_root" ]; then
+        fail "KíLín cannot create its runtime folder. Check permissions and disk space."
+    fi
+    if [ -L "$releases" ]; then
+        fail "KíLín's releases folder must not be a symlink."
+    fi
+    if [ -e "$releases" ] && [ ! -d "$releases" ]; then
+        fail "KíLín's releases folder is not a directory."
+    fi
+}
+
+validate_runtime_layout
 if ! mkdir -p "$runtime_root"; then
     fail "KíLín cannot create its runtime folder. Check permissions and disk space."
 fi
@@ -72,11 +90,22 @@ fi
 target_name="releases/$release_id"
 target_runtime="$runtime_root/$target_name"
 
-# An active pointer contains either a relative release name or the legacy
-# 'app' directory. Never use an unvalidated value as a filesystem path.
-# Without a pointer, the existing legacy installation remains active
-# until a complete replacement has been committed.
+# A named release must be a real directory if it exists. Missing inactive
+# releases can be installed, but a link or other entry is not staging.
+validate_release_directory() {
+    if [ -L "$1" ]; then
+        fail "KíLín's release runtime must not be a symlink."
+    fi
+    if [ -e "$1" ] && [ ! -d "$1" ]; then
+        fail "KíLín's release runtime is not a directory."
+    fi
+}
+
+# Only a canonical relative release name can select an environment.
+# An absent pointer starts installation; do not discover other layouts.
 read_active() {
+    validate_runtime_layout
+    validate_release_directory "$target_runtime"
     runtime=""
     if [ -L "$active_file" ]; then
         fail "KíLín's active runtime pointer must not be a symlink."
@@ -85,11 +114,20 @@ read_active() {
         if [ ! -f "$active_file" ]; then
             fail "KíLín's active runtime pointer is not a file."
         fi
-        if ! selection=$(cat "$active_file"); then
+        # Read once: another launcher may atomically replace the pointer.
+        # Keep the final newline and turn NUL bytes into invalid characters
+        # rather than letting command substitution silently discard them.
+        if ! selection=$(LC_ALL=C tr '\000' '?' <"$active_file" && printf '.'); then
             fail "KíLín cannot read its active runtime pointer."
         fi
         case "$selection" in
-            app) runtime="$legacy_runtime" ;;
+            *$'\n.') selection=${selection%$'\n.'} ;;
+            *) fail "Invalid KíLín active runtime pointer." ;;
+        esac
+        case "$selection" in
+            app)
+                fail "KíLín's active runtime pointer uses an unsupported installation layout. Inspect runtime/active before retrying."
+                ;;
             releases/*)
                 selected_id=${selection#releases/}
                 case "$selected_id" in
@@ -104,24 +142,64 @@ read_active() {
                 ;;
             *) fail "Invalid KíLín active runtime pointer." ;;
         esac
-    elif [ -f "$legacy_runtime/.installed" ]; then
-        runtime="$legacy_runtime"
     fi
-    if [ -n "$runtime" ] && [ -L "$runtime" ]; then
-        fail "KíLín's active runtime must not be a symlink."
+    if [ -n "$runtime" ]; then
+        validate_release_directory "$runtime"
     fi
 }
 
+# A virtual environment may legitimately use a symlink to its installed
+# Python interpreter. The managed release and bin directory must be real.
+valid_entry_points() {
+    [ -d "$1" ] && [ ! -L "$1" ] &&
+        [ -d "$1/bin" ] && [ ! -L "$1/bin" ] &&
+        [ -f "$1/bin/python" ] && [ -x "$1/bin/python" ] &&
+        [ -f "$1/bin/kilin-gui" ] && [ ! -L "$1/bin/kilin-gui" ] &&
+        [ -x "$1/bin/kilin-gui" ]
+}
+
 installed_for_build() {
-    [ -n "$1" ] && [ -x "$1/bin/kilin-gui" ] &&
-        [ "$(cat "$1/.installed" 2>/dev/null)" = "$build" ]
+    [ "$1" = "$target_runtime" ] && valid_entry_points "$1" &&
+        [ -f "$1/.installed" ] && [ ! -L "$1/.installed" ] &&
+        cmp -s "$1/.installed" <(printf '%s\n' "$build")
+}
+
+# Installation writes only ordinary managed paths. Check before opening the
+# lock or truncating the log, and again after waiting for another installer.
+validate_install_paths() {
+    if [ -L "$lock" ] || { [ -e "$lock" ] && [ ! -f "$lock" ]; }; then
+        fail "KíLín cannot open its installation lock. Inspect the lock file."
+    fi
+    if [ -L "$log" ] || { [ -e "$log" ] && [ ! -f "$log" ]; }; then
+        fail "KíLín's installation log must be a regular file."
+    fi
+    for directory in "$runtime_root/python" "$runtime_root/uv-cache"; do
+        if [ -L "$directory" ] || { [ -e "$directory" ] && [ ! -d "$directory" ]; }; then
+            fail "KíLín's installation folders must be real directories."
+        fi
+    done
+}
+
+# Only the inactive directory for this exact release is disposable. Use
+# this check for failed installations as well as abandoned partial attempts.
+remove_incomplete_release() {
+    validate_runtime_layout
+    validate_release_directory "$target_runtime"
+    if [ -d "$target_runtime" ] && ! rm -rf "$target_runtime"; then
+        fail "KíLín cannot clean an incomplete release."
+    fi
 }
 
 # Atomic activation writes a relative pointer inside runtime/, never a
 # replacement virtual environment. A crash before rename leaves the old
 # active value intact; a crash after rename selects a complete release.
 activate_release() {
-    if [ -d "$active_file" ] || [ -L "$active_file" ]; then
+    validate_runtime_layout
+    validate_release_directory "$target_runtime"
+    if ! installed_for_build "$target_runtime"; then
+        fail "KíLín cannot activate an incomplete release."
+    fi
+    if [ -L "$active_file" ] || { [ -e "$active_file" ] && [ ! -f "$active_file" ]; }; then
         fail "KíLín cannot replace its active runtime pointer."
     fi
     if ! pointer_tmp=$(mktemp "$runtime_root/.active.XXXXXX"); then
@@ -150,6 +228,7 @@ if ! installed_for_build "$runtime"; then
         fail "The macOS lockf utility is required to install KíLín."
     fi
     lock="$runtime_root/.install.lock"
+    validate_install_paths
     if ! exec 9>>"$lock"; then
         fail "KíLín cannot open its installation lock. Check permissions."
     fi
@@ -167,6 +246,7 @@ if ! installed_for_build "$runtime"; then
     # we waited, so re-read the pointer under the installation lock.
     read_active
     if ! installed_for_build "$runtime"; then
+        validate_install_paths
         if [ "$runtime" = "$target_runtime" ]; then
             fail "The active KíLín runtime is incomplete. Repair it manually."
         fi
@@ -176,11 +256,7 @@ if ! installed_for_build "$runtime"; then
         if ! installed_for_build "$target_runtime"; then
             # Delete only an incomplete *inactive* attempt for this exact
             # build. An active runtime and every other release are untouched.
-            if [ -e "$target_runtime" ] || [ -L "$target_runtime" ]; then
-                if ! rm -rf "$target_runtime"; then
-                    fail "KíLín cannot clean an incomplete release."
-                fi
-            fi
+            remove_incomplete_release
             if [ -n "$runtime" ] && [ -f "$runtime/.installed" ]; then
                 notify "Updating KíLín. The previous version is kept."
             else
@@ -194,21 +270,25 @@ if ! installed_for_build "$runtime"; then
                     "$resources/uv" pip install \
                         --python "$target_runtime/bin/python" "$spec"
             } >"$log" 2>&1; then
-                rm -rf "$target_runtime"
+                remove_incomplete_release
                 fail "KíLín could not be installed. Check the internet connection and try again. Details: $log"
             fi
             # Verify both entry points and installed distribution metadata
             # before recording a release as complete.
-            if [ ! -x "$target_runtime/bin/python" ] ||
-                [ ! -x "$target_runtime/bin/kilin-gui" ] ||
+            validate_runtime_layout
+            validate_release_directory "$target_runtime"
+            validate_install_paths
+            if ! valid_entry_points "$target_runtime" ||
                 ! "$target_runtime/bin/python" -c \
                     'from importlib.metadata import version; version("kilin")' \
                     >>"$log" 2>&1; then
-                rm -rf "$target_runtime"
+                remove_incomplete_release
                 fail "KíLín installation validation failed. Details: $log"
             fi
-            if ! printf '%s\n' "$build" >"$target_runtime/.installed"; then
-                rm -rf "$target_runtime"
+            if [ -L "$target_runtime/.installed" ] ||
+                { [ -e "$target_runtime/.installed" ] && [ ! -f "$target_runtime/.installed" ]; } ||
+                ! printf '%s\n' "$build" >"$target_runtime/.installed"; then
+                remove_incomplete_release
                 fail "KíLín could not record its installation."
             fi
         fi

@@ -13,10 +13,14 @@ or quotes. Include `.md` in an unquoted path followed by other words.
 
 KíLín reads the document in parts, writes each section of the template
 from what it read, checks every section against its limits, and saves the
-report to `outputs/`. When you ask for a report without naming a template,
-KíLín asks which one to use. "Which templates do I have?" lists them, and
-"check my journal_club template" tells you whether one can be used, or
-what to fix.
+report to `outputs/`. A named template takes precedence over the configured
+default. Without a name, KíLín uses the fixed configured template, or, with
+`choose`, selects the only valid template automatically or asks you to
+choose among several. An invalid named or fixed template is reported rather
+than replaced silently. If none is usable, KíLín reports the problem; if
+several are usable but no interactive choice is available, name one in the
+question. "Which templates do I have?" lists them, and "check my
+journal_club template" tells you whether one can be used, or what to fix.
 
 To make your own, copy one of these files, rename it, and edit it. A new
 file is available at the next question; nothing else needs changing.

@@ -10,10 +10,11 @@ All state and filesystem interactions use isolated fixtures.
 
 from __future__ import annotations
 
+from configparser import ConfigParser
+from dataclasses import replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import rag
@@ -22,6 +23,7 @@ from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     new_conversation_session,
 )
+from kilin.project import initialize_project
 from kilin.runtime import BACKEND_MLX
 from kilin.trace_logging import NullTraceLogger, TraceConfig
 from tests.kilin.retrievals._support import chunk
@@ -32,9 +34,17 @@ from tests.kilin._rag_support import (
     _turn,
 )
 
+from tests.kilin._conversation_support import checkpoint_state
+
 
 class TestRAGLifecycle(unittest.TestCase):
     """Test model ownership, switching, refresh, and token bookkeeping."""
+
+    def project_for_refresh(self):
+        """Use a real current profile while keeping model services mocked."""
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        return initialize_project(Path(temporary.name) / "project", "code")
 
     def test_close_releases_sessions_once(self) -> None:
         """Close model resources exactly once per RAG session."""
@@ -73,7 +83,7 @@ class TestRAGLifecycle(unittest.TestCase):
         """Refresh indexed sources without reloading chat resources."""
         session = _session()
         previous_chat = session.chat_session
-        new_project = SimpleNamespace(root=Path("/new"))
+        new_project = self.project_for_refresh()
         values = ([chunk("new")], sentinel.indexes, "reused", {"a": 1})
         session._prepare_retrieval = Mock(return_value=values)
         session._prepare_source_cards = Mock(
@@ -93,7 +103,7 @@ class TestRAGLifecycle(unittest.TestCase):
         )
         self.assertIs(session.source_cards, sentinel.cards)
         self.assertIs(session.source_card_vectors, sentinel.card_vectors)
-        self.assertIs(session.project, new_project)
+        self.assertEqual(session.project, new_project)
         self.assertEqual(session.chunks, values[0])
         self.assertIs(session.indexes, sentinel.indexes)
         self.assertEqual(session.index_status, "reused")
@@ -105,7 +115,7 @@ class TestRAGLifecycle(unittest.TestCase):
         from kilin.source_manifest import SourceLifecycleResult
 
         session = _session()
-        project = SimpleNamespace(root=Path("/new"))
+        project = self.project_for_refresh()
         outcome = SourceLifecycleResult(changed=True)
         observed = []
         original_indexes = session.indexes
@@ -124,9 +134,57 @@ class TestRAGLifecycle(unittest.TestCase):
         self.assertIs(session.indexes, original_indexes)
         self.assertEqual(observed, [outcome])
 
+    def test_source_refresh_rejects_invalid_layout_before_any_work(self):
+        project = self.project_for_refresh()
+        external = project.root.parent / "external"
+        external.mkdir()
+        (external / "secret.py").write_text("private", encoding="utf-8")
+        profile = project.root / "profile.ini"
+        config = ConfigParser()
+        config.read(profile, encoding="utf-8")
+        session = _session(project.root)
+        current = session.project
+        session._project_diagnostics = Mock(side_effect=AssertionError(
+            "Invalid source layout must not open diagnostics."))
+        session._prepare_retrieval = Mock(side_effect=AssertionError(
+            "Invalid source layout must not prepare retrieval."))
+        for changed_profile in (False, True):
+            with self.subTest(changed_profile=changed_profile):
+                candidate = replace(project, source=external)
+                if changed_profile:
+                    candidate = project
+                    config.set("project", "source", str(external))
+                    with profile.open("w", encoding="utf-8") as stream:
+                        config.write(stream)
+                before = {p: p.read_bytes()
+                          for p in project.root.parent.rglob("*")
+                          if p.is_file()}
+                with patch.object(rag, "refresh_source_manifest") as refresh:
+                    with self.assertRaisesRegex(ValueError, "sources"):
+                        session.refresh_sources(candidate)
+                    refresh.assert_not_called()
+                self.assertIs(session.project, current)
+                self.assertEqual(before, {p: p.read_bytes()
+                                          for p in
+                                          project.root.parent.rglob("*")
+                                          if p.is_file()})
+        session._prepare_retrieval.assert_not_called()
+        session._project_diagnostics.assert_not_called()
+
+    def test_source_state_rejects_a_fabricated_root_before_inspection(self):
+        project = self.project_for_refresh()
+        session = _session(project.root)
+        session.project = replace(project, source=project.root)
+        with patch.object(rag, "inspect_source_manifest",
+                          side_effect=AssertionError("Unexpected scan")):
+            with self.assertRaisesRegex(ValueError, "sources"):
+                session._source_operation_state()
+
     def test_card_refresh_uses_existing_indexes(self) -> None:
         """Reconcile cards without rescanning or embedding source chunks."""
-        session = _session()
+        project = self.project_for_refresh()
+        session = _session(project.root)
+        session.project = project
         session._prepare_retrieval = Mock()
         session._prepare_source_cards = Mock(return_value=(
             sentinel.cards, sentinel.vectors,
@@ -220,7 +278,7 @@ class TestRAGLifecycle(unittest.TestCase):
         """Preserve the existing index after a failed source refresh."""
         session = _session()
         original_index = session.indexes
-        project = SimpleNamespace(root=Path("/new"))
+        project = self.project_for_refresh()
         session._prepare_retrieval = Mock(side_effect=OSError("bad scan"))
         from kilin.source_manifest import SourceLifecycleResult
 
@@ -228,7 +286,7 @@ class TestRAGLifecycle(unittest.TestCase):
                            return_value=SourceLifecycleResult()),
               self.assertRaisesRegex(OSError, "bad scan")):
             session.refresh_sources(project)
-        self.assertIs(session.project, project)
+        self.assertEqual(session.project, project)
         self.assertIs(session.indexes, original_index)
 
     def test_close_attempts_every_resource_after_multiple_failures(
@@ -707,11 +765,10 @@ class TestRAGConversationPersistence(unittest.TestCase):
         """Restore chat messages and turns from canonical saved records."""
         session = self.session
         data = {"sessions": {CONVERSATION_SESSION_KEY:
-                             new_conversation_session({
-            "system_prompt": "Saved system prompt",
-            "turns": [rag._turn_to_data(_turn())],
-            "checkpoint_id": "checkpoint_previous",
-        })}}
+                             new_conversation_session(checkpoint_state(
+            "checkpoint_previous", [rag._turn_to_data(_turn())],
+            system_prompt="Saved system prompt",
+        ))}}
         session.conversation_path.write_text(
             json.dumps(data), encoding="utf-8"
         )
@@ -754,7 +811,9 @@ class TestRAGConversationPersistence(unittest.TestCase):
         for items in invalid:
             with self.subTest(items=items):
                 payload = {"sessions": {CONVERSATION_SESSION_KEY:
-                           new_conversation_session({"turns": items})}}
+                           new_conversation_session({
+                               "system_prompt": "Saved", "turns": items,
+                           })}}
                 self.session.conversation_path.write_text(
                     json.dumps(payload), encoding="utf-8"
                 )
@@ -797,22 +856,28 @@ class TestRAGConversationPersistence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid"):
                     session._load_conversation()
 
-    def test_load_conversation_ignores_invalid_checkpoint(self) -> None:
-        """Ignore invalid checkpoint identifiers while restoring turns."""
+    def test_load_conversation_rejects_invalid_checkpoint(self) -> None:
+        """Reject malformed present checkpoints without changing the file."""
         session = self.session
+        state = checkpoint_state()
+        state["checkpoint_id"] = 100
         session.conversation_path.write_text(json.dumps({
             "sessions": {CONVERSATION_SESSION_KEY:
-                         new_conversation_session({
-                "turns": [], "checkpoint_id": 100,
-            })},
+                         new_conversation_session(state)},
         }), encoding="utf-8")
-        self.assertIsNone(session._load_conversation()[2])
+        before = session.conversation_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "checkpoint ID"):
+            session._load_conversation()
+        self.assertEqual(session.conversation_path.read_bytes(), before)
 
     def test_save_preserves_existing_unrelated_sessions(self) -> None:
         """Keep unrelated trace sessions when saving without tracing."""
         session = self.session
         session.conversation_path.write_text(json.dumps({
-            "sessions": {"custom": {"title": "Keep"}},
+            "sessions": {
+                "custom": {"title": "Keep"},
+                CONVERSATION_SESSION_KEY: new_conversation_session(),
+            },
         }), encoding="utf-8")
         session._save_conversation()
         payload = json.loads(
@@ -945,10 +1010,9 @@ class TestRAGConversationPersistence(unittest.TestCase):
         })
         target.write_text(json.dumps({
             "sessions": {CONVERSATION_SESSION_KEY:
-                         new_conversation_session({
-                "turns": [rag._turn_to_data(earlier)],
-                "checkpoint_id": "restored",
-            })},
+                         new_conversation_session(checkpoint_state(
+                "restored", [rag._turn_to_data(earlier)],
+            ))},
         }), encoding="utf-8")
         old_chat = session.chat_session
         turns = session.switch_conversation(target, trace=NullTraceLogger())

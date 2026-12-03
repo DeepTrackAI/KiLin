@@ -9,7 +9,7 @@ These tests use real project creation and publication without loading models.
 # pylint: disable=C0103:invalid-name
 
 from configparser import ConfigParser
-from dataclasses import FrozenInstanceError, asdict
+from dataclasses import FrozenInstanceError, asdict, replace
 from hashlib import sha256
 import json
 import os
@@ -91,19 +91,27 @@ class TestProjectCreationProvenance(unittest.TestCase):
         self.assertEqual(dict(self._parser(relocated)["metadata"]),
                          {k: str(v) for k, v in asdict(expected).items()})
 
-    def test_old_profiles_and_historical_versions(self):
+    def test_absent_metadata_is_rejected_without_writing(self):
         project = kilin.initialize_project(self.destination, "code")
         parser = self._parser(project)
         parser.remove_section("metadata")
         self._save(project, parser)
         path = project.root / "profile.ini"
         before = path.read_bytes()
-        self.assertIsNone(kilin.open_project(project.root).creation_provenance)
-        self.assertEqual(path.read_bytes(), before)
-        self.assertIsNone(configure_project(project.root, {
-            "temperature": 0.4,
-        }).creation_provenance)
-        self.assertFalse(self._parser(project).has_section("metadata"))
+        for read in (
+            lambda: kilin.open_project(project.root),
+            lambda: _read_project(project.root, require_registered_type=False),
+            lambda: configure_project(project.root, {"temperature": 0.4}),
+        ):
+            with self.subTest(read=read):
+                with self.assertRaisesRegex(ValueError, "metadata"):
+                    read()
+                self.assertEqual(path.read_bytes(), before)
+                self.assertFalse(self._parser(project).has_section("metadata"))
+
+    def test_historical_versions_are_preserved_without_catalog_access(self):
+        project = kilin.initialize_project(self.destination, "code")
+        parser = self._parser(project)
         parser["metadata"] = {
             "created_with_kilin": "0.0.1",
             "created_with_project_type": "removed-type",
@@ -121,6 +129,18 @@ class TestProjectCreationProvenance(unittest.TestCase):
                              "0.0.1", "removed-type", "0.0.2-beta.1", 99,
                              "a" * 64,
                          ))
+
+    def test_project_objects_require_creation_provenance(self):
+        project = kilin.initialize_project(self.destination, "code")
+        fields = {name: getattr(project, name) for name in (
+            "root", "source", "indexes", "logs", "profile",
+        )}
+        with self.assertRaisesRegex(TypeError, "creation_provenance"):
+            kilin.QAProject(**fields)
+        for value in (None, {}, "unknown"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(TypeError, "creation_provenance"):
+                    replace(project, creation_provenance=value)
 
     def test_historical_application_release_forms_are_preserved(self):
         project = kilin.initialize_project(self.destination, "code")
@@ -156,7 +176,7 @@ class TestProjectCreationProvenance(unittest.TestCase):
         definition.write_text(json.dumps(raw), encoding="utf-8")
         original_digest = sha256(definition.read_bytes()).hexdigest()
         env = dict(os.environ, KILIN_PLUGINS_DIR=str(plugins),
-                   KILIN_DEFAULTS_FILE=str(self.root / "defaults.json"),
+                   KILIN_PREFERENCES_FILE=str(self.root / "defaults.json"),
                    PYTHONPATH=str(Path(kilin.__file__).resolve().parents[1]))
         script = """
 from dataclasses import asdict
@@ -218,7 +238,11 @@ else:
             ("created_with_kilin", "0.1.0+local"),
             ("created_with_kilin", "1!0.1.0"),
             ("created_with_kilin", "0.1.\u0661"),
+            ("created_with_project_type", None),
             ("created_with_project_type", "Invalid Name"),
+            ("created_with_project_type_version", None),
+            ("created_with_project_type_schema_version", None),
+            ("created_with_project_type_sha256", None),
             ("created_with_project_type_version", "1.0"),
             ("created_with_project_type_schema_version", "1.0"),
             ("created_with_project_type_sha256", "unknown"),
@@ -234,6 +258,12 @@ else:
                 before = path.read_bytes()
                 with self.assertRaisesRegex(ValueError, name):
                     kilin.open_project(project.root)
+                self.assertEqual(path.read_bytes(), before)
+                with patch("kilin.project.project_type_catalog",
+                           side_effect=AssertionError("catalog access")):
+                    with self.assertRaisesRegex(ValueError, name):
+                        _read_project(project.root,
+                                      require_registered_type=False)
                 self.assertEqual(path.read_bytes(), before)
                 with self.assertRaisesRegex(ValueError, name):
                     configure_project(project.root, {"temperature": 0.4})

@@ -32,7 +32,7 @@ class TestProjectModelSettings(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         override = patch.dict("os.environ", {
-            "KILIN_DEFAULTS_FILE": str(self.root / "preferences.json"),
+            "KILIN_PREFERENCES_FILE": str(self.root / "preferences.json"),
         })
         override.start()
         self.addCleanup(override.stop)

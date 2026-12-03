@@ -91,6 +91,7 @@ class TestSourceFirstRAG(unittest.TestCase):
         session = _session()
         evidence = session._retrieve(
             "memory", 2, source_first=(2, False), trace_turn_id="turn",
+            scope_mode="project",
         )
         self.assertEqual(len(evidence), 2)
         self.assertEqual(evidence[0].path, Path("c.pdf"))
@@ -106,7 +107,9 @@ class TestSourceFirstRAG(unittest.TestCase):
         with patch.object(
             rag, "lexical_search", wraps=rag.lexical_search
         ) as lexical:
-            session._retrieve("memory", 2, source_first=(2, False))
+            session._retrieve(
+                "memory", 2, source_first=(2, False), scope_mode="project",
+            )
         self.assertEqual(
             lexical.call_args.kwargs["count"], len(session.chunks)
         )
@@ -124,14 +127,16 @@ class TestSourceFirstRAG(unittest.TestCase):
             )
         )
         evidence = session._retrieve(
-            "memory", 2, source_first=(2, False)
+            "memory", 2, source_first=(2, False),
+            scope_mode="project",
         )
         self.assertEqual(evidence[0].path, Path("c.pdf"))
 
     def test_without_cards_ordinary_source_rankings_still_work(self):
         session = _session(cards=False)
         evidence = session._retrieve(
-            "memory", 2, source_first=(2, False)
+            "memory", 2, source_first=(2, False),
+            scope_mode="project",
         )
         self.assertEqual(len(evidence), 2)
         self.assertNotIn(Path("c.pdf"), [item.path for item in evidence])
@@ -144,6 +149,7 @@ class TestSourceFirstRAG(unittest.TestCase):
         evidence = session._retrieve(
             "memory", 3, source_first=(3, True),
             scope=(Path("a.pdf"), Path("c.pdf")),
+            scope_mode="restricted",
         )
         self.assertEqual(
             {item.path for item in evidence},
@@ -156,6 +162,7 @@ class TestSourceFirstRAG(unittest.TestCase):
         evidence = session._retrieve(
             "memory", 3, source_first=(3, False),
             scope=(Path("b.pdf"),),
+            scope_mode="restricted",
         )
         self.assertEqual({item.path for item in evidence}, {Path("b.pdf")})
 
@@ -164,23 +171,45 @@ class TestSourceFirstRAG(unittest.TestCase):
         evidence = session._retrieve(
             "memory", 3, source_first=(3, True),
             scope=(Path("b.pdf"),),
+            scope_mode="preferred",
         )
         self.assertEqual(evidence[0].path, Path("b.pdf"))
         self.assertGreater(len({item.path for item in evidence}), 1)
 
+    def test_empty_source_selection_does_not_fall_back(self):
+        session = _session()
+        with patch.object(session, "_source_passages", return_value=[]):
+            evidence = session._retrieve(
+                "memory", 2, source_first=(2, False), scope_mode="project",
+            )
+        self.assertEqual(evidence, ())
+        session.embedding_session.embed_query.assert_called_once()
+
+    def test_restricted_empty_scope_skips_all_search(self):
+        for strategy in (None, (2, False)):
+            with self.subTest(strategy=strategy):
+                session = _session()
+                self.assertEqual(session._retrieve(
+                    "memory", 2, source_first=strategy,
+                    scope_mode="restricted", scope=(),
+                ), ())
+                session.embedding_session.embed_query.assert_not_called()
+
     def test_source_count_is_bounded(self):
         session = _session()
         evidence = session._retrieve(
-            "memory", 1, source_first=(12, False)
+            "memory", 1, source_first=(12, False),
+            scope_mode="project",
         )
         self.assertEqual(len(evidence), 1)
 
     def test_hybrid_retrieval_is_independent_of_source_first(self):
         session = _session()
-        hybrid = session._retrieve("memory", 2)
+        hybrid = session._retrieve("memory", 2, scope_mode="project")
         self.assertEqual([item.path for item in hybrid], [Path("a.pdf")] * 2)
         selected = session._retrieve(
-            "memory", 2, source_first=(2, False)
+            "memory", 2, source_first=(2, False),
+            scope_mode="project",
         )
         self.assertIn(Path("c.pdf"), [item.path for item in selected])
 
@@ -205,7 +234,9 @@ class TestSourceFirstRAG(unittest.TestCase):
         session = _session()
         session.trace = MagicMock()
         session.trace.include_content = False
-        session._retrieve("memory", 2, source_first=(2, False))
+        session._retrieve(
+            "memory", 2, source_first=(2, False), scope_mode="project",
+        )
         events = [
             item for item in session.trace.emit.call_args_list
             if item.args[0] == "retrieval.sources.ranked"
@@ -245,6 +276,7 @@ class TestSourceFirstRAG(unittest.TestCase):
         evidence = session._retrieve(
             "memory capacity", 4, source_first=(8, True),
             source_report=details,
+            scope_mode="project",
         )
         self.assertEqual(
             {item.path for item in evidence}, {Path("a.pdf"), Path("b.pdf")}
@@ -256,6 +288,7 @@ class TestSourceFirstRAG(unittest.TestCase):
         evidence = session._retrieve(
             "Review the four articles on memory capacity", 4,
             source_first=(8, True),
+            scope_mode="project",
         )
         self.assertEqual(len({item.path for item in evidence}), 4)
         # Asking about every source keeps them all.
@@ -263,6 +296,7 @@ class TestSourceFirstRAG(unittest.TestCase):
         evidence = session._retrieve(
             "memory capacity", 8, source_first=(8, False),
             source_limits=budget,
+            scope_mode="project",
         )
         self.assertEqual(len({item.path for item in evidence}), 4)
 
@@ -326,7 +360,9 @@ class TestSourceFirstRAG(unittest.TestCase):
         for argument in ((0, False), (2, "no"), (True, False)):
             with self.subTest(argument=argument):
                 with self.assertRaises(ValueError):
-                    session._retrieve("memory", source_first=argument)
+                    session._retrieve(
+                        "memory", source_first=argument, scope_mode="project",
+                    )
 
 
 if __name__ == "__main__":

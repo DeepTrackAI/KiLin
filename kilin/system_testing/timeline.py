@@ -319,8 +319,9 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
     -----
     Initial import and first open constitute one creation command. Additional
     source imports and sync batches inside an add command belong to that add.
-    A standalone synchronization ends after the GUI index refresh. Legacy
-    diagnostics or arbitrary direct core calls are not promoted to commands.
+    A standalone synchronization ends after the GUI index refresh. Only
+    explicit recorded command boundaries establish replay operations;
+    arbitrary diagnostic events or direct core calls do not.
 
     """
     events = recording.events

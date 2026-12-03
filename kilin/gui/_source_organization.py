@@ -35,6 +35,7 @@ from uuid import uuid4
 
 from kilin._source_manifest import manifest_data
 from kilin.source_manifest import (
+    _current_project,
     RelationEdit,
     ResolveSourceEdit,
     RoleEdit,
@@ -47,7 +48,6 @@ from kilin.source_manifest import (
     initialize_source_manifest,
     inspect_source_manifest,
     preview_source_manifest,
-    read_source_manifest,
     refresh_source_manifest,
 )
 from kilin.source_organization import parse_source_organization
@@ -263,7 +263,7 @@ def _preview(project: QAProject, request: dict) -> SourceManifestPreview:
         raise ValueError("Expected source revision and SHA-256 digest.")
     edits = _edits(request.get("edits", []))
     options = {key: request[key] for key in (
-        "adopt_type_defaults", "role_mapping", "relation_mapping", "rebind",
+        "adopt_type_defaults", "role_mapping", "relation_mapping",
         "adopt_detector_versions",
     ) if key in request}
     if "organization" in request:
@@ -340,7 +340,7 @@ class SourceOrganizationCommands:
                        "preview": {
                            "revision", "sha256", "edits", "organization",
                            "adopt_type_defaults", "role_mapping",
-                           "relation_mapping", "rebind",
+                           "relation_mapping",
                            "adopt_detector_versions",
                        }}
             if (not isinstance(operation, str) or operation not in allowed
@@ -350,6 +350,7 @@ class SourceOrganizationCommands:
             fields = json.loads(json.dumps(fields, allow_nan=False))
             response["project"] = str(project.root)
             name += f".{operation}"
+            project = _current_project(project)
             command = {"command_id": uuid4().hex, "request": fields}
             if (operation == "apply" and self.pending is not None and
                     fields.get("preview_id") == self.pending[0]):

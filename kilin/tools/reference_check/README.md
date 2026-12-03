@@ -265,9 +265,8 @@ reference-resolution pipeline, without changing its lookup precedence.
 - `MAX_CHECKED_CLAIMS` (default `100`): Most claims selected for
   verification; later ones are reported unchecked. This is not a model-
   call budget: a claim can need a focusing call and a second reading.
-  Allowed range: 1–1000. For older `reference_check` overrides, rename
-  `max_model_calls` to `max_checked_claims`; the old name is rejected.
-  Other tools' `max_model_calls` settings are unaffected.
+  Allowed range: 1–1000. The corresponding intent setting is
+  `max_checked_claims`; `max_model_calls` is not accepted by this tool.
 - `QUICK_CLAIMS` (default `5`): Claims checked by the quick version, in
   reading order. Allowed range: 1–100.
 - `CONFIRMATION` (default `"when_large"`): When to ask before checking
@@ -380,7 +379,7 @@ may use an explicit smaller cap, never exceeding the user's maximum.
 Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
 forces thinking and bypasses local short-response caps. Restart after editing
 cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, the retained exceptions, and migration of obsolete keys.
+for precedence, output-limit exceptions, and configuration validation.
 
 ## Partial completion
 

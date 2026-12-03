@@ -19,6 +19,11 @@ from kilin.trace_logging import (
     TraceConfig,
     TraceLogger,
 )
+from tests.kilin._conversation_support import (
+    conversation_metadata,
+    resumable_state,
+    saved_turn,
+)
 
 
 class TestTraceJSON(unittest.TestCase):
@@ -172,14 +177,14 @@ class TestTraceJSONWriters(unittest.TestCase):
                 self.addCleanup(logger.close)
                 if scope == "conversation":
                     logger.update_conversation({
-                        "conversation_id": "a",
-                        "name": "Formatter fixture",
-                        "parent_conversation_id": None,
-                        "origin_checkpoint_id": None,
-                        "created_at_utc": "2026-12-02T00:00:00Z",
-                        "updated_at_utc": "2026-12-02T00:00:00Z",
-                        "turns": [],
-                        "token_fixture": tokens,
+                        **conversation_metadata(
+                            "a", "Formatter fixture",
+                            created_at_utc="2026-12-02T00:00:00Z",
+                            updated_at_utc="2026-12-02T00:00:00Z",
+                        ),
+                        **resumable_state([saved_turn(
+                            parameters={"token_fixture": tokens},
+                        )]),
                     })
                 logger.emit(
                     TRACE_EVENT_LLM_CALL_INPUT,

@@ -34,10 +34,12 @@ make a relation or a role grant filesystem access. Bounded `retrieve()`
 validates and enforces explicit scopes and views; grouped documentary views
 require source-first retrieval. Count anchors for logical quotas and unique
 physical passages for hard budgets. Inspect `result.groups` and anchor
-coverage rather than counting physical `result.sources` as papers. View-bound
-raw ranks, chunks and other tool services are still pending. Fail explicitly
-when a required service is unavailable, rather than falling back to
-unrestricted ranking or raw reads.
+coverage rather than counting physical `result.sources` as papers. Obtain
+view-bound ranking, chunks, retrieval and verified physical reads through
+`require_source_services`. Raw-file views do not permit passage ranking or
+retrieval. Fail explicitly when a required service is unavailable, rather
+than falling back to unrestricted ranking or raw reads. See [Scoped source
+services](#scoped-source-services).
 
 ## A repeatable development loop
 

@@ -847,8 +847,10 @@ def performance_summary(events: tuple[TraceEvent, ...]) -> dict:
     dict
         Coverage-aware span timings and output-token throughput. Generation
         duration is taken from the output event (the producer records that
-        same duration in its metadata). Reply time includes prompt work;
-        neither rate is guaranteed to be pure decoding throughput.
+        same duration in its metadata). Throughput includes only measured
+        generated-token counts from MLX or PyTorch, with positive durations.
+        Reply time includes prompt work; neither rate is guaranteed to be
+        pure decoding throughput.
 
     """
     timing = {key: _span_timing(events, kinds)
@@ -867,8 +869,9 @@ def performance_summary(events: tuple[TraceEvent, ...]) -> dict:
     for kind in ("generation", "reply"):
         samples = [(row["output_tokens"], row[kind + "_duration_ms"])
                    for row in calls if row.get("output_available") and
-                   row.get("output_token_count_source") == "generated_tokens"
-                   and row.get("output_tokens") is not None and
+                   row.get("output_token_count_source") in (
+                       "generated_tokens", "generated_token_ids") and
+                   row.get("output_tokens") is not None and
                    row.get(kind + "_duration_ms") is not None and
                    row[kind + "_duration_ms"] > 0]
         tokens = sum(n for n, _ in samples)

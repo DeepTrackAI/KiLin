@@ -12,10 +12,14 @@ project types.
 For "write a project overview", the tool:
 
 1. **Chooses the template**: the project template the question names (by
-   title or complete file name), otherwise the project's only project
-   template, or the one the user chooses from a list. Names that overlap
-   are resolved by their complete boundaries; naming multiple templates
-   is an error. Invalid choices cancel without reading any documents.
+   title or complete file name), otherwise the fixed configured template.
+   With `choose` and no named template, the tool uses the only valid project
+   template or asks the user to choose among several. If none is usable,
+   the tool reports the problem; without an interactive callback, the user
+   must name one when several are available. Names that overlap are resolved
+   by their complete boundaries; naming multiple templates is an error.
+   Invalid named or fixed templates are rejected without fallback; cancelled
+   or invalid interactive choices stop the report before reading documents.
    The GUI receives the shared traced choice event before it waits for
    an answer. A document-scoped template named in the request or set
    as the fixed default is rejected; broken project templates are reported,
@@ -301,11 +305,14 @@ other documents continue.
 
 ### `SETTINGS`
 
-Overridable by a project type (`tool` object of an intent).
+Project-type intent settings (the `tool` object) override these packaged
+defaults. Saved project-specific overrides take precedence for exposed
+settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources).
 
 - `TEMPLATE` (default `"choose"`): the project template's file name
-  without `.md`, or `choose` for the one the question names, the only one,
-  or the user's choice.
+  without `.md`, or `choose` to use the only valid template or ask for a
+  choice when the question names none. An explicit name in the question
+  takes precedence over this setting.
 - `DOCUMENT_TOKENS` (default `2500`): approximate aggregate excerpt
   tokens per logical group (300-16000).
 - `MAX_DOCUMENTS` (default `200`): most independent anchors (1-2000).

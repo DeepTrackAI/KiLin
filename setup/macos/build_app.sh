@@ -46,7 +46,10 @@ fi
 # Python release identifier remains unchanged in the bundled install spec.
 # Reserve 1000-1999 for betas, 2000-2999 for release candidates, and
 # 3000 for stable. Patch releases occupy successive 10000-wide ranges.
-if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(b([0-9]+)|rc([0-9]+))?$ ]]; then
+component='(0|[1-9][0-9]*)'
+prerelease='(b([1-9][0-9]{0,2})|rc([1-9][0-9]{0,2}))?'
+release_pattern="^$component\.$component\.$component$prerelease$"
+if [[ ! "$version" =~ $release_pattern ]]; then
     echo "Unsupported KíLín release version: $version" >&2
     exit 1
 fi
@@ -58,10 +61,6 @@ rc_number=${BASH_REMATCH[6]:-}
 release_ordinal=3000
 if [ -n "$beta_number" ] || [ -n "$rc_number" ]; then
     number=${beta_number:-$rc_number}
-    if [ "${#number}" -gt 3 ] || [ "$((10#$number))" -ge 1000 ]; then
-        echo "Invalid KíLín version (prerelease number >= 1000): $version" >&2
-        exit 1
-    fi
     if [ -n "$beta_number" ]; then
         release_ordinal=$((1000 + 10#$number))
     else

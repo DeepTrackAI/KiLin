@@ -379,7 +379,7 @@ def preferences_file() -> Path:
     Returns
     -------
     pathlib.Path
-        ``KILIN_DEFAULTS_FILE`` when explicitly supplied, or a
+        ``KILIN_PREFERENCES_FILE`` when explicitly supplied, or a
         platform-specific user configuration path.
 
     """

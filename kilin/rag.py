@@ -9,9 +9,13 @@ user prompt. Returned ``Evidence`` records identify the supplied excerpts;
 the module checks citation identifiers against the supplied evidence
 without attempting to judge whether claims are scientifically supported.
 
-Before retrieval, a router chat model (by default the answering model)
-assigns each question one of the project type's configured intents. The
-intent's configuration, not the router, then selects the history policy,
+When routing is required, a router chat model assigns the question one of
+the project type's configured intents. Its model is selected from the
+explicit ``router_model`` argument, the saved project setting, or the
+packaged backend default, in that order. It shares the answering session
+when the model identifiers match; otherwise it loads a separate session
+on demand.
+The intent's configuration, not the router, then selects the history policy,
 the retrieval mode (search, one document, reused evidence, or none), and
 optionally a tool that writes the answer itself. An unusable router reply
 falls back to the project type's default intent.
@@ -29,11 +33,12 @@ The shared project trace retains its activation and ownership through
 conversation switches. Failed initialization closes loaded models even when
 the final readiness diagnostics or progress callback raise.
 
-History and expanded evidence are not summarized automatically. Source-first
-intents enforce hard passage and estimated evidence-token budgets after
-expansion and related-turn additions; other strategies keep their existing
-behavior. The budgets do not cover chat history or guarantee exact model
-context-token accounting. Explicit cleanup releases model and trace resources.
+History and expanded evidence are not summarized for the answering prompt.
+Compact representations of eligible answers support subsequent routing.
+Source-first intents enforce hard passage and estimated evidence-token budgets
+after expansion and related-turn additions. These budgets do not cover chat
+history or guarantee exact model context-token accounting. Explicit cleanup
+releases owned model and trace resources.
 
 Key Features
 ------------
@@ -153,7 +158,7 @@ from functools import partial
 from hashlib import sha256
 import json
 from math import isfinite
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import platform
 import re
 import sys
@@ -181,7 +186,6 @@ from kilin.conversation_memory.retrieval import (
 )
 from kilin.conversation_memory.models import (
     new_turn_uuid,
-    require_saved_turn_ids,
     require_turn_uuid,
 )
 from kilin.answer_timeline import (
@@ -218,7 +222,12 @@ from kilin.chat import (
 )
 from kilin.chunking import Chunk, chunk_source_units
 from kilin.embeddings import EmbeddingSession
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+    validate_conversation_state,
+    validate_conversation_turn,
+)
 from kilin.conversation_ownership import (
     ConversationFileLock,
     conversation_write_ownership,
@@ -229,7 +238,9 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
-from kilin.project_layout import source_scan_exclusions
+from kilin.project_layout import (
+    source_scan_exclusions, validate_project_sources,
+)
 from kilin.question_suggestions import (
     Suggestion,
     SuggestionWords,
@@ -237,7 +248,7 @@ from kilin.question_suggestions import (
     suggestion_words,
     welcome_prompts,
 )
-from kilin.workspace import include_explicit_imports
+from kilin.workspace import _source_records, include_explicit_imports
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
     Intent,
@@ -279,9 +290,6 @@ from kilin.source_views import (
     SourceView,
     SourceViewConflict, capture_source_inventory, resolve_source_view,
     validate_source_view,
-)
-from kilin.retrievals.strategies.retrieval_semantic import (
-    _validate_semantic_embeddings,
 )
 from kilin.retrievals.source_coverage import (
     asks_for_all_sources,
@@ -833,8 +841,8 @@ class Evidence:
     context_role: "direct" | "related" | "alternative" | None, optional
         Retrieval provenance: a requested target, supporting context, or an
         unresolved name-match alternative. ``None`` denotes unclassified
-        evidence, including records saved before this field was added.
-        Defaults to ``None``.
+        evidence. Persisted records explicitly store this field, including
+        a null value for unclassified evidence. Defaults to ``None``.
 
     Attributes
     ----------
@@ -1051,6 +1059,10 @@ class RAGSession:
     router_model: str | None, optional
         Chat model that classifies each question's intent. None uses the
         saved project router or core router default. Defaults to ``None``.
+    project_trace: TraceSink | None, optional
+        Caller-owned shared project diagnostic sink. Defaults to ``None``,
+        creating an owned project logger when conversation tracing is enabled.
+        Cleanup leaves caller-owned sinks open.
 
     Attributes
     ----------
@@ -1124,9 +1136,12 @@ class RAGSession:
     Construction acquires exclusive ownership of the conversation file and
     releases it on failure or close. A rebuilt index reads selected source
     contents and writes index/manifest metadata. Detailed traces and
-    resumable state can contain complete source excerpts and conversations. No
-    automatic evidence-token budget, answer validation, or history
-    summarization is supplied. Close explicitly to release owned resources.
+    resumable state can contain complete source excerpts and conversations.
+    Source-first retrieval enforces passage and estimated evidence-token
+    budgets. Completion and citation-ID checks do not verify the semantic
+    support of claims. Conversation history is not compressed automatically;
+    routing can use compact answer summaries. Close explicitly to release
+    owned resources.
 
     """
 
@@ -1275,6 +1290,7 @@ class RAGSession:
         self._progress_last_emit: dict[str, float] = {}
         self._progress_last_trace_percent: dict[str, float] = {}
         self.project = open_project(project_directory)
+        _source_records(self.project.root, allow_mirror=True)
         self.conversation_path = self._resolve_conversation_path(
             conversation_path
         )
@@ -1286,6 +1302,9 @@ class RAGSession:
             ownership = ConversationFileLock(self.conversation_path)
             ownership.acquire()
             self._conversation_ownership = ownership
+        # Reject invalid persisted state under ownership before project
+        # diagnostics, index preparation, or inference model construction.
+        messages, turns, checkpoint_id = self._load_conversation()
         if project_trace is not None:
             if project_trace.enabled != self.trace.enabled:
                 raise ValueError(
@@ -1398,9 +1417,8 @@ class RAGSession:
             self._emit_progress(
                 "loading_conversation",
                 97.0,
-                "Loading saved conversation...",
+                "Restoring saved conversation...",
             )
-            messages, turns, checkpoint_id = self._load_conversation()
             self._checkpoint_id = checkpoint_id
             self.trace.emit(
                 "conversation.restored",
@@ -2356,6 +2374,7 @@ class RAGSession:
                         request, intent, route_scope=True, compare=comparison,
                     )
                     scope = operation_view.operation.scope.paths
+                    scope_mode = operation_view.operation.scope.mode
                 else:
                     scope, _ = document_scope(
                         request, self._ask_router,
@@ -2369,6 +2388,11 @@ class RAGSession:
                             and asks_for_all_sources(question)
                             and len(scope) == 1):
                         scope = ()
+                    scope_mode = (
+                        "project" if not scope else
+                        "preferred" if comparison and len(scope) == 1 else
+                        "restricted"
+                    )
                 # The query embedding is shared by initial and wider
                 # hybrid retrieval. Source-first already selects passages
                 # within its full hard budget, so it never widens here.
@@ -2388,6 +2412,7 @@ class RAGSession:
                         ANSWER_PHASE_RETRIEVING, message=message
                     ),
                     scope=scope,
+                    scope_mode=scope_mode,
                     **({"view": operation_view} if operation_view is not None
                        else {}),
                     prefer_source_code=intent.prefer_source_code,
@@ -3186,8 +3211,9 @@ class RAGSession:
         -----
         Loaded models and indexes are reused. The target file's exclusive
         ownership is validated or acquired before releasing the old path.
-        A failed acquisition or JSON read leaves the active session unchanged.
-        Later model/history reconfiguration is not fully transactional.
+        Failed acquisition, JSON reads, or persisted schema/checkpoint
+        validation leave the active session unchanged. Later model/history
+        reconfiguration is not fully transactional.
         Generation settings come from the last saved turn or profile defaults.
         Switching preserves the shared project sink and its ownership.
         A tracing mismatch is rejected before resolving the target path
@@ -3448,7 +3474,8 @@ class RAGSession:
         Parameters
         ----------
         project: QAProject
-            The project reopened after its sources changed.
+            The project after its sources changed. The saved profile is
+            reopened and the captured source directory validated first.
         on_organization: Callable or None, optional
             Observe the semantic outcome before indexing starts, including
             when subsequent indexing fails. Defaults to None.
@@ -3468,6 +3495,11 @@ class RAGSession:
 
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
+        # Reject stale or fabricated layouts before changing the session,
+        # publishing semantic state, or opening an indexing trace.
+        validate_project_sources(project.root, project.source)
+        project = open_project(project.root)
+        _source_records(project.root, allow_mirror=True)
         self.project = project
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
@@ -3547,6 +3579,8 @@ class RAGSession:
         ------
         RuntimeError
             If the session is closed or source cards are disabled.
+        ValueError, OSError
+            If the current source layout or ownership cannot be validated.
 
         Notes
         -----
@@ -3558,6 +3592,9 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        validate_project_sources(self.project.root, self.project.source)
+        current = open_project(self.project.root)
+        _source_records(current.root, allow_mirror=True)
         policy = read_source_card_policy(
             self.project.root, self._behavior_config()
         )
@@ -3583,6 +3620,8 @@ class RAGSession:
         ------
         RuntimeError
             If the session is closed.
+        ValueError, OSError
+            If the current source layout or ownership cannot be validated.
 
         Notes
         -----
@@ -3593,6 +3632,9 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        validate_project_sources(self.project.root, self.project.source)
+        current = open_project(self.project.root)
+        _source_records(current.root, allow_mirror=True)
         with self._project_embedding_diagnostics():
             cards, vectors = self._prepare_source_cards(
                 self.chunks, self.indexes, self.embedding_session,
@@ -4846,10 +4888,10 @@ class RAGSession:
             If the loaded index and current source binding disagree.
 
         """
+        validate_project_sources(self.project.root, self.project.source)
         inspection = inspect_source_manifest(self.project)
         binding = inspection.source_root
-        source = (self.project.root / binding.path if binding.base == "project"
-                  else Path(binding.path)).resolve()
+        source = (self.project.root / binding.path).resolve()
         if source != getattr(self, "_prepared_source_root",
                              self.project.source.resolve()):
             raise SourceViewConflict("Source root changed; refresh sources.")
@@ -5077,7 +5119,7 @@ class RAGSession:
         include_bibliographies: bool | None = None,
         _query_vectors: dict[str, list[float]] | None = None,
         view: SourceView | None = None,
-        scope_mode: ScopeMode | None = None,
+        scope_mode: ScopeMode,
     ) -> tuple[Evidence, ...]:
         """Run hybrid retrieval and deterministic context expansion.
 
@@ -5096,10 +5138,9 @@ class RAGSession:
             Receives a short message before and after each search step, for
             progress display. Defaults to ``None``.
         scope: Sequence[pathlib.Path], optional
-            Preferred documents from ``document_scope``. A single path
-            supplies the initial passages when available, but cross-file
-            expansion remains allowed. Requested sources are prioritized
-            and evidence provenance is labeled. Defaults to ``()``.
+            Explicit operands of the normalized scope. Preferred operands
+            are ranked first; restricted operands limit physical membership
+            when no resolved view is supplied. Defaults to ``()``.
         prefer_source_code: bool, optional
             Let each channel rank ``SOURCE_SEARCH_DEPTH`` times deeper and
             keep its best source-code results (``prefer_source_results``),
@@ -5129,9 +5170,9 @@ class RAGSession:
             from independent-document discovery. Defaults to None.
         view: SourceView | None, optional
             Frozen operation. Only its ranked physical members participate.
-        scope_mode: ScopeMode | None, optional
-            Explicit physical scope for callers without a resolved view.
-            None preserves the private legacy preference convention.
+        scope_mode: ScopeMode
+            Normalized project, preferred or restricted mode. A resolved
+            view supplies the authoritative scope and physical membership.
         _query_vectors: dict[str, list[float]] | None, optional
             Request-local cache of embeddings for repeated retrieval of
             the exact same formatted question. Never persisted or reused
@@ -5150,12 +5191,12 @@ class RAGSession:
         apply after expansion; other strategies keep their prior expansion
         behavior. Trace details use previews and evidence keeps full text.
 
-        The semantic loop already scores every chunk. Retain that complete
-        ranking for related-passage scoring and for ``_rank_everything``
-        when focusing on one document, without an additional query embedding.
-        This keeps the document's best passages available even when outside
-        the project-wide top results. Query scores are local to this call;
-        they are never reused across different queries or indexes.
+        The semantic loop already scores every eligible chunk. Retain that
+        ranking for source selection and related-passage scoring. Preferred
+        scopes rank eligible passages before prioritizing their operands;
+        restricted scopes rank only authorized physical members. Query
+        scores are local to this call and are never reused across different
+        queries or indexes.
 
         """
 
@@ -5173,6 +5214,8 @@ class RAGSession:
             if status_callback is not None:
                 status_callback(message)
 
+        if scope_mode not in ("project", "preferred", "restricted"):
+            raise ValueError("Unknown source scope mode.")
         if source_first is not None and (
             type(source_first) is not tuple
             or len(source_first) != 2
@@ -5212,7 +5255,7 @@ class RAGSession:
                 metadata=source_report,
                 exhaustive=source_limits.coverage == COVERAGE_EXHAUSTIVE,
                 requested=requested_source_count(question),
-                scope_mode=scope_mode, view=view,
+                view=view,
             )
             report("No indexed group evidence; skipping retrieval")
             return ()
@@ -5331,8 +5374,8 @@ class RAGSession:
                 )
                 if _query_vectors is not None:
                     _query_vectors[query_text] = query_vector
-            # The loop scorer already ranks every chunk. Retain its scores
-            # for focused retrieval and expansion, without embedding again.
+            # Retain complete eligible semantic scores for source selection
+            # and context expansion, without embedding the query again.
             semantic_results = semantic_search(
                 scoped.semantic,
                 query_text,
@@ -5473,7 +5516,6 @@ class RAGSession:
 
         # Source-first ranking can prioritize one or several named files.
         named = list(scope)
-        sources_chosen = False
         chosen_source_paths: tuple[Path, ...] = ()
         source_metadata: dict[str, object] = {}
         selected_groups: tuple[SourceGroup, ...] = ()
@@ -5520,8 +5562,6 @@ class RAGSession:
                 ),
                 requested=requested_source_count(question),
                 include_bibliographies=include_bibliographies,
-                **({"scope_mode": scope_mode}
-                   if scope_mode is not None else {}),
                 **({"view": view} if grouped else {}),
             )
             chosen_source_paths = tuple(
@@ -5542,34 +5582,11 @@ class RAGSession:
                               if item.chunk.path in allowed]
                 chunks = [chunk for chunk in chunks if chunk.path in allowed]
                 graph = scoped_graph(graph, allowed)
-            if chosen or scope_mode is not None:
-                combined = chosen
-                sources_chosen = True
-                report(
-                    f"Selected {len(combined)} original passages from "
-                    f"{len({r.chunk.path for r in combined})} sources"
-                )
-        # A named document supplies the primary passages; expansion may
-        # still add useful context from elsewhere in the repository.
-        if len(named) == 1 and not sources_chosen and scope_mode is None:
-            focused = [
-                result
-                for result in self._rank_everything(
-                    question,
-                    trace_turn_id,
-                    semantic_results=semantic_results,
-                )
-                if result.chunk.path == named[0]
-            ][:count]
-            if focused:
-                combined = focused
-                report(f"Kept the passages of {named[0].name}")
-                trace.emit(
-                    "retrieval.named_file.focused",
-                    component="retrieval",
-                    data={"path": str(named[0]), "count": len(focused)},
-                    turn_id=trace_turn_id,
-                )
+            combined = chosen
+            report(
+                f"Selected {len(combined)} original passages from "
+                f"{len({r.chunk.path for r in combined})} sources"
+            )
 
         # Every fused candidate, not only the kept top results, may lead to
         # code: retrieved documentation, module headers, and tests.
@@ -5641,11 +5658,6 @@ class RAGSession:
             # anchors authorize their evidence members, not lookup text.
             if not grouped:
                 allowed = set(chosen_source_paths)
-            expanded = [chunk for chunk in expanded if chunk.path in allowed]
-        elif (scope_mode is None and source_first is not None
-              and len(named) > 1):
-            # Retain explicit scopes for direct calls without evidence limits.
-            allowed = set(named)
             expanded = [chunk for chunk in expanded if chunk.path in allowed]
         if allowed is not None:
             expanded = [chunk for chunk in expanded if chunk.path in allowed]
@@ -6591,7 +6603,6 @@ class RAGSession:
         exhaustive: bool = False,
         requested: int = 0,
         include_bibliographies: bool = False,
-        scope_mode: ScopeMode | None = None,
         view: SourceView | None = None,
     ) -> list[HybridResult]:
         """Select sources by four-channel RRF, then original passages.
@@ -6611,9 +6622,10 @@ class RAGSession:
         max_sources: int
             Maximum sources to consider, within the passage count.
         compare: bool
-            Whether a single named source may include additional sources.
+            Whether to target at least two relevant sources when available.
         scope: Sequence[pathlib.Path]
-            Explicit source selections; several form a strict restriction.
+            Explicit operands to prioritize within eligible ranked sources.
+            Physical membership has already been resolved by the caller.
         trace_turn_id: str | None
             Trace identifier for this retrieval turn.
         per_source: int, optional
@@ -6630,12 +6642,6 @@ class RAGSession:
         include_bibliographies: bool, optional
             Allow bibliography text in explicit lookup. Defaults to False.
 
-        scope_mode: ScopeMode | None, optional
-            When supplied, channel membership has already been restricted
-            by the host; named operands are prioritized, not used to drop
-            permitted supporting members. None keeps the private legacy
-            convention.
-
         view: SourceView | None, optional
             Grouped document operation. Returns the complete ranking of
             selected groups' original evidence for final budget allocation.
@@ -6644,11 +6650,10 @@ class RAGSession:
         -------
         list[HybridResult]
             Original chunks selected from independently ranked sources.
-            Unless ``exhaustive`` or several sources are named, only
-            sources the question is about are used (``relevant_sources``:
-            a passage among the first ``count``, a named source, or the
-            best card match), at least two for a comparison and at least
-            ``requested``.
+            Unless ``exhaustive``, use sources relevant to the question
+            (``relevant_sources``: a passage among the first ``count``, a
+            named source, or the best card match), targeting at least two
+            for a comparison and at least ``requested`` when available.
 
         Notes
         -----
@@ -6690,15 +6695,7 @@ class RAGSession:
         else:
             available = [item for item in ranked_sources
                          if item.path in indexed_paths]
-        if scope_mode is not None:
-            available.sort(key=lambda item: item.path not in named)
-        elif len(named) > 1:
-            allowed = set(named)
-            available = [item for item in available if item.path in allowed]
-        elif len(named) == 1:
-            target = [item for item in available if item.path == named[0]]
-            others = [item for item in available if item.path != named[0]]
-            available = [*target, *others] if compare else target
+        available.sort(key=lambda item: item.path not in named)
 
         full_passages = hybrid_search(
             semantic=semantic,
@@ -6707,7 +6704,7 @@ class RAGSession:
             count=max(len(self.chunks), 1),
         )
         unrelated: list[Path] = []
-        if not exhaustive and (scope_mode is not None or len(named) < 2):
+        if not exhaustive:
             relevant = relevant_sources(
                 available,
                 full_passages,
@@ -7815,24 +7812,27 @@ class RAGSession:
         Notes
         -----
         Reads only the canonical grouped conversation record. The caller
-        holds file ownership while restoring or staging a switch. This does
-        not validate that saved turns, evidence, profile, and indexes are
-        mutually consistent.
+        holds file ownership while restoring or staging a switch. Validation
+        checks the saved structure and checkpoint content digest, without
+        resolving historical evidence against current sources or indexes.
 
         """
 
         path = self.conversation_path if path is None else path
-        if not path.is_file():
+        if not path.exists():
             return [], [], None
+        if not path.is_file():
+            raise ValueError("The saved conversation must be a regular file.")
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            conversation = conversation_state(payload)
-            saved_turns = conversation.get("turns", [])
-            require_saved_turn_ids(saved_turns)
-            turns = [_turn_from_data(item) for item in saved_turns]
-            system_prompt = str(
-                conversation.get("system_prompt", _SYSTEM_PROMPT)
+            payload = read_conversation_json(
+                path.read_text(encoding="utf-8")
             )
+            conversation = conversation_state(payload)
+            if "turns" not in conversation:
+                return [], [], None
+            turns = [_turn_from_data(item)
+                     for item in conversation["turns"]]
+            system_prompt = conversation["system_prompt"]
             messages = [{"role": SYSTEM_ROLE, "content": system_prompt}]
             # Earlier evidence stays with its turn; history is Q/A only.
             messages.extend(
@@ -7844,10 +7844,7 @@ class RAGSession:
             )
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError("The saved conversation is invalid.") from error
-        checkpoint_id = conversation.get("checkpoint_id")
-        if not isinstance(checkpoint_id, str) or not checkpoint_id:
-            checkpoint_id = None
-        return messages, turns, checkpoint_id
+        return messages, turns, conversation.get("checkpoint_id")
 
     def _save_conversation(
         self,
@@ -7933,6 +7930,7 @@ class RAGSession:
             "checkpoint_id": checkpoint_id,
             "checkpoint": checkpoint_state,
         }
+        validate_conversation_state(saved_state)
         if self.trace.enabled:
             self.trace.update_conversation(saved_state)
         else:
@@ -7940,12 +7938,17 @@ class RAGSession:
                 path, ownership=self._active_conversation_lock()
             ):
                 payload: dict[str, object] = {"sessions": {}}
-                if path.is_file():
-                    loaded = json.loads(path.read_text(encoding="utf-8"))
-                    if not isinstance(loaded, dict):
-                        raise ValueError("The saved conversation is invalid.")
-                    payload = loaded
+                if path.exists():
+                    if not path.is_file():
+                        raise ValueError(
+                            "The saved conversation must be a regular file."
+                        )
+                    payload = read_conversation_json(
+                        path.read_text(encoding="utf-8")
+                    )
                 stored = conversation_state(payload, create=True)
+                candidate = {**stored, **saved_state}
+                validate_conversation_state(candidate)
                 stored.update(saved_state)
                 _write_json(path, payload)
         # The checkpoint write is the commit boundary. Diagnostic events
@@ -8799,95 +8802,55 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
 
 
 def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
-    """Restore one conversation turn from JSON data.
+    """Restore one strictly validated conversation turn from JSON data.
 
     Parameters
     ----------
     data: dict[str, object]
-        Dictionary decoded from or prepared for persisted conversation JSON.
+        Complete current turn record decoded from persisted conversation JSON.
 
     Returns
     -------
     ConversationTurn
-        Reconstructed ConversationTurn with evidence, copied parameters,
-        and the validated optional execution timeline.
+        Reconstructed turn with evidence, copied parameters, and an optional
+        execution timeline represented explicitly in the saved record.
 
     Raises
     ------
     ValueError
-        If evidence, parameters, or timeline data has an invalid structure,
-        or numeric conversion fails.
-    KeyError
-        If required turn/evidence fields are absent.
-    TypeError
-        If a saved value cannot be converted as expected.
+        If a required field is absent or a stored value violates the current
+        turn, evidence, parameter, or timeline schema.
 
     Notes
     -----
-    This is structural reconstruction and coercion, not validation of the
-    original answer or current source content.
+    Values are validated without scalar coercion. Historical evidence is not
+    resolved against the current filesystem and may name removed sources.
 
     """
 
-    evidence_data = data["evidence"]
-    if not isinstance(evidence_data, list):
-        raise ValueError("Saved evidence must be a list.")
+    validate_conversation_turn(data)
     evidence = tuple(
         Evidence(
-            citation=int(item["citation"]),
-            path=Path(str(item["path"])),
-            start_line=int(item["start_line"]),
-            end_line=int(item["end_line"]),
-            symbol=(
-                str(item["symbol"]) if item["symbol"] is not None else None
-            ),
-            text=str(item["text"]),
-            cell=(int(item["cell"]) if item.get("cell") is not None else None),
-            context_role=_evidence_context_role(item.get("context_role")),
+            citation=item["citation"],
+            path=Path(item["path"]),
+            start_line=item["start_line"],
+            end_line=item["end_line"],
+            symbol=item["symbol"],
+            text=item["text"],
+            cell=item["cell"],
+            context_role=item["context_role"],
         )
-        for item in evidence_data
+        for item in data["evidence"]
     )
-    parameters = data["parameters"]
-    if not isinstance(parameters, dict):
-        raise ValueError("Saved parameters must be a mapping.")
     return ConversationTurn(
-        conversation_turn_uuid=require_turn_uuid(
-            data["conversation_turn_uuid"]
-        ),
-        timestamp=str(data["timestamp"]),
-        question=str(data["question"]),
-        answer=str(data["answer"]),
+        conversation_turn_uuid=data["conversation_turn_uuid"],
+        timestamp=data["timestamp"],
+        question=data["question"],
+        answer=data["answer"],
         evidence=evidence,
-        parameters=parameters,
-        timeline=_timeline_from_data(data.get("timeline")),
+        parameters=dict(data["parameters"]),
+        timeline=_timeline_from_data(data["timeline"]),
     )
-
-
-def _evidence_context_role(
-    value: object,
-) -> Literal["direct", "related", "alternative"] | None:
-    """Validate optional evidence provenance when restoring saved turns.
-
-    Parameters
-    ----------
-    value: object
-        Stored context role, or ``None`` for older evidence records.
-
-    Returns
-    -------
-    "direct" | "related" | "alternative" | None
-        Recognized provenance category.
-
-    Raises
-    ------
-    ValueError
-        If the saved category is unknown.
-
-    """
-
-    if value is None or value in ("direct", "related", "alternative"):
-        return value
-    raise ValueError("Saved evidence has an invalid context_role.")
 
 
 def _resume_checkpoint_id(snapshot: dict[str, object]) -> str:

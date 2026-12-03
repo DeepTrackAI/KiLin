@@ -182,7 +182,6 @@ class VersionPanel {
     host.append(formats);
     const provenance = this.group("Project creation provenance", Boolean(snapshot.project));
     if (!snapshot.project) provenance.append(this.row("Project", "No open project"));
-    else if (!snapshot.creation_provenance) provenance.append(this.row("Origin", "Unknown (no recorded creation metadata)"));
     else for (const [key, value] of Object.entries(snapshot.creation_provenance)) {
       provenance.append(this.row(key.replaceAll("_", " "), value));
     }
@@ -201,9 +200,25 @@ class VersionPanel {
     if (!this.request || data.request_id !== this.request.id) return;
     const request = this.request;
     this.request = null;
+    const origin = data.creation_provenance;
+    const originTextFields = [
+      "created_with_kilin", "created_with_project_type",
+      "created_with_project_type_version", "created_with_project_type_sha256",
+    ];
+    // The engine validates version semantics; the page requires its complete
+    // current protocol record rather than presenting an unknown older origin.
+    const validOrigin = !data.project ? origin === null : (
+      origin && typeof origin === "object" && !Array.isArray(origin) &&
+      Object.keys(origin).length === 5 &&
+      originTextFields.every((key) => Object.hasOwn(origin, key) &&
+        typeof origin[key] === "string" && origin[key].trim()) &&
+      Object.hasOwn(origin, "created_with_project_type_schema_version") &&
+      Number.isInteger(origin.created_with_project_type_schema_version) &&
+      origin.created_with_project_type_schema_version > 0
+    );
     if (request.project !== this.project() || data.project !== request.project) {
       this.element("version-status").textContent = "Project changed. Refresh the version report.";
-    } else if (data.error || !data.inventory) {
+    } else if (data.error || !data.inventory || !validOrigin) {
       this.element("version-status").textContent = data.error || "Version report unavailable.";
     } else {
       this.snapshot = { inventory: data.inventory, project: data.project,

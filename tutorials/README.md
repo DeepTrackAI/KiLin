@@ -25,13 +25,13 @@ require network access even when model downloads are disabled. Install
 dependencies before working offline and review setup commands if
 automatic package installation is not acceptable.
 
-The notebooks that load models now use `ALLOW_DOWNLOAD = False` by default.
+The notebooks that load models use `ALLOW_DOWNLOAD = False` by default.
 Set it to `True` only when you intend to access the network and download
 missing weights. The Hugging Face cache is shared outside the checkout.
 An already-cached model may still require a substantial first load.
 Tutorials 140 and 150 use the download setting saved in each project
 profile: newly created tutorial projects disable downloads, while
-resuming a project preserves its existing setting.
+reopening an existing project preserves its saved setting.
 
 ## Tutorials
 
@@ -48,7 +48,7 @@ resuming a project preserves its existing setting.
 - [110 · Hybrid ranking](./110_hybrid_ranking.ipynb): Combine semantic, lexical, and code-aware rankings.
 - [120 · Retrieval expansion](./120_context_expansion.ipynb): Add context for explicitly named files, functions, and code relationships.
 - [130 · Source cards](./130_source_cards.ipynb): Inspect scientific-paper cards, provenance, independent persistence, and four-channel source-first retrieval without loading a model.
-- [140 · Project chat](./140_project_chat.ipynb): Prepare or resume a project and ask questions with citations and saved history.
+- [140 · Project chat](./140_project_chat.ipynb): Prepare or synchronize a project, explicitly resume a saved conversation, and ask questions with citations.
 - [150 · Execution traces](./150_logging_trace.ipynb): Inspect the recorded inputs, outputs, retrieval steps, and timings of a session.
 - [160 · Project types](./160_project_types.ipynb): Author and validate a JSON user project type, inspect intent routing, and exercise accepted source roles, relationships and scoped views without a model.
 - [170 · Conversation memory](./170_conversation_memory.ipynb): Explore project-local indexing, Save/Like/Dislike, exclusion, branch origins, and verified historical recall using a model-free example.
@@ -127,8 +127,16 @@ after checking the smaller examples. Some notebooks use embedding batches
 to avoid processing the entire corpus in one model call.
 
 Example workspaces and indexes are created below `sandbox/`, not in the
-original source directory. Tutorials 150, 170, 180, and 190 automatically
-choose a new numbered workspace if an earlier run exists; they do not
+original source directory. Tutorial 140 creates a new managed mirror by
+default. To synchronize an existing mirror, set `RESUME_WORKSPACE` and
+select its original source directory. Synchronization may replace local
+edits to tracked source copies. Reopening a workspace does not resume its
+conversation history. To resume a saved chat, also set
+`RESUME_CONVERSATION` to its existing `session.conversation_path` (absolute
+or relative to that workspace). Leave it as `None` for a new conversation.
+
+Tutorials 150, 170, 180, and 190 automatically choose a new numbered
+workspace if an earlier run exists; they do not
 recursively delete an earlier one. Tutorials 200 and 210 create a fresh
 draft folder under `sandbox/` and run their optional acceptance tests in a
 disposable store. Other tutorials may write to documented paths below
@@ -143,10 +151,11 @@ sharing them. Disable detailed tracing in Tutorial 140 if not needed.
 
 ## After a tutorial
 
-Every notebook closes model sessions used by its example. It is safe to
-restart the notebook kernel to release remaining memory. Saved indexes,
-project files, generated reports, and cached model weights are separate
-from the live model session. Deleting an example workspace discards its
+The model-using notebooks include cleanup cells that close the sessions when
+executed successfully. If execution is interrupted before cleanup, run the
+applicable cleanup cell explicitly or restart the notebook kernel to release
+remaining resources. Saved indexes, project files, generated reports, and
+cached model weights are separate from the live model session. Deleting an example workspace discards its
 saved outputs and any conversation history in it; do so only intentionally.
 
 The [developer documentation](../docs/README.md) explains the core

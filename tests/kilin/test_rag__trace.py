@@ -18,6 +18,8 @@ from unittest.mock import patch
 import warnings
 from kilin import rag
 from kilin.conversation_format import CONVERSATION_SESSION_KEY
+from kilin.conversation_memory.inspection import read_memory_summaries
+from kilin.conversations import ConversationStore
 from kilin.project_type import Intent, RETRIEVAL_MODE_NONE
 from kilin.tools import ToolUse
 from kilin.trace_logging import (
@@ -92,6 +94,139 @@ class TestRAGTraceIntegration(unittest.TestCase):
                 use_router=False,
                 phase_callback=phase_callback,
             )
+
+    def _memory_summary_references(self, conversation_id):
+        """Request summaries by the actual committed checkpoint UUIDs."""
+
+        turns = self._conversation()["resume_state"]["turns"]
+        return [{
+            "turn_uuid": turn["conversation_turn_uuid"],
+            "role": "assistant",
+            "origins": [{
+                "conversation_id": conversation_id, "turn_number": number,
+            }],
+        } for number, turn in enumerate(turns, 1)]
+
+    def test_memory_summary_after_cancelled_attempt(self):
+        """Cancelled diagnostic turns must not shift saved summaries."""
+
+        store = ConversationStore(self.root)
+        info = store.create()
+        self.session.conversation_path = store.state_path(info)
+        trace = self._bind_trace()
+        chat = self.session.chat_session
+        chat.reply.side_effect = rag.GenerationCancelled("Stopped")
+        with self.assertRaises(rag.GenerationCancelled):
+            self._ask_with_real_save("Cancelled attempt", _intent())
+        self.assertEqual(self.session.turns, [])
+        chat.reply.side_effect = None
+        chat.reply.return_value = "First committed answer about optics."
+        self._ask_with_real_save("First question", _intent())
+        chat.reply.return_value = "Second committed answer about proteins."
+        self._ask_with_real_save("Second question", _intent())
+        trace.close()
+        self.assertEqual(list(self._conversation()["turns"]), [
+            "turn_0001", "turn_0002", "turn_0003",
+        ])
+        references = self._memory_summary_references(info.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(store, references)
+        ], [
+            "First committed answer about optics.",
+            "Second committed answer about proteins.",
+        ])
+
+    def test_memory_summary_after_failed_checkpoint(self):
+        """Ignore the generated summary for an answer that was not saved."""
+
+        store = ConversationStore(self.root)
+        info = store.create()
+        self.session.conversation_path = store.state_path(info)
+        trace = self._bind_trace()
+        chat = self.session.chat_session
+        chat.reply.return_value = "First saved answer."
+        self._ask_with_real_save("First question", _intent())
+        chat.reply.return_value = "Generated but not committed."
+        with patch.object(
+            trace, "update_conversation", side_effect=OSError("no space"),
+        ):
+            with self.assertRaisesRegex(OSError, "no space"):
+                self._ask_with_real_save("Failed checkpoint", _intent())
+        self.assertEqual(len(self.session.turns), 1)
+        chat.reply.return_value = "Second saved answer."
+        self._ask_with_real_save("Successful retry", _intent())
+        trace.close()
+        failed = self._conversation()["turns"]["turn_0002"]
+        self.assertTrue(any(
+            op.get("details", {}).get("summary") == (
+                "Generated but not committed."
+            ) for op in failed["stages"]["01_question"]["operations"].values()
+        ))
+        references = self._memory_summary_references(info.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(store, references)
+        ], ["First saved answer.", "Second saved answer."])
+
+    def test_memory_summary_on_branch_with_local_diagnostics(self):
+        """An inherited turn cannot borrow a branch's first new summary."""
+
+        store = ConversationStore(self.root)
+        parent = store.create()
+        self.session.conversation_path = store.state_path(parent)
+        trace = self._bind_trace()
+        self.session.chat_session.reply.return_value = "Parent answer."
+        self._ask_with_real_save("Parent question", _intent())
+        trace.close()
+        branch = store.create(
+            branch_from=parent.conversation_id, turn_count=1,
+        )
+        path = store.state_path(branch)
+        self.session = _session(self.root)
+        next_trace = TraceLogger(
+            TraceConfig(enabled=True, output_path=path),
+            default_directory=self.root,
+        )
+        self.addCleanup(next_trace.close)
+        self.session.switch_conversation(path, trace=next_trace)
+        self.session.chat_session.reply.return_value = "Branch answer."
+        self._ask_with_real_save("Branch question", _intent())
+        next_trace.close()
+        self.assertEqual(list(self._conversation()["turns"]), ["turn_0001"])
+        references = self._memory_summary_references(branch.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(store, references)
+        ], ["Parent answer.", "Branch answer."])
+
+    def test_memory_summary_reopening_previously_untraced_conversation(self):
+        """Resolve new diagnostic operations after an untraced checkpoint."""
+
+        store = ConversationStore(self.root)
+        info = store.create()
+        path = store.state_path(info)
+        self.session.conversation_path = path
+        self.session.chat_session.reply.return_value = "Untraced answer."
+        self._ask_with_real_save("Untraced question", _intent())
+        self.assertEqual(self._conversation()["turns"], {})
+        self.session = _session(self.root)
+        trace = TraceLogger(
+            TraceConfig(enabled=True, output_path=path),
+            default_directory=self.root,
+        )
+        self.addCleanup(trace.close)
+        self.session.switch_conversation(path, trace=trace)
+        self.session.chat_session.reply.return_value = "Traced answer."
+        self._ask_with_real_save("Traced question", _intent())
+        trace.close()
+        self.assertEqual(list(self._conversation()["turns"]), ["turn_0001"])
+        references = self._memory_summary_references(info.conversation_id)
+        reopened = ConversationStore(self.root)
+        self.assertEqual(reopened.ensure().conversation_id,
+                         info.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(
+                reopened, references,
+            )
+        ], ["Untraced answer.", "Traced answer."])
 
     def test_full_trace_persists_metadata_and_checkpoint(
         self,

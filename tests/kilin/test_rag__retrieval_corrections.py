@@ -93,6 +93,7 @@ class TestReusedSemanticScores(unittest.TestCase):
                 evidence = session._retrieve(
                     "Explain loading settings", 3,
                     trace_turn_id="turn-7", scope=scope,
+                    scope_mode="preferred" if scope else "project",
                 )
                 self.assertTrue(evidence)
                 session.embedding_session.embed_query.assert_called_once_with(
@@ -101,8 +102,8 @@ class TestReusedSemanticScores(unittest.TestCase):
 
     def test_each_new_query_gets_its_own_embedding(self):
         session = _retrieval_session()
-        session._retrieve("Explain loading", 3)
-        session._retrieve("Explain parsing", 3)
+        session._retrieve("Explain loading", 3, scope_mode="project")
+        session._retrieve("Explain parsing", 3, scope_mode="project")
         self.assertEqual(session.embedding_session.embed_query.call_count, 2)
         self.assertEqual(
             [call.args[0] for call in
@@ -117,7 +118,9 @@ class TestReusedSemanticScores(unittest.TestCase):
                 session.embedding_session.embed_query.return_value = vector
                 with patch.object(rag, "expand_retrieval_context") as expand:
                     with self.assertRaises(ValueError):
-                        session._retrieve("Explain loading", 3)
+                        session._retrieve(
+                            "Explain loading", 3, scope_mode="project",
+                        )
                 expand.assert_not_called()
                 self.assertEqual(
                     session.embedding_session.embed_query.call_count, 1
@@ -140,7 +143,7 @@ class TestReusedSemanticScores(unittest.TestCase):
         with patch.object(
             rag, "hybrid_search", wraps=rag.hybrid_search
         ) as fuse:
-            session._retrieve("Explain the process", 1)
+            session._retrieve("Explain the process", 1, scope_mode="project")
         semantic = fuse.call_args_list[0].kwargs["semantic"]
         self.assertEqual(len(semantic), 1)
         self.assertEqual(semantic[0].chunk.identifier, "guide")
@@ -152,7 +155,8 @@ class TestFocusedAndAlternativeEvidence(unittest.TestCase):
     def test_named_file_is_first_but_cross_file_expansion_remains(self):
         session = _retrieval_session()
         evidence = session._retrieve(
-            "Explain pkg/a.py", 3, scope=(Path("pkg/a.py"),)
+            "Explain pkg/a.py", 3, scope=(Path("pkg/a.py"),),
+            scope_mode="preferred",
         )
         self.assertEqual(evidence[0].path, Path("pkg/a.py"))
         self.assertEqual(evidence[0].context_role, "direct")
@@ -170,7 +174,9 @@ class TestFocusedAndAlternativeEvidence(unittest.TestCase):
 
     def test_named_function_precedes_higher_ranked_unrelated_text(self):
         session = _retrieval_session()
-        evidence = session._retrieve("Explain load_value()", 3)
+        evidence = session._retrieve(
+            "Explain load_value()", 3, scope_mode="project",
+        )
         self.assertEqual(evidence[0].symbol, "load_value")
         self.assertEqual(evidence[0].context_role, "direct")
         self.assertIn(Path("docs/guide.md"), [item.path for item in evidence])
@@ -185,7 +191,9 @@ class TestFocusedAndAlternativeEvidence(unittest.TestCase):
             session.indexes.semantic, chunks=tuple(session.chunks)
         )
         session.indexes.lexical = build_lexical_index(session.chunks)
-        evidence = session._retrieve("Explain settings", 3)
+        evidence = session._retrieve(
+            "Explain settings", 3, scope_mode="project",
+        )
         candidate = next(
             item for item in evidence if item.symbol == "parse_config"
         )
@@ -208,7 +216,7 @@ class TestFocusedAndAlternativeEvidence(unittest.TestCase):
                 self.assertEqual(reused[0].context_role, expected)
                 self.assertEqual(turn.evidence[0].context_role, old)
 
-    def test_new_provenance_roundtrips_and_old_records_still_load(self):
+    def test_provenance_roundtrips_and_requires_explicit_null(self):
         for role in (None, "direct", "related", "alternative"):
             with self.subTest(role=role):
                 evidence = replace(fixtures._evidence(), context_role=role)
@@ -216,6 +224,9 @@ class TestFocusedAndAlternativeEvidence(unittest.TestCase):
                 saved = rag._turn_to_data(turn)
                 self.assertEqual(rag._turn_from_data(saved), turn)
                 del saved["evidence"][0]["context_role"]
+                with self.assertRaisesRegex(ValueError, "evidence fields"):
+                    rag._turn_from_data(saved)
+                saved["evidence"][0]["context_role"] = None
                 restored = rag._turn_from_data(saved)
                 self.assertIsNone(restored.evidence[0].context_role)
                 self.assertEqual(restored.evidence[0].text, evidence.text)

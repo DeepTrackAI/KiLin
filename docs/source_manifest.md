@@ -48,11 +48,10 @@ or full-document extraction.
 Opening a project never initializes or reconciles metadata. For an existing
 workspace missing the semantic manifest, call
 `kilin.initialize_source_manifest(project)` explicitly. This establishes
-revision one under the same current format, not a migration from an old
-index filename. A valid existing manifest is not replaced. Malformed or
-unsupported metadata raises a diagnostic and remains intact. Back it up and
-resolve the problem deliberately; never recover by overwriting it with an
-empty graph.
+revision one in the supported format. A valid existing manifest is not
+replaced. Malformed or unsupported metadata raises a diagnostic and remains
+intact. Back it up and resolve the problem deliberately; never recover by
+overwriting it with an empty graph.
 
 Accepted settings contain the captured project-type identifier, implementation
 SemVer, schema generation, definition origin and SHA-256 of its exact JSON
@@ -60,28 +59,23 @@ bytes. The small saved vocabulary includes the default role, all relation
 behaviors, automatic rule declarations and detector identities. It does not
 snapshot the entire project type, tool registry or model configuration.
 The installed `latex_bibliography` detector has identity `1`. A different
-saved identity, including the earlier placeholder `not-implemented`, is not
-automatically reinterpreted. Explicit detector adoption previews the new
-behavior.
+saved identity is not automatically reinterpreted. Explicit detector
+adoption previews the new behavior.
 
-### Opening a workspace created before source organization
+### Initializing missing organization metadata
 
-1. Keep a backup of the workspace, including its profile, sources and logs.
-   Open it normally; existing source paths and the project type are preserved.
-2. In the GUI, use **Organize sources** and explicitly initialize missing
-   metadata when prompted. In Python, use `initialize_source_manifest()`.
-   Review the accepted declaration and pending assignments. Initialization
-   does not infer scientific roles from filenames or import new files.
-3. Assign roles and relationships with preview/apply, then refresh semantic
-   metadata for an active session. If the configured source root differs
-   from the saved binding, review and explicitly rebind rather than restoring
-   identities solely by filename.
-4. Physical index reuse is independent of this initialization. The old
-   `indexes/source_manifest.json` cache is not the semantic manifest; it
-   is ignored by current index preparation. Let normal index preparation
-   regenerate derived state when needed, and do not copy that cache to the
-   project root. Preserve historical recordings; older traces lacking the
-   semantic command history cannot reconstruct unrecorded edits.
+A canonical workspace without `source_manifest.json` can be inspected without
+creating metadata. In the GUI, **Organize sources** offers explicit
+initialization; the Python equivalent is `initialize_source_manifest(project)`.
+Initialization uses the current project type's defaults and does not infer
+scientific roles from filenames, import files, or change the source layout.
+Assign roles and relationships through preview/apply, then refresh semantic
+metadata for an active session. Physical index reuse is independent of this
+initialization.
+
+An existing malformed or unsupported manifest is rejected and preserved.
+The contract requires the project's real `sources/` directory and supports
+moving the entire workspace without changing its relative binding.
 
 [Tutorial 160](../tutorials/160_project_types.ipynb) demonstrates accepted
 roles, automatic bibliography links, shared supplements, restricted views
@@ -90,14 +84,16 @@ and stale-view rejection using fictional sources and no model inference.
 ## Format and graph rules
 
 The format authority is `kilin.SOURCE_ORGANIZATION_FORMAT`, with value
-`kilin-source-manifest-v1`, reported as `source_organization` by
+`kilin-source-manifest-v2`, reported as `source_organization` by
 `kilin.version_info()`. It is independent of the managed-import
-`kilin.workspace.SOURCE_MANIFEST_VERSION`. JSON contains precisely these
-fields. An illustrative complete manifest (the digest is illustrative):
+`kilin.workspace.SOURCE_MANIFEST_VERSION`. The supported semantic format
+requires the canonical `project:sources` binding. Unsupported formats and
+bindings are rejected without modification. JSON contains precisely the
+following fields. A complete example (with an illustrative digest):
 
 ```json
 {
-  "format": "kilin-source-manifest-v1",
+  "format": "kilin-source-manifest-v2",
   "revision": 3,
   "source_root": {"base": "project", "path": "sources"},
   "organization": {
@@ -144,18 +140,18 @@ materialized defaults need not equal a later adopted default. A relation
 has origin `user` with `rule: null`, or `rule` with a syntactically valid rule
 identifier. A suppression records an exact edge independently of rule version.
 
-File identities are exact POSIX-style paths relative to the configured source
-root. Reject absolute file paths, traversal, noncanonical separators,
+File identities are exact POSIX-style paths relative to the project's
+`sources/` directory. Reject absolute file paths, traversal, noncanonical separators,
 control characters, trailing dots/spaces and portable case/Unicode aliases,
 including aliased directory components. Live selection uses the same scanner
 and recorded explicit imports/versions as RAG. Linked or escaping descendants
 are not permitted. An incomplete scan cannot serve as a deletion list.
 
-A source root inside the workspace is stored relative to the project, with
-`.` for the project root itself. Other roots have `base: "absolute"` and an
-absolute POSIX spelling of the resolved path. The saved binding is compared
-with the currently configured resolved root; it is never used to authorize
-reads. Moving a project with its relative source tree preserves the binding.
+The saved root binding must be exactly `{"base": "project", "path": "sources"}`.
+Other roots and alternative spellings are rejected. The core validates the
+physical source directory independently; the saved binding is identity evidence
+and does not authorize file reads. Moving the whole current workspace keeps
+this relative binding and the accepted source identities.
 
 Dependencies point from dependent to parent and may have multiple parents.
 Self-links and directed cycles among active declared dependencies are rejected.
@@ -168,7 +164,7 @@ which is rejected. A previously missing endpoint cannot become active simply
 because a file appears with that name.
 
 The writer serializes UTF-8 JSON with sorted object keys and canonical ordering
-of file records, edges, suppressions and unresolved records. The v1 bounds
+of file records, edges, suppressions and unresolved records. The v2 bounds
 are 16 MiB encoded metadata, 10,000 assignments, 10,000 unresolved records,
 40,000 links, 40,000 suppressions, 256 items in each declaration collection,
 4,096 UTF-8 bytes per path, 128 bytes per detector identity and revisions up
@@ -201,12 +197,14 @@ result = kilin.apply_source_manifest(project, preview)
 assert result.snapshot == kilin.read_source_manifest(project)
 ```
 
-`read_source_manifest()` parses only the saved state and returns an immutable
-snapshot with the original-byte SHA-256. `inspect_source_manifest()` refreshes
-the profile, scans the selected inventory and reports active assignments,
-active relationships, pending selected paths and inactive records. A binding
-mismatch yields no active assignments or links, even for identical filenames.
-Neither read performs a write or consults today's project-type defaults.
+`read_source_manifest()` validates the saved manifest and returns an
+immutable snapshot with the original-byte SHA-256. It does not refresh the
+profile or scan sources. `inspect_source_manifest()` refreshes the saved
+profile, validates the live source layout, scans the selected inventory and
+reports active assignments, active relationships, pending selected paths and
+inactive records. A matching filename cannot authorize a noncanonical source
+root. Neither operation writes metadata or adopts installed project-type
+defaults.
 
 `preview_source_manifest(project, edits)` validates the entire proposed batch
 without writing. `apply_source_manifest(project, preview)` revalidates it under
@@ -238,14 +236,11 @@ read-only inspection does not persist an observed removal: commit reconciliation
 when recording removal matters. Deletion and recreation between reconciliations
 cannot reliably be distinguished from ordinary replacement.
 
-If the configured corpus changes, a normal preview raises a binding conflict.
-Use `preview_source_manifest(project, rebind=True)` to inspect the transition.
-The preview marks all previously accepted paths `root_rebound`; matching
-filenames are not automatically associated with their old meaning. Unmatched
-new paths receive the accepted default. Explicit `ResolveSourceEdit` records
-can accompany a rebind when the user has deliberately resolved those identities.
-The operation changes only the manifest binding; it does not change the saved
-profile or import/move any source files.
+There is no source-root rebind operation. Preview and apply validate the
+current canonical directory before editing metadata; a profile that names a
+different source root is rejected without changing sources or semantic state.
+Use explicit source import, removal and synchronization for changes to the
+contents of `sources/`.
 
 ## Accepted settings and adoption
 
@@ -385,7 +380,7 @@ requested batch. A semantic error is returned separately, or warned about
 when the physical API has no observer. Observer failures cannot roll back
 completed operations. The original physical exception is still raised.
 Missing metadata requires explicit initialization, corruption requires
-review, and a changed configured source root requires explicit rebinding.
+review, and a noncanonical source root is rejected without a rebind fallback.
 Normal refresh never adopts installed type or detector defaults.
 
 After committing only role or relationship changes, call
@@ -395,8 +390,8 @@ the existing indexed chunks and saved word pool without a model call. It
 neither prepares physical indexes nor prepares source cards. The session's
 conversation, chunks, vectors, cards and models are retained. Subsequent
 ordinary or bounded retrieval resolves a new view from the accepted metadata
-and loaded index. The existing physical suggestion eligibility policy remains
-in effect until the suggestion services adopt views.
+and loaded index. Suggestion generation uses physical-file eligibility,
+independently of role-aware retrieval views.
 
 ## Write safety, tracing and replay
 
@@ -448,7 +443,7 @@ Inactive records, retained versions and pending roles are visible but not
 automatically restored. Unresolved selected files can be restored or reset
 explicitly. Ordinary settings provide role and discovery-mode controls;
 advanced settings retain explicit vocabulary mappings, rule declarations,
-installed defaults and detector adoption, and deliberate root rebinding.
+installed defaults and detector adoption.
 Every staged batch is previewed through the core before Apply; closing the
 editor without applying leaves the manifest unchanged.
 Missing metadata can be initialized after confirmation, while malformed
@@ -456,8 +451,8 @@ metadata remains an inspection error. See the [GUI guide](../kilin/gui/README.md
 
 Organization is not authorization. A link may refer to a selected SVG or
 other file with no reader; it does not make the contents searchable or widen
-the authority of a raw source-reading tool. Rebinding and reconciliation
-use the current scanner, not the stored graph, to establish live selection.
+the authority of a raw source-reading tool. Reconciliation uses the current
+scanner, not the stored graph, to establish live selection.
 Locks coordinate cooperating KíLín writers; they do not prevent external
 programs from bypassing them, nor guarantee race-free protection against
 hostile filesystem or profile changes. See [Security](security.md).

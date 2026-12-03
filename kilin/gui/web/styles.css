@@ -1,17 +1,9 @@
 :root {
-  /* Brand colours are shared by the artwork and the application controls. */
-  --kilin-orange: #f46b32;
-  --kilin-yellow: #ffd438;
-  --kilin-red: #e52935;
-  --kilin-blue: #377cf6;
-  --kilin-teal: #14b8a6;
-  --kilin-ink: #102744;
   --dropdown-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%23324c64' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --page: #f3f6fb;
   --surface: #ffffff;
   --surface-soft: #fffaf1;
   --logo-image: url("../icons/kilin-qilin.png");
-  --sidebar-head-image: url("../icons/kilin-qilin-head.png");
   --wordmark-image: url("../icons/kilin-wordmark-light.svg");
   --mosaic-image: url("../icons/kilin-mosaic-accent.svg");
   --text: #102744;
@@ -58,7 +50,6 @@
   --surface: #142b42;
   --surface-soft: #10253a;
   --logo-image: url("../icons/kilin-qilin-dark.png");
-  --sidebar-head-image: url("../icons/kilin-qilin-head-dark.png");
   --wordmark-image: url("../icons/kilin-wordmark-dark.svg");
   --text: #eff6ff;
   --muted: #adc2d5;
@@ -103,7 +94,6 @@
     --surface: #142b42;
     --surface-soft: #10253a;
     --logo-image: url("../icons/kilin-qilin-dark.png");
-  --sidebar-head-image: url("../icons/kilin-qilin-head-dark.png");
     --wordmark-image: url("../icons/kilin-wordmark-dark.svg");
     --text: #eff6ff;
     --muted: #adc2d5;
@@ -189,7 +179,6 @@ button, input, select, textarea { font: inherit; }
 .topbar #toggle-conversations { margin-right: auto; }
 .topbar #toggle-workspace { margin-left: auto; }
 .chat-open .topbar-project { position: absolute; left: 50%; max-width: calc(100% - 96px); transform: translateX(-50%); }
-.brand { color: var(--muted); font-size: 13px; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
 .top-status, .hint { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .readiness-card { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: var(--surface-soft); }
 .readiness-card > h3 { margin-top: 0; }
@@ -213,7 +202,6 @@ button, input, select, textarea { font: inherit; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .workspace:has(> .activity:not(.hidden)) .setup,
 .workspace:has(> .error:not(.hidden)) .setup { margin: 0 auto; padding-bottom: 0; }
-.eyebrow { color: var(--eyebrow); font-size: 12px; font-weight: 750; letter-spacing: .14em; }
 h1 { margin: 10px 0 12px; color: var(--text); font-size: clamp(35px, 6vw, 56px); letter-spacing: -.05em; }
 .intro { max-width: 520px; margin: 0 0 18px; color: var(--muted); line-height: 1.55; }
 .models-hint { margin: 0 0 14px; color: var(--control); font-size: 13px; }
@@ -330,7 +318,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .sidebar-logo:disabled { opacity: .55; }
 /* In an open project, use the full mascot only, without a wordmark. */
 .sidebar-logo-mark { display: block; flex: 0 0 118px; height: 66px; background: var(--logo-image) center / contain no-repeat; }
-.sidebar-logo-wordmark { display: none; }
 .sidebar-section { display: flex; flex-direction: column; min-height: 0; }
 /* Conversations take the space left, down to three rows; only then does
    the project list shrink. */
@@ -623,8 +610,6 @@ button.question-attachment:hover, button.question-attachment:focus-visible { bor
 .model-row > div { min-width: 0; overflow-wrap: anywhere; }
 .model-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 .model-row button { min-height: 32px; flex: none; }
-.other-models { padding-top: 10px; border-top: 1px solid var(--line); color: var(--control); font-size: 13px; }
-.other-models summary { cursor: pointer; }
 .sync-dialog { width: min(calc(100% - 32px), 620px); padding: 24px; border: 1px solid var(--line); border-radius: 16px; color: var(--text); background: var(--surface); box-shadow: 0 20px 60px rgb(25 36 44 / 18%); }
 .sync-dialog::backdrop { background: rgb(0 0 0 / 25%); }
 .sync-dialog h2 { margin: 0 0 8px; font-size: 18px; }
@@ -692,7 +677,6 @@ button.question-attachment:hover, button.question-attachment:focus-visible { bor
 @media (max-width: 1100px) {
   .app-shell { --left-width: 210px; --right-width: 290px; }
 }
-.other-model-id { padding: 5px 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .app-shell, .app-shell.chat-open, .app-shell.chat-open.sidebar-open { display: block; }
   .conversations-panel { position: static; width: 100%; height: auto; padding: 10px 18px; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -702,7 +686,6 @@ button.question-attachment:hover, button.question-attachment:focus-visible { bor
   .sidebar-section-action { opacity: 1; }
   .sidebar-logo { width: 82px; margin: 0 0 6px; padding: 4px; }
   .sidebar-logo-mark { flex-basis: 74px; height: 58px; }
-  .sidebar-logo-wordmark { display: none; }
   .setup-brand { flex-direction: column; align-items: center; padding: 16px 16px 22px; text-align: center; }
   .setup-brand-figure { flex: none; width: min(100%, 270px); }
   .setup-brand-copy { width: 100%; }
@@ -835,9 +818,6 @@ button.effort-title { display: flex; align-items: center; justify-content: cente
 .usage-legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px; vertical-align: 0; }
 .usage-legend .read::before { background: var(--usage-read); }
 .usage-legend .written::before { background: var(--accent); }
-.usage-detail { text-align: left; }
-.usage-note { margin: 10px 0 2px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.45; }
-.usage-note b { color: var(--text); font-weight: 500; }
 
 .readiness-heading { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
 .readiness-heading::-webkit-details-marker { display: none; }

@@ -284,8 +284,9 @@ serialization policy.
 ## GitHub Actions and Python compatibility
 
 KíLín currently supports **Python 3.12** as declared in `pyproject.toml`.
-The `uv.lock` file is scoped to the same interpreter range. CI is divided
-into five independent workflows under `.github/workflows/`:
+The `uv.lock` file is scoped to the same interpreter range. CI includes
+five branch/PR workflows and a tag-triggered release workflow under
+`.github/workflows/`:
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
@@ -293,7 +294,8 @@ into five independent workflows under `.github/workflows/`:
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
-| `windows_app.yml` | Real Inno Setup build, silent install, runtime and shortcut checks, uninstall | Windows x64, unsigned installer smoke |
+| `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, failed reinstall recovery, uninstall | Windows x64, unsigned installer smoke |
+| `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
 Windows is a target platform, but support is not fully verified yet.
 Its Python 3.12 and Qt/PDF jobs run on every change and report their
@@ -302,9 +304,11 @@ remaining Windows differences (open-file deletion, home-directory lookup,
 and native Qt/PDF behavior) are checked or corrected. Windows then becomes
 a required platform.
 
-All workflows run on pull requests and pushes to `main` or `develop`; they
-can also be launched manually. Tag pushes do not currently start a separate
-publishing or release-verification workflow. The test matrix has
+The five branch/PR workflows run on pull requests and pushes to `main` or
+`develop` (with path filters where configured) and can also be launched
+manually. A `v*` tag push starts `native_release.yml`, which invokes both
+native workflows without path filtering. Only its publishing job has write
+permission; PyPI publication is separate. The test matrix has
 `fail-fast: false`, so
 one platform failure does not cancel the other configurations. A Node.js
 runtime is installed for the JavaScript checks in the base test suite.
@@ -374,6 +378,15 @@ a passing focused subset establishes complete coverage.
 
 ## Packaging and source exports
 
+The published source distribution is a build input, not a complete
+development checkout. `MANIFEST.in` excludes the repository-level `tests/`
+tree from the source distribution; the wheel also excludes it. The tests
+require the complete repository, including fixtures and development
+resources. Use a Git checkout or a complete repository source ZIP to run
+the development suite. The release check `setup.check_pypi_distribution`
+verifies this boundary, the release description, and exact licence bytes
+in both built archives before publication.
+
 `pyproject.toml` uses setuptools and explicitly ships JSON project types,
 core defaults, reason codes, GUI HTML/CSS/JS/assets and tool-specific
 defaults/templates. A new packaged data file must be added to the package
@@ -425,17 +438,28 @@ generated PyPI description and all tag-pinned documentation URLs.
    checks rendering syntax, not whether external image URLs resolve.
 3. For `b` and `rc` releases, tag the validated commit on `develop`.
    For a stable release, merge to `main`, validate the merge commit
-   and tag it there. Create a GitHub Release marked **prerelease** for
-   beta and RC versions, not for the stable version. Do not mark
-   the stable `0.1.0` tag as prerelease. Keep tags pointing at the tested
-   commit. A `v*` tag push triggers automatic native builds and creates
-   the GitHub Release after both platform checks pass; do not publish an
-   immutable release before its installers have been attached. See
-   [Automatic native release assets](release.md#automatic-native-release-assets).
-4. Check that the tag points to the exact source commit used for the
-   built wheel and sdist, then publish both **reviewed** files to PyPI.
-   Upload only after the GitHub release tag exists. Use the `kilin`
-   project and an account authorized to publish it:
+   and tag it there. Obtain explicit release approval before pushing the
+   tag, because it starts native publication. Push the matching annotated
+   `v<version>` tag using a maintainer credential. Keep published tags
+   immutable. The tag push
+   starts automatic native builds; the workflow creates the GitHub Release
+   only after both platform checks pass, marking beta and RC releases as
+   prereleases and stable releases as ordinary releases. It may attach
+   assets to a matching existing mutable release, but never replaces them.
+   Do not publish an immutable release before its installers are attached.
+   See [Automatic native release assets](release.md#automatic-native-release-assets).
+4. Verify both native jobs succeeded for that exact tag and that the GitHub
+   Release contains the versioned macOS DMG, Windows EXE, and matching
+   SHA-256 checksums. The builders use wheels from the tagged checkout,
+   independently of PyPI publication. Both installers remain experimental,
+   without Developer ID notarization or Windows code signing; complete the
+   manual installation acceptance checks on real systems before distribution.
+   For a local comparison, build using `bash setup/macos/build_app.sh --wheel`
+   or `powershell -NoProfile -ExecutionPolicy Bypass -File setup\windows\build_installer.ps1 -Wheel`.
+5. Confirm the tag points to the exact source commit used for the reviewed
+   wheel and sdist. Only after the native release and checksum checks above,
+   and with explicit publication approval, publish both reviewed Python
+   distributions to PyPI. Use the `kilin` project and an authorized account:
 
    ```sh
    uv publish dist/kilin-<version>-py3-none-any.whl dist/kilin-<version>.tar.gz
@@ -444,17 +468,10 @@ generated PyPI description and all tag-pinned documentation URLs.
    Provide a project-scoped PyPI API token via the publishing tool's
    documented secure input method; do not commit tokens. A released PyPI
    version cannot be re-uploaded with different files, so publish any fix
-   under a new version. TestPyPI is an optional rehearsal, not a
-   substitute for checking the production release. Confirm the published
-   README images, links, citation, license and exact version on PyPI.
-5. Check that the tag-triggered native release workflow attached a
-   versioned macOS DMG, Windows EXE, and SHA-256 checksums. The builders
-   use wheels from the tagged checkout, independently of PyPI publication.
-   Both installers remain experimental, without Developer ID notarization
-   or Windows code signing; public release assets are not substitutes for
-   manual installation acceptance on real systems. For a local comparison,
-   build using `bash setup/macos/build_app.sh --wheel` or
-   `powershell -NoProfile -ExecutionPolicy Bypass -File setup\windows\build_installer.ps1 -Wheel`.
+   under a new version. TestPyPI is an optional rehearsal, not a substitute
+   for checking the production release. Confirm the published README images,
+   links, citation, licence and exact version on PyPI, and verify installation
+   from the published package.
 
 The builder resolves `uv` symlinks (including Homebrew's), checks that
 its target is an Apple-silicon executable, and bundles the resolved binary.
@@ -498,10 +515,21 @@ pointer intact; a crash afterwards selects the completed new release. On
 retry, an incomplete *inactive* directory for the requested release is
 rebuilt, while a completed but not yet active release can be reused.
 
-Older versions used `runtime/app` without an active pointer. Such a
-complete installation remains usable when its requirement matches the
-running application; installing a different version preserves the legacy
-environment and activates the versioned release only after validation.
+Only the versioned layout is supported. An old `runtime/app` directory is
+neither selected nor removed; without an active pointer, the launcher
+installs or reuses the requested current release. A pointer containing
+`app` or other invalid content is rejected without modification. After
+stopping any older app, inspect an invalid pointer manually before retrying.
+The pointer contains one relative release name followed by a newline.
+Reuse requires the exact requested release identifier, the matching
+`.installed` marker, and executable Python and GUI entry points. A real
+virtual environment may link its Python interpreter, but the managed
+runtime, releases and release directories, `bin`, GUI script and marker
+must not be symbolic links. Ordinary aliases of ancestor directories
+remain supported. Installation also refuses linked lock, log, Python
+installation and cache paths before writing to them. These checks protect
+managed entries, not against arbitrary concurrent filesystem changes.
+
 Failed updates preserve the previous working installation and selection,
 but **do not silently launch the previous version** from a newer app. The
 launcher reports the failure for correction and retry. Previous releases
@@ -549,9 +577,11 @@ The root `LICENSE` holds the Apache License 2.0 text declared by
 `pyproject.toml`. It must be committed to Git and present in source ZIPs,
 source distributions, and installed wheels. The source-export notebook
 requires `"LICENSE": True` and refuses missing or untracked licence files.
-The isolated wheel check verifies the actual installed licence text; the
-release test verifies the checkout file. Check the generated source
-archive and source distribution as part of release verification.
+The publication verifier (`python -m setup.check_pypi_distribution`)
+compares the actual wheel and source distribution licence bytes with the
+nonempty checkout file. The independent isolated wheel check verifies the
+installed licence text; repository tests verify the checkout file. Check
+the generated source ZIP as part of release verification.
 
 A source export is not a user-data backup. It should exclude `.DS_Store`,
 `__MACOSX`, AppleDouble files, caches, model weights, `sandbox/` contents,

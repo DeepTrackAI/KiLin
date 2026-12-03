@@ -80,16 +80,20 @@ class TestSidebarLogoFrontend(unittest.TestCase):
             2,
         )
         icons = _ROOT / "kilin/gui/icons"
-        for name in ("kilin-qilin.png", "kilin-qilin-dark.png",
-                     "kilin-qilin-head.png", "kilin-qilin-head-dark.png"):
+        for name in ("kilin-qilin.png", "kilin-qilin-dark.png"):
             self.assertTrue((icons / name).is_file())
+        brand_directory = _ROOT / "assets/brand"
+        for name in ("kilin-qilin-head.png", "kilin-qilin-head-dark.png"):
+            self.assertTrue((brand_directory / name).is_file())
+            self.assertFalse((icons / name).exists())
         # Brand permissions are separate from the software license.
         credit = (icons / "README.md").read_text(encoding="utf-8")
-        self.assertIn("kilin-qilin-head-dark", credit)
         self.assertIn("BRAND_LICENSE.md", credit)
-        brand = (_ROOT / "assets/brand/README.md").read_text(
+        brand = (brand_directory / "README.md").read_text(
             encoding="utf-8"
         )
+        self.assertIn("kilin-qilin-head-dark", brand)
+        self.assertNotIn("kilin-qilin-head-dark", credit)
         for document in (credit, brand):
             self.assertIn("## Name and artwork permissions", document)
             self.assertIn("BRAND_LICENSE.md", document)

@@ -38,7 +38,7 @@ def _child(phase: str, root: Path) -> None:
 
     options = ["-I"] if sys.flags.isolated else []
     env = dict(os.environ, KILIN_PLUGINS_DIR=str(root / "plugins"),
-               KILIN_DEFAULTS_FILE=str(root / "preferences.json"),
+               KILIN_PREFERENCES_FILE=str(root / "preferences.json"),
                KILIN_WORKSPACES_DIR=str(root / "workspaces"),
                HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     result = subprocess.run(

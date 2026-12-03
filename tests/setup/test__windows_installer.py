@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -125,7 +127,57 @@ class TestInstallerScript(unittest.TestCase):
         start = self.script.index("function PrepareToInstall")
         body = self.script[start:self.script.index("end;\n\n", start)]
         self.assertIn("Result := 'KíLín could not be installed.", body)
-        self.assertIn("DelTree(Runtime", body)
+        self.assertIn("if not RollbackRuntime() then", body)
+        rollback = self.script.split("function RollbackRuntime()")[1]
+        rollback = rollback.split("procedure CommitRuntime()")[0]
+        self.assertIn("DelTree(Runtime, True, True, True)", rollback)
+        self.assertIn("Result := RestoreRuntime(Runtime)", rollback)
+
+    def test_reinstall_preserves_runtime_before_starting_uv(self) -> None:
+        body = self.script.split("function PrepareToInstall(")[1]
+        body = body.split("procedure DeinitializeSetup()")[0]
+        self.assertIn("SetupMutex=KiLinSetup-", self.script)
+        self.assertIn("Result := Runtime + '.rollback';", self.script)
+        restore = body.index("if not RestoreRuntime(Runtime) then")
+        preserve = body.index("if not RenameFile(Runtime, Backup) then")
+        pending = body.index("RuntimePending := True;")
+        install = body.index("RunUv(Uv, 'venv")
+        self.assertLess(restore, preserve)
+        self.assertLess(preserve, pending)
+        self.assertLess(pending, install)
+        self.assertNotIn("DelTree(Runtime,", body)
+        self.assertIn("Could not preserve the previous runtime", body)
+
+    def test_rollback_keeps_backup_if_restore_cannot_finish(self) -> None:
+        restore = self.script.split("function RestoreRuntime(")[1]
+        restore = restore.split("function RollbackRuntime()")[0]
+        self.assertIn("if not DirExists(Backup) then Exit;", restore)
+        remove = "if not DelTree(Runtime, True, True, True) then Exit;"
+        self.assertIn(remove, restore)
+        self.assertLess(restore.index(remove),
+                        restore.index("RenameFile(Backup, Runtime)"))
+        self.assertNotIn("DelTree(Backup", restore)
+        rollback = self.script.split("function RollbackRuntime()")[1]
+        rollback = rollback.split("procedure CommitRuntime()")[0]
+        self.assertIn("if not RuntimePending then Exit;", rollback)
+        self.assertIn("if Result then\n    RuntimePending := False", rollback)
+        self.assertIn("Runtime rollback incomplete", rollback)
+        deinit = self.script.split("procedure DeinitializeSetup()")[1]
+        deinit = deinit.split("procedure CurStepChanged(")[0]
+        self.assertIn("if RuntimePending then\n    RollbackRuntime();", deinit)
+
+    def test_backup_is_retired_only_after_successful_setup(self) -> None:
+        commit = self.script.split("procedure CommitRuntime()")[1]
+        commit = commit.split("function Spec(")[0]
+        self.assertIn("RuntimePending := False;", commit)
+        self.assertIn("RenameFile(Backup, Runtime + '.retired')", commit)
+        self.assertNotIn("DelTree(Backup", commit)
+        cleanup = self.script.split("procedure CurStepChanged(")[1]
+        self.assertLess(cleanup.index("if CurStep <> ssPostInstall then"),
+                        cleanup.index("CommitRuntime();"))
+        self.assertLess(cleanup.index("CommitRuntime();"),
+                        cleanup.index("DelTree("))
+        self.assertIn("ExtractFileExt(Found.Name)) <> '.rollback'", cleanup)
 
     def test_repair_variables_match_the_application(self) -> None:
         from kilin.gui._paths import APP_INSTALL_SPEC, APP_INSTALL_UV
@@ -162,6 +214,29 @@ class TestInstallerScript(unittest.TestCase):
         self.assertNotIn("LicenseFile=", self.script)
         self.assertTrue((ROOT / "kilin/gui/terms.txt").is_file())
 
+    def test_builder_canonical_version_pattern(self) -> None:
+        """Check the builder's explicit, case-sensitive ASCII syntax."""
+
+        source = BUILDER.read_text(encoding="utf-8")
+        pattern = re.search(r"^\$releasePattern = '([^']+)'$", source,
+                            re.MULTILINE)
+        self.assertIsNotNone(pattern)
+        # .NET's strict end-of-string anchor is \z. Python's fullmatch
+        # imposes the same requirement independently of its anchor syntax.
+        regex = pattern.group(1).removesuffix(r"\z")
+        self.assertIn("-cnotmatch $releasePattern", source)
+        self.assertTrue(pattern.group(1).endswith(r"\z"))
+        for version in ("0.1.0", "0.1.0b1", "0.1.0b999", "0.1.0rc1",
+                        "0.1.0rc999", "10.20.30"):
+            with self.subTest(version=version):
+                self.assertIsNotNone(re.fullmatch(regex, version))
+        for version in ("0.1.0b0", "0.1.0rc0", "0.1.0b02", "0.1.0rc02",
+                        "00.1.0", "0.01.0", "0.1.00", "0.1.0b1000",
+                        "0.1.0rc1000", "0.1.0B2", "0.1.0RC2",
+                        "0.1.0b\u0662", "0.1.0.dev1", "0.1.0\n"):
+            with self.subTest(version=version):
+                self.assertIsNone(re.fullmatch(regex, version))
+
 
 @unittest.skipUnless(POWERSHELL, "PowerShell is not available.")
 class TestInstallerBuilder(unittest.TestCase):
@@ -179,6 +254,48 @@ class TestInstallerBuilder(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Build the Windows installer on Windows", result.stderr)
+
+    def test_builder_validates_before_touching_staging(self) -> None:
+        """Exercise the actual PowerShell entry point without build tools."""
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            builder = root / "setup" / "windows" / BUILDER.name
+            builder.parent.mkdir(parents=True)
+            shutil.copyfile(BUILDER, builder)
+            manifest = root / "pyproject.toml"
+            stage = root / "dist" / ".kilin-windows"
+            stage.mkdir(parents=True)
+            sentinel = stage / "preserve.txt"
+            for version, valid in (
+                ("0.1.0b0", False), ("0.1.0b02", False),
+                ("0.1.0rc1000", False), ("00.1.0", False),
+                ("0.1.0B2", False), ("0.1.0", True),
+                ("0.1.0b999", True), ("0.1.0rc999", True),
+            ):
+                with self.subTest(version=version):
+                    stage.mkdir(parents=True, exist_ok=True)
+                    sentinel.write_bytes(b"existing staging")
+                    manifest.write_text(
+                        f'[project]\nversion = "{version}"\n',
+                        encoding="utf-8",
+                    )
+                    result = subprocess.run(
+                        [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy",
+                         "Bypass", "-File", str(builder)],
+                        cwd=root, env={**os.environ, "OS": "Windows_NT",
+                                      "UV_BINARY": str(root / "missing-uv")},
+                        capture_output=True, text=True, errors="replace",
+                        timeout=30, check=False,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    if valid:
+                        self.assertIn("uv is needed", result.stderr)
+                    else:
+                        self.assertIn("Unsupported KiLin release version",
+                                      result.stderr)
+                        self.assertEqual(sentinel.read_bytes(),
+                                         b"existing staging")
 
 
 if __name__ == "__main__":

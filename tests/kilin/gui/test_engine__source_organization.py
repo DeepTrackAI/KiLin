@@ -185,6 +185,20 @@ class TestEngineSourceOrganization(unittest.TestCase):
         self.assertEqual(self.manifest.read_bytes(), before)
         self.session.refresh_source_metadata.assert_not_called()
 
+    def test_rebind_request_is_rejected_without_changes(self):
+        before = {p: p.read_bytes() for p in self.project.root.rglob("*")
+                  if p.is_file()}
+        for value in (False, True):
+            with self.subTest(rebind=value):
+                result = self.preview(rebind=value)
+                self.assertIn("error", result)
+                self.assertNotIn("preview_id", result)
+        self.assertEqual(before, {p: p.read_bytes()
+                                  for p in self.project.root.rglob("*")
+                                  if p.is_file()})
+        self.session.refresh_source_metadata.assert_not_called()
+        self.session.refresh_sources.assert_not_called()
+
     def test_initialize_is_explicit_and_never_repairs_corruption(self):
         self.manifest.unlink()
         self.assertIn("error", self.command("inspect"))

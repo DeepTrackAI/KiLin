@@ -312,12 +312,12 @@ class TestSourceChanges(unittest.TestCase):
         self.assertFalse((self.copies / "repository/a.py").exists())
 
     def test_files_without_stamps_are_skipped(self) -> None:
-        """Copies imported before stamps existed cannot be compared."""
+        """Valid partial inventories have no baseline for unstamped copies."""
 
         manifest = self.project.root / "sources.json"
         payload = json.loads(manifest.read_text(encoding="utf-8"))
         for record in payload["sources"]:
-            del record["stamps"]
+            record["stamps"] = {}
         manifest.write_text(json.dumps(payload), encoding="utf-8")
         self._write(self.folder / "a.py", "x = 22\n", 2)
         self._changes()

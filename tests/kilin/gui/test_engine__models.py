@@ -39,7 +39,7 @@ class TestEngineModelTransitions(unittest.TestCase):
         source.write_text("Original document about memory.", encoding="utf-8")
         user_preferences = patch.dict(
             "os.environ",
-            {"KILIN_DEFAULTS_FILE": str(self.root / "preferences.json")},
+            {"KILIN_PREFERENCES_FILE": str(self.root / "preferences.json")},
         )
         user_preferences.start()
         self.addCleanup(user_preferences.stop)

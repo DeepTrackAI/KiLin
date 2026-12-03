@@ -232,13 +232,16 @@ class TestDistributionReadme(unittest.TestCase):
         (self.root / "README.pypi.md").write_text(
             self.description, encoding="utf-8"
         )
+        (self.root / "LICENSE").write_bytes(b"Apache License\n")
         self.wheel = self.dist / "kilin-0.1.0b1-py3-none-any.whl"
         self.sdist = self.dist / "kilin-0.1.0b1.tar.gz"
         self.write_wheel(self.description)
         self.write_sdist()
 
-    def write_wheel(self, description: str) -> None:
-        """Write a wheel fixture with the supplied description.
+    def write_wheel(
+        self, description: str, *, include_tests: bool = False
+    ) -> None:
+        """Write a wheel fixture with the description and optional tests.
 
         """
 
@@ -250,14 +253,22 @@ class TestDistributionReadme(unittest.TestCase):
         ).encode("utf-8") + description.encode("utf-8")
         with zipfile.ZipFile(self.wheel, mode="w") as archive:
             archive.writestr("kilin-0.1.0b1.dist-info/METADATA", metadata)
+            archive.writestr(
+                "kilin-0.1.0b1.dist-info/licenses/LICENSE",
+                (self.root / "LICENSE").read_bytes(),
+            )
+            if include_tests:
+                archive.writestr("tests/setup/test_example.py", b"")
 
-    def write_sdist(self, *, include_pypi: bool = True) -> None:
-        """Write a minimal source archive with both root READMEs.
+    def write_sdist(
+        self, *, include_pypi: bool = True, include_tests: bool = False
+    ) -> None:
+        """Write a minimal source archive with optional development tests.
 
         """
 
         with tarfile.open(self.sdist, mode="w:gz") as archive:
-            names = ["README.md"]
+            names = ["README.md", "LICENSE"]
             if include_pypi:
                 names.append("README.pypi.md")
             for name in names:
@@ -265,6 +276,11 @@ class TestDistributionReadme(unittest.TestCase):
                 item = tarfile.TarInfo(f"kilin-0.1.0b1/{name}")
                 item.size = len(data)
                 archive.addfile(item, io.BytesIO(data))
+            if include_tests:
+                item = tarfile.TarInfo(
+                    "kilin-0.1.0b1/tests/test_example.py"
+                )
+                archive.addfile(item, io.BytesIO(b""))
 
     def test_matching_metadata_is_accepted(self):
         """The distribution verifier accepts matching package files.
@@ -289,6 +305,28 @@ class TestDistributionReadme(unittest.TestCase):
 
         self.write_sdist(include_pypi=False)
         with self.assertRaisesRegex(AssertionError, "root README.pypi.md"):
+            verify_distributions(self.root, self.dist)
+
+    def test_wheel_development_tests_are_rejected(self):
+        """A wheel must not ship the repository-level test suite.
+
+        """
+
+        self.write_wheel(self.description, include_tests=True)
+        with self.assertRaisesRegex(
+            AssertionError, "Wheel contains development tests"
+        ):
+            verify_distributions(self.root, self.dist)
+
+    def test_sdist_development_tests_are_rejected(self):
+        """Do not publish incomplete development tests in the sdist.
+
+        """
+
+        self.write_sdist(include_tests=True)
+        with self.assertRaisesRegex(
+            AssertionError, "Sdist contains development tests"
+        ):
             verify_distributions(self.root, self.dist)
 
 

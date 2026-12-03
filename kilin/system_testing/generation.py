@@ -347,9 +347,8 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     recording = staging / f"{experiment}_recording"
     relocated = staging / f"{experiment}_relocated_recording"
     # Run the complete script once. Preserve failed or unfinished attempts.
-    legacy = (workspaces / recording.name, workspaces / relocated.name)
     protected = (original, replay, recording, relocated,
-                 receipt_path(original), *legacy)
+                 receipt_path(original))
     if staging.is_symlink() or (staging.exists() and not staging.is_dir()):
         raise ValueError(f"Expected a real staging directory: {staging}")
     if workspaces.is_symlink() or not workspaces.is_dir():

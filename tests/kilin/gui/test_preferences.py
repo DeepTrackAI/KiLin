@@ -37,7 +37,7 @@ class TestGUIPreferences(unittest.TestCase):
         self.root = Path(temporary.name)
         self.path = self.root / "config" / "preferences.json"
         self.override = patch.dict(
-            "os.environ", {"KILIN_DEFAULTS_FILE": str(self.path)}
+            "os.environ", {"KILIN_PREFERENCES_FILE": str(self.path)}
         )
         self.override.start()
         self.addCleanup(self.override.stop)

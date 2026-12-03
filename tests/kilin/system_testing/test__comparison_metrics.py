@@ -297,5 +297,93 @@ class TestInferenceAndPerformance(unittest.TestCase):
             "tokens_per_second"], 1000 * 10 / 600)
 
 
+    def test_throughput_includes_pytorch_generated_token_ids(self):
+        events = (
+            _event(1, "llm.call.input", {**self.input, "backend": "torch",
+                                        "device": "cpu"}),
+            _event(2, "llm.call.output", {
+                **self.output, "output_token_count_source":
+                "generated_token_ids", "output_token_count": 50,
+                "reply_duration_ms": 2500,
+            }, duration=2000),
+        )
+        result = performance_summary(events)
+        self.assertEqual(result["output_tokens"], dict(
+            recorded_total=50, available=1, total=1))
+        self.assertEqual(result["throughput"]["generation"], dict(
+            tokens=50, duration_ms=2000., tokens_per_second=25.,
+            available=1, total=1))
+        self.assertEqual(result["throughput"]["reply"], dict(
+            tokens=50, duration_ms=2500., tokens_per_second=20.,
+            available=1, total=1))
+
+    def test_throughput_aggregates_measured_counts_across_backends(self):
+        events = []
+        observations = (
+            ("mlx", "generated_tokens", 10, 500, 600),
+            ("torch", "generated_token_ids", 50, 2000, 2400),
+            ("torch", "retokenized_decoded_text", 100, 100, 150),
+            ("mlx", "unknown", 200, 100, 150),
+            ("mlx", None, 300, 100, 150),
+        )
+        for index, (backend, source, tokens, generation, reply) in enumerate(
+                observations):
+            call_id = f"call-{index}"
+            events.extend((
+                _event(2 * index + 1, "llm.call.input", {
+                    **self.input, "call_id": call_id, "backend": backend,
+                }),
+                _event(2 * index + 2, "llm.call.output", {
+                    **self.output, "call_id": call_id,
+                    "output_token_count_source": source,
+                    "output_token_count": tokens, "reply_duration_ms": reply,
+                }, duration=generation),
+            ))
+        result = performance_summary(tuple(events))
+        self.assertEqual(result["output_tokens"], dict(
+            recorded_total=660, available=5, total=5))
+        self.assertEqual(result["throughput"]["generation"], dict(
+            tokens=60, duration_ms=2500., tokens_per_second=24.,
+            available=2, total=5))
+        self.assertEqual(result["throughput"]["reply"], dict(
+            tokens=60, duration_ms=3000., tokens_per_second=20.,
+            available=2, total=5))
+
+    def test_throughput_preserves_unavailable_measurements(self):
+        for source in ("generated_tokens", "generated_token_ids"):
+            for tokens, generation, reply in (
+                    (None, 500, 600), (10, None, None), (10, 0, 0)):
+                with self.subTest(source=source, tokens=tokens,
+                                  generation=generation, reply=reply):
+                    events = (
+                        _event(1, "llm.call.input", self.input),
+                        _event(2, "llm.call.output", {
+                            **self.output, "output_token_count": tokens,
+                            "output_token_count_source": source,
+                            "reply_duration_ms": reply,
+                        }, duration=generation),
+                    )
+                    result = performance_summary(events)
+                    for kind in ("generation", "reply"):
+                        self.assertEqual(result["throughput"][kind], dict(
+                            tokens=None, duration_ms=None,
+                            tokens_per_second=None, available=0, total=1))
+
+            # A genuine zero-token observation is measured, not missing.
+            with self.subTest(source=source, tokens=0):
+                events = (
+                    _event(1, "llm.call.input", self.input),
+                    _event(2, "llm.call.output", {
+                        **self.output, "output_token_count": 0,
+                        "output_token_count_source": source,
+                    }, duration=500),
+                )
+                result = performance_summary(events)
+                for kind, duration in (("generation", 500.), ("reply", 600.)):
+                    self.assertEqual(result["throughput"][kind], dict(
+                        tokens=0, duration_ms=duration, tokens_per_second=0.,
+                        available=1, total=1))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,7 +53,7 @@ _OPERATIONS = {
     "apply": {"preview_id"},
     "preview": {"revision", "sha256", "edits", "organization",
                 "adopt_type_defaults", "role_mapping", "relation_mapping",
-                "rebind", "adopt_detector_versions"},
+                "adopt_detector_versions"},
 }
 
 
@@ -230,7 +230,7 @@ def _validate_transition(before: SourceManifest, after: SourceManifest,
     from kilin.gui._source_organization import _edits
     from kilin.source_organization import parse_source_organization
 
-    for flag in ("adopt_type_defaults", "adopt_detector_versions", "rebind"):
+    for flag in ("adopt_type_defaults", "adopt_detector_versions"):
         _require(flag not in request or type(request[flag]) is bool,
                  "Invalid semantic preview flag.")
     adoption = request.get("adopt_type_defaults", False)
@@ -268,8 +268,7 @@ def _validate_transition(before: SourceManifest, after: SourceManifest,
     elif detectors:
         candidate = replace(candidate, organization=new)
     candidate = _propose(candidate, tuple(sorted(selected)),
-                         before.source_root, _edits(request.get("edits", [])),
-                         rebind=request.get("rebind", False))
+                         before.source_root, _edits(request.get("edits", [])))
     _require(candidate.source_root == after.source_root and
              set(candidate.files) == set(after.files) and
              set(candidate.unresolved) == set(after.unresolved) and

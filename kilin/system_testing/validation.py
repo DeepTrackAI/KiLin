@@ -34,6 +34,7 @@ from pathlib import Path
 
 import kilin
 from kilin._trace_project import OPERATION_RECORDING_VERSION
+from kilin.conversation_format import validate_conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.models import (
     MessageFeedback,
@@ -469,12 +470,12 @@ class _SourceHistory:
             origins = {}
             for record in records:
                 source, name = record["original"], record["name"]
-                kind = record.get("kind")
+                kind = record["kind"]
                 destination = f"sources/{name}"
                 origins[source] = (destination, kind)
                 _require(not record.get("versions"),
                          "Reference contains replaced source versions.")
-                for relative in record.get("files", []):
+                for relative in record["files"]:
                     path = destination if kind == "file" else (
                         f"{destination}/{relative}")
                     observed[path] = (source, kind, relative)
@@ -998,6 +999,7 @@ class _ConversationHistory:
         copies = {}
         for path, state in recording.states.items():
             try:
+                validate_conversation_state(state)
                 identifier = _text(state.get("conversation_id"))
                 _require(identifier not in actual,
                          "Duplicate conversation ID.")
@@ -1032,13 +1034,6 @@ class _ConversationHistory:
                              and type(checkpoint.get("turn_count")) is int
                              and checkpoint["turn_count"] == len(turns),
                              "Invalid saved checkpoint metadata.")
-                    content = {"system_prompt": state.get("system_prompt"),
-                               "turns": turns}
-                    digest = sha256(json.dumps(content, sort_keys=True,
-                                    ensure_ascii=False).encode("utf-8")
-                                    ).hexdigest()
-                    _require(checkpoint.get("conversation_sha256") == digest,
-                             "Saved conversation content hash mismatch.")
                 else:
                     _require(state.get("checkpoint") is None,
                              "Checkpoint exists without recorded identity.")

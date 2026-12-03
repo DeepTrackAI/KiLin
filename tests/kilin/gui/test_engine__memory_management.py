@@ -44,6 +44,7 @@ class TestEngineMemoryManagement(unittest.TestCase):
         )
         path = self.store.state_path(self.conversation)
         data = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(data)["system_prompt"] = "Use project sources."
         conversation_state(data)["turns"] = [rag._turn_to_data(self.turn)]
         path.write_text(json.dumps(data), encoding="utf-8")
         self.checkpoint = path.read_bytes()
@@ -164,6 +165,37 @@ class TestEngineMemoryManagement(unittest.TestCase):
                 self.assertEqual(self.feedback.path.read_bytes(), before)
         self.engine.memory_messages(str(self.root / "foreign"))
         self.assertIn("error", self.events[-1])
+
+    def test_invalid_revisions_cannot_mutate_feedback(self):
+        """Require the GUI revision before creating or changing feedback."""
+
+        feedback = self.feedback
+        path = self.store.state_path(self.conversation)
+        checkpoint = path.read_bytes()
+        for revision in (None, "", True, 17, "0" * 63, "g" * 64):
+            with self.subTest(revision=revision, existing=False):
+                self.engine.set_memory_exclusion(
+                    self._request(revision=revision)
+                )
+                self.assertEqual(self.events[-1]["event"],
+                                 "memory_exclusion")
+                self.assertIn("error", self.events[-1])
+                self.assertFalse(feedback.path.exists())
+                self.assertEqual(path.read_bytes(), checkpoint)
+
+        # An intervening update must not be overwritten without a revision.
+        self.engine.set_memory_exclusion(self._request())
+        before = feedback.path.read_bytes()
+        for revision in (None, "", True, 17, "0" * 63, "g" * 64):
+            with self.subTest(revision=revision, existing=True):
+                self.engine.set_memory_exclusion(
+                    self._request(revision=revision, excluded=False)
+                )
+                self.assertEqual(self.events[-1]["event"],
+                                 "memory_exclusion")
+                self.assertIn("error", self.events[-1])
+                self.assertEqual(feedback.path.read_bytes(), before)
+                self.assertEqual(path.read_bytes(), checkpoint)
 
     def test_generation_and_archival_block_mutations(self):
         self.engine._answering = True

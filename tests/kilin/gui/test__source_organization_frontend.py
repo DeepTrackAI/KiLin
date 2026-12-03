@@ -37,7 +37,7 @@ Object.assign(panel, {
   dropTargetsChanged() {},
   element(id) {
     if (!fields.has(id)) fields.set(id, {value: "", checked: false,
-      type: ["adopt-type", "adopt-detectors", "rebind"].includes(id)
+      type: ["adopt-type", "adopt-detectors"].includes(id)
         ? "checkbox" : "text"});
     return fields.get(id);
   },
@@ -158,11 +158,11 @@ assert.deepEqual(Object.keys(base).sort(), ["edits", "revision", "sha256"]);
 panel.element("roles").value += "\nnew_role";
 panel.element("default-role").value = "new_role";
 panel.element("role-mapping").value = '{"primary":"new_role"}';
-panel.element("rebind").checked = true;
 const changed = panel.previewFields();
 assert.equal(changed.organization.default_role, "new_role");
 assert.deepEqual(changed.role_mapping, {primary: "new_role"});
-assert.equal(changed.rebind, true);
+assert.equal(Object.hasOwn(changed, "rebind"), false);
+assert.equal(panel.settingsFields().includes("rebind"), false);
 assert.deepEqual(panel.inspection, accepted);
 panel.element("adopt-type").checked = true;
 assert.equal(panel.previewFields().organization, undefined);

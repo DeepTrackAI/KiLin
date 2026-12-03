@@ -71,7 +71,7 @@ class TestEngineReadiness(unittest.TestCase):
             replacement = "example/Qwen3-8B-MLX-4bit"
             with patch.dict(
                 os.environ,
-                {"KILIN_DEFAULTS_FILE": str(preference_file)},
+                {"KILIN_PREFERENCES_FILE": str(preference_file)},
             ):
                 required = required_models("mlx")
                 self.assertIn(missing_model, required)
@@ -135,7 +135,7 @@ class TestPreferredBackendSetup(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         settings = patch.dict(
             os.environ,
-            {"KILIN_DEFAULTS_FILE": str(self.root / "preferences.json")},
+            {"KILIN_PREFERENCES_FILE": str(self.root / "preferences.json")},
         )
         settings.start()
         self.addCleanup(settings.stop)

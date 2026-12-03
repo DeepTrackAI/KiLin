@@ -223,7 +223,7 @@ class TestSourceManifest(unittest.TestCase):
         self.assertEqual(reset.snapshot.manifest.relations, ())
         self.assertEqual(self.role(self.a).role, "unassigned")
 
-    def test_rebind_does_not_reactivate_same_named_files(self):
+    def test_changed_root_is_rejected_without_reactivating_sources(self):
         self.edit(RoleEdit(self.a, "primary"),
                   RelationEdit(self.c, self.a, "bibliography_for"))
         new = self.root / "new-corpus"
@@ -231,25 +231,46 @@ class TestSourceManifest(unittest.TestCase):
         for name in (self.a, self.c, "fresh.md"):
             (new / name).write_text("different\n", encoding="utf-8")
         self.change_root(new)
-        inspected = inspect_source_manifest(self.project)
-        self.assertFalse(inspected.binding_matches)
-        self.assertEqual(inspected.active_files, ())
-        self.assertEqual(inspected.active_relations, ())
-        with self.assertRaisesRegex(SourceManifestConflict, "rebind"):
-            self.reconcile()
-        result = self.edit(rebind=True)
-        self.assertEqual(result.snapshot.manifest.source_root.base, "absolute")
-        self.assertEqual(
-            {r.reason for r in result.snapshot.manifest.unresolved},
-            {"root_rebound"},
-        )
-        self.assertEqual(self.role("fresh.md").role, "unassigned")
-        self.assertEqual(inspect_source_manifest(self.project)
-                         .active_relations, ())
-        self.edit(ResolveSourceEdit(self.a), ResolveSourceEdit(self.c))
-        self.assertEqual(self.role(self.a).role, "unassigned")
-        self.assertEqual(read_source_manifest(self.project).manifest.relations,
-                         ())
+        before = {p: p.read_bytes() for p in self.root.rglob("*")
+                  if p.is_file()}
+        for operation in (lambda: inspect_source_manifest(self.project),
+                          self.reconcile):
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(ValueError, "sources"):
+                    operation()
+        with self.assertRaises(TypeError):
+            self.edit(rebind=True)
+        self.assertEqual(before, {p: p.read_bytes()
+                                  for p in self.root.rglob("*")
+                                  if p.is_file()})
+
+    def test_retired_root_bindings_and_format_are_rejected(self):
+        self.edit(RoleEdit(self.a, "primary"))
+        baseline = self.data()
+        invalid = [
+            {"format": "kilin-source-manifest-v1"},
+            {"unresolved": [{"path": self.a, "reason": "root_rebound"}]},
+        ]
+        invalid.extend({"source_root": root} for root in (
+            {"base": "absolute", "path": self.root.as_posix()},
+            {"base": "project", "path": "."},
+            {"base": "project", "path": "documents"},
+            {"base": "project", "path": "./sources"},
+            {"base": "project", "path": "sources/"},
+            {"base": "project", "path": "sources", "old": True},
+        ))
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                self.write({**baseline, **changes})
+                before = {p: p.read_bytes() for p in self.root.rglob("*")
+                          if p.is_file()}
+                with self.assertRaises(ValueError):
+                    read_source_manifest(self.project)
+                with self.assertRaises(ValueError):
+                    self.reconcile()
+                self.assertEqual(before, {p: p.read_bytes()
+                                          for p in self.root.rglob("*")
+                                          if p.is_file()})
 
     def test_relative_binding_survives_workspace_move(self):
         self.edit(RoleEdit(self.a, "primary"))
@@ -591,27 +612,28 @@ class TestCreationAndFormat(unittest.TestCase):
                 kilin.initialize_project(destination, "code")
         self.assertFalse(destination.exists())
 
-    def test_exact_root_exclusions_preserve_nested_and_external_names(self):
+    def test_canonical_scans_preserve_metadata_named_user_files(self):
         project = kilin.initialize_project(self.root / "project", "code")
-        nested = project.root / "nested"
+        nested = project.source / "nested"
         nested.mkdir()
         for name in (SOURCE_MANIFEST_FILE, ".source_manifest.json.lock"):
             (nested / name).write_text("nested user data", encoding="utf-8")
         lock = project.root / ".source_manifest.json.lock"
         lock.write_text("stable lock", encoding="utf-8")
-        report = scan_repository(project.root, extensions=[".json", ".lock"],
+        report = scan_repository(project.source, extensions=[".json", ".lock"],
                                  exclude_paths=source_scan_exclusions(
-                                     project.root, project.root))
+                                     project.root, project.source))
         self.assertEqual(set(report["selected_files"]), {
             "nested/source_manifest.json", "nested/.source_manifest.json.lock",
         })
-        self.assertEqual(source_scan_exclusions(project.root, nested), ())
-        outer = scan_repository(self.root, extensions=[".json", ".lock"],
-                                exclude_paths=source_scan_exclusions(
-                                    project.root, self.root))
-        self.assertNotIn("project/source_manifest.json",
-                         outer["selected_files"])
-        self.assertIn("project/nested/source_manifest.json",
+        for source in (project.root, nested, self.root):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(ValueError, "sources"):
+                    source_scan_exclusions(project.root, source)
+        # The standalone scanner has no project-specific metadata policy.
+        outer = scan_repository(self.root, extensions=[".json", ".lock"])
+        self.assertIn("project/source_manifest.json", outer["selected_files"])
+        self.assertIn("project/sources/nested/source_manifest.json",
                       outer["selected_files"])
 
     def test_independent_format_owner_and_public_exports(self):

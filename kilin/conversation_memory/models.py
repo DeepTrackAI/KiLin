@@ -153,8 +153,8 @@ def require_saved_turn_ids(turns: object) -> tuple[str, ...]:
 
     Notes
     -----
-    This is not a migration or a full answer/evidence parser. It ensures
-    branches cannot duplicate an obsolete identity-less checkpoint.
+    This checks turn identities without parsing full answers or evidence.
+    Branches require a present and distinct identity for every saved turn.
 
     """
 

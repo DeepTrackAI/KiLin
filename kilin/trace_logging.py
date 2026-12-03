@@ -130,7 +130,6 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
-import json
 import os
 from pathlib import Path
 import platform
@@ -168,6 +167,8 @@ from kilin.conversation_format import (
     CONVERSATION_SESSION_TITLE,
     conversation_state,
     new_conversation_session,
+    read_conversation_json,
+    validate_conversation_state,
 )
 
 __all__ = [
@@ -483,7 +484,6 @@ class TraceLogger:
         self.output_path = _trace_path(
             config.output_path,
             Path(default_directory),
-            self.trace_id,
         )
         directory = project_trace_directory(
             self.output_path, project_directory
@@ -517,9 +517,14 @@ class TraceLogger:
         if scope == "conversation":
             self._file_lock.acquire()
         try:
-            if scope == "conversation" and self.output_path.is_file():
+            if scope == "conversation" and self.output_path.exists():
+                if not self.output_path.is_file():
+                    raise ValueError(
+                        "The conversation trace is invalid: "
+                        "expected a regular file."
+                    )
                 try:
-                    existing = json.loads(
+                    existing = read_conversation_json(
                         self.output_path.read_text(encoding="utf-8")
                     )
                     # Validate before the constructor writes its first event.
@@ -538,10 +543,10 @@ class TraceLogger:
                         )
                     )
                 except (
-                    OSError, json.JSONDecodeError, TypeError, KeyError
+                    OSError, ValueError, TypeError, KeyError
                 ) as error:
                     raise ValueError(
-                        "The conversation trace is invalid."
+                        f"The conversation trace is invalid: {error}"
                     ) from error
             # Keep prior trace state immutable during current writes.
             self._conversation = deepcopy(self._conversation)
@@ -1074,17 +1079,19 @@ class TraceLogger:
         Parameters
         ----------
         data: Mapping[str, object]
-            Optional event or conversation-state mapping. Values are converted
-            through the implemented JSON conversion helper.
+            Partial current conversation-state mapping. Omitted fields are
+            retained; the complete merged state must satisfy its schema.
 
         Raises
         ------
+        ValueError
+            If the merged state violates the current persisted schema.
         OSError
             If the direct state rewrite fails.
 
         Notes
         -----
-        Merges converted fields into a candidate state under the event lock
+        Copies fields without scalar coercion into a candidate under the lock
         and writes it atomically. If serialization or writing fails, the
         previous in-memory state is restored so subsequent events cannot
         accidentally commit the failed checkpoint. Omitted fields are kept.
@@ -1096,14 +1103,16 @@ class TraceLogger:
             raise ValueError(
                 "Project traces cannot store conversation state."
             )
-        changes = {
-            str(key): _json_value(value) for key, value in data.items()
-        }
+        if not isinstance(data, Mapping):
+            raise ValueError("Conversation state updates must be mappings.")
+        changes = dict(data)
         with self._lock:
             if self._closed:
                 raise RuntimeError("This trace logger is closed.")
             previous = self._conversation
-            self._conversation = {**previous, **changes}
+            candidate = deepcopy({**previous, **changes})
+            validate_conversation_state(candidate)
+            self._conversation = candidate
             try:
                 self._write_readable_trace()
             except BaseException:
@@ -1648,8 +1657,8 @@ class NullTraceLogger:
         Parameters
         ----------
         data: Mapping[str, object]
-            Optional event or conversation-state mapping. Values are converted
-            through the implemented JSON conversion helper.
+            Supplied resumable-state fields. This sink does not inspect or
+            retain them; the caller owns persistence when tracing is disabled.
 
         """
 
@@ -1873,7 +1882,6 @@ def _project_trace_logger(
 def _trace_path(
     configured: str | Path | None,
     default_directory: Path,
-    trace_id: str,
 ) -> Path:
     """Resolve a configured trace path or choose a timestamped JSON filename.
 
@@ -1884,9 +1892,6 @@ def _trace_path(
     default_directory: pathlib.Path
         Fallback output directory when the configuration does not name an exact
         JSON file.
-    trace_id: str
-        Logger correlation identifier. This parameter is retained by the helper
-        signature but is not used to construct the path.
 
     Returns
     -------
@@ -1898,7 +1903,7 @@ def _trace_path(
     -----
     Directory-based names use a UTC timestamp with microseconds. The helper
     neither checks for collisions nor reserves the file. An exact .json path
-    may already exist. The trace_id argument does not participate in naming.
+    may already exist.
 
     """
 
@@ -2068,9 +2073,10 @@ def _numbered_record_offset(records: object, pattern: str) -> int:
 
     Notes
     -----
-    Use the highest number rather than the number of records: saved traces may
-    contain gaps, legacy names, or keys wider than the usual padding. The
-    result is captured once per logger so repeated writes use a fixed offset.
+    Use the highest matching number rather than the number of records:
+    numbering can contain gaps, and keys can exceed the usual numeric
+    padding. The result is captured once per logger so repeated writes use
+    a fixed offset.
 
     """
 

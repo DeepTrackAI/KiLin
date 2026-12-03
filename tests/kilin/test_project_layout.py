@@ -261,24 +261,19 @@ class TestProjectLayout(unittest.TestCase):
             self.assertIn(f"{name}/", listed)
             self.assertNotIn(name, listed)
 
-    def test_root_source_excludes_metadata_not_external_files(self) -> None:
-        """Internal profile and manifests are excluded only at project root."""
+    def test_canonical_source_scan_keeps_user_metadata_names(self) -> None:
+        """Workspace metadata is outside sources; user names stay selected."""
 
         from kilin.project import configure_project
 
         root = self._project("code")
-        profile = root / "profile.ini"
-        profile.write_text(
-            profile.read_text(encoding="utf-8").replace(
-                "source = sources", "source = ."
-            ), encoding="utf-8",
-        )
         project = configure_project(
             root, {"extensions": [".py", ".ini", ".json"]}
         )
-        (root / "analysis.py").write_text("x = 1\n", encoding="utf-8")
         (root / "sources.json").write_text("{}\n", encoding="utf-8")
         (root / "source_snapshot.json").write_text("{}\n", encoding="utf-8")
+        for name in ("analysis.py", "profile.ini", "sources.json"):
+            (project.source / name).write_text("source", encoding="utf-8")
         report = scan_repository(
             project.source,
             extensions=project.profile.extensions,
@@ -286,8 +281,10 @@ class TestProjectLayout(unittest.TestCase):
                 project.root, project.source
             ),
         )
-        self.assertEqual(report["selected_files"], ["analysis.py"])
-
+        self.assertEqual(
+            report["selected_files"],
+            ["analysis.py", "profile.ini", "sources.json"],
+        )
         external = self.root / "external"
         external.mkdir()
         (external / "profile.ini").write_text("[external]\n", encoding="utf-8")
@@ -299,7 +296,8 @@ class TestProjectLayout(unittest.TestCase):
             external_report["selected_files"],
             ["profile.ini", "sources.json"],
         )
-
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(root, root)
 
     def test_managed_source_versions_are_not_automatically_scanned(
         self,
@@ -333,45 +331,37 @@ class TestProjectLayout(unittest.TestCase):
             report["selected_files"],
         )
 
-    def test_root_source_excludes_managed_templates_from_scans(self) -> None:
-        """Template Markdown is not indexed when source equals project root."""
+    def test_managed_templates_are_outside_canonical_source_scans(
+        self,
+    ) -> None:
+        """Only sources are scanned, including user-owned nested templates."""
 
         root = self._project("literature")
-        profile = root / "profile.ini"
-        text = profile.read_text(encoding="utf-8")
-        text = text.replace("source = sources", "source = .")
-        profile.write_text(text, encoding="utf-8")
         opened = open_project(root)
-        self.assertEqual(opened.source.resolve(), root.resolve())
-        (root / "study.md").write_text("# Source", encoding="utf-8")
+        (opened.source / "study.md").write_text("# Source", encoding="utf-8")
         (root / "memory/feedback.json").write_text(
             '{"records": "not a source"}', encoding="utf-8"
         )
         excluded = source_scan_exclusions(opened.root, opened.source)
         report = scan_repository(
-            opened.source,
-            extensions=(".md",),
-            exclude_paths=excluded,
+            opened.source, extensions=(".md",), exclude_paths=excluded,
         )
         self.assertEqual(report["selected_files"], ["study.md"])
-        self.assertIn("memory", excluded)
-        # An unrelated source directory named target is not managed.
-        target = root / "target"
+        self.assertEqual(excluded, (".kilin_versions",))
+        target = opened.source / "templates"
         target.mkdir()
         (target / "notes.md").write_text("# Notes", encoding="utf-8")
         report = scan_repository(
             opened.source, extensions=(".md",), exclude_paths=excluded,
         )
-        self.assertIn("target/notes.md", report["selected_files"])
-        self.assertEqual(
-            source_scan_exclusions(root, root / "external"), ()
-        )
+        self.assertIn("templates/notes.md", report["selected_files"])
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(root, root / "external")
 
-
-    def test_resolved_root_alias_still_excludes_managed_folders(
+    def test_resolved_workspace_alias_preserves_canonical_source_scans(
         self,
     ) -> None:
-        """Resolve filesystem aliases when applying source scan limits.
+        """A workspace alias still selects the same real sources directory.
 
         """
 
@@ -381,12 +371,23 @@ class TestProjectLayout(unittest.TestCase):
             alias.symlink_to(root, target_is_directory=True)
         except (NotImplementedError, OSError):
             self.skipTest("Symbolic links are unavailable")
-        exclusions = source_scan_exclusions(alias, root.resolve())
-        self.assertIn("templates", exclusions)
-        self.assertIn("outputs", exclusions)
-        self.assertEqual(
-            source_scan_exclusions(alias, self.root / "external"), ()
-        )
+        for project_path in (root, alias):
+            for source in (root.resolve() / "sources", alias / "sources"):
+                with self.subTest(root=project_path, source=source):
+                    exclusions = source_scan_exclusions(project_path, source)
+                    self.assertEqual(exclusions, (".kilin_versions",))
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(alias, self.root / "external")
+        # An alias of the source entry itself is not a workspace alias.
+        source = root / "sources"
+        alternate = root / "documents"
+        alternate.symlink_to(source, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "project's sources"):
+            source_scan_exclusions(alias, alternate)
+        source.rename(root / "real_sources")
+        source.symlink_to(root / "real_sources", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            source_scan_exclusions(alias, alias / "sources")
 
     def test_template_accessor_has_no_side_effects(self) -> None:
         """A tool helper cannot create folders or install templates."""

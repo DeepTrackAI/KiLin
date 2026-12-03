@@ -47,9 +47,12 @@ presentation state). Their lifetimes and owners must not be conflated.
 | Retrieval | `retrievals/` builds semantic, lexical, graph and optional source-card indexes, persists validated records, fuses rankings and identifies named-document context. |
 | Answering | `rag.py` coordinates an operation; `answering.py` routes intents and selects history; `chat.py` generates text; `embeddings.py` produces query/document vectors. |
 | Models | `runtime.py`, `model_defaults.py`, `huggingface.py`, `query_formats.py` choose backends, model IDs, cached snapshots and embedding-query formats. |
-| Tools | `tools/_registry.py` resolves configured built-in tool packages; `_contract.py` defines requests, context, and results; `_shared/` holds reusable private services. |
+| Tools | `tools/_registry.py` resolves configured distribution and trusted user tool packages; `_contract.py` defines requests, context, and results; `_shared/` holds reusable private services. |
+| Plugin lifecycle | `plugins/` owns extension discovery, validation, installation and deferred activation. |
 | Conversation | `conversations.py` owns the project catalog; `conversation_format.py` defines the stored state; `conversation_ownership.py` coordinates writers; `atomic_writes.py` replaces one file safely. |
+| Conversation memory | `conversation_memory/` owns feedback, derived memory indexing, retrieval and historical recall, independently of original source evidence. |
 | Diagnostics | `trace_logging.py` implements optional diagnostic events and shared conversation checkpoints; `docs/performance.md` describes trace-derived benchmarking. |
+| System testing | `system_testing/` validates recordings, generates references, replays recorded operations and compares results. |
 | Desktop | `gui/engine.py` orchestrates core operations; `window.py` owns Qt/QProcess/QWebChannel; `web/app.js` owns frontend state; supporting GUI modules own preferences/model choices/PDF rendering. |
 
 The [module map](module_map.md) assigns all implementation modules (including
@@ -60,11 +63,13 @@ architecture tables are explanatory, not an alternate API specification.
 ### Project-type identity
 
 `ProjectTypeId` identifies a validated `ProjectType` configuration;
-`ProjectProfile.type_id` selects it for a workspace. All packaged type
-definitions are available in deterministic filename order, including in
-the GUI. No particular type ID is mandatory. See
-[configuration](configuration.md#canonical-identifiers-and-schemas) for
-field names and [project workspaces](project_workspaces.md) for empty
+`ProjectProfile.type_id` selects it for a workspace. The catalog discovers
+distribution definitions first, followed by user definitions, in filename
+order within each group. Invalid definitions are inspectable but unavailable;
+distribution IDs take precedence over conflicting user IDs. No particular
+type ID is mandatory. See [extension interfaces](extension_interfaces.md#creating-a-project-type)
+for catalog behavior, [configuration](configuration.md#canonical-identifiers-and-schemas)
+for field names and [project workspaces](project_workspaces.md) for empty
 creation and later source import.
 
 ## Lifecycle of a project
@@ -77,16 +82,22 @@ creation and later source import.
    last. Opening saved state and later imports/synchronization are separate
    operations. See [workspace ownership](project_workspaces.md#creation-opening-and-explicit-updates)
    for collision and rollback rules, including empty projects.
-3. **Open session.** `RAGSession` resolves paths, acquires exclusive
-   conversation ownership, opens a trace or disabled-trace equivalent,
-   inspects source changes, builds or reuses ordinary and configured
-   source-card indexes, then constructs model sessions.
+3. **Open session.** `RAGSession` opens the project, resolves the
+   conversation path and establishes conversation ownership through the
+   trace or an explicit lock when tracing is disabled. It validates saved
+   conversation state before project diagnostics, indexing or model
+   construction. After preparing project diagnostics and selecting a
+   backend, it loads the embedding model, builds or reuses retrieval
+   indexes and prepares configured source cards. It then loads the main
+   answering model, restores conversation history and applicable saved
+   generation settings, and reports readiness.
 4. **Answer.** Project-type intents determine routing, history policy,
    retrieval mode and optional tool. Source-aware operations resolve the
    accepted semantic graph and physical selection under the effective policy.
    Logical grouping does not change physical evidence coordinates. Evidence
    and its provenance accompany the model or tool answer; successful turns
-   are checkpointed.
+   are checkpointed. Conversation memory provides separate historical
+   context, not additional original source evidence.
 5. **Resume.** Conversation selection and metadata are managed separately
    from loading an answer model. A session can change conversations without
    rebuilding indexes or models (subject to any encountered errors).
@@ -104,8 +115,9 @@ fails.
 
 A workspace is an organizational directory, **not a process security
 sandbox**. Core folders include `profile.ini`, `indexes/`, `logs/`,
-`outputs/`, and `templates/`. All new projects use `sources/`; saved
-profiles retain their recorded source path. Cumulative imports use
+`outputs/`, and `templates/`. All projects use the workspace's `sources/`
+folder; the profile must declare `source = sources` and cannot redirect
+source access to an alternative root. Cumulative imports use
 `sources.json` and single-origin mirrors use `source_snapshot.json` for
 provenance. The root `source_manifest.json` separately owns accepted roles,
 links, suppressions and organization settings; `indexes/index_source_state.json`

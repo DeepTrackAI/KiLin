@@ -82,14 +82,17 @@ JSON files. It **does not** read model weights or tokenizer vocabularies,
 compute hashes, contact the Hub, instantiate a tokenizer, or load a model.
 It is therefore suitable for repeated readiness checks, but can miss an
 unusual valid file layout or accept files whose contents are incompatible
-or corrupt. The actual backend loader remains responsible for loadability.
-The GUI's `cached`/`downloaded` labels mean *locally complete by these
-supported-file rules*, not *verified loadable*. This is distinct from the
-core's less restrictive `cached_model_snapshot()` lookup.
+or corrupt. The check establishes that at least one cached revision meets
+these rules, not that the revision subsequently selected by the backend
+will load successfully. The GUI's `cached`/`downloaded` labels mean
+*locally complete by these supported-file rules*, not *verified loadable*.
+The backend loader remains responsible for loadability. This is distinct
+from the core's less restrictive `cached_model_snapshot()` lookup.
 
-`ChatSession` passes `trust_remote_code=False` when loading tokenizers and
-models via supported backends. This is a useful precaution, **not** a
-security isolation guarantee. A model snapshot may still contain untrusted
+`ChatSession` supplies `trust_remote_code=False` through `tokenizer_config`
+to `mlx_lm.load()` for MLX, and explicitly to both tokenizer and causal
+language model loaders for PyTorch. These are useful precautions, **not**
+a security isolation guarantee. A model snapshot may still contain untrusted
 or malformed files, and a user may explicitly choose paths outside the
 standard cache. `revision` may be supplied to identify a model revision;
 separate code in `retrievals/model_identity.py` records the identity of the
@@ -102,14 +105,16 @@ exact default IDs and validation.
 
 ### GUI chat-template thinking probe
 
-`gui.model_catalog.thinking_switches()` renders the locally cached chat
-model's template once with `enable_thinking=True` and once with
+`gui.model_catalog.thinking_switches()` examines cached revisions in
+sorted order and uses the first template for which both renders succeed.
+It renders the template once with `enable_thinking=True` and once with
 `enable_thinking=False`, using one short sample prompt and a Jinja sandbox.
 It does not load a tokenizer or model, run inference, or use a model-name
 heuristic. A `True` result means that the two rendered prompts differ; a
-`False` result means they are identical for this test. Missing or failing
-templates give no result (unknown). Neither result verifies a model's
-reasoning capability, actual behavior, or runtime compatibility.
+`False` result means they are identical for this test. If no template can
+be rendered successfully, the result is unknown. Neither result verifies
+the behavior of every revision, reasoning capability, or runtime
+compatibility.
 
 The GUI labels these outcomes *thinking switch detected*, *no template
 switch detected*, and no label, respectively. The composer's Thinking
@@ -143,8 +148,13 @@ and the requested/effective CJK token policy.
 ### Context, history and streaming
 
 A tokenizer template, model context length, thinking tags, EOS behavior and
-backend streaming granularity can vary across models. A `max_new_tokens`
-cap truncates generation; it does not increase the model's context window.
+backend streaming granularity can vary across models. The generation
+budget is the explicit per-reply `max_new_tokens`, the session's configured
+`max_new_tokens`, or the remaining model context if neither is supplied,
+in that order. An explicit cap limits generation but does not increase
+the model's context window. KíLín does not automatically reduce an
+explicit budget to the remaining context; backend context constraints
+still apply.
 `reset()` clears conversational messages while preserving the loaded model;
 `restore_history()` replaces messages with validated records; `close()`
 releases model/tokenizer references and requests backend cache cleanup.
@@ -206,8 +216,9 @@ The input trace reports `cjk_blocking_requested`, `cjk_tokens_blocked`
 `cjk_suppressed_token_count`. These describe the mask, not proof that no CJK
 character can appear. `ChatSession(block_unrequested_cjk=False)`, or
 `block_unrequested_cjk = false` in a project's `[generation]` section,
-disables suppression. Existing profiles retain explicit values; profiles
-without the setting use the packaged default.
+disables suppression. The packaged default initializes new profiles;
+existing profiles must contain an explicit `block_unrequested_cjk` setting.
+An incomplete profile is rejected rather than repaired automatically.
 
 ## Embeddings and retrieval
 
@@ -236,11 +247,12 @@ session without changing `profile.ini`. Core callers do not need the GUI
 to read or update router configuration: use
 `kilin.read_router_model()` / `kilin.write_router_model()`.
 
-When `router_model` equals the
-answering model ID, the same model session can be shared; separate IDs can
-increase initial model-loading and memory costs. Router side calls are
-kept distinct from committed chat history. `router_reply()` exposes a
-controlled auxiliary model call (for example a conversation title).
+When `router_model` equals the answering model ID, the answering session
+also handles router calls. Otherwise, a separate router session is loaded
+lazily when first needed and reused. It can increase model-loading latency
+and memory use. Router side calls are kept distinct from committed chat
+history. `router_reply()` exposes a controlled auxiliary model call (for
+example a conversation title).
 
 Switching an active conversation keeps the project indexes and compatible
 loaded sessions. Switching a chat model has backend-specific constraints;
@@ -274,10 +286,15 @@ The project-wide `allow_download` setting is passed to this generator;
 source-card settings do not grant permission to download additional models.
 The scientific-paper kind uses the configured input-token budget for
 the whole prompt, while the adapter enforces the output cap. The
-indexing coordinator generates missing cards on project opening or source
-refresh and releases the card model before the answering model is loaded
-or restored. Default literature retrieval uses `source_first` and cites
-original source chunks, never generated card text.
+indexing coordinator prepares cards on project opening, releasing any
+card-generation model before loading the answering model. During an active
+session, reconciliation requiring card inference releases the interactive
+answering model and any separate router while the card model is in use.
+The answering model, eligible history, generation settings and token
+totals are restored afterwards; a separate router is reloaded lazily on
+its next use. Reconciliation that requires no card-generation inference
+retains the interactive models. Default literature retrieval uses
+`source_first` and cites original source chunks, never generated card text.
 
 ## Failure and cleanup
 

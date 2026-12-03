@@ -207,7 +207,7 @@ class TestVersionCommands(unittest.TestCase):
             (package / "__init__.py").write_text(_TOOL, encoding="utf-8")
             environment = dict(
                 os.environ, KILIN_PLUGINS_DIR=str(root / "plugins"),
-                KILIN_DEFAULTS_FILE=str(root / "defaults.json"),
+                KILIN_PREFERENCES_FILE=str(root / "defaults.json"),
                 PYTHONPATH=str(Path(kilin.__file__).resolve().parents[1]),
                 PYTHONIOENCODING="utf-8",
             )
