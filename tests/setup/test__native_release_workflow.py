@@ -97,6 +97,32 @@ class TestNativeReleaseWorkflow(unittest.TestCase):
         self.assertIn("name: kilin-macos-adhoc-development", MACOS)
         self.assertIn("name: kilin-windows-unsigned-development", WINDOWS)
 
+    def test_native_smoke_requires_exact_release_identity(self):
+        self.assertIn("check_macos_app.sh --wheel", MACOS)
+        self.assertIn(r'-I "$env:GITHUB_WORKSPACE\tests\setup'
+                      r'\check_windows_runtime.py"', WINDOWS)
+        self.assertIn(r'"$runtime" "$env:GITHUB_WORKSPACE\pyproject.toml"',
+                      WINDOWS)
+        self.assertIn('throw "Installed runtime verification failed."',
+                      WINDOWS)
+
+    def test_documented_publication_order_matches_tag_workflow(self):
+        development = (ROOT / "docs/development.md").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("A `v*` tag push starts `native_release.yml`",
+                      development)
+        procedure = development.split("### Public prerelease sequence", 1)[1]
+        tag_approval = procedure.index("Obtain explicit release approval")
+        tag = procedure.index("Push the matching annotated")
+        native = procedure.index("Verify both native jobs succeeded")
+        approval = procedure.index("with explicit publication approval")
+        pypi = procedure.index("uv publish dist/")
+        self.assertLess(tag_approval, tag)
+        self.assertLess(tag, native)
+        self.assertLess(native, approval)
+        self.assertLess(approval, pypi)
+
     def test_tag_must_match_manifest_and_release_stage(self):
         source = _step_script("Match tag to the version in pyproject.toml")
         python = source.split("python - <<'PYTHON'\n", 1)[1]

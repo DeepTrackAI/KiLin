@@ -284,8 +284,9 @@ serialization policy.
 ## GitHub Actions and Python compatibility
 
 KíLín currently supports **Python 3.12** as declared in `pyproject.toml`.
-The `uv.lock` file is scoped to the same interpreter range. CI is divided
-into five independent workflows under `.github/workflows/`:
+The `uv.lock` file is scoped to the same interpreter range. CI includes
+five branch/PR workflows and a tag-triggered release workflow under
+`.github/workflows/`:
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
@@ -293,7 +294,8 @@ into five independent workflows under `.github/workflows/`:
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
-| `windows_app.yml` | Real Inno Setup build, silent install, runtime and shortcut checks, uninstall | Windows x64, unsigned installer smoke |
+| `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, uninstall | Windows x64, unsigned installer smoke |
+| `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
 Windows is a target platform, but support is not fully verified yet.
 Its Python 3.12 and Qt/PDF jobs run on every change and report their
@@ -302,9 +304,11 @@ remaining Windows differences (open-file deletion, home-directory lookup,
 and native Qt/PDF behavior) are checked or corrected. Windows then becomes
 a required platform.
 
-All workflows run on pull requests and pushes to `main` or `develop`; they
-can also be launched manually. Tag pushes do not currently start a separate
-publishing or release-verification workflow. The test matrix has
+The five branch/PR workflows run on pull requests and pushes to `main` or
+`develop` (with path filters where configured) and can also be launched
+manually. A `v*` tag push starts `native_release.yml`, which invokes both
+native workflows without path filtering. Only its publishing job has write
+permission; PyPI publication is separate. The test matrix has
 `fail-fast: false`, so
 one platform failure does not cancel the other configurations. A Node.js
 runtime is installed for the JavaScript checks in the base test suite.
@@ -434,17 +438,28 @@ generated PyPI description and all tag-pinned documentation URLs.
    checks rendering syntax, not whether external image URLs resolve.
 3. For `b` and `rc` releases, tag the validated commit on `develop`.
    For a stable release, merge to `main`, validate the merge commit
-   and tag it there. Create a GitHub Release marked **prerelease** for
-   beta and RC versions, not for the stable version. Do not mark
-   the stable `0.1.0` tag as prerelease. Keep tags pointing at the tested
-   commit. A `v*` tag push triggers automatic native builds and creates
-   the GitHub Release after both platform checks pass; do not publish an
-   immutable release before its installers have been attached. See
-   [Automatic native release assets](release.md#automatic-native-release-assets).
-4. Check that the tag points to the exact source commit used for the
-   built wheel and sdist, then publish both **reviewed** files to PyPI.
-   Upload only after the GitHub release tag exists. Use the `kilin`
-   project and an account authorized to publish it:
+   and tag it there. Obtain explicit release approval before pushing the
+   tag, because it starts native publication. Push the matching annotated
+   `v<version>` tag using a maintainer credential. Keep published tags
+   immutable. The tag push
+   starts automatic native builds; the workflow creates the GitHub Release
+   only after both platform checks pass, marking beta and RC releases as
+   prereleases and stable releases as ordinary releases. It may attach
+   assets to a matching existing mutable release, but never replaces them.
+   Do not publish an immutable release before its installers are attached.
+   See [Automatic native release assets](release.md#automatic-native-release-assets).
+4. Verify both native jobs succeeded for that exact tag and that the GitHub
+   Release contains the versioned macOS DMG, Windows EXE, and matching
+   SHA-256 checksums. The builders use wheels from the tagged checkout,
+   independently of PyPI publication. Both installers remain experimental,
+   without Developer ID notarization or Windows code signing; complete the
+   manual installation acceptance checks on real systems before distribution.
+   For a local comparison, build using `bash setup/macos/build_app.sh --wheel`
+   or `powershell -NoProfile -ExecutionPolicy Bypass -File setup\windows\build_installer.ps1 -Wheel`.
+5. Confirm the tag points to the exact source commit used for the reviewed
+   wheel and sdist. Only after the native release and checksum checks above,
+   and with explicit publication approval, publish both reviewed Python
+   distributions to PyPI. Use the `kilin` project and an authorized account:
 
    ```sh
    uv publish dist/kilin-<version>-py3-none-any.whl dist/kilin-<version>.tar.gz
@@ -453,17 +468,10 @@ generated PyPI description and all tag-pinned documentation URLs.
    Provide a project-scoped PyPI API token via the publishing tool's
    documented secure input method; do not commit tokens. A released PyPI
    version cannot be re-uploaded with different files, so publish any fix
-   under a new version. TestPyPI is an optional rehearsal, not a
-   substitute for checking the production release. Confirm the published
-   README images, links, citation, license and exact version on PyPI.
-5. Check that the tag-triggered native release workflow attached a
-   versioned macOS DMG, Windows EXE, and SHA-256 checksums. The builders
-   use wheels from the tagged checkout, independently of PyPI publication.
-   Both installers remain experimental, without Developer ID notarization
-   or Windows code signing; public release assets are not substitutes for
-   manual installation acceptance on real systems. For a local comparison,
-   build using `bash setup/macos/build_app.sh --wheel` or
-   `powershell -NoProfile -ExecutionPolicy Bypass -File setup\windows\build_installer.ps1 -Wheel`.
+   under a new version. TestPyPI is an optional rehearsal, not a substitute
+   for checking the production release. Confirm the published README images,
+   links, citation, licence and exact version on PyPI, and verify installation
+   from the published package.
 
 The builder resolves `uv` symlinks (including Homebrew's), checks that
 its target is an Apple-silicon executable, and bundles the resolved binary.

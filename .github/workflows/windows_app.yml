@@ -75,8 +75,9 @@ jobs:
           $version = (Select-String pyproject.toml -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
           $runtime = Join-Path $env:LOCALAPPDATA "kilin\runtime\$version"
           if (-not (Test-Path "$runtime\Scripts\kilin-gui.exe")) { throw "kilin-gui.exe is missing." }
-          & "$runtime\Scripts\python.exe" -c "import kilin, PySide6, torch, transformers; print(torch.__version__)"
-          if ($LASTEXITCODE -ne 0) { throw "The installed runtime cannot import KiLin." }
+          & "$runtime\Scripts\python.exe" -I "$env:GITHUB_WORKSPACE\tests\setup\check_windows_runtime.py" `
+              "$runtime" "$env:GITHUB_WORKSPACE\pyproject.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Installed runtime verification failed." }
           & "$runtime\Scripts\python.exe" -I "$env:GITHUB_WORKSPACE\examples\plugins\check_examples.py"
           if ($LASTEXITCODE -ne 0) { throw "Installed plugin lifecycle failed." }
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "KíLín.lnk"

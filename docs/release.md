@@ -49,14 +49,21 @@ On an Apple Silicon Mac with Xcode command-line tools, `uv`, and Python
 python -m pytest -q
 python -m tests
 KILIN_SKIP_FINDER_LAYOUT=1 bash setup/macos/build_app.sh --wheel
-bash tests/setup/check_macos_app.sh
+bash tests/setup/check_macos_app.sh --wheel
 ```
 
 The checker examines the generated application and disk image: bundled
 `uv` architecture, expanded launcher, Info.plist, ad-hoc code signature,
 DMG integrity, and the application and Applications shortcut in the
-mounted image. It does **not** install Python packages, exercise the
-real GUI, or establish Gatekeeper acceptance.
+mounted image. It verifies both exact bundle version strings against
+`pyproject.toml`, checks the expanded launcher installation source, and
+compares the mounted application's plist, launcher and uv with the build.
+For a bundled wheel it verifies the filename, internal name/version metadata
+and the SHA-256 checksum from the launcher in both copies. Use `--wheel`
+for a checkout-wheel build to reject a missing wheel; omit it to check a
+PyPI-pinned build. The checker requires Python 3.12 or later. It does
+**not** install Python packages, exercise the real GUI, or establish
+Gatekeeper acceptance.
 
 The `.github/workflows/macos_app.yml` workflow performs this native
 build and inspection on an Apple Silicon runner, plus the deterministic
@@ -174,8 +181,10 @@ separate decision like Apple notarization.
 
 The `.github/workflows/windows_app.yml` workflow builds the installer with
 a checkout wheel on a Windows runner, installs it silently, checks the
-runtime, the shortcut and the repair variables, and uninstalls it. Every
-run uploads the unsigned installer as an Actions artifact. Release-tag
+runtime using its own Python in isolated mode (`-I`), verifies the import
+origin and exact application/distribution/manifest version agreement,
+imports the GUI and backend dependencies, checks the shortcut and repair
+variables, and uninstalls it. Every run uploads the unsigned installer as an Actions artifact. Release-tag
 runs additionally use this validated artifact in the GitHub Release.
 Before relying on a build, also test on a real Windows PC: first install,
 update over an earlier version, an NVIDIA computer, a model download and
@@ -213,6 +222,9 @@ as a draft, attaching assets does not automatically publish that draft.
 Published immutable releases cannot accept further assets; create the
 tag before publishing a release manually. See the
 [public prerelease procedure](development.md#public-prerelease-sequence).
+Verify both native jobs, the published native asset names and checksums
+before explicitly approving and separately publishing the reviewed wheel
+and source distribution to PyPI.
 
 ## Native signing and notarization (deferred)
 

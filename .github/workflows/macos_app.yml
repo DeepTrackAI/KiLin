@@ -58,6 +58,7 @@ jobs:
         run: >-
           python -m unittest
           tests.setup.test__macos_builder
+          tests.setup.test__macos_version
           tests.setup.test__macos_launcher_lock
           tests.setup.test__macos_launcher_update
           tests.setup.test__macos_backend_repair -v
@@ -68,7 +69,7 @@ jobs:
       - name: Build ad-hoc signed application with bundled wheel
         run: bash setup/macos/build_app.sh --wheel
       - name: Inspect actual application, signing and disk image
-        run: bash tests/setup/check_macos_app.sh
+        run: bash tests/setup/check_macos_app.sh --wheel
       - name: Upload validated ad-hoc signed disk image
         if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
