@@ -27,31 +27,36 @@ loaded answering model and in-memory formatted messages; the router may
 share that session or be a separate loaded chat model. The optional GUI
 adapts callbacks and displays core-owned timelines without maintaining a
 separate record. A `ToolContext`
-provides scoped operations for registered built-in tools, not arbitrary
-filesystem or Python execution.
+provides scoped operations for registered distribution and trusted user
+tools. These services do not grant arbitrary filesystem or command access;
+trusted Python plugins themselves execute with the user's permissions.
+The tool API is not a Python sandbox.
 
 ## One turn, in execution order
 
 ![Sequence of routing, evidence acquisition, a single model or tool answer producer, citation checks and an atomic completed-turn checkpoint.](figures/answer-sequence.svg)
 
-*Figure: An ordinary successful turn passes through an optional evidence stage, one answer producer, citation-ID checks and persistence before completion.*
+*Figure: A high-level view of a successful turn. The detailed sequence below also identifies optional conversation-memory retrieval and the router-generated representation.*
 
 ```text
 ask(question, options)
    |
-   +-- validate settings, mark token usage, start trace/turn
-   +-- route_question(): shortcut or router model -> RouteDecision
-   +-- resolve intent and related turn IDs / history policy
-   +-- select retrieval mode and a search query
-   |     +-- search -> ranked chunks and named-file context
-   |     +-- document -> selected full document with budget
-   |     +-- reuse -> previous evidence
+   +-- validate request, mark usage, start trace
+   +-- resolve effective settings and eligible history
+   +-- resolve intent: shortcut, router model or configured default
+   +-- select related turns, retrieval mode and search query
+   +-- acquire ordinary evidence when required
+   |     +-- search -> ranked chunks within the resolved source view
+   |     +-- document -> eligible full document with budget
+   |     +-- reuse -> verified current evidence from related turns
    |     `-- none -> no new evidence
+   +-- retrieve conversation memory when permitted for a direct answer
    +-- choose exactly one answer producer
-   |     +-- configured built-in tool -> ToolResult
-   |     `-- ChatSession.reply() with history + evidence prompt
+   |     +-- registered tool (owns its retrieval and generation) -> ToolResult
+   |     `-- ChatSession.reply() with history, evidence and permitted memory
    +-- validate completion or retain an explicitly incomplete result
-   +-- deterministic citation-ID check; collect token usage
+   +-- normalize citations and check citation IDs
+   +-- prepare optional router-generated summary; collect token usage
    +-- freeze core activity timeline; form ConversationTurn + representation
    +-- persist checkpoint; append committed turn
    `-- notify completed phase (observer)
@@ -62,9 +67,11 @@ The state machine uses `ANSWER_PHASE_*` identifiers (`routing`, `routed`,
 `generating`, `saving`, `completed`, and `processing`). Not every intent
 performs every phase; tools may control additional progress and confirmation. See [GUI protocol](gui_protocol.md)
 for event wire fields and the distinction between backend and frontend
-operation states. A callback's failure **before** commitment can abort the
-turn; a failure in the final completed notification is traced but should not
-recast a successfully committed answer as a failed generation.
+operation states. One answer producer does not imply one model call:
+routing, evidence checks, tool-owned generation and answer summarization
+can have separate calls. A callback's failure **before** commitment can
+abort the turn; a failure in the final completed notification is traced
+but should not recast a committed answer as a failed generation.
 
 ### Core answer timelines
 
@@ -169,10 +176,10 @@ of previous-turn evidence. The repeated-question dialog has no Cancel button;
 the normal Stop control remains available. Without a callback, the router
 selects the route normally. `RouteDecision.repeated_turn` is traced.
 
-Project types currently package several intents for `code` and `literature`:
-a mixture of normal answering, named-document reading, source inventory,
-mention finding/classification, report generation, related-turn reuse and
-small talk. Intent JSON selects retrieval and history behavior, a system
+Registered project types declare their supported intents, which can include
+ordinary answering, named-document reading, source inventory, mention
+finding/classification, report generation, related-turn reuse and small
+talk. Intent JSON selects retrieval and history behavior, a system
 instruction, optional answer guidance, a request-local thinking policy,
 and possibly a registered tool.
 `project_type._parse_intent()` defaults to `search` for ordinary intents,
@@ -208,10 +215,11 @@ latency; see [Package defaults](package_defaults.md).
 Saved turns include original question, answer, evidence, timestamp and
 parameters. `turn_representation()` constructs a compact summary used when
 routing later questions: the question, cited sources and a one-sentence
-answer summary. When the router is used, `summarize_answer()` asks the
-router model for that sentence once, before the turn is saved, and the
-representation records the model under `summary_model`. Its summary is
-bounded to 200 characters for the router; the existing
+answer summary. For eligible routed answers, `summarize_answer()` can ask
+the router model for that sentence once, before the turn is saved. When a
+generated summary is available, the representation records the model
+under `summary_model`. The summary is bounded to 200 characters for the
+router; the
 `conversation.turn.representation` diagnostic trace operation also retains
 the complete generated sentence for the GUI, without changing router inputs.
 The answer's first sentence is kept for one-sentence answers, small talk,
@@ -330,9 +338,10 @@ restriction does not become project-wide. Complete-document selection reads
 one eligible original target/candidate. The `reuse` path and
 `include_related_evidence` retain only current eligible passages whose
 saved source identity, indexed text/coordinates and on-disk content agree.
-New ordinary turns save their evidence-source hashes for this purpose;
-older unverified citations remain historical records, not current support.
-No-retrieval conversation and historical memory operations are unchanged.
+Ordinary turns save their evidence-source hashes for this purpose;
+unverified citations remain historical records, not current support.
+No-retrieval conversation and historical memory operations are distinct
+from current source-evidence reuse.
 
 For ordinary **hybrid** `search` intents, routed answers make at most
 one evidence-sufficiency check per search round (one by default) using the
@@ -374,8 +383,8 @@ below; truncated text is not accepted as a successful final answer.
 The core also records `model_summary` in completed-turn parameters,
 using the active chat model ID and the recorded thinking, temperature and
 maximum output tokens. For direct answers it reports effective per-intent
-thinking when present. The GUI renders the saved description rather than
-reconstructing it; older turns use their separately saved fields.
+thinking when present. The GUI renders the saved description when present; otherwise it uses
+the saved individual settings.
 
 When the question is about several documents (a number of them, "review
 the five articles", or all of them, "all the papers") and the evidence
@@ -397,12 +406,13 @@ is owned by [tool generation settings](tool_packages.md#generation-settings-for-
 The completion checks below apply after those settings have been resolved.
 
 For a tool intent, `tools/_registry.run_tool()` invokes the registered
-package with a `ToolRequest` and a `ToolContext`. It returns `ToolResult`
+distribution or trusted user package with a `ToolRequest` and a `ToolContext`. It returns `ToolResult`
 containing `answer`, numbered evidence, summary metadata and the `streamed`
 flag. `streamed=True` means the tool already sent output through the
 provided writer and it must not be emitted again. The context can supply
 controlled model calls, ranking, notes, output-file access and confirmation.
-It is not a generic arbitrary plugin or unrestricted system command API.
+The context is a bounded service interface, not a sandbox for trusted
+Python plugin execution.
 
 Some tools plan potentially large operations and ask the GUI for a
 `continue`, `quick` or `cancel` choice via `ToolPlan`. The engine may accept
@@ -469,7 +479,7 @@ prompts explicitly warn against interpreting missing notes as absent evidence.
 A necessary input with no usable notes stops dependent synthesis. Optional
 `show_source` explanations can fail without hiding the verbatim passages.
 
-History omits wholly incomplete turns and legacy thinking-only answers as
+History omits wholly incomplete turns and thinking-only answers as
 user/assistant pairs. Partial answers retain their completed content and
 warning. Original turn numbers and diagnostic records remain intact.
 
@@ -482,9 +492,9 @@ When no usable notes or sections survive, no report is published. Ordinary
 reports with failed validation and no recoverable item failures still fail
 strictly; unrelated invalid output is not promoted to a complete report.
 
-Existing schema-repair calls remain separate; a completion-failed
-classification batch is not sent through another schema-repair retry. Backend
-and programming errors are not newly swallowed by a general retry mechanism.
+Schema repair is separate from completion recovery; a completion-failed
+classification batch is not sent through schema repair. Backend and
+programming errors propagate rather than triggering a general retry.
 Completion validation and partial recovery do not prove factual correctness,
 citation support, correct routing or exhaustive retrieval. A backend without
 termination metadata or visible thinking delimiters may not provide enough
@@ -492,8 +502,10 @@ information to trigger the conservative recovery condition.
 
 ## Citation checks and answer truthfulness
 
-After model/tool output, `_invalid_citations()` checks whether cited numeric
-identifiers correspond to supplied evidence. Invalid references are recorded
+Prose citations such as `[source 3]` are normalized to `[3]` in streamed
+and saved answers without rewriting inline or fenced Markdown code examples.
+After output normalization, `_invalid_citations()` checks whether cited
+numeric identifiers correspond to supplied evidence. Invalid references are recorded
 in turn parameters. This is a **diagnostic**, not semantic verification of
 scientific claims, and it does not trigger a second generation attempt or
 auto-correction of the text. An answer may contain unsupported or mistaken

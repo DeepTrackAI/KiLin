@@ -100,17 +100,25 @@ evidence. See [Automatic source-card indexing](retrieval_pipeline.md#automatic-s
 order. It resolves each selected path again, rejects traversal, links,
 non-files and paths escaping the selected root, then uses a suffix-specific
 reader if one exists. Other inputs are decoded as UTF-8. Binary content is
-not automatically made readable by giving it a textual suffix. A PDF uses
-its dedicated selectable-text reader and may require installed PDF
-extraction dependencies. A Word `.docx` file is read with `python-docx`
-into Markdown-style text: headings become `#` lines, numbered or bulleted
-items become indented `-` lines, and each table row becomes one line of
-cells separated by ` | `. Indented paragraphs without numbering are not
-turned into list items. An old binary
-Word `.doc` file is read with `olefile`: the body text, paragraphs and
+not automatically made readable by giving it a textual suffix. The PDF
+reader uses two required package dependencies: `pypdf` opens the PDF,
+checks encryption, counts pages and supplies fallback text; `pdfminer-six`
+provides the primary layout-aware extraction. Invalid, encrypted or entirely
+textless PDFs are rejected. Image-only pages are not subjected to OCR.
+A Word `.docx` file is read with `python-docx` into Markdown-style text:
+headings become `#` lines, numbered or bulleted items become indented `-`
+lines, and each table row becomes one line of cells separated by ` | `.
+Indented paragraphs without numbering are not turned into list items. A
+binary Word `.doc` file is read with `olefile`: the body text, paragraphs and
 table rows are kept the same way, but headings are not recognized. Word
 files are recognized by their first bytes, so a `.doc` renamed to `.docx`
 (or the reverse) is still read by the right reader.
+
+The reader can consume selected files from an incomplete scan report, subject
+to the same path and content checks. `build_repository_manifest()` instead
+requires a complete, trusted scan report. A partial selection can yield
+readable files but cannot establish authoritative repository state for source
+removal or index validation.
 
 `SourceFile` contains a relative path and extracted text; `SourceUnit`
 contains a path, text, inclusive line range, kind, optional symbol/section,
@@ -158,18 +166,14 @@ is a structural scan, not JSON validation; malformed JSON can still
 be searched. Projects selecting `.json` record `json_source_units`
 (`top-level-keys-v2`) in index metadata. Key line coordinates follow
 Python's `splitlines` boundaries, including Unicode separators inside JSON
-strings. Existing JSON indexes with an older version (or no version) are
-rebuilt once to correct section provenance. Profiles not selecting `.json`
-retain their previous index identity.
+strings. Index reuse requires the matching extraction-format marker for
+projects selecting `.json`. Other projects do not depend on that marker.
 
-Word title and author properties are read separately for literature
+Word title and author properties are read separately for document
 search headers and the paper-summary tool. The property reader handles OLE
 (`.doc`) and OOXML (`.docx`) containers based on their signatures, returning
 missing metadata on unreadable documents. It does not invent bibliographic
-information or change the stored-file size policy. The stable
-`tests/kilin/sources/extensions/fixtures/sample.docx` fixture was converted
-from `sample.doc` with LibreOffice and has explicit title/author properties;
-it complements generated tests for specific Word list styles.
+information or change the stored-file size policy.
 
 **HTML as text or as code.** A project reads its files as code when its
 type's `code_graph` capability is `true`, as for Code projects;
@@ -181,15 +185,15 @@ file as written and `extract_source_units(..., as_code=True)` uses the
 reader's `extract_code_units`. Citation line numbers refer to the text
 that was indexed, so the reference preview reads the file the same way.
 The index records `html_as_code` for projects that select `.html`, and
-HTML cached as code has a separate identity from HTML cached as page text;
-other file types keep their existing cache identities. In a Code project,
-a page imports its local scripts and follows leading direct calls from
-inline `on...` handlers. The graph reader ignores HTML comments, inert
+HTML cached as code has a separate identity from HTML cached as page text.
+In a Code project, a page imports its local scripts and follows leading
+direct calls from inline `on...` handlers. The graph reader ignores HTML
+comments, inert
 templates, and JavaScript string contents. HTML read as page text does not
 contribute code-graph relationships, even when it contains examples of
 markup. JavaScript functions and methods link their plain calls.
 
-Literature profiles now allow `.bib` and `.bbl` alongside `.tex`.
+Literature profiles allow `.bib` and `.bbl` alongside `.tex`.
 Selected bibliography files are ordinary indexed sources, not hidden
 auxiliary resources: a BibTeX entry and a compiled `\bibitem` can each
 be searched with its original source provenance. The lightweight
