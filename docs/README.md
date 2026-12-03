@@ -24,7 +24,7 @@ replace one another. The supported environment is defined in
 | Understand source selection and extraction | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
 | Add a type, reader or tool | [Extension interfaces](extension_interfaces.md) | [Configuration](configuration.md), [tool services](tool_packages.md) |
 | Change desktop behavior | [GUI architecture](gui_architecture.md) | [Protocol](gui_protocol.md), [conversation ownership](conversation_ownership.md) |
-| Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [macOS builds](release.md), [Performance](performance.md), [Security](security.md) |
+| Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [Native installers and releases](release.md), [Performance](performance.md), [Security](security.md) |
 
 ## Contract ownership
 
@@ -64,7 +64,7 @@ responsibility, not authority over the source implementation.
 | [Trace-format changelog](TRACE_FORMAT_CHANGELOG.md) | Trace-format generation history. |
 | [Development](development.md) | Coding/documentation process, test runners, packaging and PR verification. |
 | [README publication](readme_publication.md) | Branch-relative README links, generated PyPI metadata, release tags and checks. |
-| [macOS builds](release.md) | Ad-hoc development builds, native artifact checks, limitations and manual testing. |
+| [Native installers and releases](release.md) | macOS and Windows installer builds, release automation, native artifact checks, limitations and manual testing. |
 | [Module map](module_map.md) | Complete production Python inventory and the primary reference for each module. |
 | [Architecture diagrams](diagrams.md) | Editable SVG inventory, ownership, accessibility and visual-maintenance rules. |
 

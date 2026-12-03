@@ -72,10 +72,14 @@ and converts bridge calls into JSON-line commands. Engine responses are
 relayed to JavaScript as JSON events. Unexpected diagnostic output is kept
 separate from protocol messages where the bridge implements that handling.
 
-`engine.py` handles commands synchronously, invokes KíLín's APIs, and emits
-project, progress, answer, reference, and failure events. `model_catalog.py`
-contains suggested model records and distribution-presence checks. A cache
-entry or an installed distribution is not proof that a model can load or run.
+`engine.py` processes ordinary commands sequentially, invokes KíLín's APIs,
+and emits project, progress, answer, reference, and failure events. A
+separate input thread signals cooperative answer cancellation even while
+answer generation is busy. Successful cooperative cancellation retains
+loaded models; a process-level stop terminates the engine instead.
+`model_catalog.py` contains suggested model records and distribution-presence
+checks. A cache entry or an installed distribution is not proof that a
+model can load or run.
 
 For the existing GUI command/event names, payloads, and recovery rules,
 see [the desktop protocol reference](../../docs/gui_protocol.md).
@@ -429,9 +433,9 @@ for light, `icons/kilin-dark.png` for dark, and the operating system's color
 scheme for System. Missing icon files leave Qt's default icon.
 The welcome screen displays the locally packaged, full-body
 Gaudí-inspired mosaic qilin (dragon head, deer body, cow tail).
-In an open project, the sidebar now shows the full mascot alone,
-without a separate wordmark, while the welcome card continues to
-use the refined vector KíLín logotype with evenly spaced letters
+In an open project, the sidebar shows the full mascot alone,
+without a separate wordmark, while the welcome card uses the
+vector KíLín logotype with evenly spaced letters
 and tapered accents above both i characters. Dark mode keeps the
 vivid ceramic colors against navy surfaces. The window and Dock
 use a close-up of the dragon head; `icons/README.md` documents the
