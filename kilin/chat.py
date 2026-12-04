@@ -867,15 +867,15 @@ class ChatSession:
             perf_counter() - generation_started_at
         ) * 1000
 
-        # Some templates open <think> in the assistant prompt rather than
-        # generating the opening tag. Inspect the rendered prompt only when
-        # the response has no visible thinking delimiter to disambiguate it.
+        # Untagged output is ambiguous when the template supplies the
+        # thinking opener. Neither EOS nor enable_thinking=False proves
+        # that the model has produced final text. Reuse the trace rendering
+        # if available; otherwise render only for this ambiguous case.
         if (
-            effective_thinking and self.last_finish_reason == "length"
-            and isinstance(answer, str)
+            isinstance(answer, str) and answer.strip()
             and "<think>" not in answer and "</think>" not in answer
         ):
-            if rendered_prompt is None:
+            if not self.trace.include_content:
                 try:
                     rendered_prompt = self._tokenizer.apply_chat_template(
                         messages, tokenize=False,

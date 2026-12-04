@@ -227,6 +227,11 @@ class TestToolRecovery(unittest.TestCase):
             )
             answer = session.ask("Check it", use_router=False)
         self.assertEqual(answer, "Answer")
+        self.assertEqual(
+            session.turns[-1].parameters["incomplete_thinking"],
+            "Internal model call 1 (token_limit):\nunfinished",
+        )
+        self.assertNotIn("completion", session.turns[-1].parameters)
         self.assertEqual(backend.call_count, 2)
         self.assertEqual(chat.input_token_total, 6)
         self.assertEqual(chat.output_token_total, 8)

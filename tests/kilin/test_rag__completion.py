@@ -49,6 +49,8 @@ class TestRAGCompletion(unittest.TestCase):
         turn = session.turns[-1]
         self.assertIn("could not be completed", answer)
         self.assertNotIn("<think>", answer)
+        self.assertNotIn("draft", answer)
+        self.assertEqual(turn.parameters["incomplete_thinking"], "draft")
         self.assertEqual(turn.evidence, ())
         self.assertEqual(turn.parameters["completion"]["status"], "incomplete")
         self.assertEqual(
@@ -58,6 +60,50 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertIn("usage", turn.parameters)
         self.assertIn("</think>", "".join(streamed))
         session.chat_session.reply.assert_called_once()
+
+    def test_implicit_thinking_is_retained_on_stop_or_length(self) -> None:
+        """A template opener can be absent from the generated text."""
+
+        for finish, reason in (
+            ("stop", "unfinished_thinking"), ("length", "token_limit"),
+        ):
+            with self.subTest(finish=finish):
+                session = _session()
+                session.chat_session.reply.return_value = "Reasoning [73]"
+                session.chat_session._last_prompt_opens_thinking = True
+                session.chat_session.last_finish_reason = finish
+                with _answer_patches(session, _intent()):
+                    answer = session.ask("Question", use_router=False)
+                parameters = session.turns[-1].parameters
+                self.assertEqual(parameters["completion"]["reason"], reason)
+                self.assertEqual(parameters["incomplete_thinking"],
+                                 "Reasoning [73]")
+                self.assertNotIn("Reasoning", answer)
+                self.assertNotIn("invalid_citations", parameters)
+                self.assertEqual(session.turns[-1].evidence, ())
+                self.assertEqual(
+                    rag.history_messages(session.turns, [1]), []
+                )
+
+    def test_closed_thinking_retained_but_truncated_answer_rejected(self):
+        """Only thinking, not an incomplete final answer, is displayed."""
+
+        for reply, expected in (
+            ("<think>Check</think>Partial final", "Check"),
+            ("Check</think>Partial final", "Check"),
+            ("Partial final", None),
+        ):
+            with self.subTest(reply=reply):
+                session = _session()
+                session.chat_session.reply.return_value = reply
+                session.chat_session.last_finish_reason = "length"
+                with _answer_patches(session, _intent()):
+                    answer = session.ask("Question", use_router=False)
+                self.assertNotIn("Partial final", answer)
+                self.assertEqual(
+                    session.turns[-1].parameters.get("incomplete_thinking"),
+                    expected,
+                )
 
     def test_stopped_answer_saves_nothing(self) -> None:
         """Stop ends the answer, keeps no turn, and restores the history."""
@@ -128,6 +174,41 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertTrue(result.answer.strip())
         self.assertFalse(result.streamed)
 
+    def test_tool_thinking_is_saved_separately_for_both_adapters(self):
+        """Keep failed internal and final calls inspectable after saving."""
+
+        for adapter in ("ask_model", "write"):
+            with self.subTest(adapter=adapter):
+                session = _session()
+                session.chat_session.reply.return_value = "Unclosed reasoning"
+                session.chat_session._last_prompt_opens_thinking = True
+                session.chat_session.last_finish_reason = "stop"
+                use = ToolUse("paper_overview", object())
+
+                def run(use, request, context):
+                    """Attempt an incomplete generation through the tool."""
+
+                    result = getattr(context, adapter)("System", "Prompt", 500)
+                    return ToolResult(result, (), {"name": use.name})
+
+                intent = _intent(RETRIEVAL_MODE_NONE, tool=use)
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "run_tool", side_effect=run),
+                ):
+                    mocks.run.side_effect = lambda *args, **kwargs: (
+                        rag.RAGSession._run_tool(session, *args, **kwargs)
+                    )
+                    answer = session.ask("Overview", use_router=False)
+                turn = session.turns[-1]
+                self.assertEqual(turn.parameters["completion"]["reason"],
+                                 "unfinished_thinking")
+                self.assertIn("Unclosed reasoning",
+                              turn.parameters["incomplete_thinking"])
+                self.assertNotIn("Unclosed reasoning", answer)
+                self.assertEqual(rag.history_messages([turn], [1]), [])
+                session.chat_session.reply.assert_called_once()
+
     def test_incomplete_tool_status_reaches_saved_turn(self) -> None:
         """Save the tool's failure status with normal turn usage metadata."""
 
@@ -164,6 +245,10 @@ class TestRAGCompletion(unittest.TestCase):
                 session.ask("Overview", use_router=False)
             messages, turns, checkpoint = session._load_conversation()
             self.assertEqual(len(turns), 2)
+            self.assertEqual(turns[-1].parameters["incomplete_thinking"],
+                             "new draft")
+            self.assertNotIn("new draft", turns[-1].answer)
+            self.assertNotIn("new draft", str(messages))
             self.assertTrue(checkpoint)
             self.assertEqual(len(messages), 1)
             self.assertTrue(all(item["content"].strip() for item in messages))

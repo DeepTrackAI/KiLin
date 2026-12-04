@@ -724,24 +724,29 @@ def side_reply(
         if token_callback is not None:
             options["token_callback"] = token_callback
         reply = chat.reply(prompt, **options)
+        prompt_opens_thinking = (
+            getattr(chat, "_last_prompt_opens_thinking", False) is True
+        )
         if require_complete:
-            # Some templates put <think> in the prompt. Reconstruct that
-            # opening for validation, without changing the generated text.
-            check_text = reply
-            if (
-                getattr(chat, "_last_prompt_opens_thinking", False)
-                and "<think>" not in reply and "</think>" not in reply
-            ):
-                check_text = "<think>" + reply
             require_complete_reply(
-                check_text, getattr(chat, "last_finish_reason", None)
+                reply, getattr(chat, "last_finish_reason", None),
+                prompt_opens_thinking=prompt_opens_thinking,
             )
     finally:
         chat.restore_history(history)
         if not inherit_settings or thinking is not None:
             chat.configure_generation(previous)
 
-    return reply if preserve_thinking else strip_thinking(reply)
+    if preserve_thinking:
+        return reply
+    # Preserve the router's fallback contract for unfinished reasoning,
+    # including when the model did not generate the opening delimiter.
+    if (
+        prompt_opens_thinking
+        and "<think>" not in reply and "</think>" not in reply
+    ):
+        return ""
+    return strip_thinking(reply)
 
 
 def _router_prompt(

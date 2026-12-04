@@ -223,7 +223,9 @@ successful core turn remain authoritative. An answer the model could not
 finish (for example, it reached its token limit) is
 different: it emits `generation.incomplete` and, if its checkpoint succeeds,
 saves a turn with an answer explaining that no reliable result was produced
-and the details under its `completion` parameter. The
+and the details under its `completion` parameter. Rejected thinking, when
+present, is retained in the separate `incomplete_thinking` turn parameter
+for the GUI's collapsible diagnostic view, not as part of the answer. The
 [completion contract](answering_pipeline.md#model-output-completion-and-bounded-recovery)
 owns incomplete versus partial outcomes and their use in later history.
 

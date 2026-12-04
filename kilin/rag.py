@@ -1003,7 +1003,9 @@ class ConversationTurn:
     -----
     The dataclass is frozen, but its parameters dictionary is still mutable.
     Parameter fields describe effective application settings, not every
-    backend-internal generation option.
+    backend-internal generation option. The optional ``incomplete_thinking``
+    parameter is diagnostic text from rejected model calls, separate from
+    the answer and its evidence.
 
     """
 
@@ -2893,6 +2895,7 @@ class RAGSession:
 
             if intent.tool is not None:
                 # The tool, not the answering model, writes the answer.
+                incomplete_thoughts: list[str] = []
                 result = self._run_tool(
                     intent.tool,
                     question,
@@ -2911,7 +2914,12 @@ class RAGSession:
                         stream_token if token_callback is not None else None
                     ),
                     answer_guidance=resolved_guidance,
+                    incomplete_thoughts=incomplete_thoughts,
                 )
+                if incomplete_thoughts:
+                    effective["incomplete_thinking"] = "\n\n".join(
+                        incomplete_thoughts
+                    )
                 answer = result.answer
                 evidence = tuple(Evidence(**item) for item in result.evidence)
                 effective["tool"] = result.summary
@@ -3022,6 +3030,10 @@ class RAGSession:
                     require_complete_reply(
                         answer,
                         getattr(self.chat_session, "last_finish_reason", None),
+                        prompt_opens_thinking=getattr(
+                            self.chat_session,
+                            "_last_prompt_opens_thinking", False,
+                        ) is True,
                     )
                 except GenerationCancelled:
                     # Stopped: nothing is saved, and the next question
@@ -3030,6 +3042,11 @@ class RAGSession:
                     raise
                 except IncompleteModelResponse as error:
                     effective["completion"] = error.to_dict()
+                    # Keep rejected thinking inspectable without treating
+                    # it as an answer, citation or conversation context.
+                    thinking = extract_thinking(error.raw_text)
+                    if thinking:
+                        effective["incomplete_thinking"] = thinking
                     trace.emit(
                         "generation.incomplete",
                         component="rag",
@@ -6043,6 +6060,7 @@ class RAGSession:
         token_callback: Callable[[str], None] | None = None,
         answer_guidance: str | None = None,
         excluded_turn_ids: frozenset[int] = frozenset(),
+        incomplete_thoughts: list[str] | None = None,
     ) -> ToolResult:
         """Run an intent's tool with this session's services.
 
@@ -6075,6 +6093,11 @@ class RAGSession:
             Answer guidance for model-written answers. Defaults to ``None``.
         excluded_turn_ids: frozenset[int], optional
             Rejected turns never supplied to this tool's context.
+        incomplete_thoughts: list[str] | None, optional
+            Turn-owned diagnostic collector for thinking from rejected
+            model calls, including calls recovered by the existing retry.
+            Never supplied to a tool parser or model prompt. Defaults to
+            ``None``.
 
         Returns
         -------
@@ -6102,6 +6125,27 @@ class RAGSession:
         tool_thoughts: list[str] = []
         model_policy = registered_tools()[use.name].model_calls
         model_calls: list[dict[str, object]] = []
+
+        def retain_incomplete_thinking(
+            error: IncompleteModelResponse, label: str
+        ) -> None:
+            """Retain rejected reasoning separately from the tool answer.
+
+            Parameters
+            ----------
+            error: IncompleteModelResponse
+                Rejected reply and completion reason.
+            label: str
+                Model call identity for the diagnostic display.
+
+            """
+
+            if incomplete_thoughts is not None:
+                thinking = extract_thinking(error.raw_text)
+                if thinking:
+                    incomplete_thoughts.append(
+                        f"{label} ({error.reason}):\n{thinking}"
+                    )
 
         def ask_model(system: str, prompt: str, tokens: int | None) -> str:
             """Capture thinking without exposing it to tool parsers.
@@ -6161,6 +6205,9 @@ class RAGSession:
                     )
                 except IncompleteModelResponse as error:
                     call.update(error.to_dict())
+                    retain_incomplete_thinking(
+                        error, f"Internal model call {len(model_calls)}"
+                    )
                     if not (
                         attempt == 1
                         and call["thinking"]
@@ -6236,6 +6283,7 @@ class RAGSession:
                     require_complete=True,
                 )
             except IncompleteModelResponse as error:
+                retain_incomplete_thinking(error, "Final model reply")
                 if token_callback is not None and thinking_is_open(
                     error.raw_text
                 ):

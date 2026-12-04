@@ -94,7 +94,7 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
     """Check template-opened reasoning without loading an actual model."""
 
     @staticmethod
-    def _run(raw: str, *, thinking: bool, finish: str,
+    def _run(raw: str, *, thinking: bool, finish: str | None,
              prompt_open: bool) -> tuple[str | None, Exception | None,
                                          int, object]:
         """Exercise the actual chat and side-reply completion boundary.
@@ -105,7 +105,7 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
             Generated text, excluding the prompt's assistant prefix.
         thinking: bool
             Whether thinking is enabled for the request.
-        finish: str
+        finish: str | None
             Simulated model termination reason.
         prompt_open: bool
             Whether the rendered assistant prefix ends with ``<think>``.
@@ -199,26 +199,63 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertFalse(chat._last_prompt_opens_thinking)
 
-    def test_non_exhausted_generation_does_not_inspect_template(self):
-        """Limit extra template work to the observed failure condition."""
+    def test_non_exhausted_generation_inspects_ambiguous_output(self):
+        """EOS or missing termination metadata cannot close thinking."""
+
+        for finish in ("stop", None):
+            with self.subTest(finish=finish):
+                result, error, count, chat = self._run(
+                    "Reasoning", thinking=True, finish=finish,
+                    prompt_open=True,
+                )
+                self.assertIsNone(result)
+                self.assertEqual(error.reason, "unfinished_thinking")
+                self.assertEqual(error.finish_reason, finish)
+                self.assertEqual(error.raw_text, "<think>Reasoning")
+                self.assertEqual(count, 1)
+                self.assertTrue(chat._last_prompt_opens_thinking)
+                self.assertEqual(
+                    chat._tokenizer.apply_chat_template.call_count, 2
+                )
+
+    def test_plain_response_without_template_opening_is_unchanged(self):
+        """A request for thinking does not itself prove an open block."""
 
         result, error, count, chat = self._run(
-            "Final", thinking=True, finish="stop", prompt_open=True,
+            "Final", thinking=True, finish="stop", prompt_open=False,
         )
         self.assertEqual(result, "Final")
         self.assertIsNone(error)
         self.assertEqual(count, 1)
         self.assertFalse(chat._last_prompt_opens_thinking)
         self.assertEqual(
-            chat._tokenizer.apply_chat_template.call_count, 1
+            chat._tokenizer.apply_chat_template.call_count, 2
         )
 
-    def test_non_thinking_does_not_infer_an_implicit_opening(self):
-        """A nonthinking token limit must not activate thinking recovery."""
+    def test_requested_nonthinking_can_still_leave_thinking_open(self):
+        """Use the actual template when it ignores the requested policy."""
+
+        for finish, reason in (
+            ("length", "token_limit"), ("stop", "unfinished_thinking"),
+        ):
+            with self.subTest(finish=finish):
+                result, error, count, chat = self._run(
+                    "Reasoning", thinking=False, finish=finish,
+                    prompt_open=True,
+                )
+                self.assertIsNone(result)
+                self.assertEqual(error.reason, reason)
+                self.assertEqual(error.raw_text, "<think>Reasoning")
+                self.assertTrue(thinking_is_open(error.raw_text))
+                self.assertEqual(count, 1)
+                self.assertTrue(chat._last_prompt_opens_thinking)
+
+    def test_nonthinking_token_limit_without_opening_is_unchanged(self):
+        """Do not infer thinking from ordinary truncated final text."""
 
         _, error, count, chat = self._run(
             "Partial final", thinking=False, finish="length",
-            prompt_open=True,
+            prompt_open=False,
         )
         self.assertEqual(error.reason, "token_limit")
         self.assertEqual(error.raw_text, "Partial final")
@@ -237,6 +274,7 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(count, 1)
         self.assertFalse(chat._last_prompt_opens_thinking)
+        self.assertEqual(chat._tokenizer.apply_chat_template.call_count, 1)
 
 
 if __name__ == "__main__":

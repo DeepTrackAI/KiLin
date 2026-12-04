@@ -92,8 +92,9 @@ class IncompleteModelResponse(RuntimeError):
     finish_reason: str | None
         Backend termination reason, when available.
     raw_text: str
-        Original reply for diagnostics and streaming cleanup. Never use it
-        as a successful answer or as evidence of a negative result.
+        Reply for diagnostics and streaming cleanup, possibly prefixed
+        with a reconstructed thinking opener. Never use it as a successful
+        answer or as evidence of a negative result.
 
     """
 
@@ -120,7 +121,8 @@ class IncompleteModelResponse(RuntimeError):
         finish_reason: str | None, optional
             Backend termination reason. Defaults to ``None``.
         raw_text: str, optional
-            Unmodified model reply. Defaults to ``""``.
+            Rejected text, possibly with a reconstructed thinking opener.
+            Defaults to ``""``.
 
         """
 
@@ -193,7 +195,8 @@ def thinking_is_open(text: str) -> bool:
 
 
 def require_complete_reply(
-    text: str, finish_reason: str | None = None
+    text: str, finish_reason: str | None = None,
+    *, prompt_opens_thinking: bool = False,
 ) -> None:
     """Require a complete final response before parsing or publishing it.
 
@@ -205,6 +208,10 @@ def require_complete_reply(
         Backend reason. ``length`` means the output budget was exhausted.
         ``None`` supports adapters without termination metadata, but still
         checks the text. Defaults to ``None``.
+    prompt_opens_thinking: bool, optional
+        Whether the rendered generation prompt ends in a thinking opener.
+        Untagged output then belongs to an unfinished thinking block.
+        Defaults to ``False``.
 
     Raises
     ------
@@ -217,11 +224,18 @@ def require_complete_reply(
     -----
     This verifies completion, not factual correctness or a tool's output
     schema. Tool-specific validators must still check the returned text.
-    An implicit, unclosed template thinking block cannot be identified from
-    untagged text alone; the backend's finish reason remains authoritative.
+    An implicit, unclosed template thinking block requires information
+    from the rendered prompt. Reconstruct its opener for diagnostics and
+    streaming cleanup, without modifying the actual model-output trace.
+    A backend stop alone is not proof of completion.
 
     """
 
+    if (
+        prompt_opens_thinking
+        and "<think>" not in text and "</think>" not in text
+    ):
+        text = "<think>" + text
     if finish_reason == "length":
         raise IncompleteModelResponse(
             "The model reached its output-token limit before finishing.",

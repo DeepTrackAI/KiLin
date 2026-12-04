@@ -432,8 +432,9 @@ The core checks completion separately from whether a model emitted text.
 Direct answers and tool model services reject `finish_reason=length`, unclosed
 `<think>` blocks, and replies with no final content. `IncompleteModelResponse`
 carries a reason, finish reason and raw text; only safe status metadata is
-copied to item results and saved turns. Model traces retain generated content
-according to the configured trace policy.
+copied to item results and completion status. Rejected thinking can be saved
+separately for inspection, as described below. Model traces retain generated
+content according to the configured trace policy.
 
 `side_reply(require_complete=True)` restores the original messages and settings
 on success or failure. Tools never receive truncated text as parser input.
@@ -458,6 +459,15 @@ trace records each attempt; `tool.generation.retry` records why recovery was
 attempted. `internal_generation.calls` records attempt numbers, thinking,
 requested caps and completion status. Failed text remains diagnostic only,
 never evidence, parser input, or successful thinking displayed in the answer.
+When a rejected reply contains thinking, the coordinator preserves that
+thinking separately in the saved turn's optional `incomplete_thinking`
+parameter. The GUI exposes it in a collapsed **Thinking from incomplete
+generation** section, including after reopening the conversation. This
+applies to direct replies and tool model calls, including failed attempts
+followed by a successful retry. Thinking is retained whether generation
+ends at the output limit or stops with an unclosed thinking block. The
+answer remains the validated result or an explicit failure notice; neither
+history, citations, answer copying nor memory consumes the rejected text.
 Planning estimates and tool `model_calls` fields describe logical requests;
 recovery can add one actual inference to each eligible request.
 
@@ -496,9 +506,13 @@ Schema repair is separate from completion recovery; a completion-failed
 classification batch is not sent through schema repair. Backend and
 programming errors propagate rather than triggering a general retry.
 Completion validation and partial recovery do not prove factual correctness,
-citation support, correct routing or exhaustive retrieval. A backend without
-termination metadata or visible thinking delimiters may not provide enough
-information to trigger the conservative recovery condition.
+citation support, correct routing or exhaustive retrieval. An assistant
+prompt ending in `<think>` also establishes an open thinking
+block when the output has no delimiters, even if the backend reports `stop`
+or the requested thinking setting is off. If neither the output nor the
+rendered prompt identifies thinking, the coordinator cannot infer it from
+untagged text alone. The existing recovery condition remains restricted to
+thinking calls terminated by the output limit.
 
 ## Citation checks and answer truthfulness
 

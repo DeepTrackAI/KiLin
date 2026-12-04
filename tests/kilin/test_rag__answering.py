@@ -1025,8 +1025,12 @@ class TestRAGIntentThinking(unittest.TestCase):
                         session.ask("Explain the sources", use_router=False)
                 calls = chat._tokenizer.apply_chat_template.call_args_list
                 self.assertEqual(
+                    [call.kwargs["tokenize"] for call in calls],
+                    [True, False, True, False],
+                )
+                self.assertEqual(
                     [call.kwargs["enable_thinking"] for call in calls],
-                    [False, True],
+                    [False, False, True, True],
                 )
                 self.assertEqual(generate.call_count, 2)
                 self.assertIs(session.chat_session, chat)

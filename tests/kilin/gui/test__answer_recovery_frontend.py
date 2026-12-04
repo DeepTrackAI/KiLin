@@ -266,6 +266,68 @@ console.log("restore passed");
         self.assertIn("restore passed", result.stdout)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_saved_incomplete_thinking_remains_collapsible(self):
+        """Render diagnostic thinking separately from the answer body."""
+
+        source = _APP.read_text(encoding="utf-8")
+        script = r"""
+const assert = require("node:assert/strict");
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; }
+  append(...items) { this.children.push(...items); }
+  addEventListener() {}
+  setAttribute(name, value) { this[name] = value; }
+}
+const document = { createElement: (tag) => new Element(tag) };
+const renderMarkdown = (host, text) => { host.textContent = text; };
+const citationLabels = () => new Map();
+const turnCitationLabels = new WeakMap();
+"""
+        for name in ("splitThinking", "thoughtsBlock", "renderAnswer"):
+            script += _function(source, name)
+        script += r"""
+for (const finish of ["length", "stop"]) {
+  const host = new Element("div");
+  const turn = {
+    answer: "No reliable result was produced.", evidence: [],
+    parameters: {
+      finish_reason: finish,
+      completion: {status: "incomplete"},
+      incomplete_thinking: "Reasoning [99] <b>literal</b>",
+    },
+  };
+  renderAnswer(host, turn, {});
+  const [diagnostic, body] = host.children;
+  assert.equal(diagnostic.tag, "details");
+  assert.equal(diagnostic.open, false);
+  assert.equal(diagnostic.children[0].tag, "summary");
+  assert.equal(diagnostic.children[0].textContent,
+    "Thinking from incomplete generation");
+  assert.equal(diagnostic.children[1].textContent,
+    "Reasoning [99] <b>literal</b>");
+  assert.equal(body.textContent, turn.answer);
+  assert.equal(host.children.length, finish === "length" ? 3 : 2);
+}
+// A successful retry may have both completed and rejected thoughts.
+const host = new Element("div");
+renderAnswer(host, {
+  answer: "<think>Successful reasoning</think>Final answer",
+  evidence: [], parameters: {incomplete_thinking: "Failed first attempt"},
+}, {});
+assert.equal(host.children[0].children[0].textContent, "Show thinking");
+assert.equal(host.children[1].children[0].textContent,
+  "Thinking from incomplete generation");
+assert.equal(host.children[2].textContent, "Final answer");
+const plain = new Element("div");
+renderAnswer(plain, {answer: "Plain answer", evidence: []}, {});
+assert.equal(plain.children.length, 1);
+console.log("saved diagnostic thinking passed");
+"""
+        result = _node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("saved diagnostic thinking passed", result.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_thinking_received_whole_shows_no_time(self):
         """Only thinking the page saw happen gets "Thought for"."""
 

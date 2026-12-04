@@ -4870,6 +4870,13 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
     answer.append(thoughtsBlock(parts.thinking,
       thinkingMs == null ? "Show thinking" : `Thought for ${formatDuration(thinkingMs)}`));
   }
+  // Rejected reasoning is saved separately from the answer so neither
+  // history nor copied answers treat it as successful model output.
+  const incompleteThinking = turn.parameters?.incomplete_thinking;
+  if (typeof incompleteThinking === "string" && incompleteThinking.trim()) {
+    answer.append(thoughtsBlock(incompleteThinking,
+      "Thinking from incomplete generation"));
+  }
   // Markdown and citations are both recognized; only evidence numbers that
   // belong to this answer become links.
   const markerNumbers = (marker) => {

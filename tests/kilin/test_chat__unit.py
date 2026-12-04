@@ -527,11 +527,16 @@ class TestChatReply(unittest.TestCase):
                             session.reply("Question", **options)
                         generate.assert_called_once_with([4, 5, 6], 8)
                         template = session._tokenizer.apply_chat_template
-                        template.assert_called_once()
-                        self.assertIs(
-                            template.call_args.kwargs["enable_thinking"],
-                            expected,
+                        calls = template.call_args_list
+                        self.assertEqual(len(calls), 2)
+                        self.assertEqual(
+                            [call.kwargs["tokenize"] for call in calls],
+                            [True, False],
                         )
+                        for call in calls:
+                            self.assertIs(
+                                call.kwargs["enable_thinking"], expected
+                            )
                         self.assertIs(session.thinking, configured)
 
     def test_thinking_override_does_not_leak_to_next_reply(self) -> None:
@@ -554,7 +559,8 @@ class TestChatReply(unittest.TestCase):
                     )
                     self.assertEqual(
                         [call.kwargs["enable_thinking"] for call in calls],
-                        [not configured, configured],
+                        [not configured, not configured,
+                         configured, configured],
                     )
                     self.assertIs(session.thinking, configured)
 
@@ -635,7 +641,8 @@ class TestChatReply(unittest.TestCase):
         self.assertEqual(self.session.input_token_total, 3)
         self.assertEqual(generate.call_args.args, ([4, 5, 6], 29))
         self.assertEqual(
-            self.session._tokenizer.apply_chat_template.call_args.kwargs,
+            self.session._tokenizer.apply_chat_template.call_args_list[0]
+            .kwargs,
             {
                 "tokenize": True,
                 "return_dict": False,
@@ -654,9 +661,13 @@ class TestChatReply(unittest.TestCase):
             self.session.reply("Two")
 
         calls = self.session._tokenizer.apply_chat_template.call_args_list
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 4)
         self.assertEqual(
-            [item["role"] for item in calls[-1].args[0]],
+            [call.kwargs["tokenize"] for call in calls],
+            [True, False, True, False],
+        )
+        self.assertEqual(
+            [item["role"] for item in calls[-2].args[0]],
             ["system", "user", "assistant", "user"],
         )
         self.assertEqual(self.session.input_token_total, 6)
@@ -1195,6 +1206,38 @@ class TestChatTracing(unittest.TestCase):
                         )
                         self.assertIs(session.thinking, configured)
                         trace.settings_changed.assert_not_called()
+
+    def test_implicit_thinking_reuses_content_trace_prompt(self) -> None:
+        """Inspect the recorded template without modifying model output."""
+
+        for backend in ("mlx", "torch"):
+            with self.subTest(backend=backend):
+                trace = self._trace(content=True)
+                session = _session(
+                    trace=trace, thinking=False, max_new_tokens=8,
+                )
+                session.backend = backend
+                template = session._tokenizer.apply_chat_template
+                template.side_effect = ["assistant\n<think>\n", [4, 5, 6]]
+                session._tokenizer.encode.return_value = [7]
+
+                def generate(*args, **kwargs):
+                    """Simulate a stop before the reasoning delimiter."""
+
+                    session.last_finish_reason = "stop"
+                    return "Unfinished reasoning"
+
+                with patch.object(
+                    session, f"_{backend}_reply", side_effect=generate
+                ):
+                    answer = session.reply("Question")
+                self.assertEqual(answer, "Unfinished reasoning")
+                self.assertTrue(session._last_prompt_opens_thinking)
+                self.assertEqual(template.call_count, 2)
+                self.assertEqual(session.last_finish_reason, "stop")
+                self.assertEqual(session.messages[-1]["content"], answer)
+                data = trace.emit.call_args_list[-1].kwargs["data"]
+                self.assertEqual(data["answer_artifact"]["value"], answer)
 
     def test_enabled_trace_emits_input_and_output_metadata(self) -> None:
         """Forward call IDs and record retokenized output counts."""
