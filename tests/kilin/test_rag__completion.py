@@ -51,6 +51,7 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertNotIn("<think>", answer)
         self.assertNotIn("draft", answer)
         self.assertEqual(turn.parameters["incomplete_thinking"], "draft")
+        self.assertNotIn("incomplete_answer", turn.parameters)
         self.assertEqual(turn.evidence, ())
         self.assertEqual(turn.parameters["completion"]["status"], "incomplete")
         self.assertEqual(
@@ -79,6 +80,7 @@ class TestRAGCompletion(unittest.TestCase):
                 self.assertEqual(parameters["incomplete_thinking"],
                                  "Reasoning [73]")
                 self.assertNotIn("Reasoning", answer)
+                self.assertNotIn("incomplete_answer", parameters)
                 self.assertNotIn("invalid_citations", parameters)
                 self.assertEqual(session.turns[-1].evidence, ())
                 self.assertEqual(
@@ -86,7 +88,7 @@ class TestRAGCompletion(unittest.TestCase):
                 )
 
     def test_closed_thinking_retained_but_truncated_answer_rejected(self):
-        """Only thinking, not an incomplete final answer, is displayed."""
+        """Keep draft text separate from the published failure notice."""
 
         for reply, expected in (
             ("<think>Check</think>Partial final", "Check"),
@@ -104,6 +106,12 @@ class TestRAGCompletion(unittest.TestCase):
                     session.turns[-1].parameters.get("incomplete_thinking"),
                     expected,
                 )
+                turn = session.turns[-1]
+                self.assertEqual(turn.parameters["incomplete_answer"],
+                                 "Partial final")
+                self.assertEqual(turn.evidence, ())
+                self.assertEqual(rag.history_messages([turn], [1]), [])
+                session.chat_session.reply.assert_called_once()
 
     def test_stopped_answer_saves_nothing(self) -> None:
         """Stop ends the answer, keeps no turn, and restores the history."""
@@ -229,6 +237,48 @@ class TestRAGCompletion(unittest.TestCase):
         )
         session.chat_session.reply.assert_not_called()
 
+    def test_tool_draft_is_saved_only_for_user_facing_generation(self):
+        """Do not present rejected internal parser input as an answer."""
+
+        for adapter in ("write", "ask_model"):
+            with self.subTest(adapter=adapter):
+                session = _session()
+                session.chat_session.reply.return_value = (
+                    "<think>Check</think>Draft [99] **"
+                )
+                session.chat_session.last_finish_reason = "length"
+                use = ToolUse("paper_overview", object())
+
+                def run(use, request, context):
+                    """Reject the incomplete reply before using its text."""
+
+                    result = getattr(context, adapter)("System", "Prompt", 500)
+                    return ToolResult(result, (), {"name": use.name})
+
+                intent = _intent(RETRIEVAL_MODE_NONE, tool=use)
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "run_tool", side_effect=run),
+                ):
+                    mocks.run.side_effect = lambda *args, **kwargs: (
+                        rag.RAGSession._run_tool(session, *args, **kwargs)
+                    )
+                    answer = session.ask("Overview", use_router=False)
+                turn = session.turns[-1]
+                self.assertEqual(turn.parameters["completion"]["reason"],
+                                 "token_limit")
+                self.assertIn("Check", turn.parameters["incomplete_thinking"])
+                self.assertNotIn("Draft", answer)
+                self.assertNotIn("invalid_citations", turn.parameters)
+                self.assertEqual(turn.evidence, ())
+                self.assertEqual(rag.history_messages([turn], [1]), [])
+                if adapter == "write":
+                    self.assertEqual(turn.parameters["incomplete_answer"],
+                                     "Draft [99] **")
+                else:
+                    self.assertNotIn("incomplete_answer", turn.parameters)
+                session.chat_session.reply.assert_called_once()
+
     def test_real_checkpoint_reopens_and_next_question_can_run(self) -> None:
         """Keep failed turns inspectable but out of restored model history."""
 
@@ -261,6 +311,43 @@ class TestRAGCompletion(unittest.TestCase):
                 self.assertTrue(
                     all(m["content"].strip() for m in call.args[0])
                 )
+
+    def test_truncated_answer_reopens_without_entering_history(self):
+        """Preserve incomplete final text through the real checkpoint."""
+
+        with TemporaryDirectory() as directory:
+            session = _session(Path(directory))
+            session.conversation_path.parent.mkdir(parents=True)
+            session.chat_session.reply.return_value = (
+                "<think>Checked</think>First point [99].\n\n2. **"
+            )
+            session.chat_session.last_finish_reason = "length"
+            with _answer_patches(session, _intent()) as mocks:
+                mocks.save.side_effect = lambda **kwargs: (
+                    rag.RAGSession._save_conversation(session, **kwargs)
+                )
+                session.ask("Overview", use_router=False)
+            messages, turns, checkpoint = session._load_conversation()
+            self.assertEqual(len(turns), 1)
+            turn = turns[0]
+            self.assertEqual(turn.parameters["incomplete_thinking"],
+                             "Checked")
+            self.assertEqual(turn.parameters["incomplete_answer"],
+                             "First point [99].\n\n2. **")
+            self.assertNotIn("First point", turn.answer)
+            self.assertNotIn("First point", str(messages))
+            self.assertNotIn("Checked", str(messages))
+            self.assertNotIn("invalid_citations", turn.parameters)
+            self.assertTrue(checkpoint)
+            self.assertEqual(len(messages), 1)
+            session.chat_session.reply.return_value = "Completed answer."
+            session.chat_session.last_finish_reason = "stop"
+            with _answer_patches(session, _intent()):
+                self.assertEqual(session.ask("Compare", use_router=False),
+                                 "Completed answer.")
+            for call in session.chat_session.restore_history.call_args_list:
+                self.assertNotIn("First point", str(call.args[0]))
+            self.assertNotIn("incomplete_answer", session.turns[-1].parameters)
 
     def test_empty_backend_response_is_reported_without_a_crash(self) -> None:
         """Handle the typed failure raised by ChatSession for no text."""

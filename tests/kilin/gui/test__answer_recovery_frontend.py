@@ -328,6 +328,69 @@ console.log("saved diagnostic thinking passed");
         self.assertIn("saved diagnostic thinking passed", result.stdout)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_saved_incomplete_answer_remains_collapsible(self):
+        """Show a rejected draft literally, with an independent triangle."""
+
+        source = _APP.read_text(encoding="utf-8")
+        script = r"""
+const assert = require("node:assert/strict");
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; }
+  append(...items) { this.children.push(...items); }
+  addEventListener() {}
+  setAttribute(name, value) { this[name] = value; }
+}
+const document = { createElement: (tag) => new Element(tag) };
+const renderMarkdown = (host, text) => { host.textContent = text; };
+const citationLabels = () => new Map();
+const turnCitationLabels = new WeakMap();
+"""
+        for name in ("splitThinking", "thoughtsBlock", "renderAnswer"):
+            script += _function(source, name)
+        script += r"""
+const draft = "First point [99].\n\n2. ** <b>literal</b>";
+for (const hasThinking of [false, true]) {
+  const host = new Element("div");
+  const turn = {
+    answer: "No reliable result was produced.", evidence: [],
+    parameters: {
+      finish_reason: "length", completion: {status: "incomplete"},
+      incomplete_answer: draft,
+      ...(hasThinking ? {incomplete_thinking: "Checked"} : {}),
+    },
+  };
+  renderAnswer(host, turn, {});
+  const index = hasThinking ? 1 : 0;
+  const diagnostic = host.children[index];
+  assert.equal(diagnostic.tag, "details");
+  assert.equal(diagnostic.open, false);
+  assert.equal(diagnostic.children[0].tag, "summary");
+  assert.equal(diagnostic.children[0].textContent,
+    "Partial answer from incomplete generation");
+  assert.equal(diagnostic.children[1].textContent, draft);
+  assert.equal(host.children[index + 1].textContent, turn.answer);
+  if (hasThinking) {
+    assert.equal(host.children[0].children[0].textContent,
+      "Thinking from incomplete generation");
+    assert.equal(host.children[0].open, false);
+  }
+}
+// Old, empty or malformed diagnostic fields create no extra panel.
+for (const value of [undefined, "", "  ", 123]) {
+  const host = new Element("div");
+  renderAnswer(host, {
+    answer: "Complete answer", evidence: [],
+    parameters: {incomplete_answer: value},
+  }, {});
+  assert.equal(host.children.length, 1);
+}
+console.log("saved diagnostic answer passed");
+"""
+        result = _node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("saved diagnostic answer passed", result.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_thinking_received_whole_shows_no_time(self):
         """Only thinking the page saw happen gets "Thought for"."""
 

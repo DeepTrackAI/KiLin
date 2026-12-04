@@ -1004,8 +1004,8 @@ class ConversationTurn:
     The dataclass is frozen, but its parameters dictionary is still mutable.
     Parameter fields describe effective application settings, not every
     backend-internal generation option. The optional ``incomplete_thinking``
-    parameter is diagnostic text from rejected model calls, separate from
-    the answer and its evidence.
+    and ``incomplete_answer`` parameters retain rejected reasoning and
+    user-facing draft text, separate from the answer and its evidence.
 
     """
 
@@ -2896,6 +2896,7 @@ class RAGSession:
             if intent.tool is not None:
                 # The tool, not the answering model, writes the answer.
                 incomplete_thoughts: list[str] = []
+                incomplete_answers: list[str] = []
                 result = self._run_tool(
                     intent.tool,
                     question,
@@ -2915,10 +2916,15 @@ class RAGSession:
                     ),
                     answer_guidance=resolved_guidance,
                     incomplete_thoughts=incomplete_thoughts,
+                    incomplete_answers=incomplete_answers,
                 )
                 if incomplete_thoughts:
                     effective["incomplete_thinking"] = "\n\n".join(
                         incomplete_thoughts
+                    )
+                if incomplete_answers:
+                    effective["incomplete_answer"] = "\n\n".join(
+                        incomplete_answers
                     )
                 answer = result.answer
                 evidence = tuple(Evidence(**item) for item in result.evidence)
@@ -3042,11 +3048,14 @@ class RAGSession:
                     raise
                 except IncompleteModelResponse as error:
                     effective["completion"] = error.to_dict()
-                    # Keep rejected thinking inspectable without treating
-                    # it as an answer, citation or conversation context.
+                    # Keep rejected reasoning and draft answers available
+                    # for inspection, not as evidence or model history.
                     thinking = extract_thinking(error.raw_text)
                     if thinking:
                         effective["incomplete_thinking"] = thinking
+                    draft = strip_thinking(error.raw_text)
+                    if draft:
+                        effective["incomplete_answer"] = draft
                     trace.emit(
                         "generation.incomplete",
                         component="rag",
@@ -6061,6 +6070,7 @@ class RAGSession:
         answer_guidance: str | None = None,
         excluded_turn_ids: frozenset[int] = frozenset(),
         incomplete_thoughts: list[str] | None = None,
+        incomplete_answers: list[str] | None = None,
     ) -> ToolResult:
         """Run an intent's tool with this session's services.
 
@@ -6098,6 +6108,10 @@ class RAGSession:
             model calls, including calls recovered by the existing retry.
             Never supplied to a tool parser or model prompt. Defaults to
             ``None``.
+        incomplete_answers: list[str] | None, optional
+            Turn-owned diagnostic collector for rejected final tool replies.
+            Internal parser output is not a user-facing answer and is not
+            collected here. Defaults to ``None``.
 
         Returns
         -------
@@ -6284,6 +6298,10 @@ class RAGSession:
                 )
             except IncompleteModelResponse as error:
                 retain_incomplete_thinking(error, "Final model reply")
+                if incomplete_answers is not None:
+                    draft = strip_thinking(error.raw_text)
+                    if draft:
+                        incomplete_answers.append(draft)
                 if token_callback is not None and thinking_is_open(
                     error.raw_text
                 ):

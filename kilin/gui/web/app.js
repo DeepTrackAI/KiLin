@@ -4877,6 +4877,13 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
     answer.append(thoughtsBlock(incompleteThinking,
       "Thinking from incomplete generation"));
   }
+  // Truncated final text is diagnostic only, like rejected reasoning.
+  // Render it literally: unfinished Markdown and citations are unverified.
+  const incompleteAnswer = turn.parameters?.incomplete_answer;
+  if (typeof incompleteAnswer === "string" && incompleteAnswer.trim()) {
+    answer.append(thoughtsBlock(incompleteAnswer,
+      "Partial answer from incomplete generation"));
+  }
   // Markdown and citations are both recognized; only evidence numbers that
   // belong to this answer become links.
   const markerNumbers = (marker) => {

@@ -465,9 +465,18 @@ parameter. The GUI exposes it in a collapsed **Thinking from incomplete
 generation** section, including after reopening the conversation. This
 applies to direct replies and tool model calls, including failed attempts
 followed by a successful retry. Thinking is retained whether generation
-ends at the output limit or stops with an unclosed thinking block. The
-answer remains the validated result or an explicit failure notice; neither
+ends at the output limit or stops with an unclosed thinking block. Rejected
+final answer text, whether from a direct reply or `context.write`, is
+retained in a separate optional `incomplete_answer` parameter and displayed
+in a collapsed **Partial answer from incomplete generation** section.
+Both sections can appear together if thinking finished but the answer was
+truncated. Partial answer text is shown literally, without interpreting
+unverified citations or incomplete Markdown. Internal parser output remains
+in the trace rather than being presented as a draft answer. The answer
+remains the validated result or an explicit failure notice; neither
 history, citations, answer copying nor memory consumes the rejected text.
+Manual Stop still discards the uncommitted turn. Older saved turns without
+the diagnostic parameter are not rewritten.
 Planning estimates and tool `model_calls` fields describe logical requests;
 recovery can add one actual inference to each eligible request.
 
