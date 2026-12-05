@@ -12,7 +12,6 @@ loading models or accessing the network.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -145,54 +144,44 @@ class _FakeChat:
         self.thinking = bool(settings["thinking"])
         self.temperature = float(settings["temperature"])
 
-    def reply(
+    def generate(
         self,
-        message: str,
+        messages,
         *,
-        max_new_tokens: int | None = None,
-        token_callback: Callable[[str], None] | None = None,
-        language_context: tuple[str, ...] = (),
-    ) -> str:
-        """Capture the side-request state and simulate a model response.
-
-        Parameters
-        ----------
-        message: str
-            The side question passed to the model.
-        max_new_tokens: int | None, optional
-            Explicit generation length. Defaults to ``None``.
-        token_callback: object, optional
-            Receives generated text when supplied. Defaults to ``None``.
-        language_context: tuple[str, ...], optional
-            Original user messages for script policy. Defaults to ``()``.
-
-        Returns
-        -------
-        str
-            Configured fake response.
-
-        """
+        max_new_tokens=None,
+        thinking=None,
+        temperature=None,
+        token_callback=None,
+        language_context=(),
+    ):
+        """Observe explicit call inputs without mutating configured state."""
 
         self.observations.append(
             {
-                "message": message,
+                "message": messages[-1]["content"],
                 "max_new_tokens": max_new_tokens,
-                "thinking": self.thinking,
-                "temperature": self.temperature,
-                "history": [dict(item) for item in self.messages],
+                "thinking": self.thinking if thinking is None else thinking,
+                "temperature": (
+                    self.temperature if temperature is None else temperature
+                ),
+                "history": [dict(item) for item in messages[:-1]],
                 "token_callback": token_callback,
                 "language_context": language_context,
             }
         )
-        self.messages.append({"role": USER_ROLE, "content": message})
         if self.reply_error is not None:
             raise self.reply_error
-        self.messages.append(
-            {"role": ASSISTANT_ROLE, "content": self.response}
-        )
         if token_callback is not None:
             token_callback(self.response)
-        return self.response
+        result = SimpleNamespace(
+            text=self.response,
+            finish_reason=getattr(self, "last_finish_reason", None),
+            prompt_opens_thinking=getattr(
+                self, "_last_prompt_opens_thinking", False,
+            ),
+        )
+        self.last_result = result
+        return result
 
 
 class TestPackagedAnsweringDefaults(unittest.TestCase):
@@ -354,6 +343,62 @@ class TestSideReply(unittest.TestCase):
                 }
             ],
         )
+
+    def test_side_reply_never_temporarily_mutates_caller(self) -> None:
+        """Streaming observes the original history and configured values."""
+
+        chat = _FakeChat(response="Result")
+        original_history = chat.messages
+        chat.restore_history = Mock(side_effect=AssertionError("history"))
+        chat.configure_generation = Mock(
+            side_effect=AssertionError("settings"),
+        )
+
+        def observe(_text):
+            self.assertIs(chat.messages, original_history)
+            self.assertTrue(chat.thinking)
+            self.assertEqual(chat.temperature, 0.6)
+
+        self.assertEqual(
+            answering.side_reply(
+                chat, "Router", "Decide", max_new_tokens=16,
+                token_callback=observe,
+            ), "Result",
+        )
+        chat.restore_history.assert_not_called()
+        chat.configure_generation.assert_not_called()
+
+    def test_side_reply_strips_prompt_boundaries(self) -> None:
+        """Preserve prompt normalization without changing caller history."""
+
+        chat = _FakeChat(response="Result")
+        original_history = chat.messages
+        answering.side_reply(
+            chat, "  System instructions\n", "\n Question  ",
+            max_new_tokens=7,
+        )
+        self.assertEqual(chat.observations[0]["history"], [
+            {"role": SYSTEM_ROLE, "content": "System instructions"},
+        ])
+        self.assertEqual(chat.observations[0]["message"], "Question")
+        self.assertIs(chat.messages, original_history)
+
+    def test_side_reply_rejects_empty_prompts_before_generation(self):
+        """Keep the validated chat boundary for independent messages."""
+
+        for system, prompt in (
+            (" \n", "Question"), (None, "Question"),
+            ("System", " \n"), ("System", None),
+        ):
+            with self.subTest(system=system, prompt=prompt):
+                chat = _FakeChat()
+                original_history = chat.messages
+                with self.assertRaisesRegex(ValueError, "nonempty"):
+                    answering.side_reply(
+                        chat, system, prompt, max_new_tokens=7,
+                    )
+                self.assertEqual(chat.observations, [])
+                self.assertIs(chat.messages, original_history)
 
     def test_tool_side_reply_inherits_generation_settings(self) -> None:
         """Inherit thinking/temperature and cap the tool output budget."""
@@ -533,24 +578,12 @@ class TestSideReply(unittest.TestCase):
         )
 
     def test_setting_configuration_exception_restores_history(self) -> None:
-        """Restore history when configuring the side request fails."""
+        """Keep history when validating per-call settings fails."""
 
         chat = _FakeChat()
         original = [dict(message) for message in chat.messages]
-        original_configure = chat.configure_generation
         failure = RuntimeError("invalid generation settings")
-        calls = 0
-
-        def configure(settings: dict[str, object]) -> None:
-            """Fail the first configuration, then allow restoration."""
-
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                raise failure
-            original_configure(settings)
-
-        with patch.object(chat, "configure_generation", side_effect=configure):
+        with patch.object(chat, "generate", side_effect=failure) as generate:
             with self.assertRaisesRegex(RuntimeError, "invalid generation"):
                 answering.side_reply(
                     chat, "System", "Question", max_new_tokens=8
@@ -558,7 +591,9 @@ class TestSideReply(unittest.TestCase):
 
         self.assertEqual(chat.messages, original)
         self.assertEqual(chat.observations, [])
-        self.assertEqual(calls, 2)
+        self.assertTrue(chat.thinking)
+        self.assertEqual(chat.temperature, 0.6)
+        generate.assert_called_once()
 
 
 class TestRouting(unittest.TestCase):

@@ -13,9 +13,11 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import answering, rag
+from kilin.llm._backends import BackendResult
 from kilin.answering import RouteDecision
 from kilin.plugins import list_tools
 from kilin.project_type import (
@@ -29,6 +31,7 @@ from kilin.project_type import (
 from kilin.retrievals import DocumentSelection
 from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
+from tests.kilin._llm_fakes import fake_chat
 from tests.kilin.retrievals._support import chunk, ranked
 
 from tests.kilin._rag_support import (
@@ -730,13 +733,15 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             tool=ToolUse("paper_overview", object()),
         )
 
-        def model_reply(_prompt: str, **options: object) -> str:
+        def model_reply(_messages, **options):
             """Simulate streaming the complete answering-model output."""
 
             callback = options.get("token_callback")
             if callback is not None:
                 callback(raw)
-            return raw
+            return SimpleNamespace(
+                text=raw, finish_reason=None, prompt_opens_thinking=False,
+            )
 
         def tool(_use: object, request: object, context: object) -> ToolResult:
             """Write an answer through the real tool context adapter."""
@@ -747,7 +752,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 {"name": "paper_overview"}, streamed=True,
             )
 
-        session.chat_session.reply.side_effect = model_reply
+        session.chat_session.generate.side_effect = model_reply
         with _answer_patches(session, intent) as mocks:
             mocks.run.side_effect = lambda *args, **kwargs: (
                 rag.RAGSession._run_tool(session, *args, **kwargs)
@@ -762,7 +767,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(session.turns[-1].answer, raw)
         self.assertNotIn("invalid_citations", session.turns[-1].parameters)
         tokens.assert_called_once_with(raw)
-        session.chat_session.reply.assert_called_once()
+        session.chat_session.generate.assert_called_once()
         self.assertTrue(session.chat_session.thinking)
 
     def test_tool_ask_model_thinking_is_shown_without_parser_leak(
@@ -777,9 +782,14 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             RETRIEVAL_MODE_NONE,
             tool=ToolUse("filter_results", object()),
         )
-        session.chat_session.reply.side_effect = [
-            "<think>Check [99]</think>1, 2",
-            "Reason about scope</think>3",
+        session.chat_session.generate.side_effect = [
+            SimpleNamespace(
+                text=text, finish_reason=None, prompt_opens_thinking=False,
+            )
+            for text in (
+                "<think>Check [99]</think>1, 2",
+                "Reason about scope</think>3",
+            )
         ]
 
         def tool(_use: object, request: object, context: object) -> ToolResult:
@@ -815,7 +825,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(rag.strip_thinking(streamed), "Found [1].")
         self.assertEqual(session.turns[-1].answer, answer)
         self.assertNotIn("invalid_citations", session.turns[-1].parameters)
-        self.assertEqual(session.chat_session.reply.call_count, 2)
+        self.assertEqual(session.chat_session.generate.call_count, 2)
         self.assertTrue(session.chat_session.thinking)
 
     def test_tool_ask_model_thinking_and_writer_stream_together(
@@ -825,10 +835,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
 
         session = _session()
         tokens = Mock()
-        session.chat_session.reply.side_effect = [
+        responses = iter([
             "<think>Plan</think>selected",
             "<think>Compose</think>Final [1].",
-        ]
+        ])
 
         def tool(_use: object, request: object, context: object) -> ToolResult:
             """Use both adapters without duplicating streamed thoughts."""
@@ -840,17 +850,19 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 {"name": "paper_overview"}, streamed=True,
             )
 
-        def reply(_prompt: str, **options: object) -> str:
+        def generate(_messages, **options):
             """Emit raw writer tokens as the real chat session would."""
 
             response = next(responses)
             callback = options.get("token_callback")
             if callback is not None:
                 callback(response)
-            return response
+            return SimpleNamespace(
+                text=response, finish_reason=None,
+                prompt_opens_thinking=False,
+            )
 
-        responses = iter(session.chat_session.reply.side_effect)
-        session.chat_session.reply.side_effect = reply
+        session.chat_session.generate.side_effect = generate
         with patch.object(rag, "run_tool", side_effect=tool):
             result = session._run_tool(
                 ToolUse("paper_overview", object()), "Overview",
@@ -921,16 +933,17 @@ class TestRAGIntentThinking(unittest.TestCase):
 
         """
 
-        with patch.object(rag.ChatSession, "_load"):
-            chat = rag.ChatSession(
-                "chat-model", backend="torch", thinking=thinking,
-                max_new_tokens=16, block_unrequested_cjk=False,
-            )
+        chat = fake_chat(
+            model_id="chat-model", backend="torch", thinking=thinking,
+            max_new_tokens=16, block_unrequested_cjk=False,
+        )
         self.addCleanup(chat.close)
-        chat._model = object()
-        chat._tokenizer = Mock()
-        chat._tokenizer.apply_chat_template.return_value = [1, 2, 3]
-        chat._tokenizer.encode.return_value = [4]
+        chat.llm._runtime.model = object()
+        chat.llm._runtime.tokenizer = Mock()
+        chat.llm._runtime.tokenizer.apply_chat_template.return_value = (
+            [1, 2, 3]
+        )
+        chat.llm._runtime.tokenizer.encode.return_value = [4]
         return chat
 
     def test_intent_policy_propagates_without_reconfiguration(self) -> None:
@@ -981,7 +994,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                 intent = replace(_intent(), thinking=override)
                 with (
                     _answer_patches(session, intent),
-                    patch.object(chat, "_torch_reply", return_value="Answer"),
+                    patch.object(chat.llm._runtime, "generate",
+                                 return_value=BackendResult("Answer")),
                 ):
                     session.ask(
                         "Question", use_router=False,
@@ -989,11 +1003,9 @@ class TestRAGIntentThinking(unittest.TestCase):
                     )
                 expected = updated if override is None else override
                 self.assertIs(chat.thinking, updated)
-                self.assertIs(
-                    chat._tokenizer.apply_chat_template.call_args.kwargs[
-                        "enable_thinking"
-                    ], expected,
-                )
+                template = chat.llm._runtime.tokenizer.apply_chat_template
+                call = template.call_args
+                self.assertIs(call.kwargs["enable_thinking"], expected)
                 parameters = session.turns[-1].parameters
                 self.assertIs(parameters["thinking"], updated)
                 self.assertIs(parameters["thinking_effective"], expected)
@@ -1009,9 +1021,10 @@ class TestRAGIntentThinking(unittest.TestCase):
         intent = replace(_intent(), thinking=False)
         with (
             _answer_patches(session, intent),
-            patch.object(chat, "_torch_reply", side_effect=[
-                "<think>Reasoning</think>Answer", "<think>Unfinished thought",
-                "Answer",
+            patch.object(chat.llm._runtime, "generate", side_effect=[
+                BackendResult("<think>Reasoning</think>Answer"),
+                BackendResult("<think>Unfinished thought"),
+                BackendResult("Answer"),
             ]),
         ):
             session.ask("Question", use_router=False)
@@ -1049,7 +1062,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                 small_talk = config.intents["small_talk"]
                 normal = config.intents[config.default_intent]
                 with patch.object(
-                    chat, "_torch_reply", return_value="Answer"
+                    chat.llm._runtime, "generate",
+                    return_value=BackendResult("Answer")
                 ) as generate:
                     with (
                         _answer_patches(session, small_talk) as mocks,
@@ -1061,7 +1075,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                         session.ask("Hello")
                     with _answer_patches(session, normal):
                         session.ask("Explain the sources", use_router=False)
-                calls = chat._tokenizer.apply_chat_template.call_args_list
+                template = chat.llm._runtime.tokenizer.apply_chat_template
+                calls = template.call_args_list
                 self.assertEqual(
                     [call.kwargs["tokenize"] for call in calls],
                     [True, False, True, False],
@@ -1094,7 +1109,8 @@ class TestRAGIntentThinking(unittest.TestCase):
         with (
             _answer_patches(session, replace(_intent(), thinking=False)),
             patch.object(
-                chat, "_torch_reply", side_effect=RuntimeError("failed")
+                chat.llm._runtime, "generate",
+                side_effect=RuntimeError("failed")
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "failed"):
@@ -1103,11 +1119,12 @@ class TestRAGIntentThinking(unittest.TestCase):
         self.assertEqual(session.turns, [])
         with (
             _answer_patches(session, _intent()),
-            patch.object(chat, "_torch_reply", return_value="Answer"),
+            patch.object(chat.llm._runtime, "generate",
+                                 return_value=BackendResult("Answer")),
         ):
             session.ask("Second", use_router=False)
         self.assertTrue(
-            chat._tokenizer.apply_chat_template.call_args.kwargs[
+            chat.llm._runtime.tokenizer.apply_chat_template.call_args.kwargs[
                 "enable_thinking"
             ]
         )
@@ -1154,7 +1171,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                             session, replace(_intent(), thinking=False)
                         ) as mocks,
                         patch.object(
-                            chat, "_torch_reply", return_value="Answer"
+                            chat.llm._runtime, "generate",
+                    return_value=BackendResult("Answer")
                         ),
                     ):
                         mocks.save.side_effect = lambda **options: (
@@ -1544,8 +1562,8 @@ class TestRAGRoutingAndTools(unittest.TestCase):
             self.assertEqual(context.ask_model("s", "q", 80),
                              "Overview [1].")
             self.assertEqual(context.write("s", "q", 80), raw)
-        self.assertEqual(session.chat_session.reply.call_count, 2)
-        session.chat_session.restore_history.assert_called()
+        self.assertEqual(session.chat_session.generate.call_count, 2)
+        session.chat_session.restore_history.assert_not_called()
 
 
 if __name__ == "__main__":

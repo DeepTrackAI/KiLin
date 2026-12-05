@@ -238,6 +238,7 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
+from kilin.llm import LLM, create_llm
 from kilin.project_layout import (
     source_scan_exclusions, validate_project_sources,
 )
@@ -1380,6 +1381,7 @@ class RAGSession:
 
         embedding_session: EmbeddingSession | None = None
         chat_session: ChatSession | None = None
+        chat_llm: LLM | None = None
         try:
             self._emit_progress(
                 "loading_embedding_model",
@@ -1410,16 +1412,20 @@ class RAGSession:
                 90.0,
                 f"Loading chat model: {chat_model}",
             )
-            chat_session = ChatSession(
+            chat_llm = create_llm(
                 chat_model,
                 backend=self.backend,
                 thinking=profile.thinking,
                 temperature=profile.temperature,
                 max_new_tokens=profile.max_new_tokens,
-                system_prompt=self._behavior_config().system_prompt,
                 allow_download=profile.allow_download,
                 trace=self._project_diagnostics(),
                 block_unrequested_cjk=profile.block_unrequested_cjk,
+            )
+            chat_session = ChatSession(
+                chat_llm,
+                system_prompt=self._behavior_config().system_prompt,
+                trace=self._project_diagnostics(),
             )
             # Initialization diagnostics belong to the project, but model
             # calls made while answering belong to the active conversation.
@@ -1506,7 +1512,7 @@ class RAGSession:
                 )
             # Close both partially created models even if one close fails.
             # Preserve the initialization failure as the primary exception.
-            for model in (chat_session, embedding_session):
+            for model in (chat_session, chat_llm, embedding_session):
                 if model is None:
                     continue
                 try:
@@ -3425,18 +3431,18 @@ class RAGSession:
         """
 
         errors: list[BaseException] = []
-        for attribute in (
-            "chat_session",
-            "_router_session",
-            "embedding_session",
-        ):
-            model = getattr(self, attribute, None)
-            if model is None:
-                continue
-            if attribute == "_router_session":
-                self._router_session = None
+        router = getattr(self, "_router_session", None)
+        self._router_session = None
+        try:
+            _close_chat_resources(
+                getattr(self, "chat_session", None), router,
+            )
+        except BaseException as error:
+            errors.append(error)
+        embedding = getattr(self, "embedding_session", None)
+        if embedding is not None:
             try:
-                model.close()
+                embedding.close()
             except BaseException as error:
                 errors.append(error)
         return errors
@@ -3722,20 +3728,9 @@ class RAGSession:
         router = getattr(self, "_router_session", None)
         self._router_session = None
         self.chat_session = None
-        release_error = None
-        for model in (router if router is not previous else None, previous):
-            if model is None:
-                continue
-            try:
-                model.close()
-            except BaseException as error:
-                if release_error is None:
-                    release_error = error
-                else:
-                    release_error.add_note(
-                        f"Additional model release failure: {error!r}"
-                    )
-        if release_error is not None:
+        try:
+            _close_chat_resources(router, previous)
+        except BaseException as release_error:
             try:
                 self.close()
             except BaseException as cleanup_error:
@@ -3758,26 +3753,24 @@ class RAGSession:
                     trace=self._project_diagnostics(),
                     **options,
                 )
-                restored.trace = self.trace
-                try:
-                    restored.restore_history(messages)
-                    restored.input_token_total = totals[0]
-                    restored.output_token_total = totals[1]
-                except BaseException:
-                    restored.close()
-                    raise
+                # The owner retains the new weights before any restoration
+                # or tracing step can fail and require session cleanup.
                 self.chat_session = restored
+                restored.trace = self.trace
+                restored.restore_history(messages)
+                restored.input_token_total = totals[0]
+                restored.output_token_total = totals[1]
                 self._project_diagnostics().emit(
                     "source_cards.chat.restored", component="rag"
                 )
             except BaseException as error:
-                self.chat_session = None
                 try:
                     self.close()
                 except BaseException as cleanup_error:
                     error.add_note(
                         f"Session cleanup failed: {cleanup_error!r}"
                     )
+                self.chat_session = None
                 raise RuntimeError(
                     "Could not restore the answering model after card "
                     "generation. Reopen the project."
@@ -3829,7 +3822,7 @@ class RAGSession:
         # together, unless it is also the router, which must stay loaded.
         keep_old = old_model_id == getattr(self, "router_model", None)
         if not keep_old:
-            old.close()
+            _close_chat_resources(old)
 
         router = getattr(self, "_router_session", None)
         try:
@@ -3888,8 +3881,9 @@ class RAGSession:
         # A router shared with the answering model is not in
         # ``_router_session``, so the answering model is never closed here.
         if self._router_session is not None:
-            self._router_session.close()
+            router = self._router_session
             self._router_session = None
+            _close_chat_resources(router)
         self.trace.emit(
             "router.model.changed",
             component="rag",
@@ -7451,6 +7445,11 @@ class RAGSession:
 
         if self._router_session is None:
             self._router_session = self._new_chat_session(self.router_model)
+        # A router may be loaded after ask() attached the current Stop
+        # callback. The wrapper passes this default into each isolated call.
+        self._router_session.stop_requested = (
+            self.chat_session.stop_requested
+        )
         return self._router_session
 
     def _ask_router(
@@ -7524,7 +7523,7 @@ class RAGSession:
             Sink for model initialization. Defaults to the conversation.
         **settings: object
             Optional ``thinking``, ``temperature``, and ``max_new_tokens``
-            passed to ``ChatSession``.
+            used to configure the new LLM instance.
 
         Returns
         -------
@@ -7533,15 +7532,25 @@ class RAGSession:
 
         """
 
-        return ChatSession(
+        sink = self.trace if trace is None else trace
+        llm = create_llm(
             model_id,
             backend=self.backend,
-            system_prompt=self._system_prompt(),
             allow_download=self.project.profile.allow_download,
-            trace=self.trace if trace is None else trace,
-            block_unrequested_cjk=(self.project.profile.block_unrequested_cjk),
+            trace=sink,
+            block_unrequested_cjk=self.project.profile.block_unrequested_cjk,
             **settings,
         )
+        try:
+            return ChatSession(
+                llm, system_prompt=self._system_prompt(), trace=sink,
+            )
+        except BaseException as error:
+            try:
+                llm.close()
+            except BaseException as cleanup_error:
+                error.add_note(f"Model cleanup failed: {cleanup_error!r}")
+            raise
 
     def _passage_relevance(
         self: RAGSession, results: Sequence[SemanticResult]
@@ -9154,3 +9163,44 @@ def _retrieval_text(
     if summary and chunk.kind != "python_module_context":
         header.append(summary)
     return "\n".join([*header, "", chunk.text])
+
+
+def _close_chat_resources(*sessions: ChatSession | None) -> None:
+    """Release borrowing chat wrappers and the LLMs owned by RAG.
+
+    Parameters
+    ----------
+    *sessions: ChatSession | None
+        Model sessions created by this RAG coordinator. Missing sessions are
+        ignored; shared wrappers and underlying LLMs are closed only once.
+
+    Raises
+    ------
+    BaseException
+        The first cleanup error after attempting every distinct resource.
+        Further errors are attached as diagnostic notes.
+
+    Notes
+    -----
+    ChatSession.close() releases conversation state only. RAG explicitly owns
+    the LLMs it creates, including resources shared by answer/router wrappers.
+
+    """
+
+    resources: dict[int, object] = {}
+    for session in sessions:
+        if session is None:
+            continue
+        resources[id(session)] = session
+        resources[id(session.llm)] = session.llm
+    errors: list[BaseException] = []
+    for resource in resources.values():
+        try:
+            resource.close()
+        except BaseException as error:
+            errors.append(error)
+    if errors:
+        first = errors[0]
+        for error in errors[1:]:
+            first.add_note(f"Additional model cleanup failed: {error!r}")
+        raise first

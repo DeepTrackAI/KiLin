@@ -171,6 +171,7 @@ from kilin._model_completion import (
     strip_thinking,
 )
 from kilin.chat import ASSISTANT_ROLE, SYSTEM_ROLE, USER_ROLE
+from kilin.llm import GenerationResult
 from kilin.defaults import (
     load_defaults_section,
     require_default_int,
@@ -286,64 +287,54 @@ _COMMON_WORDS: Final[frozenset[str]] = require_default_lowercase_words(
 
 
 class _Chat(Protocol):
-    """The part of ``ChatSession`` that side questions use.
+    """The stateless generation interface used for side questions.
 
     Attributes
     ----------
-    messages: list[dict[str, str]]
-        The chat session's in-memory message history.
     thinking: bool
-        Whether the session is configured for a thinking-capable response.
+        Configured thinking preference for inherited calls.
     temperature: float
-        The generation temperature used by the session.
+        Configured sampling temperature for inherited calls.
+    max_new_tokens: int | None
+        User allowance; None selects the remaining model context.
 
     """
 
-    messages: list[dict[str, str]]
     thinking: bool
     temperature: float
+    max_new_tokens: int | None
 
-    def restore_history(self, messages: list[dict[str, str]]) -> None:
-        """Replace the in-memory conversation with ``messages``.
-
-        Parameters
-        ----------
-        messages: list[dict[str, str]]
-            Conversation messages replacing the current history.
-
-        """
-
-    def configure_generation(self, settings: dict[str, object]) -> None:
-        """Update generation settings such as thinking and temperature.
-
-        Parameters
-        ----------
-        settings: dict[str, object]
-            Settings used to configure the operation.
-
-        """
-
-    def reply(
-        self, message: str, *, max_new_tokens: int | None = None,
-        language_context: Sequence[str] | None = None,
-    ) -> str:
-        """Generate, return, and retain one assistant reply.
+    def generate(
+        self,
+        messages: Sequence[Mapping[str, str]],
+        *,
+        max_new_tokens: int | None,
+        thinking: bool,
+        temperature: float,
+        token_callback: Callable[[str], None] | None = None,
+        language_context: Sequence[str] = (),
+    ) -> GenerationResult:
+        """Generate from explicit messages without changing history.
 
         Parameters
         ----------
-        message: str
-            Message passed to the current session.
-        max_new_tokens: int | None, optional
-            Maximum generated tokens, or None for the default. Defaults to
-            ``None``.
-        language_context: Sequence[str] | None, optional
-            Original user messages for script permission, or ``None`` for
-            direct-chat history. Defaults to ``None``.
+        messages: Sequence[Mapping[str, str]]
+            The side call's own system and user messages.
+        max_new_tokens: int | None
+            Explicit allowance, or None for Auto.
+        thinking: bool
+            Thinking preference for this call.
+        temperature: float
+            Sampling temperature for this call.
+        token_callback: Callable[[str], None] | None, optional
+            Optional text callback. Defaults to None.
+        language_context: Sequence[str], optional
+            Original user text for script permission. Defaults to ().
 
         Returns
         -------
-        str
-            Assistant reply generated for the supplied user message.
+        GenerationResult
+            This call's immutable output and completion observations.
 
         """
 
@@ -593,16 +584,18 @@ def side_reply(
     require_complete: bool = False,
     thinking: bool | None = None,
 ) -> str:
-    """Ask a chat model a side question, then restore its conversation.
+    """Ask an independent side question without changing the conversation.
 
     Parameters
     ----------
     chat: ChatSession
-        Model session to ask; its history and settings are restored.
+        Model session whose settings and usage the side call uses. Its
+        conversation history and configured settings are unchanged.
     system: str
-        System instruction for the side question only.
+        System instruction for the side question only. Surrounding whitespace
+        is removed before generation.
     prompt: str
-        The side question.
+        The side question, with surrounding whitespace removed.
     max_new_tokens: int | None
         Optional cap for a nonthinking request. Inherited thinking requests
         always use the active session maximum, including their thinking.
@@ -639,9 +632,9 @@ def side_reply(
     Raises
     ------
     ValueError
-        If the cap is not a positive integer, an override is not a boolean,
-        or a caller attempts to change router thinking without inheriting
-        tool settings.
+        If a prompt is empty, the cap is not a positive integer, an override
+        is not a boolean, or a caller attempts to change router thinking
+        without inheriting tool settings.
     IncompleteModelResponse
         If completion is required and the reply is truncated, unfinished
         or has no usable final content.
@@ -662,47 +655,42 @@ def side_reply(
             raise ValueError(
                 "thinking requires a boolean and inherit_settings=True."
             )
+    if not isinstance(system, str) or not system.strip():
+        raise ValueError("Side-reply system prompt must be nonempty.")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("Side-reply input prompt must be nonempty.")
 
-    history = [dict(message) for message in chat.messages]
-    previous = {"thinking": chat.thinking, "temperature": chat.temperature}
+    effective_thinking = (
+        (chat.thinking if thinking is None else thinking)
+        if inherit_settings else False
+    )
+    temperature = chat.temperature if inherit_settings else 0.0
+    session_limit = getattr(chat, "max_new_tokens", None)
+    token_limit = session_limit if max_new_tokens is None else max_new_tokens
+    if inherit_settings:
+        if effective_thinking or token_limit is None:
+            token_limit = session_limit
+        elif session_limit is not None:
+            token_limit = min(token_limit, session_limit)
 
-    # Restore the conversation and settings even when the reply fails.
-    try:
-        chat.restore_history([{"role": SYSTEM_ROLE, "content": system}])
-        if not inherit_settings:
-            chat.configure_generation({
-                "thinking": False, "temperature": 0.0,
-            })
-        elif thinking is not None:
-            chat.configure_generation({
-                "thinking": thinking, "temperature": chat.temperature,
-            })
-        session_limit = getattr(chat, "max_new_tokens", None)
-        token_limit = max_new_tokens
-        if inherit_settings:
-            if chat.thinking or token_limit is None:
-                token_limit = session_limit
-            elif session_limit is not None:
-                token_limit = min(token_limit, session_limit)
-        options: dict[str, object] = {
-            "max_new_tokens": token_limit,
-            "language_context": language_context,
-        }
-        if token_callback is not None:
-            options["token_callback"] = token_callback
-        reply = chat.reply(prompt, **options)
-        prompt_opens_thinking = (
-            getattr(chat, "_last_prompt_opens_thinking", False) is True
+    result = chat.generate(
+        [
+            {"role": SYSTEM_ROLE, "content": system.strip()},
+            {"role": USER_ROLE, "content": prompt.strip()},
+        ],
+        thinking=effective_thinking,
+        temperature=temperature,
+        max_new_tokens=token_limit,
+        token_callback=token_callback,
+        language_context=language_context,
+    )
+    reply = result.text
+    prompt_opens_thinking = result.prompt_opens_thinking
+    if require_complete:
+        require_complete_reply(
+            reply, result.finish_reason,
+            prompt_opens_thinking=prompt_opens_thinking,
         )
-        if require_complete:
-            require_complete_reply(
-                reply, getattr(chat, "last_finish_reason", None),
-                prompt_opens_thinking=prompt_opens_thinking,
-            )
-    finally:
-        chat.restore_history(history)
-        if not inherit_settings or thinking is not None:
-            chat.configure_generation(previous)
 
     if preserve_thinking:
         return reply

@@ -695,6 +695,8 @@ class TestRAGSessionConstruction(unittest.TestCase):
         ) as traced, patch.object(
             rag, "EmbeddingSession"
         ) as embeddings, patch.object(
+            rag, "create_llm"
+        ) as llm, patch.object(
             rag, "ChatSession"
         ) as chat, patch.object(
             rag.RAGSession, "_prepare_retrieval", return_value=(
@@ -703,9 +705,10 @@ class TestRAGSessionConstruction(unittest.TestCase):
         ) as prepared, patch.object(
             rag.RAGSession, "_load_conversation", return_value=state
         ) as loaded:
+            chat.return_value.llm = llm.return_value
             yield SimpleNamespace(
                 trace=trace, opened=opened, backend=backend,
-                traced=traced, embeddings=embeddings, chat=chat,
+                traced=traced, embeddings=embeddings, chat=chat, llm=llm,
                 prepared=prepared, loaded=loaded,
             )
 
@@ -738,6 +741,8 @@ class TestRAGSessionConstruction(unittest.TestCase):
         self.assertEqual(mocks.embeddings.call_args.kwargs["backend"],
                          BACKEND_MLX)
         self.assertEqual(mocks.chat.call_args.kwargs["trace"], mocks.trace)
+        self.assertIs(mocks.chat.call_args.args[0], mocks.llm.return_value)
+        self.assertEqual(mocks.llm.call_args.kwargs["backend"], BACKEND_MLX)
         self.assertEqual(mocks.prepared.call_count, 1)
         self.assertTrue(session._owns_trace)
 

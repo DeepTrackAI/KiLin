@@ -155,7 +155,7 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertEqual(result.summary["finish_reason"], "length")
         self.assertNotIn("0 matches", result.answer)
         self.assertEqual(result.evidence, ())
-        session.chat_session.reply.assert_called_once()
+        session.chat_session.generate.assert_called_once()
 
     def test_tool_writer_empty_final_is_incomplete(self) -> None:
         """Preserving thinking must not mask the absence of final content."""
@@ -215,7 +215,7 @@ class TestRAGCompletion(unittest.TestCase):
                               turn.parameters["incomplete_thinking"])
                 self.assertNotIn("Unclosed reasoning", answer)
                 self.assertEqual(rag.history_messages([turn], [1]), [])
-                session.chat_session.reply.assert_called_once()
+                session.chat_session.generate.assert_called_once()
 
     def test_incomplete_tool_status_reaches_saved_turn(self) -> None:
         """Save the tool's failure status with normal turn usage metadata."""
@@ -277,7 +277,7 @@ class TestRAGCompletion(unittest.TestCase):
                                      "Draft [99] **")
                 else:
                     self.assertNotIn("incomplete_answer", turn.parameters)
-                session.chat_session.reply.assert_called_once()
+                session.chat_session.generate.assert_called_once()
 
     def test_real_checkpoint_reopens_and_next_question_can_run(self) -> None:
         """Keep failed turns inspectable but out of restored model history."""

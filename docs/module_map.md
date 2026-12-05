@@ -34,7 +34,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/answer_timeline.py`](../kilin/answer_timeline.py) | Record lightweight, persistent timing for an answered conversation turn. | [Answering pipeline](answering_pipeline.md) | [Timeline tests](../tests/kilin/test_answer_timeline.py) |
 | [`kilin/answering.py`](../kilin/answering.py) | Route questions by intent and select conversation history. | [Answering pipeline](answering_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/atomic_writes.py`](../kilin/atomic_writes.py) | Replace or exclusively publish text files atomically. | [Conversation ownership](conversation_ownership.md) | [Core tests](../tests/kilin/) |
-| [`kilin/chat.py`](../kilin/chat.py) | Manage one loaded language model and its in-memory conversation. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/chat.py`](../kilin/chat.py) | Keep independent conversation history and settings while borrowing an LLM. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/chunking.py`](../kilin/chunking.py) | Split source units into token-budgeted retrieval chunks. | [Source pipeline](source_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/cli.py`](../kilin/cli.py) | Launch KíLín's optional graphical interface from the command line. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
 | [`kilin/conversation_format.py`](../kilin/conversation_format.py) | Validate the canonical conversation envelope, lifecycle groups, turns, evidence, timing, and checkpoint consistency without models or GUI imports. | [Conversation ownership](conversation_ownership.md) | [Schema tests](../tests/kilin/test_conversation_format__schema.py) |
@@ -64,6 +64,12 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/gui/preferences.py`](../kilin/gui/preferences.py) | Validate GUI defaults and persist user-owned preference overrides. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/window.py`](../kilin/gui/window.py) | Host KíLín's local web interface in a Qt desktop window. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/huggingface.py`](../kilin/huggingface.py) | Inspect and reuse Hugging Face's model cache. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/__init__.py`](../kilin/llm/__init__.py) | Expose independent local LLM generation and metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_helpers.py`](../kilin/llm/_helpers.py) | Keep shared validation and language safeguards independent of conversations. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_registry.py`](../kilin/llm/_registry.py) | Select LLM behavior from explicit signatures with a generic fallback. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_types.py`](../kilin/llm/_types.py) | Describe immutable generation settings, model metadata, and results. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/model_defaults.py`](../kilin/model_defaults.py) | Define shared model purposes and default model identifiers. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/model_settings.py`](../kilin/model_settings.py) | Resolve and persist auxiliary model settings in the KíLín core. | [Model management](model_management.md) | [Core tests](../tests/kilin/test_model_settings.py) |
 | [`kilin/plugins/__init__.py`](../kilin/plugins/__init__.py) | Expose headless plugin inspection, validation and management. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
@@ -278,7 +284,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
 | GUI architecture | 13 |
-| Model management | 8 |
+| Model management | 14 |
 | Per-tool README | 59 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
@@ -293,7 +299,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 245.**
+**Total production Python modules: 251.**
 
 ## Non-Python resources and UI assets
 

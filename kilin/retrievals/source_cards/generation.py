@@ -4,7 +4,7 @@ Source-card generation is an indexing activity, not a conversation turn. The
 model, thinking mode, temperature, and output cap are loaded from core-owned
 project settings, independently of both the answering and routing sessions.
 A generator loads its model only for the first requested card, reuses the
-session for subsequent cards, and releases it at the end of the batch.
+LLM for subsequent cards, and releases it at the end of the batch.
 
 This module does not choose source kinds, compose scientific-paper prompts,
 or determine which cards need rebuilding. The registered scientific-paper
@@ -16,11 +16,11 @@ Key Features
 
 - **Lazy, isolated inference**
 
-    Open a separate chat session only when a generation call is made.
+    Load a separate LLM only when a generation call is made.
 
 - **Complete responses**
 
-    Reject incomplete replies, reusing the established side-reply checks.
+    Reject incomplete replies through shared completion validation.
 
 - **Explicit lifecycle**
 
@@ -49,8 +49,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Self
 
-from kilin.answering import side_reply
-from kilin.chat import ChatSession
+from kilin._model_completion import require_complete_reply, strip_thinking
+from kilin.llm import LLM, create_llm
 from kilin.model_settings import SourceCardGenerationSettings
 from kilin.runtime import BACKEND_MLX, BACKEND_TORCH
 from kilin.trace_logging import TraceSink
@@ -72,21 +72,21 @@ class SourceCardGenerator:
         override a project-wide restriction on downloading models.
     trace: TraceSink | None, optional
         Optional caller-owned trace sink. Defaults to ``None``.
-    session_factory: Callable[..., ChatSession] | None, optional
-        Optional session construction adapter for deterministic tests. The
-        default is ``ChatSession``. Defaults to ``None``.
+    llm_factory: Callable[..., LLM] | None, optional
+        Optional model construction adapter for deterministic tests. The
+        default is ``create_llm``. Defaults to ``None``.
 
     Notes
     -----
     Construction and entering the context do not load a model. The first
-    ``generate`` call loads a dedicated session with an empty history.
-    Consecutive calls reuse it, but every request's conversation is reset
-    by ``side_reply``. Exiting the context releases the session, even if a
-    generation raises. The generator cannot be reused after ``close``.
+    ``generate`` call loads a dedicated LLM. Consecutive calls reuse its
+    weights, while each call supplies independent messages. Exiting the
+    context releases the LLM, even if generation raises. The generator
+    cannot be reused after ``close``.
 
     The input-token budget is enforced by each card-kind prompt builder, not
     by tokenization in this adapter. The output limit is enforced
-    through ``ChatSession`` and completion validation.
+    through ``LLM.generate`` and completion validation.
 
     """
 
@@ -97,7 +97,7 @@ class SourceCardGenerator:
         backend: str,
         allow_download: bool,
         trace: TraceSink | None = None,
-        session_factory: Callable[..., ChatSession] | None = None,
+        llm_factory: Callable[..., LLM] | None = None,
     ) -> None:
         """Validate settings without loading a language model.
 
@@ -111,8 +111,8 @@ class SourceCardGenerator:
             Effective project download policy.
         trace: TraceSink | None, optional
             Caller-owned trace sink. Defaults to ``None``.
-        session_factory: Callable[..., ChatSession] | None, optional
-            Model-session adapter for tests. Defaults to ``None``.
+        llm_factory: Callable[..., LLM] | None, optional
+            Model construction adapter for tests. Defaults to ``None``.
 
         Raises
         ------
@@ -128,16 +128,16 @@ class SourceCardGenerator:
             raise ValueError("Source-card backend must be 'mlx' or 'torch'.")
         if type(allow_download) is not bool:
             raise ValueError("allow_download must be a boolean.")
-        if session_factory is not None and not callable(session_factory):
-            raise ValueError("session_factory must be callable.")
+        if llm_factory is not None and not callable(llm_factory):
+            raise ValueError("llm_factory must be callable.")
         self.settings = settings
         self.backend = backend
         self.allow_download = allow_download
         self.trace = trace
-        self._session_factory = (
-            ChatSession if session_factory is None else session_factory
+        self._llm_factory = (
+            create_llm if llm_factory is None else llm_factory
         )
-        self._session: ChatSession | None = None
+        self._llm: LLM | None = None
         self._closed = False
 
     def __enter__(self) -> Self:
@@ -183,9 +183,11 @@ class SourceCardGenerator:
         Parameters
         ----------
         system: str
-            Card-kind-owned system instructions.
+            Card-kind-owned system instructions. Surrounding whitespace is
+            removed before generation.
         prompt: str
-            Card-kind-owned prompt containing selected source passages.
+            Card-kind-owned prompt containing selected source passages, with
+            surrounding whitespace removed.
 
         Returns
         -------
@@ -215,8 +217,8 @@ class SourceCardGenerator:
             raise ValueError("Source-card system prompt must be nonempty.")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Source-card input prompt must be nonempty.")
-        if self._session is None:
-            self._session = self._session_factory(
+        if self._llm is None:
+            self._llm = self._llm_factory(
                 self.settings.model_id,
                 backend=self.backend,
                 thinking=self.settings.thinking,
@@ -226,14 +228,19 @@ class SourceCardGenerator:
                 trace=self.trace,
                 block_unrequested_cjk=False,
             )
-        return side_reply(
-            self._session,
-            system,
-            prompt,
-            max_new_tokens=self.settings.max_new_tokens,
-            inherit_settings=True,
-            require_complete=True,
+        result = self._llm.generate(
+            [
+                {"role": "system", "content": system.strip()},
+                {"role": "user", "content": prompt.strip()},
+            ],
+            trace=self.trace,
+            language_context=(),
         )
+        require_complete_reply(
+            result.text, result.finish_reason,
+            prompt_opens_thinking=result.prompt_opens_thinking,
+        )
+        return strip_thinking(result.text)
 
     def close(self) -> None:
         """Close the loaded model and prevent further generation requests.
@@ -246,7 +253,7 @@ class SourceCardGenerator:
         """
 
         self._closed = True
-        session = self._session
-        self._session = None
-        if session is not None:
-            session.close()
+        llm = self._llm
+        self._llm = None
+        if llm is not None:
+            llm.close()

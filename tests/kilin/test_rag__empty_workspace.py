@@ -47,6 +47,7 @@ class TestEmptyWorkspaceRAG(unittest.TestCase):
                 chat = _session().chat_session
                 with (
                     patch.object(rag, "choose_backend", return_value="mlx"),
+                    patch.object(rag, "create_llm", return_value=chat.llm),
                     patch.object(rag, "ChatSession", return_value=chat),
                     patch.object(rag, "EmbeddingSession",
                                  return_value=embedding),

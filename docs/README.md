@@ -41,7 +41,7 @@ responsibility, not authority over the source implementation.
 | [Source pipeline](source_pipeline.md) | Selection versus reading, source coordinates, extraction and chunk identity. |
 | [Retrieval pipeline](retrieval_pipeline.md) | Ranking/fusion, context expansion, persisted index identity and empty/incremental indexes. |
 | [Answering pipeline](answering_pipeline.md) | Routing/history, answer production, completion/recovery, partial results and turn commitment. |
-| [Model management](model_management.md) | Backends, loading/cache/network behavior, chat/embedding sessions and model-specific limitations. |
+| [Model management](model_management.md) | Standalone LLMs, parameter inspection, backend loading, borrowed conversation sessions and model-specific limitations. |
 | [Configuration](configuration.md) | Setting ownership, precedence, canonical identifiers and project overrides. |
 | [Packaged defaults](package_defaults.md) | Validated core JSON keys, values, bounds and effects; not per-tool defaults. |
 | [Plugin API](PLUGIN_API.md) | Versioned tool-authoring contract, supported imports, and registry initialization. |

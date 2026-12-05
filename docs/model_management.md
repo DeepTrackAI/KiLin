@@ -3,9 +3,12 @@
 ## Components and dependency boundaries
 
 KíLín supports optional **MLX** and **PyTorch/Transformers** model sessions.
-The common public interfaces are `ChatSession` and `EmbeddingSession`.
-Neither is loaded merely by importing `kilin`; backend imports occur when
-a session is instantiated. `kilin.runtime` resolves backend/device names,
+The public language-model interface is `LLM`, created with `create_llm()`.
+`ChatSession` adds conversation history while borrowing an existing LLM;
+`EmbeddingSession` independently owns an embedding runtime. Importing
+`kilin`, inspecting an LLM parameter schema, or describing locally available
+model metadata does not load model weights. Backend imports occur when an
+LLM or embedding session is loaded. `kilin.runtime` resolves backend names,
 `kilin.huggingface` inspects/downloads the model cache, and
 `kilin.model_defaults` loads packaged starting model IDs. The optional GUI
 presents suggested models through `gui/model_catalog.py`.
@@ -18,8 +21,11 @@ presents suggested models through `gui/model_catalog.py`.
 | `huggingface.cached_model_snapshot()` | Resolve a local snapshot containing `config.json`, without downloading. |
 | `huggingface.download_model()` | Explicitly fetch permitted model files, with progress integration. |
 | `EmbeddingSession` | Load embedding tokenizer/model, count text tokens, create query/document vectors. |
-| `ChatSession` | Load causal LM and tokenizer, format history, generate, retain/reset messages. |
-| `RAGSession` | Own/reuse the chat, embedding and possible separate router sessions for one project. |
+| `LLM` / `create_llm()` | Own causal-LM weights and tokenizer; resolve each call's configuration and return a structured result. |
+| `GenericLLM` | Use the selected backend and the model's chat template when no reliable specialization matches. |
+| `describe_llm()` | Inspect local model metadata and parameter definitions without downloading or loading weights. |
+| `ChatSession` | Retain/reset conversation messages and own conversation settings while borrowing an LLM. |
+| `RAGSession` | Own/reuse the answering, embedding and possible separate router resources for one project. |
 
 The locked dependency bounds and extras live in
 [`pyproject.toml`](../pyproject.toml): Python `>=3.12,<3.13`, common NumPy/
@@ -28,7 +34,7 @@ PDF/Hugging Face dependencies, platform-conditional `mlx` and general
 working native packages and compatible model weights, not merely a matching
 platform string.
 
-![RAGSession owns embedding and chat sessions, optionally a router, and reuses loaded models across conversation switches and acknowledged cancellation; close or forced process termination releases them.](figures/model-lifetimes.svg)
+![RAGSession owns embedding and LLM resources; ChatSession borrows an LLM and keeps separate history. Models are reused across conversation switches and acknowledged cancellation; owner cleanup or process termination releases them.](figures/model-lifetimes.svg)
 
 *Figure: Live model sessions are distinct from persisted project state; backend policies and subprocess lifetime determine what can be reused.*
 
@@ -89,7 +95,7 @@ will load successfully. The GUI's `cached`/`downloaded` labels mean
 The backend loader remains responsible for loadability. This is distinct
 from the core's less restrictive `cached_model_snapshot()` lookup.
 
-`ChatSession` supplies `trust_remote_code=False` through `tokenizer_config`
+The LLM backend loader supplies `trust_remote_code=False` through `tokenizer_config`
 to `mlx_lm.load()` for MLX, and explicitly to both tokenizer and causal
 language model loaders for PyTorch. These are useful precautions, **not**
 a security isolation guarantee. A model snapshot may still contain untrusted
@@ -135,23 +141,118 @@ validation. Existing saved effort levels and preferences are not migrated;
 users can download and select the replacement in the model settings.
 Cached model files are never edited by this change.
 
+## Independent LLM generation
+
+`create_llm(model_id, *, backend, thinking, temperature, max_new_tokens,
+allow_download, revision, trace, block_unrequested_cjk, registry)` loads one
+runtime and selects its behavior class from the available model signature.
+The default registry uses `GenericLLM` when no reliable specialization
+matches. A generic selection does not conceal a failed model load or make an
+unsupported architecture compatible with a backend.
+
+`GenerationSettings` is an immutable set of configured defaults. Its
+`updated(mapping)` method returns a validated replacement without changing the
+original; unsupported fields fail explicitly. `llm.configure_generation()`
+replaces the instance defaults. `llm.generate(messages, settings=...)` resolves
+a separate configuration for that call without changing those defaults.
+Messages, trace destination, callbacks, cancellation, and user-language context
+belong to the individual call. An LLM does not retain conversation history.
+
+```python
+import kilin
+
+llm = kilin.create_llm(
+    "/path/to/cached/compatible/model",
+    backend="auto",
+    allow_download=False,
+    max_new_tokens=256,
+)
+try:
+    result = llm.generate(
+        [{"role": "user", "content": "Explain Brownian motion briefly."}],
+        settings={"temperature": 0.6},
+    )
+    print(result.text)
+    print(result.finish_reason, result.output_token_count)
+    print(result.resolved_settings.to_dict())
+finally:
+    llm.close()
+```
+
+The path and temperature are illustrative, not model recommendations.
+`GenerationResult` retains raw text, returned text, finish information,
+available token counts, requested/resolved settings, and thinking observations.
+A result can represent an incomplete answer: a length finish or an unclosed
+thinking block must still be checked by a consumer that requires complete
+output. A template-supplied thinking opener remains available through
+`prompt_opens_thinking`. Cancellation propagates explicitly rather than
+becoming a successful result. Token counts may be unavailable on interrupted
+backend paths; an unavailable value is not zero.
+
+The current core settings are:
+
+| Parameter | Instance default | Meaning and validation |
+| --- | --- | --- |
+| `thinking` | `False` | Boolean request passed to a compatible chat template; it does not prove the model obeys that request. |
+| `temperature` | `0.0` | Finite nonnegative native sampler temperature; zero requests non-sampling decoding. |
+| `max_new_tokens` | `None` | Auto: remaining context after prompt tokenization. A positive non-Boolean integer sets an explicit output cap. |
+| `block_unrequested_cjk` | `True` | Existing best-effort suppression of unsolicited CJK output, described below. |
+
+These defaults are the low-level Python defaults, not a project's saved
+generation settings. `GenericLLM.parameter_schema()` describes these fields
+without loading a model. `describe_llm(model_id, backend=..., revision=...)`
+adds locally available signature and selection information. Missing metadata
+produces a conservative generic/unknown description; it never downloads a
+model merely for inspection. Loading selects against the actual runtime
+signature, so its result can be more specific than a preliminary description.
+
+An application can supply an `LLMRegistry` and register a subclass whose
+`matches(signature)` class method recognizes its supported behavior. Multiple
+matching classes must not make selection depend on registration order. Model
+selection, supported backend execution, and explicit settings validation are
+separate steps. The registry is a Python extension point, not a plugin
+installation or discovery service.
+
+Shared LLM use is sequential. Overlapping generation calls are rejected rather
+than promising thread-safe tokenizer, detokenizer, backend, or RNG behavior.
+Closing the LLM releases its runtime references and requests backend cleanup;
+it does not close caller-owned trace sinks or delete cached model files.
+
 ## Chat generation lifecycle
 
-`ChatSession(model_id, *, backend, thinking, temperature, max_new_tokens,
-system_prompt, allow_download, revision, trace, block_unrequested_cjk)`
-constructs a model session and records its effective settings.
-`configure_generation()` validates updates to `thinking`, `temperature` and
-`max_new_tokens` before applying any values; unsupported fields are rejected.
-Settings persist on the loaded session until changed.
+`ChatSession(llm, *, system_prompt, trace)` borrows an existing LLM and creates
+its own history and a snapshot of its generation defaults. It does not load a
+second copy of the model. Each session can update its own generation settings
+without changing another session or the LLM defaults.
 
-`reply(message, *, max_new_tokens, thinking, trace_turn_id, token_callback,
-language_context)` validates the request, renders the chat template,
-generates an answer, and commits the messages only on success. The optional
-`thinking` argument defaults to `None` (inherit the session setting); an
-explicit boolean applies only to this reply, including when generation
-fails. Both prompt rendering and tokenization receive the resolved
-`enable_thinking` value. This does not mutate `ChatSession.thinking`,
-reload a model, or guarantee control over an unsupported template.
+```python
+llm = kilin.create_llm(
+    "/path/to/cached/compatible/model", allow_download=False,
+)
+first = kilin.ChatSession(llm, system_prompt="Answer briefly.")
+second = kilin.ChatSession(llm, system_prompt="Explain your terminology.")
+try:
+    answer = first.reply("What is Brownian motion?")
+    # The second conversation has not received the first one's messages.
+    print(second.messages)
+finally:
+    first.close()
+    second.close()
+    llm.close()  # The owner closes it after all borrowers are finished.
+```
+
+`reply()` remains a text convenience API. It passes the session's history and
+the new message to the LLM and commits a nonblank reply to that history.
+Per-call `thinking` and `temperature` overrides do not mutate saved session
+settings. Omitting `max_new_tokens` inherits the session setting; explicitly
+passing `None` requests Auto for that reply. Both prompt rendering and
+tokenization receive the resolved thinking request. This does not guarantee
+control over an unsupported template.
+
+Final output tracing follows history commitment, preserving the existing
+failure boundary: a final trace failure may raise after the messages have been
+retained. RAG separately validates completion and restores its committed
+history when an answer is incomplete or cancelled.
 
 RAG passes an explicit intent override through this interface; see
 [Per-intent thinking policy](configuration.md#per-intent-thinking-policy).
@@ -167,9 +268,9 @@ sampling, prompts or completion validation.
 
 A tokenizer template, model context length, thinking tags, EOS behavior and
 backend streaming granularity can vary across models. The generation
-budget is the explicit per-reply `max_new_tokens`, the session's configured
-`max_new_tokens`, or the remaining model context if neither is supplied,
-in that order. Automatic budgeting subtracts the actual rendered prompt
+budget is the explicitly supplied per-call `max_new_tokens` or the configured
+setting when the call omits it. A resolved `None` requests Auto. Automatic
+budgeting subtracts the actual rendered prompt
 length from the reported context size. MLX uses the configuration returned
 by its loader for the loaded snapshot, with runtime model arguments as a
 fallback; Torch uses the loaded model's configuration. Both prefer a nested
@@ -185,9 +286,10 @@ An explicit cap limits generation but does not increase
 the model's context window. KíLín does not automatically reduce an
 explicit budget to the remaining context; backend context constraints
 still apply.
-`reset()` clears conversational messages while preserving the loaded model;
-`restore_history()` replaces messages with validated records; `close()`
-releases model/tokenizer references and requests backend cache cleanup.
+`ChatSession.reset()` clears conversational messages while preserving the
+borrowed LLM; `restore_history()` replaces messages with validated records.
+Closing a borrowing chat wrapper does not close its LLM. The caller that
+created the LLM closes it after all borrowers have finished.
 
 **Streaming distinction:** MLX supports tokenwise incremental callbacks.
 The current PyTorch path is blocking, so its first delivered text is not an
@@ -244,7 +346,8 @@ Unicode script-property classifier. The reference block definitions are in
 The input trace reports `cjk_blocking_requested`, `cjk_tokens_blocked`
 (whether any standalone token IDs were selected), and
 `cjk_suppressed_token_count`. These describe the mask, not proof that no CJK
-character can appear. `ChatSession(block_unrequested_cjk=False)`, or
+character can appear. `create_llm(block_unrequested_cjk=False)`, a validated
+per-call setting, or
 `block_unrequested_cjk = false` in a project's `[generation]` section,
 disables suppression. The packaged default initializes new profiles;
 existing profiles must contain an explicit `block_unrequested_cjk` setting.
@@ -305,12 +408,13 @@ settings without importing or initializing the GUI. The generation model
 never inherits the active answering model or its temperature, thinking, or
 output-token settings. There is no implicit fallback to another model.
 
-`SourceCardGenerator`, from `kilin.retrievals.source_cards`, uses a separate
-`ChatSession`. It loads on its first `generate()` request and reuses the
-model across a `with` block. `close()` releases the session on normal or
+`SourceCardGenerator`, from `kilin.retrievals.source_cards`, owns a separate
+LLM. It loads on its first `generate()` request and reuses the
+model across a `with` block. `close()` releases that runtime on normal or
 exceptional exit; no dedicated model is loaded when there are no pending
-cards. The adapter uses established completion validation and temporary
-message handling, without changing conversational state.
+cards. The adapter calls `LLM.generate()` with explicit messages and applies
+the established completion validation without creating conversation history.
+Its optional `llm_factory` injection follows the same ownership contract.
 
 The project-wide `allow_download` setting is passed to this generator;
 source-card settings do not grant permission to download additional models.

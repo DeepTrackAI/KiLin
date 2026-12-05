@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from kilin import answering
+from kilin.llm._backends import BackendResult
 from kilin._model_completion import (
     IncompleteModelResponse,
     thinking_is_open,
@@ -133,19 +134,19 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
                 else "assistant\n"
             )
 
-        chat._tokenizer.apply_chat_template.side_effect = template
+        chat.llm._runtime.tokenizer.apply_chat_template.side_effect = template
         generated = []
 
         def generate(*args, **kwargs):
             """Return fixed model output and simulated termination."""
 
             generated.append(raw)
-            chat.last_finish_reason = finish
-            return raw
+            return BackendResult(raw, finish_reason=finish)
 
         result = None
         error = None
-        with patch.object(chat, "_torch_reply", side_effect=generate):
+        with patch.object(chat.llm._runtime, "generate",
+                          side_effect=generate):
             try:
                 result = answering.side_reply(
                     chat, "system", "prompt", max_new_tokens=None,
@@ -215,7 +216,8 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
                 self.assertEqual(count, 1)
                 self.assertTrue(chat._last_prompt_opens_thinking)
                 self.assertEqual(
-                    chat._tokenizer.apply_chat_template.call_count, 2
+                    chat.llm._runtime.tokenizer.apply_chat_template.call_count,
+                    2,
                 )
 
     def test_plain_response_without_template_opening_is_unchanged(self):
@@ -229,7 +231,7 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertFalse(chat._last_prompt_opens_thinking)
         self.assertEqual(
-            chat._tokenizer.apply_chat_template.call_count, 2
+            chat.llm._runtime.tokenizer.apply_chat_template.call_count, 2
         )
 
     def test_requested_nonthinking_can_still_leave_thinking_open(self):
@@ -274,7 +276,9 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(count, 1)
         self.assertFalse(chat._last_prompt_opens_thinking)
-        self.assertEqual(chat._tokenizer.apply_chat_template.call_count, 1)
+        self.assertEqual(
+            chat.llm._runtime.tokenizer.apply_chat_template.call_count, 1,
+        )
 
 
 if __name__ == "__main__":

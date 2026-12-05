@@ -52,7 +52,7 @@ class TestTutorials(unittest.TestCase):
         items = notebooks()
         self.assertEqual(
             [int(item.name.split("_", 1)[0]) for item in items],
-            list(range(10, 220, 10)),
+            [10, 20, 25, *range(30, 220, 10)],
         )
         self.assertTrue((TUTORIALS / "README.md").is_file())
         for file in items:
@@ -154,6 +154,54 @@ class TestTutorials(unittest.TestCase):
         self.assertNotIn("SourceCardGenerator(", code)
         self.assertNotIn("download_model(", code)
 
+    def test_llm_tutorial_explores_parameters_without_loading_by_default(
+        self,
+    ) -> None:
+        """Execute settings exercises while rejecting real model creation."""
+
+        import kilin
+
+        notebook = json.loads((
+            TUTORIALS / "25_llm_generation.ipynb"
+        ).read_text(encoding="utf-8"))
+        code = "\n".join(
+            "".join(cell["source"])
+            for cell in notebook["cells"]
+            if cell["cell_type"] == "code"
+        )
+        for api in (
+            "GenerationSettings", "parameter_schema", "describe_llm",
+            "create_llm", "resolved_settings", "requested_settings",
+            "configure_generation", "ChatSession",
+        ):
+            with self.subTest(api=api):
+                self.assertIn(api, code)
+        self.assertIn("RUN_REAL_MODEL = False", code)
+        self.assertIn("ALLOW_DOWNLOAD = False", code)
+        self.assertNotIn("download_model(", code)
+
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            namespace = {"root": Path(directory), "Path": Path}
+            with (
+                patch.object(kilin, "create_llm", side_effect=AssertionError(
+                    "The tutorial must not load a real model by default."
+                )),
+                patch.object(kilin, "ChatSession", side_effect=AssertionError(
+                    "Model-free exercises must not construct a conversation."
+                )),
+            ):
+                for cell in notebook["cells"]:
+                    if (cell["cell_type"] != "code" or cell["id"] in {
+                        "llm-root", "llm-import-path", "llm-environment",
+                    }):
+                        continue
+                    exec(compile("".join(cell["source"]), cell["id"],
+                                 "exec"), namespace)
+            self.assertEqual(namespace["defaults"].temperature, 0.0)
+            self.assertEqual(namespace["configured"].max_new_tokens, 128)
+            self.assertIsNone(namespace["automatic"].max_new_tokens)
+            self.assertIsNone(namespace["llm"])
+
     def test_source_organization_tutorial_runs_without_models(self) -> None:
         """Execute the actual source-organization exercise in isolation."""
 
@@ -193,6 +241,37 @@ class TestTutorials(unittest.TestCase):
                         (namespace["originals"] / name).read_bytes(),
                         content.encode("utf-8"),
                     )
+
+    def test_project_type_tutorial_uses_isolated_router_calls(self) -> None:
+        """Run the real routing exercise against its model-free stand-in."""
+
+        from kilin.project_type import project_type
+
+        notebook = json.loads((
+            TUTORIALS / "160_project_types.ipynb"
+        ).read_text(encoding="utf-8"))
+        cells = {cell["id"]: cell for cell in notebook["cells"]}
+        namespace = {"project_type_literature": project_type("literature")}
+        with redirect_stdout(StringIO()):
+            for identifier in (
+                "t150-routing-2", "t150-routing-4", "t150-routing-6",
+            ):
+                exec(compile("".join(cells[identifier]["source"]),
+                             identifier, "exec"), namespace)
+            decision = namespace["decision"]
+            self.assertEqual(decision.intent, "document_reading")
+            self.assertTrue(decision.standalone)
+            router = namespace["router"]
+            self.assertFalse(router.thinking)
+            self.assertEqual(router.temperature, 0.0)
+            self.assertIsNone(router.max_new_tokens)
+            with patch.object(router, "generate", side_effect=AssertionError(
+                "A shortcut must bypass the router's model call."
+            )):
+                cell = cells["t150-routing-10"]
+                exec(compile("".join(cell["source"]), cell["id"],
+                             "exec"), namespace)
+            self.assertTrue(namespace["decision"].shortcut)
 
     def test_capstone_bundled_corpus_and_model_gate(self) -> None:
         """Keep the capstone offline-first and its data complete."""
@@ -372,9 +451,14 @@ class TestTutorials(unittest.TestCase):
             namespace = {"root": root, "Path": Path, "__name__": __name__}
             # Skip environment setup and the display-only IPython cell.
             # Guard the default-off real-model exercise against model loading.
-            with patch.object(kilin, "ChatSession", side_effect=AssertionError(
-                "The tutorial must not load a real model by default."
-            )):
+            with (
+                patch.object(kilin, "ChatSession", side_effect=AssertionError(
+                    "The tutorial must not create a real chat by default."
+                )),
+                patch.object(kilin, "create_llm", side_effect=AssertionError(
+                    "The tutorial must not load a real model by default."
+                )),
+            ):
                 for cell in notebook["cells"]:
                     if (cell["cell_type"] != "code" or cell["id"] in {
                         "cell-02", "cell-03", "cell-04", "t160-31-10",

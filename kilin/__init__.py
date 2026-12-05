@@ -1,15 +1,17 @@
 """Expose the package-level KíLín API.
 
-This initializer re-exports the conversation, source-processing, retrieval,
-project, workspace, and tracing objects listed in ``__all__``. Examples in
-KíLín documentation use this namespace when an object is exported here.
+This initializer re-exports the LLM, conversation, source-processing,
+retrieval, project, workspace, and tracing objects listed in ``__all__``.
+Examples in KíLín documentation use this namespace when an object is
+exported here.
 Objects exported only by a submodule must be accessed through that submodule.
 
 Importing this package does not construct a tool or project-type catalog,
 construct a model session, or start the GUI.
-Model sessions load their backend dependencies when instantiated; the GUI
-has a separate entry point. Imported submodules may nevertheless require
-non-model dependencies such as NumPy.
+LLMs and embedding sessions load their backend dependencies explicitly;
+conversation wrappers borrow an existing LLM. The GUI has a separate entry
+point. Imported submodules may nevertheless require non-model dependencies
+such as NumPy.
 
 Key Features
 ------------
@@ -61,6 +63,18 @@ from .chat import ASSISTANT_ROLE, SYSTEM_ROLE, USER_ROLE, ChatSession
 from .answer_timeline import AnswerTimeline, AnswerTimelineStep
 from .chunking import Chunk, chunk_source_units
 from .embeddings import EmbeddingSession
+from .llm import (
+    GenerationParameter,
+    GenerationResult,
+    GenerationSettings,
+    GenericLLM,
+    LLM,
+    LLMRegistry,
+    ModelDescriptor,
+    ModelSignature,
+    create_llm,
+    describe_llm,
+)
 from .model_defaults import (
     DEFAULT_CHAT_MODEL_MLX,
     DEFAULT_CHAT_MODEL_TORCH,
@@ -395,6 +409,14 @@ __all__ = [
     "DEFAULT_SOURCE_CARD_MODEL_MLX",
     "DEFAULT_SOURCE_CARD_MODEL_TORCH",
     "EmbeddingSession",
+    "GenerationParameter",
+    "GenerationResult",
+    "GenerationSettings",
+    "GenericLLM",
+    "LLM",
+    "LLMRegistry",
+    "ModelDescriptor",
+    "ModelSignature",
     "Evidence",
     "FAILURE_POLICY_CHOICES",
     "FAILURE_POLICY_RAISE",
@@ -450,6 +472,8 @@ __all__ = [
     "chunk_source_units",
     "code_search",
     "compare_repository_manifests",
+    "create_llm",
+    "describe_llm",
     "detect_repository_changes",
     "download_model",
     "expand_retrieval_context",

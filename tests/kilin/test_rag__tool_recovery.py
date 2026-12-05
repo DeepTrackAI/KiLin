@@ -17,12 +17,13 @@ import unittest
 from unittest.mock import Mock, PropertyMock, patch
 
 from kilin import rag
-from kilin._model_completion import IncompleteModelResponse
+from kilin.llm._backends import BackendResult
 from kilin.answering import RouteDecision
 from kilin.project_type import RETRIEVAL_MODE_NONE
 from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.tools._model_calls import ModelCallSettings
 from kilin.tools._shared.model_results import partial_result
+from tests.kilin._llm_fakes import fake_chat
 from tests.kilin.test_answering import _FakeChat
 from tests.kilin._rag_support import _answer_patches, _intent, _session
 from tests.kilin.test_rag__tool_thinking import _run
@@ -39,7 +40,7 @@ class _ScriptChat(_FakeChat):
         self.thinking = thinking
         self.max_new_tokens = ceiling
 
-    def reply(self, message, **options):
+    def generate(self, messages, **options):
         """Record the request under the current state before responding."""
 
         reply = next(self.replies)
@@ -47,7 +48,7 @@ class _ScriptChat(_FakeChat):
             self.reply_error = reply
         else:
             self.response, self.last_finish_reason = reply
-        return super().reply(message, **options)
+        return super().generate(messages, **options)
 
 
 class TestToolRecovery(unittest.TestCase):
@@ -190,24 +191,24 @@ class TestToolRecovery(unittest.TestCase):
 
     def test_real_chat_counts_both_attempts(self):
         session = _session()
-        with patch.object(rag.ChatSession, "_load"):
-            chat = rag.ChatSession(
-                "test-model", backend="torch", thinking=True,
-                max_new_tokens=2048, block_unrequested_cjk=False,
-            )
+        chat = fake_chat(
+            model_id="test-model", backend="torch", thinking=True,
+            max_new_tokens=2048, block_unrequested_cjk=False,
+        )
         self.addCleanup(chat.close)
-        chat._model = object()
-        chat._tokenizer = Mock()
-        chat._tokenizer.apply_chat_template.return_value = [1, 2, 3]
-        chat._tokenizer.encode.return_value = [4]
+        chat.llm._runtime.model = object()
+        chat.llm._runtime.tokenizer = Mock()
+        chat.llm._runtime.tokenizer.apply_chat_template.return_value = (
+            [1, 2, 3]
+        )
+        chat.llm._runtime.tokenizer.encode.return_value = [4]
         session.chat_session = chat
         replies = iter([("<think>unfinished", "length"), ("Answer", "stop")])
 
-        def generate(*args, **kwargs):
-            text, chat.last_finish_reason = next(replies)
-            chat.output_token_total += 4
-            chat._last_generation_output_token_count = 4
-            return text
+        def generate(tokens, settings, call):
+            text, finish = next(replies)
+            call.count(0, 4)
+            return BackendResult(text, finish, 4, "generated_tokens")
 
         def run(use, request, context):
             answer = context.ask_model("System", "Original request", None)
@@ -219,7 +220,7 @@ class TestToolRecovery(unittest.TestCase):
             as mocks,
             patch.object(rag, "run_tool", side_effect=run),
             patch.object(
-                chat, "_torch_reply", side_effect=generate
+                chat.llm._runtime, "generate", side_effect=generate
             ) as backend,
         ):
             mocks.run.side_effect = lambda *args, **kwargs: (

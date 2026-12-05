@@ -1,0 +1,769 @@
+"""Provide independent LLM generation with immutable per-call configuration.
+
+An LLM owns loaded resources and configured defaults, but no conversation
+history or mutable last-call state. Callers supply messages and execution
+services explicitly. The same loaded LLM can therefore serve several
+independent conversations sequentially without duplicating model weights.
+
+Key Features
+------------
+- Resolve immutable defaults and overrides separately for every generation.
+- Return structured output without storing conversation or last-call state.
+- Preserve call-specific tracing, usage, cancellation, and completion evidence.
+- Reject overlapping generation and cleanup of an active runtime.
+
+Module Structure
+----------------
+``LLM`` orchestrates validation, prompt preparation, backend calls, results,
+and cleanup. ``GenericLLM`` uses tokenizer behavior without specialization.
+``_checked_messages`` validates explicit input messages independently of any
+conversation wrapper. Backend execution and behavior selection live in their
+respective sibling modules.
+
+Examples
+--------
+Inspect supported settings without constructing a loaded LLM:
+
+>>> from kilin.llm import GenericLLM
+>>> parameter = GenericLLM.parameter_schema()[0]
+>>> parameter.name, parameter.default
+('thinking', False)
+
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
+from dataclasses import replace
+from threading import Lock
+from time import perf_counter
+from typing import ClassVar
+
+from kilin._model_completion import (
+    IncompleteModelResponse,
+    extract_thinking,
+)
+from kilin.runtime import Backend, choose_backend
+from kilin.trace_logging import (
+    TRACE_EVENT_LLM_CALL_INPUT,
+    TRACE_EVENT_LLM_CALL_OUTPUT,
+    NullTraceLogger,
+    TraceSink,
+)
+
+from ._backends import BackendRuntime, CallState, load_backend
+from ._helpers import (
+    _allows_cjk,
+    _check_bool,
+    _freeze_mapping,
+    _text_token_count,
+)
+from ._types import (
+    GenerationParameter,
+    GenerationResult,
+    GenerationSettings,
+    ModelDescriptor,
+    ModelSignature,
+)
+
+__all__ = ["LLM", "GenericLLM"]
+
+
+class LLM:
+    """Own a loaded language model independently of conversation state.
+
+    Parameters
+    ----------
+    model_id: str
+        Hugging Face identifier or local model directory.
+    backend: "auto" | "mlx" | "torch", optional
+        Backend selected by KíLín's existing runtime policy. Defaults to auto.
+    thinking: bool, optional
+        Default requested thinking mode. Defaults to False.
+    temperature: float, optional
+        Default native sampling temperature. Defaults to ``0.0``.
+    max_new_tokens: int | None, optional
+        Output limit, or ``None`` for remaining-context Auto.
+    allow_download: bool, optional
+        Whether missing model files may be downloaded. Defaults to True.
+    revision: str | None, optional
+        Optional requested model revision.
+    trace: TraceSink | None, optional
+        Loading trace only. Every generation supplies its own trace sink.
+    block_unrequested_cjk: bool, optional
+        Existing best-effort language safeguard. Defaults to True.
+    _runtime: BackendRuntime | None, optional
+        Internal ownership transfer from the factory; skips duplicate loading.
+
+    Notes
+    -----
+    Use ``create_llm`` for registered behavior selection. Explicit construction
+    chooses this class directly. Subclasses can override ``matches``,
+    ``parameter_schema``, and ``template_arguments`` for supported formats.
+    Generation is serialized by rejection of overlapping calls; weights are
+    reusable but no concurrent-inference guarantee is made.
+
+    """
+
+    thinking_capability: ClassVar[str] = "unknown"
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        backend: Backend = "auto",
+        thinking: bool = False,
+        temperature: float = 0.0,
+        max_new_tokens: int | None = None,
+        allow_download: bool = True,
+        revision: str | None = None,
+        trace: TraceSink | None = None,
+        block_unrequested_cjk: bool = True,
+        _runtime: BackendRuntime | None = None,
+    ) -> None:
+        """Validate defaults and load or take ownership of one runtime.
+
+        Parameters
+        ----------
+        model_id: str
+            Model identifier or directory.
+        backend: "auto" | "mlx" | "torch", optional
+            Execution backend. Defaults to auto.
+        thinking: bool, optional
+            Default thinking request. Defaults to False.
+        temperature: float, optional
+            Default native temperature. Defaults to zero.
+        max_new_tokens: int | None, optional
+            Default output limit; None selects Auto.
+        allow_download: bool, optional
+            Whether loading may download files. Defaults to True.
+        revision: str | None, optional
+            Requested model revision.
+        trace: TraceSink | None, optional
+            Loading-operation trace sink only.
+        block_unrequested_cjk: bool, optional
+            Default language safeguard. Defaults to True.
+        _runtime: BackendRuntime | None, optional
+            Factory-owned loaded runtime transferred to this instance.
+
+        """
+
+        selected = choose_backend(backend)
+        if not isinstance(model_id, str) or not model_id.strip():
+            raise ValueError(
+                "Enter a Hugging Face model ID or local model path."
+            )
+        _check_bool(allow_download, "allow_download")
+        self._settings = GenerationSettings(
+            thinking, temperature, max_new_tokens, block_unrequested_cjk
+        )
+        self._generation_lock = Lock()
+        self.selection_reason = "explicit"
+        if _runtime is not None:
+            if (
+                _runtime.model_id != model_id
+                or _runtime.backend != selected
+            ):
+                raise ValueError("Loaded runtime does not match the model.")
+            self._runtime = _runtime
+        else:
+            self._runtime = load_backend(
+                model_id, selected, allow_download=allow_download,
+                revision=revision, trace=trace,
+            )
+
+    @property
+    def settings(self) -> GenerationSettings:
+        """Return the immutable configured defaults for future calls.
+
+        Returns
+        -------
+        GenerationSettings
+            Current instance configuration, independent of resolved results.
+
+        """
+
+        return self._settings
+
+    @property
+    def model_id(self) -> str:
+        """Return the requested model identifier.
+
+        Returns
+        -------
+        str
+            Hugging Face identifier or local path.
+
+        """
+
+        return self._runtime.model_id
+
+    @property
+    def backend(self) -> str:
+        """Return the selected execution backend.
+
+        Returns
+        -------
+        str
+            ``mlx`` or ``torch``.
+
+        """
+
+        return self._runtime.backend
+
+    @property
+    def device(self) -> str:
+        """Return the runtime's selected device.
+
+        Returns
+        -------
+        str
+            Device identifier reported by the loader.
+
+        """
+
+        return self._runtime.device
+
+    @property
+    def model_source(self) -> str:
+        """Return the actual identifier or snapshot passed to the loader.
+
+        Returns
+        -------
+        str
+            Loader source, separate from the requested model identifier.
+
+        """
+
+        return self._runtime.model_source
+
+    @property
+    def closed(self) -> bool:
+        """Return whether the loaded model is unavailable for generation.
+
+        Returns
+        -------
+        bool
+            True after explicit resource cleanup.
+
+        """
+
+        return self._runtime.closed
+
+    @property
+    def signature(self) -> ModelSignature:
+        """Return immutable metadata from the loaded runtime.
+
+        Returns
+        -------
+        ModelSignature
+            Available identity and format evidence.
+
+        """
+
+        return self._runtime.signature
+
+    @property
+    def descriptor(self) -> ModelDescriptor:
+        """Describe the selected behavior, capability, and parameter schema.
+
+        Returns
+        -------
+        ModelDescriptor
+            Immutable descriptor without references to model weights.
+
+        """
+
+        cls = type(self)
+        return ModelDescriptor(
+            self.signature, f"{cls.__module__}.{cls.__qualname__}",
+            self.selection_reason, self.parameter_schema(),
+            self.thinking_capability,
+        )
+
+    @classmethod
+    def matches(cls, signature: ModelSignature) -> bool:
+        """Declare whether a specialization recognizes reliable evidence.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Available model and tokenizer metadata.
+
+        Returns
+        -------
+        bool
+            False for the base implementation; specializations override this.
+
+        """
+
+        return False
+
+    @classmethod
+    def parameter_schema(cls) -> tuple[GenerationParameter, ...]:
+        """Describe supported F1 settings without loading a model.
+
+        Returns
+        -------
+        tuple[GenerationParameter, ...]
+            Immutable semantic definitions with class defaults.
+
+        """
+
+        return (
+            GenerationParameter(
+                "thinking", "boolean", False,
+                "Request thinking through the compatible chat template.",
+            ),
+            GenerationParameter(
+                "temperature", "number", 0.0,
+                "Finite nonnegative native temperature; zero disables "
+                "sampling through the existing backend policy.",
+                minimum=0,
+            ),
+            GenerationParameter(
+                "max_new_tokens", "integer", None,
+                "Positive output limit, or None for remaining-context Auto.",
+                minimum=1, nullable=True,
+            ),
+            GenerationParameter(
+                "block_unrequested_cjk", "boolean", True,
+                "Best-effort suppression of CJK script not requested in "
+                "the original user-authored language context.",
+            ),
+        )
+
+    def template_arguments(
+        self, settings: GenerationSettings,
+    ) -> dict[str, object]:
+        """Translate the request into controls for the selected template.
+
+        Parameters
+        ----------
+        settings: GenerationSettings
+            Current call's immutable settings snapshot.
+
+        Returns
+        -------
+        dict[str, object]
+            Template controls, excluding tokenize/return-dict transport flags.
+
+        Notes
+        -----
+        Format-specific classes may override this method. The returned values
+        are captured once per call, so template rendering and tokenization use
+        the same arguments. Unsupported switches must not be reported as a
+        proven model capability.
+
+        """
+
+        return {
+            "add_generation_prompt": True,
+            "enable_thinking": settings.thinking,
+        }
+
+    def configure_generation(
+        self,
+        settings: Mapping[str, object],
+        *,
+        trace: TraceSink | None = None,
+        trace_turn_id: str | None = None,
+    ) -> None:
+        """Replace validated defaults for subsequent calls only.
+
+        Parameters
+        ----------
+        settings: Mapping[str, object]
+            Sparse supported overrides.
+        trace: TraceSink | None, optional
+            Sink for this configuration change. Defaults to a null sink.
+        trace_turn_id: str | None, optional
+            Optional conversation-turn correlation identifier.
+
+        Notes
+        -----
+        Validation completes before assignment. A running call keeps its old
+        immutable snapshot. As in the existing settings path, a trace failure
+        after assignment does not roll the configured values back.
+
+        """
+
+        before = self._settings
+        self._settings = before.updated(settings)
+        sink = trace if trace is not None else NullTraceLogger()
+        sink.settings_changed(
+            "generation.settings.changed", component="llm",
+            before=before.to_dict(), after=self._settings.to_dict(),
+            turn_id=trace_turn_id,
+        )
+
+    def generate(
+        self,
+        messages: Sequence[Mapping[str, str]],
+        *,
+        settings: Mapping[str, object] | GenerationSettings | None = None,
+        trace: TraceSink | None = None,
+        trace_turn_id: str | None = None,
+        token_callback: Callable[[str], None] | None = None,
+        stop_requested: Callable[[], bool] | None = None,
+        language_context: Sequence[str] | None = None,
+        usage_callback: Callable[[int, int], None] | None = None,
+        result_callback: Callable[[GenerationResult], None] | None = None,
+    ) -> GenerationResult:
+        """Generate from explicit messages without retaining a conversation.
+
+        Parameters
+        ----------
+        messages: Sequence[Mapping[str, str]]
+            Nonempty role/content messages. Content is copied verbatim; system
+            messages are allowed only first. No history is added implicitly.
+        settings: Mapping[str, object] | GenerationSettings | None, optional
+            Sparse overrides or a complete immutable snapshot. Omission uses
+            instance defaults; an explicit max_new_tokens=None requests Auto.
+        trace: TraceSink | None, optional
+            Trace sink for this call only. Defaults to a null sink.
+        trace_turn_id: str | None, optional
+            Correlating conversation-turn identifier.
+        token_callback: Callable[[str], None] | None, optional
+            MLX text fragments or the complete Torch output. Errors propagate.
+        stop_requested: Callable[[], bool] | None, optional
+            Current call's cancellation predicate. No previous predicate is
+            reused. Cancellation propagates as GenerationCancelled.
+        language_context: Sequence[str] | None, optional
+            Original user-authored messages for the language safeguard. None
+            uses user-role messages; an empty sequence grants no permission.
+        usage_callback: Callable[[int, int], None] | None, optional
+            Consumer of prompt/output token deltas, including live MLX output.
+        result_callback: Callable[[GenerationResult], None] | None, optional
+            Called after a nonempty result is prepared and before final output
+            tracing. Conversation owners use it to preserve their existing
+            commit boundary. Errors propagate.
+
+        Returns
+        -------
+        GenerationResult
+            Immutable output, settings, usage, and completion observations.
+
+        Raises
+        ------
+        RuntimeError
+            If closed, another call is active, or backend generation fails.
+        ValueError
+            If messages/settings/callbacks are invalid or Auto cannot resolve
+            a usable remaining context.
+        IncompleteModelResponse
+            If the backend produces no usable text.
+
+        """
+
+        if not self._generation_lock.acquire(blocking=False):
+            raise RuntimeError("This LLM is already generating a response.")
+        try:
+            return self._generate(
+                messages, settings=settings, trace=trace,
+                trace_turn_id=trace_turn_id, token_callback=token_callback,
+                stop_requested=stop_requested,
+                language_context=language_context,
+                usage_callback=usage_callback, result_callback=result_callback,
+            )
+        finally:
+            self._generation_lock.release()
+
+    def _generate(
+        self, messages: Sequence[Mapping[str, str]], **options: object,
+    ) -> GenerationResult:
+        """Resolve and execute a call while the runtime guard is held.
+
+        Parameters
+        ----------
+        messages: Sequence[Mapping[str, str]]
+            Explicit messages from the caller.
+        **options: object
+            Named execution services and settings accepted by ``generate``.
+
+        Returns
+        -------
+        GenerationResult
+            The completed backend observation, without retained history.
+
+        """
+
+        if self.closed:
+            raise RuntimeError("This LLM is closed. Create a new instance.")
+        started = perf_counter()
+        supplied = options["settings"]
+        if isinstance(supplied, GenerationSettings):
+            requested = supplied
+            overridden = supplied.to_dict().keys()
+        else:
+            overrides = {} if supplied is None else supplied
+            requested = self._settings.updated(overrides)
+            overridden = overrides.keys()
+        sources = tuple(
+            (key, "call" if key in overridden else "instance")
+            for key in requested.to_dict()
+        )
+        checked = _checked_messages(messages)
+        for name in (
+            "token_callback", "stop_requested", "usage_callback",
+            "result_callback",
+        ):
+            value = options[name]
+            if value is not None and not callable(value):
+                raise ValueError(f"{name} must be callable or None.")
+        language_context = options["language_context"]
+        if language_context is None:
+            language_context = [
+                item["content"] for item in checked if item["role"] == "user"
+            ]
+        elif (
+            isinstance(language_context, (str, bytes))
+            or not isinstance(language_context, Sequence)
+            or not all(isinstance(item, str) for item in language_context)
+        ):
+            raise ValueError("language_context must be a sequence of text.")
+        trace = options["trace"]
+        sink = trace if trace is not None else NullTraceLogger()
+        trace_turn_id = options["trace_turn_id"]
+        arguments = self.template_arguments(requested)
+        if not isinstance(arguments, Mapping):
+            raise ValueError("Template arguments must be a mapping.")
+        arguments = dict(arguments)
+        if arguments.keys() & {"tokenize", "return_dict"}:
+            raise ValueError("Template transport flags are managed by LLM.")
+        frozen_arguments = _freeze_mapping(arguments)
+        arguments = deepcopy(arguments)
+        tokenizer = self._runtime.tokenizer
+        rendered_prompt = None
+        if sink.include_content:
+            try:
+                rendered_prompt = tokenizer.apply_chat_template(
+                    checked, tokenize=False, **arguments
+                )
+            except (TypeError, ValueError):
+                rendered_prompt = None
+        tokens = tokenizer.apply_chat_template(
+            checked, tokenize=True, return_dict=False, **arguments
+        )
+        token_budget = requested.max_new_tokens
+        if token_budget is None:
+            token_budget = self._runtime.remaining_context(len(tokens))
+        resolved = replace(requested, max_new_tokens=token_budget)
+        block_cjk = (
+            requested.block_unrequested_cjk
+            and not _allows_cjk(language_context)
+        )
+        blocked = self._runtime.blocked_token_ids(block_cjk)
+        call = CallState(
+            sink, trace_turn_id, options["token_callback"],
+            options["stop_requested"], options["usage_callback"], blocked,
+        )
+        generation = {
+            "temperature": resolved.temperature,
+            "max_new_tokens": token_budget,
+            "sampling": resolved.temperature > 0,
+            "cjk_blocking_requested": block_cjk,
+            "cjk_tokens_blocked": bool(blocked),
+            "cjk_suppressed_token_count": len(blocked),
+        }
+        descriptor = self.descriptor
+        current_user = int(checked[-1]["role"] == "user")
+        input_data: dict[str, object] = {
+            "call_id": sink.new_id("llm-call"),
+            "call_count_for_question": 1,
+            "model_id": self.model_id, "model_source": self.model_source,
+            "requested_revision": descriptor.signature.requested_revision,
+            "resolved_revision": descriptor.signature.resolved_revision,
+            "backend": self.backend, "device": self.device,
+            "history_message_count": len(checked) - current_user,
+            "current_user_message_count": current_user,
+            "message_count": len(checked),
+            "roles": [item["role"] for item in checked],
+            "input_token_count": len(tokens),
+            "prompt_token_count": len(tokens),
+            "thinking": requested.thinking,
+            "generation": generation, "chat_template": dict(arguments),
+            "requested_generation": requested.to_dict(),
+            "generation_provenance": {
+                "implementation": descriptor.implementation,
+                "selection_reason": descriptor.selection_reason,
+                "thinking_capability": descriptor.thinking_capability,
+                "sources": dict(sources),
+            },
+        }
+        artifact_stem = trace_turn_id or sink.new_id("chat-input")
+        if sink.include_content:
+            input_data["messages_artifact"] = sink.artifact(
+                f"{artifact_stem}-messages", checked
+            )
+            if rendered_prompt is not None:
+                input_data["rendered_prompt_artifact"] = sink.artifact(
+                    f"{artifact_stem}-rendered-prompt",
+                    rendered_prompt, text=True,
+                )
+        if sink.include_token_ids:
+            input_data["input_token_ids_artifact"] = sink.artifact(
+                f"{artifact_stem}-input-token-ids", list(tokens)
+            )
+        sink.emit(
+            TRACE_EVENT_LLM_CALL_INPUT, component="chat", data=input_data,
+            turn_id=trace_turn_id,
+        )
+        call.count(len(tokens), 0)
+        generation_started = perf_counter()
+        with sink.span(
+            "llm.call", component="chat",
+            data={
+                "backend": self.backend, "model_id": self.model_id,
+                "prompt_token_count": len(tokens),
+                "max_new_tokens": token_budget,
+                "temperature": resolved.temperature,
+                "call_id": input_data["call_id"],
+            },
+            turn_id=trace_turn_id,
+        ):
+            output = self._runtime.generate(tokens, resolved, call)
+        duration = (perf_counter() - generation_started) * 1000
+        answer = output.text
+        prompt_opens = False
+        if (
+            isinstance(answer, str) and answer.strip()
+            and "<think>" not in answer and "</think>" not in answer
+        ):
+            if not sink.include_content:
+                try:
+                    rendered_prompt = tokenizer.apply_chat_template(
+                        checked, tokenize=False, **arguments
+                    )
+                except (TypeError, ValueError):
+                    rendered_prompt = None
+            prompt_opens = (
+                isinstance(rendered_prompt, str)
+                and rendered_prompt.rstrip().endswith("<think>")
+            )
+        if not isinstance(answer, str) or not answer.strip():
+            raise IncompleteModelResponse(
+                "The model returned no text.", reason="empty_answer",
+                finish_reason=output.finish_reason,
+            )
+        count, count_source = (
+            output.output_token_count, output.output_token_count_source
+        )
+        if sink.enabled and count is None:
+            count = _text_token_count(tokenizer, answer)
+            count_source = (
+                "retokenized_decoded_text" if count is not None
+                else "unavailable"
+            )
+        text = answer.strip()
+        result = GenerationResult(
+            text=text, raw_text=answer, finish_reason=output.finish_reason,
+            thinking_observed=(prompt_opens or bool(extract_thinking(text))),
+            prompt_opens_thinking=prompt_opens, input_token_count=len(tokens),
+            output_token_count=count, output_token_count_source=count_source,
+            requested_settings=requested, resolved_settings=resolved,
+            settings_sources=sources, call_id=input_data["call_id"],
+            generation_duration_ms=duration,
+            applied_settings=tuple(generation.items()),
+            template_arguments=frozen_arguments,
+            model_signature=descriptor.signature,
+            implementation=descriptor.implementation,
+            selection_reason=descriptor.selection_reason,
+        )
+        if options["result_callback"] is not None:
+            options["result_callback"](result)
+        data: dict[str, object] = {
+            "call_id": result.call_id, "call_count_for_question": 1,
+            "model_id": self.model_id, "input_token_count": len(tokens),
+            "output_token_count": count,
+            "output_token_count_source": count_source,
+            "finish_reason": result.finish_reason,
+            "thinking_observed": result.thinking_observed,
+            "character_count": len(text),
+            "generation_duration_ms": round(duration, 3),
+            "reply_duration_ms": round((perf_counter() - started) * 1000, 3),
+        }
+        if sink.include_content:
+            data["answer_artifact"] = sink.artifact(
+                f"{artifact_stem}-answer", text, text=True
+            )
+        sink.emit(
+            TRACE_EVENT_LLM_CALL_OUTPUT, component="chat", data=data,
+            turn_id=trace_turn_id, duration_ms=duration,
+        )
+        return result
+
+    def close(self) -> None:
+        """Close owned resources once when no generation is active.
+
+        Raises
+        ------
+        RuntimeError
+            If a call is currently using this LLM.
+
+        """
+
+        if not self._generation_lock.acquire(blocking=False):
+            raise RuntimeError("Cannot close an LLM while it is generating.")
+        try:
+            if (
+                self._runtime.model is None
+                and self._runtime.tokenizer is None
+            ):
+                return
+            self._runtime.close()
+        finally:
+            self._generation_lock.release()
+
+
+class GenericLLM(LLM):
+    """Use the selected tokenizer template without family-specific behavior.
+
+    The factory chooses this implementation when reliable specialized evidence
+    is absent or ambiguous. Loading and unsupported-configuration errors still
+    propagate. See ``LLM`` for constructor parameters and the generation API.
+
+    """
+
+
+def _checked_messages(
+    messages: Sequence[Mapping[str, str]],
+) -> list[dict[str, str]]:
+    """Copy validated role/content messages without modifying their text.
+
+    Parameters
+    ----------
+    messages: Sequence[Mapping[str, str]]
+        Explicit caller-supplied message sequence.
+
+    Returns
+    -------
+    list[dict[str, str]]
+        Independent message mappings containing role and content only.
+
+    Raises
+    ------
+    ValueError
+        If the sequence, roles, system placement, or content is invalid.
+
+    """
+
+    if (
+        isinstance(messages, (str, bytes))
+        or not isinstance(messages, Sequence) or not messages
+    ):
+        raise ValueError("LLM messages must be a nonempty sequence.")
+    checked = []
+    for index, message in enumerate(messages):
+        if not isinstance(message, Mapping):
+            raise ValueError("Every LLM message must be a mapping.")
+        role, content = message.get("role"), message.get("content")
+        if role not in ("system", "user", "assistant"):
+            raise ValueError("An LLM message has an invalid role.")
+        if role == "system" and index != 0:
+            raise ValueError("A system message can only appear first.")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("An LLM message has empty content.")
+        checked.append({"role": role, "content": content})
+    return checked

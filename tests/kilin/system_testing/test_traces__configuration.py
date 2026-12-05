@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+from tests.kilin._llm_fakes import fake_llm
+
 from kilin import rag
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
@@ -29,14 +31,15 @@ from kilin.system_testing.traces import read_recording
 from tests.kilin import test_trace_logging__configuration as writer_tests
 
 
-def _chat_model(model_id, **kwargs):
+def _chat_model(llm, **kwargs):
     """Replace only the loaded chat model, not the engine or RAG session."""
     model = Mock()
-    model.model_id = model_id
-    model.backend = kwargs["backend"]
-    model.temperature = kwargs["temperature"]
-    model.thinking = kwargs["thinking"]
-    model.max_new_tokens = kwargs["max_new_tokens"]
+    model.llm = llm
+    model.model_id = llm.model_id
+    model.backend = llm.backend
+    model.temperature = llm.settings.temperature
+    model.thinking = llm.settings.thinking
+    model.max_new_tokens = llm.settings.max_new_tokens
     model.messages = []
 
     def configure(values):
@@ -92,6 +95,7 @@ class TestConfigurationInspection(unittest.TestCase):
                 DEFAULTS_ENVIRONMENT: str(self.root / "preferences.json"),
             }),
             patch.object(rag, "choose_backend", return_value="mlx"),
+            patch.object(rag, "create_llm", side_effect=fake_llm),
             patch.object(rag, "ChatSession", side_effect=_chat_model),
             patch.object(rag, "EmbeddingSession",
                          side_effect=_embedding_model),

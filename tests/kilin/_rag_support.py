@@ -122,6 +122,23 @@ def _session(root: Path | None = None) -> rag.RAGSession:
         {"role": "system", "content": "system"}
     ]
     session.chat_session.reply.return_value = "model answer"
+
+    def generate(messages, **options):
+        """Use the same fake output for independent generation requests."""
+
+        chat = session.chat_session
+        text = chat.reply.return_value
+        callback = options.get("token_callback")
+        if callback is not None:
+            callback(text)
+        return SimpleNamespace(
+            text=text, finish_reason=chat.last_finish_reason,
+            prompt_opens_thinking=(
+                getattr(chat, "_last_prompt_opens_thinking", False) is True
+            ),
+        )
+
+    session.chat_session.generate.side_effect = generate
     session.chat_session.temperature = 0.2
     session.chat_session.thinking = False
     session.chat_session.max_new_tokens = 128

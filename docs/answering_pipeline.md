@@ -22,9 +22,11 @@ reproducible local-only execution set `allow_download = false` in the saved
 profile before opening and ensure models are cached.
 
 `RAGSession` owns the authoritative `ConversationTurn` list, selected
-conversation path and project/index state. `ChatSession` separately owns the
-loaded answering model and in-memory formatted messages; the router may
-share that session or be a separate loaded chat model. The optional GUI
+conversation path and project/index state. `ChatSession` separately owns its
+in-memory messages and configured preferences while borrowing an LLM. The
+coordinator owns the loaded answering and router resources; routing can reuse
+the answering LLM without adding its messages to conversation history.
+The optional GUI
 adapts callbacks and displays core-owned timelines without maintaining a
 separate record. A `ToolContext`
 provides scoped operations for registered distribution and trusted user
@@ -461,8 +463,9 @@ copied to item results and completion status. Rejected thinking can be saved
 separately for inspection, as described below. Model traces retain generated
 content according to the configured trace policy.
 
-`side_reply(require_complete=True)` restores the original messages and settings
-on success or failure. Tools never receive truncated text as parser input.
+`side_reply(require_complete=True)` supplies isolated messages and per-call
+settings without mutating the conversation or its configured preferences.
+Tools never receive truncated text as parser input.
 
 ### One recovery attempt for internal thinking
 

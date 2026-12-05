@@ -37,7 +37,8 @@ reopening an existing project preserves its saved setting.
 
 - [10 · Setup](./10_setup.ipynb): Check the environment and computation backend without loading a model.
 - [20 · Hugging Face models](./20_huggingface_models.ipynb): Inspect the model cache and optionally download a chat model.
-- [30 · Model chat](./30_model_chat.ipynb): Load a model, exchange messages, and release it.
+- [25 · Independent LLM generation](./25_llm_generation.ipynb): Inspect parameters without loading weights, optionally generate structured results, compare call overrides, and share a loaded LLM between conversations.
+- [30 · Model chat](./30_model_chat.ipynb): Give a loaded LLM to a conversation, exchange messages, and close the conversation and its owned runtime.
 - [40 · Repository files](./40_repository_files.ipynb): Select the files KíLín will read from a repository.
 - [50 · Source structure](./50_source_structure.ipynb): Read source files and split their structural units into searchable chunks.
 - [60 · Embeddings](./60_embeddings.ipynb): Convert chunks and questions into vectors with an embedding model.
@@ -63,7 +64,8 @@ reopening an existing project preserves its saved setting.
 |---|---|---|
 | Verify setup and inspect model availability | [10](./10_setup.ipynb), [20](./20_huggingface_models.ipynb) | No model loaded |
 | Learn local file processing and retrieval without a language model | [40](./40_repository_files.ipynb), [50](./50_source_structure.ipynb), [80](./80_lexical_retrieval.ipynb), [90](./90_code_aware_retrieval.ipynb) | No |
-| Experiment with a local chatbot | [30](./30_model_chat.ipynb) | Chat |
+| Inspect LLM settings and explore independent generation | [25](./25_llm_generation.ipynb) | No for settings inspection; chat generation optional |
+| Experiment with a local chatbot | [25](./25_llm_generation.ipynb), [30](./30_model_chat.ipynb) | Chat |
 | Understand semantic retrieval and persistent indexes | [60](./60_embeddings.ipynb), [70](./70_semantic_retrieval.ipynb), [100](./100_persistent_indexes.ipynb) | Embedding |
 | Combine evidence and examine retrieval guarantees | [110](./110_hybrid_ranking.ipynb), [120](./120_context_expansion.ipynb) | Embedding |
 | Inspect source-card indexing and source-first retrieval | [130](./130_source_cards.ipynb) | No |
@@ -151,8 +153,10 @@ sharing them. Disable detailed tracing in Tutorial 140 if not needed.
 
 ## After a tutorial
 
-The model-using notebooks include cleanup cells that close the sessions when
-executed successfully. If execution is interrupted before cleanup, run the
+The model-using notebooks include cleanup cells that close owned resources when
+executed successfully. A `ChatSession` borrows an LLM: closing that conversation
+does not unload the LLM, so its owner closes it after all chats are finished.
+If execution is interrupted before cleanup, run the
 applicable cleanup cell explicitly or restart the notebook kernel to release
 remaining resources. Saved indexes, project files, generated reports, and
 cached model weights are separate from the live model session. Deleting an example workspace discards its

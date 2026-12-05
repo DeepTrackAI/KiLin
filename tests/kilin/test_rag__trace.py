@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import Mock, patch
 import warnings
 from kilin import rag
+from kilin.llm._backends import BackendResult
 from kilin.conversation_format import CONVERSATION_SESSION_KEY
 from kilin.conversation_memory.inspection import read_memory_summaries
 from kilin.conversations import ConversationStore
@@ -31,6 +32,7 @@ from kilin.trace_logging import (
     TraceLogger,
 )
 
+from tests.kilin._llm_fakes import fake_chat
 from tests.kilin._rag_support import (
     _answer_patches,
     _intent,
@@ -296,39 +298,34 @@ class TestRAGTraceIntegration(unittest.TestCase):
                     / f"conversation_auto_{backend}.json"
                 )
                 trace = self._bind_trace()
-                with (
-                    patch("kilin.chat._choose_backend", return_value=backend),
-                    patch.object(rag.ChatSession, "_load"),
-                ):
-                    chat = rag.ChatSession(
-                        "chat-model", backend=backend, temperature=0.2,
-                        max_new_tokens=128, trace=trace,
-                        block_unrequested_cjk=False,
-                    )
+                chat = fake_chat(
+                    model_id="chat-model", backend=backend, temperature=0.2,
+                    max_new_tokens=128, trace=trace,
+                    block_unrequested_cjk=False,
+                )
                 session.chat_session = chat
                 # Use nested configuration even without MLX runtime
                 # arguments, as in the original automatic-budget failure.
                 config = {"text_config": {"max_position_embeddings": 32}}
-                chat._model = SimpleNamespace(config=config)
+                chat.llm._runtime.model = SimpleNamespace(config=config)
                 if backend == "mlx":
-                    chat._mlx_config = config
-                chat._tokenizer = Mock()
-                chat._tokenizer.apply_chat_template.side_effect = (
+                    chat.llm._runtime.mlx_config = config
+                chat.llm._runtime.tokenizer = Mock()
+                chat.llm._runtime.tokenizer.apply_chat_template.side_effect = (
                     lambda *args, **options: [1, 2, 3]
                     if options["tokenize"] else "Rendered prompt"
                 )
-                chat._tokenizer.encode.return_value = [4]
+                chat.llm._runtime.tokenizer.encode.return_value = [4]
 
-                def generate(tokens, budget, **options):
+                def generate(tokens, settings, call):
                     """Return a complete answer using the resolved limit."""
                     self.assertEqual(tokens, [1, 2, 3])
-                    self.assertEqual(budget, 29)
-                    chat.last_finish_reason = "stop"
-                    return "Complete answer."
+                    self.assertEqual(settings.max_new_tokens, 29)
+                    return BackendResult("Complete answer.", "stop")
 
                 with (
                     _answer_patches(session, _intent()) as mocks,
-                    patch.object(chat, f"_{backend}_reply",
+                    patch.object(chat.llm._runtime, "generate",
                                  side_effect=generate) as reply,
                 ):
                     mocks.save.side_effect = lambda **options: (
