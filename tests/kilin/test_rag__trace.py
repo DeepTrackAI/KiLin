@@ -365,6 +365,96 @@ class TestRAGTraceIntegration(unittest.TestCase):
                 self.assertEqual(chat.max_new_tokens, 128)
                 self.assertEqual(chat.messages[-1]["content"], answer)
 
+    def test_project_generation_metadata_survives_checkpoint_and_reopen(self):
+        """Persist real LLM observations for complete and repetitive calls."""
+
+        for backend in ("mlx", "torch"):
+            with self.subTest(backend=backend):
+                root = self.root / backend
+                session = _session(root)
+                self.session = session
+                session.backend = backend
+                session.conversation_path.parent.mkdir(parents=True)
+                trace = self._bind_trace()
+                chat = fake_chat(
+                    model_id="chat-model", backend=backend,
+                    temperature=0.2, max_new_tokens=1024, trace=trace,
+                    block_unrequested_cjk=False,
+                )
+                self.addCleanup(chat.llm.close)
+                session.chat_session = chat
+                session.project.profile.thinking = True
+                session.project.profile.max_new_tokens = 1024
+                chat.bind_project_generation(
+                    root, session.project.profile.answer_settings(),
+                )
+                # Keep a recognized and a retired override in the record.
+                # The latter is diagnostic only and must survive serialization.
+                record = {chat.model_id: {backend: {"thinking": {
+                    "top_p": 0.9, "retired_parameter": 1,
+                }}}}
+                (root / "llm_settings.json").write_text(
+                    json.dumps(record), encoding="utf-8",
+                )
+                tokenizer = chat.llm._runtime.tokenizer
+                tokenizer.get_added_vocab.return_value = {
+                    "<think>": 100, "</think>": 101,
+                }
+                tokenizer.apply_chat_template.side_effect = (
+                    lambda *args, **options: [1, 2, 3]
+                    if options["tokenize"] else "Prompt <think>"
+                )
+                tokenizer.encode.return_value = [4]
+
+                def generate(tokens, settings, call):
+                    """Emit a successful answer followed by a detected loop."""
+
+                    if not session.turns:
+                        call.repetition.observe(101)
+                        return BackendResult(
+                            "Reason</think>Complete answer.", "stop", 5,
+                        )
+                    for _ in range(640):
+                        if call.repetition.observe(3):
+                            break
+                    self.assertTrue(call.repetition.detected)
+                    return BackendResult("Repeated draft", "repetition", 640)
+
+                with patch.object(chat.llm._runtime, "generate",
+                                  side_effect=generate) as reply:
+                    first = self._ask_with_real_save("First", _intent())
+                    second = self._ask_with_real_save("Second", _intent())
+                self.assertEqual(reply.call_count, 2)
+                self.assertIn("Complete answer.", first)
+                self.assertIn("repetitive thinking", second)
+                saved = self._conversation()["resume_state"]["turns"]
+                self.assertEqual(len(saved), 2)
+                for turn, stored in zip(session.turns, saved):
+                    self.assertEqual(turn.parameters, stored["parameters"])
+                    project = stored["parameters"]["generation_project"]
+                    self.assertEqual(project["saved_override_keys"],
+                                     ["retired_parameter", "top_p"])
+                    self.assertTrue(project["diagnostics"])
+                    repetition = stored["parameters"]["generation_repetition"]
+                    self.assertEqual(repetition["policy"]["patterns"],
+                                     [[3, 4], [8, 3], [16, 2]])
+                self.assertFalse(saved[0]["parameters"][
+                    "generation_repetition"]["detected"])
+                self.assertTrue(saved[1]["parameters"][
+                    "generation_repetition"]["detected"])
+                self.assertEqual(saved[1]["parameters"]["completion"][
+                    "reason"], "repetition")
+                self.assertEqual(saved[1]["parameters"]["incomplete_thinking"],
+                                 "Repeated draft")
+                turns = session.switch_conversation(
+                    session.conversation_path, trace=trace,
+                )
+                self.assertEqual(len(turns), 2)
+                self.assertEqual(rag.history_messages(turns, [1, 2]), [
+                    {"role": "user", "content": "First"},
+                    {"role": "assistant", "content": "Complete answer."},
+                ])
+
     def test_automatic_budget_preserves_incomplete_and_tool_turns(self):
         """Commit failure notices and tool answers with Auto metadata."""
 

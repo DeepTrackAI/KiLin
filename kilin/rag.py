@@ -3099,12 +3099,12 @@ class RAGSession:
                     effective["generation_provenance"] = dict(
                         result.settings_sources
                     )
-                    effective["generation_project"] = dict(
-                        result.project_configuration
+                    effective["generation_project"] = (
+                        result.project_configuration_record()
                     )
                     if result.repetition:
-                        effective["generation_repetition"] = dict(
-                            result.repetition
+                        effective["generation_repetition"] = (
+                            result.repetition_record()
                         )
                     effective["temperature_effective"] = (
                         result.resolved_settings.temperature
@@ -3275,7 +3275,8 @@ class RAGSession:
         Failed acquisition, JSON reads, or persisted schema/checkpoint
         validation leave the active session unchanged. Later model/history
         reconfiguration is not fully transactional.
-        Generation settings come from the last saved turn or profile defaults.
+        Current project generation settings, including both mode
+        temperatures, are rebound independently of historical turns.
         Switching preserves the shared project sink and its ownership.
         A tracing mismatch is rejected before resolving the target path
         or changing conversation state or file ownership.

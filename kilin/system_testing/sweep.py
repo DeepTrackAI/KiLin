@@ -245,12 +245,10 @@ def _result_record(llm, result: GenerationResult) -> dict:
     record = asdict(result)
     record["requested_settings"] = result.requested_settings.to_dict()
     record["resolved_settings"] = result.resolved_settings.to_dict()
-    for key in ("settings_sources", "applied_settings", "template_arguments",
-                "project_configuration", "repetition"):
+    for key in ("settings_sources", "applied_settings", "template_arguments"):
         record[key] = dict(getattr(result, key))
-    repetition = record["repetition"]
-    if "policy" in repetition:
-        repetition["policy"] = dict(repetition["policy"])
+    record["project_configuration"] = result.project_configuration_record()
+    repetition = record["repetition"] = result.repetition_record()
     phase = repetition.get("phase")
     text = result.raw_text
     if (result.prompt_opens_thinking or

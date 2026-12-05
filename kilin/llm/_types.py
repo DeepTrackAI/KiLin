@@ -413,3 +413,40 @@ class GenerationResult:
         ):
             value = _freeze_mapping(dict(getattr(self, name)))
             object.__setattr__(self, name, value)
+
+    def project_configuration_record(self) -> dict[str, object]:
+        """Return a detached JSON-compatible project configuration record.
+
+        Returns
+        -------
+        dict[str, object]
+            Project provenance with the saved key and diagnostic arrays
+            restored to lists for strict conversation checkpoint validation.
+
+        """
+
+        record = dict(self.project_configuration)
+        for name in ("saved_override_keys", "diagnostics"):
+            if name in record:
+                record[name] = list(record[name])
+        return record
+
+    def repetition_record(self) -> dict[str, object]:
+        """Return detached JSON-compatible repetition diagnostics.
+
+        Returns
+        -------
+        dict[str, object]
+            Detection observations with the policy restored to a mapping
+            and its sequence of pattern pairs restored to nested lists.
+
+        """
+
+        record = dict(self.repetition)
+        if "policy" in record:
+            policy = dict(record["policy"])
+            if "patterns" in policy:
+                policy["patterns"] = [list(pair) for pair in
+                                      policy["patterns"]]
+            record["policy"] = policy
+        return record
