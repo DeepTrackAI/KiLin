@@ -235,10 +235,10 @@ See the [tool API](PLUGIN_API.md).
 [Python tool API](PLUGIN_API.md), [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md),
 [Security](security.md).
 
-In a source checkout, [Tutorial 160](../tutorials/160_project_types.ipynb)
-introduces project types and [Tutorial 180](../tutorials/180_create_custom_tool.ipynb)
+In a source checkout, [Tutorial 170](../tutorials/170_project_types.ipynb)
+introduces project types and [Tutorial 190](../tutorials/190_create_custom_tool.ipynb)
 introduces the tool contract. The guided LLM-assisted exercises in
-[Tutorial 200](../tutorials/200_develop_project_types_with_llm.ipynb) and
-[Tutorial 210](../tutorials/210_develop_tools_with_llm.ipynb) cover requirements,
+[Tutorial 210](../tutorials/210_develop_project_types_with_llm.ipynb) and
+[Tutorial 220](../tutorials/220_develop_tools_with_llm.ipynb) cover requirements,
 drafting, review, correction, and model-free checks in a disposable store.
 Installation in the regular user store remains an explicit manual step.

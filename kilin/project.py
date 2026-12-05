@@ -236,8 +236,13 @@ _PROFILE_BLOCK_UNREQUESTED_CJK: Final[bool] = require_default_bool(
 _PROFILE_TEMPERATURE: Final[float] = require_default_number(
     _PROFILE_DEFAULTS, "TEMPERATURE", "PROJECT_PROFILE", allow_zero=True
 )
-_PROFILE_MAX_NEW_TOKENS: Final[int] = require_default_int(
-    _PROFILE_DEFAULTS, "MAX_NEW_TOKENS", "PROJECT_PROFILE"
+_PROFILE_THINKING_TEMPERATURE: Final[float] = require_default_number(
+    _PROFILE_DEFAULTS, "THINKING_TEMPERATURE", "PROJECT_PROFILE",
+    allow_zero=True,
+)
+_PROFILE_MAX_NEW_TOKENS: Final[int | None] = (
+    None if _PROFILE_DEFAULTS["MAX_NEW_TOKENS"] is None else
+    require_default_int(_PROFILE_DEFAULTS, "MAX_NEW_TOKENS", "PROJECT_PROFILE")
 )
 if _PROFILE_MAX_TOKENS < _PROFILE_TARGET_TOKENS:
     raise ValueError(
@@ -275,6 +280,7 @@ count = {retrieval_count}
 [generation]
 thinking = {thinking}
 temperature = {temperature}
+thinking_temperature = {thinking_temperature}
 max_new_tokens = {max_new_tokens}
 block_unrequested_cjk = {block_unrequested_cjk}
 """
@@ -295,6 +301,7 @@ _EDITABLE_SETTINGS = {
     "retrieval_count": "retrieval",
     "thinking": "generation",
     "temperature": "generation",
+    "thinking_temperature": "generation",
     "max_new_tokens": "generation",
     "block_unrequested_cjk": "generation",
 }
@@ -344,7 +351,17 @@ def _default_profile_text(
         retrieval_count=_PROFILE_RETRIEVAL_COUNT,
         thinking=str(thinking).lower(),
         temperature=temperature,
-        max_new_tokens=_PROFILE_MAX_NEW_TOKENS,
+        thinking_temperature=(
+            _PROFILE_THINKING_TEMPERATURE
+            if definition.generation_thinking_temperature is None
+            else definition.generation_thinking_temperature
+        ),
+        max_new_tokens=(
+            definition.generation_max_new_tokens
+            if (definition.generation_max_new_tokens_explicit
+                or definition.generation_max_new_tokens is not None)
+            else _PROFILE_MAX_NEW_TOKENS
+        ),
         block_unrequested_cjk=str(_PROFILE_BLOCK_UNREQUESTED_CJK).lower(),
         backend=BACKEND_AUTO,
         chat_mlx=DEFAULT_CHAT_MODEL_MLX,
@@ -554,7 +571,9 @@ class ProjectProfile:
     thinking: bool
         Whether compatible chat templates enable thinking.
     temperature: float
-        Chat generation temperature.
+        Standard nonthinking temperature (0 to 2).
+    thinking_temperature: float
+        Independent standard thinking temperature (0 to 2).
     max_new_tokens: int | None
         Optional maximum generated tokens per answer.
     block_unrequested_cjk: bool
@@ -598,7 +617,9 @@ class ProjectProfile:
     thinking: bool
         Whether compatible chat templates enable thinking.
     temperature: float
-        Chat generation temperature.
+        Standard nonthinking temperature (0 to 2).
+    thinking_temperature: float
+        Independent standard thinking temperature (0 to 2).
     max_new_tokens: int | None
         Optional maximum generated tokens per answer.
     block_unrequested_cjk: bool
@@ -644,6 +665,7 @@ class ProjectProfile:
     temperature: float
     max_new_tokens: int | None
     block_unrequested_cjk: bool
+    thinking_temperature: float = _PROFILE_THINKING_TEMPERATURE
 
     def __post_init__(self) -> None:
         """Reject noncanonical source names in directly constructed profiles.
@@ -657,6 +679,33 @@ class ProjectProfile:
 
         if self.source != PROJECT_SOURCES_DIRECTORY:
             raise ValueError("project.source must be exactly 'sources'.")
+
+    def temperature_for(self, thinking: bool) -> float:
+        """Return the standard temperature for the requested mode.
+
+        Parameters
+        ----------
+        thinking: bool
+            Requested thinking mode.
+
+        Returns
+        -------
+        float
+            The independent temperature for that mode.
+
+        """
+
+        return self.thinking_temperature if thinking else self.temperature
+
+    def answer_settings(self) -> dict[str, object]:
+        """Return both standard temperatures and shared answer controls."""
+
+        return {
+            "temperature": self.temperature,
+            "thinking_temperature": self.thinking_temperature,
+            "thinking": self.thinking,
+            "max_new_tokens": self.max_new_tokens,
+        }
 
     def chat_model(self, backend: SelectedBackend) -> str:
         """Return the chat model configured for one selected backend.
@@ -1864,11 +1913,16 @@ def _read_profile(
             "chunking.overlap_tokens must be below target_tokens."
         )
 
-    temperature = _float(parser, "generation", "temperature")
-    if not isfinite(temperature):
-        raise ValueError("generation.temperature must be finite.")
-    if temperature < 0:
-        raise ValueError("generation.temperature cannot be negative.")
+    temperatures = {}
+    for key in ("temperature", "thinking_temperature"):
+        value = _float(parser, "generation", key)
+        if not isfinite(value):
+            raise ValueError(f"generation.{key} must be finite.")
+        if value < 0:
+            raise ValueError(f"generation.{key} cannot be negative.")
+        if value > 2:
+            raise ValueError(f"generation.{key} must not exceed 2.")
+        temperatures[key] = value
 
     return ProjectProfile(
         type_id=type_id,
@@ -1899,7 +1953,7 @@ def _read_profile(
             "count",
         ),
         thinking=_boolean(parser, "generation", "thinking"),
-        temperature=temperature,
+        **temperatures,
         max_new_tokens=_optional_integer(
             parser,
             "generation",

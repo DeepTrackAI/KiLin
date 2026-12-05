@@ -589,6 +589,21 @@ class TraceLogger:
             raise
 
     @property
+    def failed(self) -> bool:
+        """Report whether a trace event write failed.
+
+        Returns
+        -------
+        bool
+            True if the logger disabled further event writes following an
+            I/O failure. Strict callers can distinguish persistence failure
+            from an ordinary model or application error.
+
+        """
+
+        return self._failed
+
+    @property
     def include_content(self) -> bool:
         """Return True because enabled tracing always retains exact content.
 

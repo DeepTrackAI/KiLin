@@ -65,6 +65,22 @@ class TestGUIPreferences(unittest.TestCase):
             preferences.defaults_file(), preferences.DEFAULTS_FILE
         )
 
+    def test_instant_default_changes_without_overwriting_user_levels(
+        self,
+    ) -> None:
+        """Prefer the corrected template but preserve a user's model."""
+
+        levels = preferences.default_effort_levels("mlx")
+        self.assertEqual(levels[0], {
+            "name": "Instant", "model": "mlx-community/Qwen3-1.7B-4bit-DWQ",
+        })
+        torch = preferences.default_effort_levels("torch")
+        self.assertEqual(torch[0]["model"], "Qwen/Qwen3-1.7B")
+        levels[0]["model"] = "Qwen/Qwen3-1.7B-MLX-4bit"
+        preferences.write_defaults({"effort_levels": {"mlx": levels}})
+        self.assertEqual(preferences.default_effort_levels("mlx"), levels)
+        self.assertEqual(preferences.default_effort_levels("torch"), torch)
+
     def test_write_and_reload_sparse_overrides(self) -> None:
         """Persist only changed backends and keep the original profile."""
 

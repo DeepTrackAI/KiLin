@@ -22,7 +22,10 @@ semantics.
   recording version supported by the installed system-testing package.
 - Choose the project type, models and persistent project settings at creation.
   Keep persistent settings fixed during the experiment, except for generation
-  settings submitted with a question and recorded as part of that request.
+  settings submitted with a question and recorded model-specific override
+  saves or resets. Use the ordinary Models settings editor or the core
+  writer with the active project trace; do not edit `llm_settings.json`
+  directly.
 - Add sources through normal project operations, including selected folder
   subsets and additive synchronization. Do not remove, replace, rename or
   manually edit managed sources. Retain all managed copies.
@@ -31,7 +34,9 @@ semantics.
   exclusion, memory synchronization and source-card regeneration commands.
 - Do not manually alter templates, generated outputs, profile files, traces,
   indexes, or saved feedback. Avoid cancelled or interrupted operations and
-  concurrent writers. Close the project before inspection or copying it.
+  concurrent writers. A committed incomplete model result is a valid recorded
+  question outcome, not an interrupted command. Close the project before
+  inspection or copying it.
 - Renaming the project folder through KíLín is supported. The operation is
   recorded as a close followed by reopening the same active conversation.
   The replay retains its designated workspace name.
@@ -93,8 +98,8 @@ recorded successful deletion. A project rename is validated using matching
 request/completion markers around a successful close and internal reopening,
 corroborated by recorded directory paths and the restored conversation.
 Missing or incomplete rename markers, same-directory internal reopens,
-mismatched active conversations, failed renames, and persistent configuration
-mutations are blocking issues. Recorded absolute paths are compared
+mismatched active conversations, failed renames, and unsupported persistent
+configuration mutations are blocking issues. Recorded absolute paths are compared
 lexically in their original platform's path syntax, never opened on the
 inspection machine.
 
@@ -123,8 +128,30 @@ recorded revisions and final authoritative state.
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
 settings and behavior revisions are checked against historical configuration
-records. Python, platform and installed-package differences are reported as
-warnings; no model availability or inference-quality check is performed.
+records. A `save_llm_settings` operation is reconstructed from the existing
+`project.llm_settings.changed` event after an atomic replacement of one
+model/backend/mode's sparse override record. The before/after records must
+agree with the chronological state, each subsequent question's saved
+settings snapshot, reopened configurations and final `llm_settings.json`.
+An unchanged save emits no event and adds no operation. Resetting a record
+removes its explicit values, not the inherited recommendations. Replay uses
+the normal core writer on the replay workspace, never the historical
+absolute settings path. Inspection does not load model metadata or weights.
+All other unsupported persistent setting mutations remain blocking issues.
+
+Committed incomplete model responses retain the normal `ask` operation and
+`completed` command status. Validation correlates a direct
+`generation.incomplete` observation with the saved turn's `completion`
+metadata and checks tool-level partial/incomplete metadata against the
+saved tool result. Missing checkpoints, failed or cancelled commands remain
+invalid. Replay regenerates the question once under the ordinary generation
+policies; it does not force the same termination outcome. Comparison reports
+the actual completion and finish reasons, including improvements or
+regressions in completion. Incomplete display turns remain excluded from
+successful model history by the ordinary answering pipeline.
+
+Python, platform and installed-package differences are reported as warnings;
+no model availability or inference-quality check is performed.
 
 ## Replaying a reference
 
@@ -520,6 +547,20 @@ compare each independently. Leave replay disabled unless explicitly
 requested, never automatically delete an existing replay, and collect errors
 per experiment so a divergent run does not suppress unrelated comparisons.
 
+### Native sampling observations
+
+F2 model-call comparisons retain requested, resolved, and provenance records
+separately from the active `generation` dictionary. Differences in inactive
+filters or seeds at temperature zero do not establish a difference in active
+sampling settings; nonneutral penalties remain part of that comparison. A
+comparison between traces with and without the resolved native sampling record
+leaves settings equivalence unknown. The active dictionary describes managed
+controls, not all native model configuration, accelerator state, or effective
+kernel behavior. Application replay still reexecutes the recorded operation;
+it does not reconstruct arbitrary Python-only sampling overrides or historical
+native RNG states. Project-local advanced override persistence is outside F2.
+A matching seed is not a guarantee of identical generated output.
+
 ## Limits and ownership
 
 Inspection assumes a stable, closed workspace. It does not acquire a writer
@@ -634,6 +675,16 @@ versioned and each currently uses format 1.
   uniquely matching option labels. Recipe hints are coverage observations,
   not scientific judgments. The adapter uses the ordinary engine and does
   not change answer generation, retrieval, routing or tool behavior.
+  `Recorder.save_llm_settings(model_id, backend, thinking, values)` records
+  a complete sparse override replacement for an open project, including
+  an unloaded model. An empty dictionary resets that mode; omitted keys
+  inherit defaults. Include `save_llm_settings` in the expected operation
+  sequence only when a record actually changes. `Recorder.ask(...,
+  expected_completion="incomplete")` can assert a deterministic incomplete
+  result in a recipe. Other accepted expectations are `"partial"` and
+  `"complete"` (no explicit incompletion recorded, not a correctness
+  verdict). Omit the expectation for stochastic experiments; observed
+  completion metadata is retained in the recipe results and overview.
 - `kilin.system_testing.batch` provides `discover_originals`, `run_batch`,
   `load_snapshot`, `collect_issues`, `group_issues` and `save_batch_summary`.
   It manages replay through `Experiment.run_replay`, compares each pair
@@ -736,3 +787,97 @@ not require importing the original plugins. Fresh replay resolves the current
 compatible requirements before creating a destination, loading models or
 archiving a previous managed replay. It does not reconstruct historical code.
 See [the plugin API provenance contract](PLUGIN_API.md#system-testing-provenance-and-replay).
+
+
+## Independent generation sweeps
+
+A sweep uses the existing LLM call and trace interfaces rather than replaying
+an entire workspace. It is an explicitly launched, sequential experiment.
+It neither edits a project nor selects, retries or optimizes configurations
+on behalf of the researcher. Compare one variable at a time where possible.
+The [generation evaluation tutorial](../tutorials/230_evaluate_llm_generation.ipynb)
+shows a small opt-in experiment using cached weights.
+
+```python
+from kilin.system_testing.sweep import run_generation_sweep
+
+summary = run_generation_sweep(
+    "new-experiment",  # must not already exist
+    models={"local": {"model_id": "/path/to/cached/model", "backend": "mlx"}},
+    questions={"addition": "What is 23 + 19? Return only the integer."},
+    configurations={
+        "thinking-06": {"thinking": True, "temperature": 0.6,
+                        "max_new_tokens": 2048},
+        "thinking-10": {"thinking": True, "temperature": 1.0,
+                        "max_new_tokens": 2048},
+    },
+    seeds=(42, 43),
+    allow_download=False,
+    evaluator=lambda label, question, answer: answer.strip() == "42",
+)
+```
+
+Use native temperatures, not project-standard temperature mappings. Models
+must specify `mlx` or `torch`, and may pin a revision. All configurations
+must explicitly specify temperature, thinking and output-token allowance
+(`None` means Auto). Optional advanced settings must be supported by all
+selected backends. Omitted sampling settings inherit the normal model policy;
+set every relevant parameter explicitly for strict cross-model comparisons.
+Seeds are a separate axis; `None` retains native randomness. A seed does not
+make greedy decoding stochastic and cannot guarantee identical results
+across hardware, versions, model revisions or backend implementations.
+
+The runner validates the finite cross product before creating the destination
+or loading weights. It loads one model at a time, closes it when done, and
+supplies the same optional system message and independent question to every
+case. Each planned case is attempted once. Failed model loads leave their
+cases unrun, ordinary inference errors are recorded, and cancellation stops
+the entire sweep. Trace I/O failure aborts rather than continuing an
+unrecordable experiment. The destination must be a new directory in an
+existing parent; files are never overwritten by the runner.
+
+Retained files:
+
+| File | Contents |
+|---|---|
+| `plan.json` | Explicit configurations, questions, seeds, environment and evaluator identity. |
+| `loads.jsonl` | Loaded model identity, revision where known, device, timing and loading failures. |
+| `runs.jsonl` | Flushed per-attempt records: raw text, result, requested/resolved/applied settings, sources, completion, timing, observed usage and quality score where available. |
+| `traces/` | Ordinary inference and model-loading traces with referenced artifacts. |
+| `status.json` | Finished or cancelled; absence means an interrupted run. |
+| `summary.json` | Offline aggregation of recorded outcomes and planned denominators. |
+
+A successful generation is not necessarily a correct answer. Repetition,
+token exhaustion and unfinished thinking remain incomplete. Quality scores
+are evaluated only for complete answers by an optional trusted local
+callback; missing or failed assessments remain unscored. Retain the evaluator
+source with the experiment if its identity alone is insufficient to
+reproduce assessment. No LLM judge is invoked by the framework. For manual
+assessment, keep a separate mapping of completed attempt numbers to human
+scores (0–1) and supply it when summarizing:
+
+```python
+from kilin.system_testing.sweep import summarize_generation_sweep
+
+# Read-only; human scores remain separate from evaluator scores.
+# Only supply scores for completed recorded attempt numbers.
+report = summarize_generation_sweep("new-experiment", manual_scores={1: 0.8})
+```
+
+Summaries distinguish planned, recorded and not-run cases, with completion
+rate computed over recorded attempts (including failures/cancellation) and
+`None` for empty groups. They report counts, means and population standard
+deviations for measured values, including per-question variation over seeds.
+Token counts of decoded thinking and final-answer segments are explicitly
+retokenized estimates, not exact generated-token partitions. Total native
+generated counts retain their source; observed usage may be incomplete on
+errors or cancellation. Use the per-attempt records to inspect uncertainty,
+quality, timing and reliability jointly, rather than ranking by a single
+mean. Interruption leaves the plan, existing complete journal rows and trace
+artifacts available; malformed journal records are rejected, not silently
+repaired. A sweep does not resume automatically.
+
+All recorded prompts and outputs are local, unredacted experiment data.
+Review them before sharing. Neither an experiment nor a summary modifies
+packaged model defaults. Use measured evidence and independent validation
+before proposing a separate model-profile change.

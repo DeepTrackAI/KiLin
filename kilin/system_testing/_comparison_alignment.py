@@ -20,6 +20,7 @@ Examples
 
 from dataclasses import dataclass, field
 
+from kilin.llm._preferences import override_revision
 from kilin.repository import _manifest_files
 
 from ._semantic_replay import semantic_request
@@ -287,6 +288,10 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
     if kind in ("add_sources", "sync_sources"):
         # Source paths and unretained no-effect selections can differ.
         # The actual imports and historical manifests are checked separately.
+        return
+    if kind == "save_llm_settings":
+        _check(override_revision(first) == override_revision(second),
+               "Explicit model-settings change differs.")
         return
     if kind == "source_organization":
         _check(semantic_request(first) == semantic_request(second),

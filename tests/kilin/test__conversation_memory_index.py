@@ -165,6 +165,31 @@ class TestConversationMemoryIndex(unittest.TestCase):
             ),
         )
 
+    def test_rejected_thinking_is_never_indexed(self):
+        """Keep diagnostics out of memory even after a successful retry."""
+
+        first = self.turns[0]
+        first.parameters["incomplete_thinking"] = "Rejected reasoning"
+        first.parameters["incomplete_answer"] = "Rejected draft"
+        self._write(self.main, self.turns)
+        FeedbackStore(self.root).update(
+            self.main.conversation_id, first.conversation_turn_uuid,
+            "assistant", saved=True, reaction="liked",
+        )
+        recovered = self._sync()
+        self.assertIn(
+            first.answer, [entry.text for entry in recovered.records]
+        )
+        self.assertNotIn("Rejected reasoning", self.embedding.embedded)
+        self.assertNotIn("Rejected draft", self.embedding.embedded)
+        first.parameters["completion"] = {"status": "incomplete"}
+        self._write(self.main, self.turns)
+        incomplete = self._sync()
+        self.assertFalse(any(entry.role == "assistant"
+                             for entry in incomplete.records))
+        self.assertNotIn("Rejected reasoning", self.embedding.embedded)
+        self.assertNotIn("Rejected draft", self.embedding.embedded)
+
     def test_branch_reuses_identity_and_duplicate_vectors(self):
         other = self.store.create(branch_from=self.main.conversation_id)
         shared = self.turns[0]

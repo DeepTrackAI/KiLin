@@ -12,4 +12,4 @@ type selects 3. Use a request such as `count words in source_note.md` with an
 existing Markdown output of that name, or supply only the basename. A missing,
 invalid or oversized output yields a diagnostic with no evidence claim.
 The tool is useful in an intent added to a project type that generates reports;
-Tutorial 180 demonstrates this with a generated paper summary.
+Tutorial 190 demonstrates this with a generated paper summary.

@@ -125,6 +125,7 @@ paths and source paths remain subject to downstream core validation.
 | `use_installed_models` | None | Substitute available models where supported |
 | `settings` | `type_id`, `workspace` | Read project profile or new-project defaults |
 | `apply_models` | `settings` | Apply model and search-depth choices |
+| `model_generation_settings` | `request` | Inspect or save one model/backend/mode sampling record; identity and expected record revision are checked. |
 | `download_model` | `model_id` | Download selected catalog model |
 | `saved_projects` | `workspace` | List recognized projects, including unavailable types, newest first; an explicit workspace checks that folder only |
 | `resume` | `project` | Optional `conversation_id` selects that exact saved conversation; without it, the most recently updated conversation is selected |
@@ -149,7 +150,7 @@ paths and source paths remain subject to downstream core validation.
 | `apply_indexing` | `settings` | Atomically save validated indexing settings, reopen the project and revalidate its index; send `indexing_applied` with the `profile` only after reopening succeeds |
 | `save_source_cards` | `settings` | Save project-wide source-card policy and both backend generation models, then reconcile derived cards only; send `source_cards_applied` with resolved settings and outcome counts |
 | `regenerate_source_cards` | None | Confirmed user action regenerating derived cards without rescanning chunks or rebuilding ordinary retrieval indexes; send `source_cards_regenerated` with counts |
-| `save_answer_settings` | `settings` | The dispatcher forwards `None` when omitted; the handler requires an object and an open project. Accepted updates are `temperature`, `thinking`, and `max_new_tokens`; other keys are ignored. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
+| `save_answer_settings` | `settings` | The dispatcher forwards `None` when omitted; the handler requires an object and an open project. Accepted updates are `temperature` (active standard value), `nonthinking_temperature`, `thinking_temperature`, `thinking`, and `max_new_tokens`; other keys are ignored. Complete snapshots must agree with the selected mode. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
 | `settings_info` | None | Fetch descriptive core and registered tool metadata without opening a project; returns `settings_info` or `settings_info_failed` |
 | `source_organization` | `request` | Inspect, preview, apply, initialize or reconcile accepted source organization; correlated `source_organization` reply; see [semantic source commands](#semantic-source-commands) |
 | `project_behavior` | None | Read project-wide, capability and intent editors, defaults, identity and revision |
@@ -362,12 +363,38 @@ effect. Correlated successes also return `request_id` and `project`. A
 correlated failure emits `answer_settings_failed` with the same identity,
 `message`, and `verified`: if true, the engine successfully reread
 `profile.ini` and reconfigured the live chat, and returns its authoritative
-`temperature`, `thinking`, and `max_new_tokens`. If false, the page discards
+`temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`,
+and `max_new_tokens`. The inactive temperature is retained on every save. If false, the page discards
 pending edits and requires reopening the project before answering. The GUI
 ignores stale acknowledgements and discards queued edits after any failure.
 Uncorrelated callers receive the generic `error` event on failure. An
 omitted `settings` field reaches the handler as `None` and is rejected,
 not treated as a request to reset defaults.
+
+`model_generation_settings` receives a `request` object through the Qt slot
+`modelGenerationSettings`. Its identity consists of `request_id` (positive
+integer), `project` (canonical open project path, or empty before creation),
+`model_id`, `backend`, `thinking` (Boolean), and `operation` (`inspect` or
+`save`). Inspect never selects or loads a model, and returns a core-owned
+schema preview with `record_revision`. Save adds that value as `revision`,
+`changes` (explicit replacements), and `remove` (saved keys to reset).
+Integers in `changes` are exact decimal strings or null where allowed, not
+JavaScript numbers. An empty project identity additionally carries the
+previous `draft` as JSON text, the selected `standard_temperature`, and
+`block_unrequested_cjk` from the creation profile.
+The core validates it without writing files; project creation decodes and
+validates `_gui_llm_settings` before recording or saving it.
+
+The response event has the same six identity fields, `saved`, `preview`,
+and either the authoritative project `llm_settings` snapshot or the updated
+creation `draft` as JSON text. A failure carries `error` and, when readable,
+the authoritative project snapshot. `saved` identifies a completed record
+write even if the subsequent inspection fails. The frontend matches the
+entire identity, ignores obsolete acknowledgements, preserves failed staged
+edits, and requires a fresh inspection after a stale-write conflict. The
+record digest is checked again under the core write lock; edits to other
+records do not invalidate this one. Neither inspecting nor saving settings
+changes the selected answering model or triggers inference or downloads.
 
 For `resume`, a supplied `conversation_id` must identify an existing
 conversation in the given project. An unknown, empty, or invalid explicit
@@ -618,7 +645,7 @@ can accompany an event.
 | Setup | `readiness` (`backend`, `ready`, `environment_ready`, `unavailable_reason` (empty unless the selected backend is unsupported), `required_models`, `cached_models`, `missing_models`, `replacements`, `can_use_installed`, `install_command`, `install_commands` (backend-to-command map), `projects_folder`, `folder_confirmed`, `terms`, `terms_version`, `terms_accepted`, `copyright` (the Settings copyright line, built from the package authors)); `installed_models_used` (`replacements`, updated model settings); `backend_preference_saved`, `backend_preference_failed` (Qt events: saved `backend` or failed `backend` and `message`); `terms_acceptance_saved` (`version`); `terms_acceptance_failed` (`version`, `reason`, `message`, and `current_version` for outdated terms) |
 | Installation | `installation_started` (`total`, `backend`, `models`: the missing models in download order); `installation_progress` (`index`, `total`, `model_id`, progress details); `installation_model_complete` (`model_id`, elapsed times); `installation_complete` (`elapsed_seconds`) |
 | Projects folder (Qt) | `projects_folder` (`folder`: effective folder, `standard`: default without a saved choice, `saved`: saved choice or empty string, `missing`: whether a saved folder is unavailable); `projects_folder_cancelled` (native Browse dialog dismissed); `projects_folder_failed` (`message`: unable to save the chosen folder) |
-| Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `indexing_applied` (`profile` after successful reopening and index revalidation); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `thinking`, `max_new_tokens`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (`behavior` containing validated editors, defaults, identity and revision; correlated save status or error); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
+| Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `model_generation_settings` (correlated preview, saved state and snapshot or error); `indexing_applied` (`profile` after successful reopening and index revalidation); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`, `max_new_tokens`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (`behavior` containing validated editors, defaults, identity and revision; correlated save status or error); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
 | Plugins | `plugins` (`request_id`, `operation`, optional `error`, `validation`, `change`, `canceled`, `inventory` with installed, runtime and pending records) |
 | Versions | `versions` (`request_id`, `project`, `creation_provenance`, `inventory` or `error`) |
 | Semantic source organization | `source_organization` (correlated operation, inspection, preview or mutation outcome); `source_organization_lifecycle` (project, operation, reconciliation outcome and pending roles) |
@@ -652,8 +679,11 @@ empty chat and remains available for an ensuing `opened` event for the same
 project.
 
 `answered.turn.parameters.model_summary` is a core-produced model
-description that includes the active chat model, thinking, `T=`,
-and the maximum answer-token setting. The frontend displays it
+description that includes the active chat model, thinking request,
+observed thinking-text status for direct answers when available, `T=`,
+and the maximum answer-token setting. `thinking_observed` is an optional
+boolean separate from the configured and effective thinking requests.
+The frontend displays the summary
 unchanged; if that field is absent, it reconstructs the line from available
 saved parameters.
 

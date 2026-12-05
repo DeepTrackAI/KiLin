@@ -12,7 +12,7 @@ and interaction with ConversationStore without downloading model weights.
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +25,7 @@ from kilin.conversation_format import (
     conversation_state,
     new_conversation_session,
 )
+from kilin.project import default_project_profile
 from kilin.rag import ConversationTurn, RAGSession, _conversation_trace
 from kilin.conversations import ConversationStore
 from kilin.trace_logging import (
@@ -118,8 +119,12 @@ def _session(root: Path, trace) -> RAGSession:
         root=root,
         source=root / "sources",
         logs=root / "logs",
-        profile=SimpleNamespace(
-            type_id="code", temperature=0.0, thinking=False,
+        profile=replace(
+            default_project_profile("code"),
+            allow_download=False,
+            temperature=0.0,
+            thinking_temperature=1.0,
+            thinking=False,
             max_new_tokens=256,
         ),
     )
@@ -482,9 +487,16 @@ class TestConversationStoreIntegration(unittest.TestCase):
         self.assertEqual(session.conversation_path, path)
         session.chat_session.reset.assert_called_once_with()
         session.chat_session.restore_history.assert_called_once()
-        session.chat_session.configure_generation.assert_called_once_with(
-            {"temperature": 0.0, "thinking": False, "max_new_tokens": 256}
+        session.chat_session.bind_project_generation.assert_called_once_with(
+            self.root,
+            {
+                "temperature": 0.0,
+                "thinking_temperature": 1.0,
+                "thinking": False,
+                "max_new_tokens": 256,
+            },
         )
+        session.chat_session.configure_generation.assert_not_called()
         session.chat_session.close.assert_not_called()
         session.embedding_session.close.assert_not_called()
 

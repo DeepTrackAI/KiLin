@@ -238,6 +238,7 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
+from kilin.llm import GenerationResult, LLM, create_llm, read_llm_settings
 from kilin.project_layout import (
     source_scan_exclusions, validate_project_sources,
 )
@@ -558,6 +559,9 @@ def _incomplete_answer(error: IncompleteModelResponse) -> str:
 
     """
 
+    if error.reason == "repetition":
+        return (f"{error} No reliable result was produced. "
+                "You can change the generation settings or retry manually.")
     return (
         f"This operation could not be completed. {error} "
         "No reliable result was produced; this is not a finding that "
@@ -571,7 +575,8 @@ def _model_summary(
     *,
     thinking: bool,
     temperature: float,
-    max_new_tokens: int,
+    max_new_tokens: int | None,
+    thinking_observed: bool | None = None,
 ) -> str:
     """Format an answering model's settings for saved conversation logs.
 
@@ -580,11 +585,15 @@ def _model_summary(
     model_id: str
         Model selected for the turn.
     thinking: bool
-        Effective thinking mode for the direct answer, when applicable.
+        Resolved thinking request for a direct answer, or the configured
+        session request for a tool answer.
     temperature: float
         Temperature recorded for this turn.
-    max_new_tokens: int
-        Maximum output tokens recorded for this turn.
+    max_new_tokens: int | None
+        Configured output-token limit, or None for automatic budgeting.
+    thinking_observed: bool | None, optional
+        Whether recognized nonempty thinking text was returned by the
+        direct answering model. None means unavailable. Defaults to None.
 
     Returns
     -------
@@ -593,11 +602,15 @@ def _model_summary(
 
     """
 
-    mode = "thinking on" if thinking else "thinking off"
-    tokens = f"{max_new_tokens:,}".replace(",", " ")
-    return (
-        f"Model: {model_id} " f"({mode}, T={temperature}, {tokens} max tokens)"
+    mode = f"thinking requested: {'on' if thinking else 'off'}"
+    if thinking_observed is not None:
+        observed = "present" if thinking_observed else "absent"
+        mode += f", thinking text: {observed}"
+    token_limit = (
+        "max tokens: Auto" if max_new_tokens is None
+        else f"{max_new_tokens:,} max tokens".replace(",", " ")
     )
+    return f"Model: {model_id} ({mode}, T={temperature}, {token_limit})"
 
 
 class _CitationNormalizer:
@@ -1003,7 +1016,9 @@ class ConversationTurn:
     -----
     The dataclass is frozen, but its parameters dictionary is still mutable.
     Parameter fields describe effective application settings, not every
-    backend-internal generation option.
+    backend-internal generation option. The optional ``incomplete_thinking``
+    and ``incomplete_answer`` parameters retain rejected reasoning and
+    user-facing draft text, separate from the answer and its evidence.
 
     """
 
@@ -1335,6 +1350,7 @@ class RAGSession:
                 "source_directory": str(self.project.source),
                 "conversation_path": str(self.conversation_path),
                 "profile": asdict(self.project.profile),
+                "llm_settings": read_llm_settings(self.project.root),
                 "environment": {
                     "python": sys.version,
                     "platform": platform.platform(),
@@ -1369,6 +1385,7 @@ class RAGSession:
 
         embedding_session: EmbeddingSession | None = None
         chat_session: ChatSession | None = None
+        chat_llm: LLM | None = None
         try:
             self._emit_progress(
                 "loading_embedding_model",
@@ -1399,16 +1416,20 @@ class RAGSession:
                 90.0,
                 f"Loading chat model: {chat_model}",
             )
-            chat_session = ChatSession(
+            chat_llm = create_llm(
                 chat_model,
                 backend=self.backend,
                 thinking=profile.thinking,
-                temperature=profile.temperature,
+                temperature=profile.temperature_for(profile.thinking),
                 max_new_tokens=profile.max_new_tokens,
-                system_prompt=self._behavior_config().system_prompt,
                 allow_download=profile.allow_download,
                 trace=self._project_diagnostics(),
                 block_unrequested_cjk=profile.block_unrequested_cjk,
+            )
+            chat_session = ChatSession(
+                chat_llm,
+                system_prompt=self._behavior_config().system_prompt,
+                trace=self._project_diagnostics(),
             )
             # Initialization diagnostics belong to the project, but model
             # calls made while answering belong to the active conversation.
@@ -1435,19 +1456,9 @@ class RAGSession:
             )
             if messages:
                 chat_session.restore_history(messages)
-            if turns:
-                previous = turns[-1].parameters
-                chat_session.configure_generation(
-                    {
-                        key: previous[key]
-                        for key in (
-                            "temperature",
-                            "thinking",
-                            "max_new_tokens",
-                        )
-                        if key in previous
-                    }
-                )
+            chat_session.bind_project_generation(
+                self.project.root, profile.answer_settings(),
+            )
             self.embedding_session = embedding_session
             self.chat_session = chat_session
             self.chunks = chunks
@@ -1495,7 +1506,7 @@ class RAGSession:
                 )
             # Close both partially created models even if one close fails.
             # Preserve the initialization failure as the primary exception.
-            for model in (chat_session, embedding_session):
+            for model in (chat_session, chat_llm, embedding_session):
                 if model is None:
                     continue
                 try:
@@ -2893,6 +2904,8 @@ class RAGSession:
 
             if intent.tool is not None:
                 # The tool, not the answering model, writes the answer.
+                incomplete_thoughts: list[str] = []
+                incomplete_answers: list[str] = []
                 result = self._run_tool(
                     intent.tool,
                     question,
@@ -2911,7 +2924,17 @@ class RAGSession:
                         stream_token if token_callback is not None else None
                     ),
                     answer_guidance=resolved_guidance,
+                    incomplete_thoughts=incomplete_thoughts,
+                    incomplete_answers=incomplete_answers,
                 )
+                if incomplete_thoughts:
+                    effective["incomplete_thinking"] = "\n\n".join(
+                        incomplete_thoughts
+                    )
+                if incomplete_answers:
+                    effective["incomplete_answer"] = "\n\n".join(
+                        incomplete_answers
+                    )
                 answer = result.answer
                 evidence = tuple(Evidence(**item) for item in result.evidence)
                 effective["tool"] = result.summary
@@ -3022,6 +3045,10 @@ class RAGSession:
                     require_complete_reply(
                         answer,
                         getattr(self.chat_session, "last_finish_reason", None),
+                        prompt_opens_thinking=getattr(
+                            self.chat_session,
+                            "_last_prompt_opens_thinking", False,
+                        ) is True,
                     )
                 except GenerationCancelled:
                     # Stopped: nothing is saved, and the next question
@@ -3030,6 +3057,14 @@ class RAGSession:
                     raise
                 except IncompleteModelResponse as error:
                     effective["completion"] = error.to_dict()
+                    # Keep rejected reasoning and draft answers available
+                    # for inspection, not as evidence or model history.
+                    thinking = extract_thinking(error.raw_text)
+                    if thinking:
+                        effective["incomplete_thinking"] = thinking
+                    draft = strip_thinking(error.raw_text)
+                    if draft:
+                        effective["incomplete_answer"] = draft
                     trace.emit(
                         "generation.incomplete",
                         component="rag",
@@ -3049,8 +3084,31 @@ class RAGSession:
                 finish_reason = getattr(
                     self.chat_session, "last_finish_reason", None
                 )
-                if finish_reason in ("length", "stop"):
+                if finish_reason in ("length", "stop", "repetition"):
                     effective["finish_reason"] = finish_reason
+                observed = getattr(
+                    self.chat_session, "last_thinking_observed", None
+                )
+                if type(observed) is bool:
+                    effective["thinking_observed"] = observed
+                result = self.chat_session.last_result
+                if isinstance(result, GenerationResult):
+                    effective["generation_applied"] = dict(
+                        result.applied_settings
+                    )
+                    effective["generation_provenance"] = dict(
+                        result.settings_sources
+                    )
+                    effective["generation_project"] = (
+                        result.project_configuration_record()
+                    )
+                    if result.repetition:
+                        effective["generation_repetition"] = (
+                            result.repetition_record()
+                        )
+                    effective["temperature_effective"] = (
+                        result.resolved_settings.temperature
+                    )
 
             # The coverage notice is deterministic, not an assertion made
             # by the model. Stream it after the model's answer when needed.
@@ -3081,8 +3139,11 @@ class RAGSession:
                 thinking=effective.get(
                     "thinking_effective", self.chat_session.thinking
                 ),
-                temperature=self.chat_session.temperature,
+                temperature=effective.get(
+                    "temperature_effective", self.chat_session.temperature
+                ),
                 max_new_tokens=self.chat_session.max_new_tokens,
+                thinking_observed=effective.get("thinking_observed"),
             )
             # The router model writes the one-sentence summary the router
             # reads for this turn later. Only routed turns are read by the
@@ -3214,7 +3275,8 @@ class RAGSession:
         Failed acquisition, JSON reads, or persisted schema/checkpoint
         validation leave the active session unchanged. Later model/history
         reconfiguration is not fully transactional.
-        Generation settings come from the last saved turn or profile defaults.
+        Current project generation settings, including both mode
+        temperatures, are rebound independently of historical turns.
         Switching preserves the shared project sink and its ownership.
         A tracing mismatch is rejected before resolving the target path
         or changing conversation state or file ownership.
@@ -3277,20 +3339,9 @@ class RAGSession:
         self.chat_session.reset()
         if messages:
             self.chat_session.restore_history(messages)
-        defaults = {
-            "temperature": self.project.profile.temperature,
-            "thinking": self.project.profile.thinking,
-            "max_new_tokens": self.project.profile.max_new_tokens,
-        }
-        if turns:
-            defaults.update(
-                {
-                    key: turns[-1].parameters[key]
-                    for key in defaults
-                    if key in turns[-1].parameters
-                }
-            )
-        self.chat_session.configure_generation(defaults)
+        self.chat_session.bind_project_generation(
+            self.project.root, self.project.profile.answer_settings(),
+        )
         self.turns = turns
         self._checkpoint_id = checkpoint_id
         self.trace.emit(
@@ -3384,18 +3435,18 @@ class RAGSession:
         """
 
         errors: list[BaseException] = []
-        for attribute in (
-            "chat_session",
-            "_router_session",
-            "embedding_session",
-        ):
-            model = getattr(self, attribute, None)
-            if model is None:
-                continue
-            if attribute == "_router_session":
-                self._router_session = None
+        router = getattr(self, "_router_session", None)
+        self._router_session = None
+        try:
+            _close_chat_resources(
+                getattr(self, "chat_session", None), router,
+            )
+        except BaseException as error:
+            errors.append(error)
+        embedding = getattr(self, "embedding_session", None)
+        if embedding is not None:
             try:
-                model.close()
+                embedding.close()
             except BaseException as error:
                 errors.append(error)
         return errors
@@ -3677,24 +3728,14 @@ class RAGSession:
             "temperature": previous.temperature,
             "max_new_tokens": previous.max_new_tokens,
         }
+        project_settings = previous.project_generation_settings
         totals = (previous.input_token_total, previous.output_token_total)
         router = getattr(self, "_router_session", None)
         self._router_session = None
         self.chat_session = None
-        release_error = None
-        for model in (router if router is not previous else None, previous):
-            if model is None:
-                continue
-            try:
-                model.close()
-            except BaseException as error:
-                if release_error is None:
-                    release_error = error
-                else:
-                    release_error.add_note(
-                        f"Additional model release failure: {error!r}"
-                    )
-        if release_error is not None:
+        try:
+            _close_chat_resources(router, previous)
+        except BaseException as release_error:
             try:
                 self.close()
             except BaseException as cleanup_error:
@@ -3717,26 +3758,27 @@ class RAGSession:
                     trace=self._project_diagnostics(),
                     **options,
                 )
-                restored.trace = self.trace
-                try:
-                    restored.restore_history(messages)
-                    restored.input_token_total = totals[0]
-                    restored.output_token_total = totals[1]
-                except BaseException:
-                    restored.close()
-                    raise
+                # The owner retains the new weights before any restoration
+                # or tracing step can fail and require session cleanup.
                 self.chat_session = restored
+                restored.trace = self.trace
+                restored.bind_project_generation(
+                    self.project.root, project_settings,
+                )
+                restored.restore_history(messages)
+                restored.input_token_total = totals[0]
+                restored.output_token_total = totals[1]
                 self._project_diagnostics().emit(
                     "source_cards.chat.restored", component="rag"
                 )
             except BaseException as error:
-                self.chat_session = None
                 try:
                     self.close()
                 except BaseException as cleanup_error:
                     error.add_note(
                         f"Session cleanup failed: {cleanup_error!r}"
                     )
+                self.chat_session = None
                 raise RuntimeError(
                     "Could not restore the answering model after card "
                     "generation. Reopen the project."
@@ -3784,26 +3826,40 @@ class RAGSession:
             "temperature": old.temperature,
             "max_new_tokens": old.max_new_tokens,
         }
+        project_settings = old.project_generation_settings
         # Release the old model first so two large models are never loaded
         # together, unless it is also the router, which must stay loaded.
         keep_old = old_model_id == getattr(self, "router_model", None)
         if not keep_old:
-            old.close()
+            _close_chat_resources(old)
 
         router = getattr(self, "_router_session", None)
+        replacement = None
         try:
             if router is not None and router.model_id == model_id:
                 replacement = router
                 replacement.configure_generation(settings)
             else:
                 replacement = self._new_chat_session(model_id, **settings)
-        except Exception:
+            replacement.bind_project_generation(
+                self.project.root, project_settings,
+            )
+            replacement.restore_history(messages)
+        except Exception as error:
+            if replacement is not None and replacement is not router:
+                try:
+                    _close_chat_resources(replacement)
+                except Exception as cleanup:
+                    error.add_note(f"Replacement cleanup failed: {cleanup}")
             # Leave a working answering model behind before re-raising.
             if keep_old:
                 self.chat_session = old
             else:
                 self.chat_session = self._new_chat_session(
                     old_model_id, **settings
+                )
+                self.chat_session.bind_project_generation(
+                    self.project.root, project_settings,
                 )
                 self.chat_session.restore_history(messages)
             raise
@@ -3814,7 +3870,6 @@ class RAGSession:
         if keep_old:
             # The router model stays loaded for the next question.
             self._router_session = old
-        replacement.restore_history(messages)
         self.chat_session = replacement
         self.trace.emit(
             "chat.model.switched",
@@ -3847,8 +3902,9 @@ class RAGSession:
         # A router shared with the answering model is not in
         # ``_router_session``, so the answering model is never closed here.
         if self._router_session is not None:
-            self._router_session.close()
+            router = self._router_session
             self._router_session = None
+            _close_chat_resources(router)
         self.trace.emit(
             "router.model.changed",
             component="rag",
@@ -6043,6 +6099,8 @@ class RAGSession:
         token_callback: Callable[[str], None] | None = None,
         answer_guidance: str | None = None,
         excluded_turn_ids: frozenset[int] = frozenset(),
+        incomplete_thoughts: list[str] | None = None,
+        incomplete_answers: list[str] | None = None,
     ) -> ToolResult:
         """Run an intent's tool with this session's services.
 
@@ -6075,6 +6133,15 @@ class RAGSession:
             Answer guidance for model-written answers. Defaults to ``None``.
         excluded_turn_ids: frozenset[int], optional
             Rejected turns never supplied to this tool's context.
+        incomplete_thoughts: list[str] | None, optional
+            Turn-owned diagnostic collector for thinking from rejected
+            model calls, including calls recovered by the existing retry.
+            Never supplied to a tool parser or model prompt. Defaults to
+            ``None``.
+        incomplete_answers: list[str] | None, optional
+            Turn-owned diagnostic collector for rejected final tool replies.
+            Internal parser output is not a user-facing answer and is not
+            collected here. Defaults to ``None``.
 
         Returns
         -------
@@ -6102,6 +6169,27 @@ class RAGSession:
         tool_thoughts: list[str] = []
         model_policy = registered_tools()[use.name].model_calls
         model_calls: list[dict[str, object]] = []
+
+        def retain_incomplete_thinking(
+            error: IncompleteModelResponse, label: str
+        ) -> None:
+            """Retain rejected reasoning separately from the tool answer.
+
+            Parameters
+            ----------
+            error: IncompleteModelResponse
+                Rejected reply and completion reason.
+            label: str
+                Model call identity for the diagnostic display.
+
+            """
+
+            if incomplete_thoughts is not None:
+                thinking = extract_thinking(error.raw_text)
+                if thinking:
+                    incomplete_thoughts.append(
+                        f"{label} ({error.reason}):\n{thinking}"
+                    )
 
         def ask_model(system: str, prompt: str, tokens: int | None) -> str:
             """Capture thinking without exposing it to tool parsers.
@@ -6161,6 +6249,14 @@ class RAGSession:
                     )
                 except IncompleteModelResponse as error:
                     call.update(error.to_dict())
+                    retain_incomplete_thinking(
+                        error, f"Internal model call {len(model_calls)}"
+                    )
+                    if (error.reason == "repetition"
+                            and incomplete_answers is not None):
+                        draft = strip_thinking(error.raw_text)
+                        if draft:
+                            incomplete_answers.append(draft)
                     if not (
                         attempt == 1
                         and call["thinking"]
@@ -6236,6 +6332,11 @@ class RAGSession:
                     require_complete=True,
                 )
             except IncompleteModelResponse as error:
+                retain_incomplete_thinking(error, "Final model reply")
+                if incomplete_answers is not None:
+                    draft = strip_thinking(error.raw_text)
+                    if draft:
+                        incomplete_answers.append(draft)
                 if token_callback is not None and thinking_is_open(
                     error.raw_text
                 ):
@@ -7370,6 +7471,11 @@ class RAGSession:
 
         if self._router_session is None:
             self._router_session = self._new_chat_session(self.router_model)
+        # A router may be loaded after ask() attached the current Stop
+        # callback. The wrapper passes this default into each isolated call.
+        self._router_session.stop_requested = (
+            self.chat_session.stop_requested
+        )
         return self._router_session
 
     def _ask_router(
@@ -7443,7 +7549,7 @@ class RAGSession:
             Sink for model initialization. Defaults to the conversation.
         **settings: object
             Optional ``thinking``, ``temperature``, and ``max_new_tokens``
-            passed to ``ChatSession``.
+            used to configure the new LLM instance.
 
         Returns
         -------
@@ -7452,15 +7558,25 @@ class RAGSession:
 
         """
 
-        return ChatSession(
+        sink = self.trace if trace is None else trace
+        llm = create_llm(
             model_id,
             backend=self.backend,
-            system_prompt=self._system_prompt(),
             allow_download=self.project.profile.allow_download,
-            trace=self.trace if trace is None else trace,
-            block_unrequested_cjk=(self.project.profile.block_unrequested_cjk),
+            trace=sink,
+            block_unrequested_cjk=self.project.profile.block_unrequested_cjk,
             **settings,
         )
+        try:
+            return ChatSession(
+                llm, system_prompt=self._system_prompt(), trace=sink,
+            )
+        except BaseException as error:
+            try:
+                llm.close()
+            except BaseException as cleanup_error:
+                error.add_note(f"Model cleanup failed: {cleanup_error!r}")
+            raise
 
     def _passage_relevance(
         self: RAGSession, results: Sequence[SemanticResult]
@@ -7762,7 +7878,7 @@ class RAGSession:
         rather than the profile default, plus live generation settings. A
         retrieval-count argument records an answer-specific
         override; callers omitting it record the profile count. Thinking
-        remains the configured session value used for restoration;
+        remains the configured session value at the time of the turn;
         ``ask`` separately records ``thinking_effective`` for direct
         model answers after resolving the selected intent.
 
@@ -7781,6 +7897,10 @@ class RAGSession:
             "temperature": self.chat_session.temperature,
             "max_new_tokens": self.chat_session.max_new_tokens,
             "system_prompt": self._system_prompt(),
+            "project_generation_settings": (
+                self.chat_session.project_generation_settings
+            ),
+            "llm_settings": read_llm_settings(self.project.root),
         }
 
     def _load_conversation(
@@ -9073,3 +9193,44 @@ def _retrieval_text(
     if summary and chunk.kind != "python_module_context":
         header.append(summary)
     return "\n".join([*header, "", chunk.text])
+
+
+def _close_chat_resources(*sessions: ChatSession | None) -> None:
+    """Release borrowing chat wrappers and the LLMs owned by RAG.
+
+    Parameters
+    ----------
+    *sessions: ChatSession | None
+        Model sessions created by this RAG coordinator. Missing sessions are
+        ignored; shared wrappers and underlying LLMs are closed only once.
+
+    Raises
+    ------
+    BaseException
+        The first cleanup error after attempting every distinct resource.
+        Further errors are attached as diagnostic notes.
+
+    Notes
+    -----
+    ChatSession.close() releases conversation state only. RAG explicitly owns
+    the LLMs it creates, including resources shared by answer/router wrappers.
+
+    """
+
+    resources: dict[int, object] = {}
+    for session in sessions:
+        if session is None:
+            continue
+        resources[id(session)] = session
+        resources[id(session.llm)] = session.llm
+    errors: list[BaseException] = []
+    for resource in resources.values():
+        try:
+            resource.close()
+        except BaseException as error:
+            errors.append(error)
+    if errors:
+        first = errors[0]
+        for error in errors[1:]:
+            first.add_note(f"Additional model cleanup failed: {error!r}")
+        raise first

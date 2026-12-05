@@ -48,7 +48,7 @@ class TestStartScreenFrontend(unittest.TestCase):
             "const keepAnswers = ready || answerSettingsEdited;", settings
         )
         self.assertIn(
-            'if (!keepAnswers) byId("thinking").checked = profile.thinking;',
+            'thinking_temperature: profile.thinking_temperature,',
             settings,
         )
         # Opening a project hands the settings over to it.
@@ -67,19 +67,24 @@ const fields = {
   "max-new-tokens": { value: "" },
 };
 const byId = (id) => fields[id];
+const savedAnswerNumbers = {nonthinking_temperature: 0.2,
+  thinking_temperature: 1.0};
 """
         script += _function(source, "newProjectAnswerSettings")
         script += r"""
 assert.deepEqual(newProjectAnswerSettings(),
-  { thinking: false, temperature: 0.3, max_new_tokens: "none" });
+  { thinking: false, temperature: 0.3, thinking_temperature: 1.0,
+    max_new_tokens: "none" });
 fields.thinking.checked = true;
 fields["max-new-tokens"].value = "512";
 assert.deepEqual(newProjectAnswerSettings(),
-  { thinking: true, temperature: 0.3, max_new_tokens: 512 });
+  { thinking: true, temperature: 0.2, thinking_temperature: 0.3,
+    max_new_tokens: 512 });
 // Invalid values are left out, so the project keeps its defaults.
 fields.temperature.value = "warm";
 fields["max-new-tokens"].value = "-3";
-assert.deepEqual(newProjectAnswerSettings(), { thinking: true });
+assert.deepEqual(newProjectAnswerSettings(), { thinking: true,
+  temperature: 0.2, thinking_temperature: 1.0 });
 console.log("answer settings passed");
 """
         result = run_node(script)

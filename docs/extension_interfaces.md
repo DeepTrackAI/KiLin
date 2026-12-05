@@ -21,7 +21,8 @@ stages installation, updates and removal until the next eligible runtime.
 | Code graph language | `retrievals/code_graph/extensions/` | Extract structural hints without executing source code. |
 | Tool plugin | Distribution and user `tools/<name>/__init__.py` exposing `PLUGIN` | Validate settings; honor `ToolRequest`, `ToolContext`, `ToolResult`. |
 | Tool workspace asset | Tool's `workspace_resources(settings)` and `project_layout.py` | Declare safe relative destinations, install in core, preserve user edits. |
-| Model backend | `chat.py`, `embeddings.py`, `runtime.py` | Maintain validated session, tokenizer and vector/generation contracts; not a JSON-only extension. |
+| LLM behavior | `LLM`, `GenericLLM`, `LLMRegistry` | Register an explicit Python behavior class matched to reliable model metadata; generic compatible models remain usable. |
+| Model backend | `llm/`, `embeddings.py`, `runtime.py` | Maintain validated tokenizer and vector/generation contracts; not a JSON-only extension. |
 | Retrieval strategy | `retrievals/strategies/` and `rag.py` integration | Preserve chunk alignment, ranking and evidence coordinates; not dynamically registered today. |
 
 ## Creating a project type
@@ -427,8 +428,16 @@ tools should still function without Qt (Markdown output remains available).
 
 ## Extending models or retrieval
 
-This is source-code extension, not a configurable plugin point. A new model
-backend must implement cache resolution, model/tokenizer loading, chat
+An explicit `LLMRegistry` can select a registered LLM behavior class from a
+`ModelSignature`. `create_llm(..., registry=...)` uses that registry after
+loading; `describe_llm(..., registry=...)` inspects available local metadata
+without loading weights. A unique reliable match selects the specialization;
+missing or ambiguous matches use `GenericLLM`. Matcher, configuration, and
+load errors propagate. This Python extension point does not install or discover
+plugins automatically. See [Model management](model_management.md#independent-llm-generation).
+
+A new execution backend remains a source-code extension. It must implement
+cache resolution, model/tokenizer loading, chat
 formatting, generation, embedding normalization, explicit download control,
 cleanup and tests on supported hardware. A new retrieval strategy must
 preserve exact `Chunk` references, source positions, indexing identity and

@@ -21,7 +21,7 @@ import platform
 from tempfile import TemporaryDirectory
 import unittest
 
-from kilin import chat
+from kilin import create_llm, chat
 
 
 def _has_package(name: str) -> bool:
@@ -70,8 +70,7 @@ def _save_tokenizer(path: Path) -> None:
 
 @unittest.skipUnless(
     all(
-        _has_package(name)
-        for name in ("torch", "transformers", "tokenizers")
+        _has_package(name) for name in ("torch", "transformers", "tokenizers")
     ),
     "The PyTorch miniature-model dependencies are not installed.",
 )
@@ -110,11 +109,13 @@ class TestTorchMiniatureModel(unittest.TestCase):
         """Load, generate, record history, and close a real Torch model."""
 
         session = chat.ChatSession(
-            str(self.model_path),
-            backend="torch",
-            allow_download=False,
-            temperature=0.0,
-            max_new_tokens=3,
+            create_llm(
+                str(self.model_path),
+                backend="torch",
+                allow_download=False,
+                temperature=0.0,
+                max_new_tokens=3,
+            ),
             system_prompt="Answer briefly.",
         )
         try:
@@ -130,8 +131,9 @@ class TestTorchMiniatureModel(unittest.TestCase):
             )
         finally:
             session.close()
-        self.assertIsNone(session._model)
-        self.assertIsNone(session._tokenizer)
+            session.llm.close()
+        self.assertIsNone(session.llm._runtime.model)
+        self.assertIsNone(session.llm._runtime.tokenizer)
 
 
 @unittest.skipUnless(
@@ -189,11 +191,13 @@ class TestMlxMiniatureModel(unittest.TestCase):
         """Load, stream, record history, and release a real MLX model."""
 
         session = chat.ChatSession(
-            str(self.model_path),
-            backend="mlx",
-            allow_download=False,
-            temperature=0.0,
-            max_new_tokens=3,
+            create_llm(
+                str(self.model_path),
+                backend="mlx",
+                allow_download=False,
+                temperature=0.0,
+                max_new_tokens=3,
+            )
         )
         try:
             pieces: list[str] = []
@@ -209,8 +213,9 @@ class TestMlxMiniatureModel(unittest.TestCase):
             )
         finally:
             session.close()
-        self.assertIsNone(session._model)
-        self.assertIsNone(session._tokenizer)
+            session.llm.close()
+        self.assertIsNone(session.llm._runtime.model)
+        self.assertIsNone(session.llm._runtime.tokenizer)
 
 
 if __name__ == "__main__":

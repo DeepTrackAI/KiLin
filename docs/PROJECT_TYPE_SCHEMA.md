@@ -61,7 +61,7 @@ retrieval. The memory object accepts exactly:
 | `default_intent` | One of the defined intent IDs; defaults to the first intent. |
 | `answer_guidance` | Text; empty by default. |
 | `source_organization` | Role vocabulary, default role, relation types and deterministic discovery declarations. See below. |
-| `generation` | `thinking` (boolean) and/or `temperature` (finite nonnegative number). Omitted fields inherit packaged profile defaults. Applies to new projects only. |
+| `generation` | `thinking` (boolean), `temperature` and `thinking_temperature` (standard finite numbers from 0 to 2), and `max_new_tokens` (positive integer or null for Auto). Omitted fields inherit packaged profile defaults. Applies to new projects only. |
 | `capabilities.code_graph` | `true`, `false`, or `"auto"` (default). |
 | `capabilities.document_headers` | Boolean; default false. |
 | `capabilities.source_cards` | Optional object with `enabled` (boolean, false), `kind` (snake-case identifier or null), `automatic` (boolean, defaults to enabled). |

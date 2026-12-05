@@ -125,16 +125,41 @@ to obtain them.
 For a direct model answer, `llm.call.input` records the resolved request
 in both `thinking` and `chat_template.enable_thinking`, matching prompt
 rendering and tokenization. Turn parameters instead retain `thinking` as
-the configured session value used on reopening and record
+the configured session value at the time of the turn and record
 `thinking_effective` separately. The latter is absent on tool-written
 answers and may be absent from saved turns. These values describe the
 requested template policy, not proof that a particular model complied.
-An intent override is recorded within these existing events and the turn's
-checkpoint.
+`llm.call.output` additionally records the boolean `thinking_observed` for
+returned text: recognized thinking content is nonempty (including
+unfinished template-opened thinking), or is absent. This is not a test of
+internal reasoning. Direct model turns record that observation when
+available; tool-written turns do not claim a single observation, and
+legacy turns may lack it. An intent override is recorded within these
+existing events and the turn's checkpoint.
+
+Native sampling observations distinguish `requested_generation` (core values
+and sparse advanced overrides), `resolved_generation` (including model and
+backend defaults and the actual numeric token allowance), and `generation`
+(active managed controls and the existing language-suppression fields).
+`generation_provenance.sources` identifies the origin of each resolved value;
+`inherit_sampling` records the independent-call policy and
+`sampling_diagnostics` describes ignored or unavailable recommendations.
+Project-bound calls additionally include in `generation_provenance`: standard
+temperature, its origin, resolved sampling mode, native temperature, any
+active native override, saved override keys and diagnostics.
+`project.llm_settings.changed` records a sparse before/after record and its
+model/backend/mode identity. Reopening historical turns retains current
+project preferences rather than restoring these recorded observations.
+Neutral or inactive sampling fields do not appear in the active dictionary.
+The `generation.settings.overrides.changed` event distinguishes newly explicit
+values or conversation origins even when the effective value has not changed.
+These observations describe KíLín's managed native controls, not every internal
+backend option or numerical operation.
 
 Completed-turn parameters also include a core-formatted `model_summary`
-with the active chat model ID, recorded temperature, thinking setting
-(effective per-intent value for direct answers) and maximum output tokens.
+with the active chat model ID, recorded temperature, thinking request
+(resolved per-intent value for direct answers), observed thinking-text
+status when available, and maximum output tokens.
 This describes the chat session's settings; tool-owned internal model
 calls may use different generation parameters. The GUI shows the stored
 summary, with a field-based fallback when the summary is absent.
@@ -223,7 +248,11 @@ successful core turn remain authoritative. An answer the model could not
 finish (for example, it reached its token limit) is
 different: it emits `generation.incomplete` and, if its checkpoint succeeds,
 saves a turn with an answer explaining that no reliable result was produced
-and the details under its `completion` parameter. The
+and the details under its `completion` parameter. Rejected thinking, when
+present, is retained in the separate `incomplete_thinking` turn parameter;
+rejected final answer text is retained in `incomplete_answer`. Both are
+available in the GUI's collapsible diagnostic views, not as part of the
+answer. The
 [completion contract](answering_pipeline.md#model-output-completion-and-bounded-recovery)
 owns incomplete versus partial outcomes and their use in later history.
 
@@ -314,6 +343,16 @@ or lock ownership changes, also follow
 [conversation verification](conversation_ownership.md#regression-testing).
 Timing optimization must not silently weaken checkpoint or diagnostic
 visibility guarantees.
+
+## Repetition observations
+
+The model output event may carry a `repetition` record with detector policy,
+phase, availability, generated-token observations, window counts and density.
+A finish reason of `repetition` denotes an incomplete generation. Saved
+ordinary answers retain the corresponding `generation_repetition` metadata;
+individual tool-call observations remain in the full execution trace.
+Resolved detection flags are distinct from native sampling penalties. The
+observations refer to the recorded call, not the current model preferences.
 
 ## Related
 

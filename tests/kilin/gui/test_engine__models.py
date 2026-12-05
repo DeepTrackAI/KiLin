@@ -25,6 +25,7 @@ from kilin.project import open_project
 from kilin.project_files import list_project_files
 from kilin.system_testing.traces import read_recording
 from kilin.workspace import prepare_sources_workspace
+from tests.kilin._llm_fakes import fake_llm
 
 
 class TestEngineModelTransitions(unittest.TestCase):
@@ -74,17 +75,12 @@ class TestEngineModelTransitions(unittest.TestCase):
         backend = patch("kilin.rag.choose_backend", return_value="mlx")
         backend.start()
         self.addCleanup(backend.stop)
-        chat_backend = patch(
-            "kilin.chat._choose_backend", return_value="mlx"
-        )
-        chat_backend.start()
-        self.addCleanup(chat_backend.stop)
         for target, options in (
             (
                 "kilin.rag.EmbeddingSession",
                 {"side_effect": embedding_session},
             ),
-            ("kilin.chat.ChatSession._load", {}),
+            ("kilin.rag.create_llm", {"side_effect": fake_llm}),
         ):
             patcher = patch(target, **options)
             patcher.start()
@@ -736,7 +732,7 @@ class TestEngineModelTransitions(unittest.TestCase):
         from kilin.rag import ConversationTurn
 
         session = self.engine.session
-        session.chat_session.backend = "mlx"
+        self.assertEqual(session.chat_session.backend, "mlx")
         session.turns = []
         order = []
 

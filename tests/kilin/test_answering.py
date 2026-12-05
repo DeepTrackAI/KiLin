@@ -12,7 +12,6 @@ loading models or accessing the network.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -145,54 +144,47 @@ class _FakeChat:
         self.thinking = bool(settings["thinking"])
         self.temperature = float(settings["temperature"])
 
-    def reply(
+    def generate(
         self,
-        message: str,
+        messages,
         *,
-        max_new_tokens: int | None = None,
-        token_callback: Callable[[str], None] | None = None,
-        language_context: tuple[str, ...] = (),
-    ) -> str:
-        """Capture the side-request state and simulate a model response.
-
-        Parameters
-        ----------
-        message: str
-            The side question passed to the model.
-        max_new_tokens: int | None, optional
-            Explicit generation length. Defaults to ``None``.
-        token_callback: object, optional
-            Receives generated text when supplied. Defaults to ``None``.
-        language_context: tuple[str, ...], optional
-            Original user messages for script policy. Defaults to ``()``.
-
-        Returns
-        -------
-        str
-            Configured fake response.
-
-        """
+        max_new_tokens=None,
+        thinking=None,
+        temperature=None,
+        inherit_sampling=True,
+        token_callback=None,
+        language_context=(),
+    ):
+        """Observe explicit call inputs without mutating configured state."""
 
         self.observations.append(
             {
-                "message": message,
+                "message": messages[-1]["content"],
                 "max_new_tokens": max_new_tokens,
-                "thinking": self.thinking,
-                "temperature": self.temperature,
-                "history": [dict(item) for item in self.messages],
+                "thinking": self.thinking if thinking is None else thinking,
+                "temperature": (
+                    self.temperature if temperature is None else temperature
+                ),
+                "history": [dict(item) for item in messages[:-1]],
                 "token_callback": token_callback,
                 "language_context": language_context,
+                "inherit_sampling": inherit_sampling,
             }
         )
-        self.messages.append({"role": USER_ROLE, "content": message})
         if self.reply_error is not None:
             raise self.reply_error
-        self.messages.append(
-            {"role": ASSISTANT_ROLE, "content": self.response}
-        )
         if token_callback is not None:
             token_callback(self.response)
-        return self.response
+        result = SimpleNamespace(
+            text=self.response,
+            finish_reason=getattr(self, "last_finish_reason", None),
+            repetition=(),
+            prompt_opens_thinking=getattr(
+                self, "_last_prompt_opens_thinking", False,
+            ),
+        )
+        self.last_result = result
+        return result
 
 
 class TestPackagedAnsweringDefaults(unittest.TestCase):
@@ -351,9 +343,66 @@ class TestSideReply(unittest.TestCase):
                     ],
                     "token_callback": None,
                     "language_context": (),
+                    "inherit_sampling": False,
                 }
             ],
         )
+
+    def test_side_reply_never_temporarily_mutates_caller(self) -> None:
+        """Streaming observes the original history and configured values."""
+
+        chat = _FakeChat(response="Result")
+        original_history = chat.messages
+        chat.restore_history = Mock(side_effect=AssertionError("history"))
+        chat.configure_generation = Mock(
+            side_effect=AssertionError("settings"),
+        )
+
+        def observe(_text):
+            self.assertIs(chat.messages, original_history)
+            self.assertTrue(chat.thinking)
+            self.assertEqual(chat.temperature, 0.6)
+
+        self.assertEqual(
+            answering.side_reply(
+                chat, "Router", "Decide", max_new_tokens=16,
+                token_callback=observe,
+            ), "Result",
+        )
+        chat.restore_history.assert_not_called()
+        chat.configure_generation.assert_not_called()
+
+    def test_side_reply_strips_prompt_boundaries(self) -> None:
+        """Preserve prompt normalization without changing caller history."""
+
+        chat = _FakeChat(response="Result")
+        original_history = chat.messages
+        answering.side_reply(
+            chat, "  System instructions\n", "\n Question  ",
+            max_new_tokens=7,
+        )
+        self.assertEqual(chat.observations[0]["history"], [
+            {"role": SYSTEM_ROLE, "content": "System instructions"},
+        ])
+        self.assertEqual(chat.observations[0]["message"], "Question")
+        self.assertIs(chat.messages, original_history)
+
+    def test_side_reply_rejects_empty_prompts_before_generation(self):
+        """Keep the validated chat boundary for independent messages."""
+
+        for system, prompt in (
+            (" \n", "Question"), (None, "Question"),
+            ("System", " \n"), ("System", None),
+        ):
+            with self.subTest(system=system, prompt=prompt):
+                chat = _FakeChat()
+                original_history = chat.messages
+                with self.assertRaisesRegex(ValueError, "nonempty"):
+                    answering.side_reply(
+                        chat, system, prompt, max_new_tokens=7,
+                    )
+                self.assertEqual(chat.observations, [])
+                self.assertIs(chat.messages, original_history)
 
     def test_tool_side_reply_inherits_generation_settings(self) -> None:
         """Inherit thinking/temperature and cap the tool output budget."""
@@ -533,24 +582,12 @@ class TestSideReply(unittest.TestCase):
         )
 
     def test_setting_configuration_exception_restores_history(self) -> None:
-        """Restore history when configuring the side request fails."""
+        """Keep history when validating per-call settings fails."""
 
         chat = _FakeChat()
         original = [dict(message) for message in chat.messages]
-        original_configure = chat.configure_generation
         failure = RuntimeError("invalid generation settings")
-        calls = 0
-
-        def configure(settings: dict[str, object]) -> None:
-            """Fail the first configuration, then allow restoration."""
-
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                raise failure
-            original_configure(settings)
-
-        with patch.object(chat, "configure_generation", side_effect=configure):
+        with patch.object(chat, "generate", side_effect=failure) as generate:
             with self.assertRaisesRegex(RuntimeError, "invalid generation"):
                 answering.side_reply(
                     chat, "System", "Question", max_new_tokens=8
@@ -558,7 +595,9 @@ class TestSideReply(unittest.TestCase):
 
         self.assertEqual(chat.messages, original)
         self.assertEqual(chat.observations, [])
-        self.assertEqual(calls, 2)
+        self.assertTrue(chat.thinking)
+        self.assertEqual(chat.temperature, 0.6)
+        generate.assert_called_once()
 
 
 class TestRouting(unittest.TestCase):
@@ -660,11 +699,14 @@ class TestRouting(unittest.TestCase):
                     decision.fallback, "intent was not a string"
                 )
 
-    def test_non_list_related_turns_fall_back_without_raising(self) -> None:
-        """Reject scalar and mapping related-turn fields as invalid JSON."""
+    def test_non_list_related_turns_preserve_valid_intent(self) -> None:
+        """Discard invalid history fields without replacing the intent."""
 
-        for value in (3, "2", {"turn": 2}, True, 1.5):
-            with self.subTest(value=value):
+        for value in (
+            3, {"turn": 2}, True, 1.5, "turn 2", "1, bad, 2", "",
+            "[1,2]", "1-2", "1,,2", "1.0",
+        ):
+            with self.subTest(value=str(value)[:60]):
                 reply = json.dumps(
                     {
                         "intent": "code_generation",
@@ -673,11 +715,120 @@ class TestRouting(unittest.TestCase):
                     }
                 )
                 decision = self._route(reply)
-                self.assertEqual(decision.intent, self.config.default_intent)
+                self.assertEqual(decision.intent, "code_generation")
+                self.assertFalse(decision.standalone)
                 self.assertEqual(decision.related_turn_ids, ())
                 self.assertEqual(
                     decision.fallback, "related_turns was not a list"
                 )
+                self.assertEqual(decision.raw, reply)
+
+    def test_numeric_string_related_turns_are_normalized(self) -> None:
+        """Recover only explicit integer IDs and apply ordinary bounds."""
+
+        for value, expected in (
+            ("1,2", (1, 2)),
+            ("2", (2,)),
+            (" 4, 1, 2, 3, 2, 0, 99 ", (2, 3, 4)),
+            ("0,99", ()),
+            ("2," + "9" * 5000, (2,)),
+            ("0" * 5000 + "3", (3,)),
+        ):
+            with self.subTest(value=value[:60]):
+                reply = json.dumps({
+                    "intent": "code_generation", "standalone": False,
+                    "related_turns": value,
+                })
+                decision = self._route(reply)
+                self.assertEqual(decision.intent, "code_generation")
+                self.assertEqual(decision.related_turn_ids, expected)
+                self.assertFalse(decision.standalone)
+                self.assertIn("normalized to a list", decision.fallback)
+                self.assertEqual(decision.raw, reply)
+
+    def test_related_string_overrides_true_standalone(self) -> None:
+        """Use the same consistency check as for integer arrays."""
+
+        decision = self._route(
+            '{"intent": "code_generation", "standalone": true, '
+            '"related_turns": "2"}'
+        )
+        self.assertFalse(decision.standalone)
+        self.assertEqual(decision.related_turn_ids, (2,))
+
+    def test_combined_router_field_errors_keep_intent_diagnostic(self) -> None:
+        """Report independent invalid fields instead of masking one."""
+
+        decision = self._route(
+            '{"intent": "unknown", "standalone": "true", '
+            '"related_turns": {"turn": 1}}'
+        )
+        self.assertEqual(decision.intent, self.config.default_intent)
+        self.assertFalse(decision.standalone)
+        self.assertEqual(decision.related_turn_ids, ())
+        self.assertIn("unknown intent", decision.fallback)
+        self.assertIn("standalone was not a boolean", decision.fallback)
+        self.assertIn("related_turns was not a list", decision.fallback)
+
+    def test_bad_history_keeps_valid_standalone(self) -> None:
+        """Do not replace a valid standalone flag with the default."""
+
+        decision = self._route(
+            '{"intent": "code_generation", "standalone": true, '
+            '"related_turns": "unusable"}'
+        )
+        self.assertEqual(decision.intent, "code_generation")
+        self.assertTrue(decision.standalone)
+        self.assertEqual(decision.related_turn_ids, ())
+        self.assertEqual(decision.fallback, "related_turns was not a list")
+
+    def test_writing_followup_recovers_numeric_string(self) -> None:
+        """Preserve the grammar-check intent from the observed failure."""
+
+        config = project_type("writing")
+        turns = [
+            _turn("Check the grammar of SI.tex.", "Grammar issue.",
+                  intent="writing_check"),
+            _turn("Check the grammar of SI.tex.", "Grammar correction.",
+                  intent="writing_check"),
+        ]
+        raw = (
+            '{"intent": "writing_check", "standalone": false, '
+            '"related_turns": "1,2"}'
+        )
+        with patch.object(answering, "side_reply", return_value=raw) as rt:
+            decision = answering.route_question(
+                object(), config, turns, "I meant the grammar"
+            )
+        rt.assert_called_once()
+        self.assertEqual(decision.intent, "writing_check")
+        self.assertEqual(decision.related_turn_ids, (1, 2))
+        self.assertFalse(decision.standalone)
+        self.assertIn("normalized to a list", decision.fallback)
+        self.assertEqual(decision.raw, raw)
+
+    def test_recovered_history_does_not_bypass_required_words(self) -> None:
+        """Retain the independent wording restriction on writing checks."""
+
+        config = project_type("writing")
+        turns = [_turn("Check the grammar of SI.tex.", "Grammar issue.",
+                       intent="writing_check")]
+        raw = (
+            '{"intent": "writing_check", "standalone": false, '
+            '"related_turns": "1"}'
+        )
+        retry = '{"intent": "grounded_writing", "standalone": false}'
+        with patch.object(answering, "side_reply",
+                          side_effect=(raw, retry)) as rt:
+            decision = answering.route_question(
+                object(), config, turns, "Can you check lso the main text?"
+            )
+        self.assertEqual(rt.call_count, 2)
+        self.assertNotIn("- writing_check:", rt.call_args.args[2])
+        self.assertEqual(decision.intent, "grounded_writing")
+        self.assertEqual(decision.related_turn_ids, (1,))
+        self.assertIn("lacks its required words", decision.fallback)
+        self.assertIn("normalized to a list", decision.fallback)
 
     def test_null_related_turns_is_treated_as_absent(self) -> None:
         """Allow null in the optional related-turn field for compatibility."""
@@ -1093,6 +1244,48 @@ class TestHistoryPrerequisites(unittest.TestCase):
         self.assertIn("source_context replaced by debugging",
                       decision.fallback)
         self.assertEqual(router.call_count, 2)
+
+    def test_reroute_accepts_valid_intent_with_bad_history(self) -> None:
+        """Do not reject an allowed second intent for a history error."""
+
+        first = '{"intent": "source_context", "standalone": true}'
+        for history in (
+            {"standalone": "true"},
+            {"standalone": True, "related_turns": "invalid"},
+            {"standalone": True, "related_turns": "1,2"},
+        ):
+            with self.subTest(history=history):
+                retry = json.dumps({"intent": "debugging", **history})
+                with patch.object(answering, "side_reply",
+                                  side_effect=(first, retry)) as rt:
+                    decision = answering.route_question(
+                        object(), self.code, [], self.question,
+                    )
+                self.assertEqual(decision.intent, "debugging")
+                self.assertEqual(decision.related_turn_ids, ())
+                self.assertTrue(decision.standalone)
+                self.assertEqual(rt.call_count, 2)
+
+    def test_reroute_rejects_invalid_intent_with_recoverable_history(
+        self,
+    ) -> None:
+        """Never accept an invented or excluded intent after repair."""
+
+        first = '{"intent": "source_context", "standalone": true}'
+        for intent in ("unknown", "source_context", [], None):
+            with self.subTest(intent=intent):
+                retry = json.dumps({
+                    "intent": intent, "standalone": False,
+                    "related_turns": "1,2",
+                })
+                with patch.object(answering, "side_reply",
+                                  side_effect=(first, retry)) as rt:
+                    decision = answering.route_question(
+                        object(), self.code, [], self.question,
+                    )
+                self.assertEqual(decision.intent, "code_explanation")
+                self.assertEqual(decision.related_turn_ids, ())
+                self.assertEqual(rt.call_count, 2)
 
     def test_retry_error_cannot_restore_an_unavailable_default(self) -> None:
         """Use a safe fallback even if the second router call fails."""
@@ -1609,6 +1802,32 @@ class TestRepeatedQuestions(unittest.TestCase):
         self.assertFalse(decision.standalone)
         self.assertTrue(decision.another_way)
 
+    def test_another_way_keeps_recovered_related_turns(self) -> None:
+        """Keep the alternative intent and recheck its recovered IDs."""
+
+        del self.turns[2]
+        self.turns[0].question = "List every MRI scanner model"
+        self.turns[1].parameters = {
+            "intent": "project_inventory", "standalone": True,
+            "related_turn_ids": [],
+        }
+        raw = (
+            '{"intent": "debugging", "standalone": false, '
+            '"related_turns": "1,2"}'
+        )
+        with patch.object(answering, "side_reply", return_value=raw) as rt:
+            decision = answering.route_question(
+                object(), self.config, self.turns,
+                "List every MRI scanner", choose=lambda *_: 1,
+                excluded_turn_ids=frozenset((1,)),
+            )
+        rt.assert_called_once()
+        self.assertEqual(decision.intent, "debugging")
+        self.assertEqual(decision.related_turn_ids, (2,))
+        self.assertFalse(decision.standalone)
+        self.assertTrue(decision.another_way)
+        self.assertIn("normalized to a list", decision.fallback)
+
     def test_alternative_never_falls_back_to_excluded_default(self) -> None:
         """An invalid router reply cannot restore the previous method."""
 
@@ -1904,6 +2123,24 @@ class TestRelatedTurnChecks(unittest.TestCase):
             answering.search_text("what is RFE", self.turns, decision),
             "what is RFE",
         )
+
+    def test_recovered_ids_do_not_bypass_relevance_or_small_talk(self) -> None:
+        """String IDs are subject to the same relation checks as arrays."""
+
+        for question, expected in (
+            ("what is RFE", ()),
+            ("what are NOVA's limitations", (2,)),
+            ("What did you say earlier?", (2,)),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self._route(question, '"1,2,99"')
+                canonical, _ = self._route(question, "[1,2,99]")
+                self.assertEqual(decision.intent, canonical.intent)
+                self.assertEqual(decision.related_turn_ids, expected)
+                self.assertEqual(decision.standalone, canonical.standalone)
+                self.assertEqual(decision.dropped_turns,
+                                 canonical.dropped_turns)
+                self.assertIn("normalized to a list", decision.fallback)
 
     def test_shared_term_keeps_a_turn_without_extending_search(
         self,

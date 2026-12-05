@@ -405,6 +405,57 @@ class TestExperiment(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertEqual(before, _snapshot(self.root))
 
+    def test_llm_override_recording_rejects_invalid_transitions(self):
+        from kilin.llm import write_llm_overrides
+
+        write_llm_overrides(
+            self.root, "unloaded/model", "mlx", True, {"seed": 42},
+            trace=self.engine.project_trace,
+        )
+        self.fixture._ask("Inspect settings")
+        self.engine.close()
+        self.assertValid()
+        path = self.root / "logs/traces/project.json"
+        original = path.read_bytes()
+        for change in (
+            {"before": {"seed": 42}},
+            {"after": {}},
+            {"after": {"unknown": 1}},
+            {"mode": "unknown"},
+            {"path": str(self.root / "other.json")},
+        ):
+            with self.subTest(change=change):
+                self._change(path, "project.llm_settings.changed",
+                             lambda node: node["details"].update(change))
+                self.assertInvalid("configuration.history")
+                path.write_bytes(original)
+        # A valid event cannot mask a later unrecorded file edit.
+        write_llm_overrides(self.root, "unloaded/model", "mlx", True, {})
+        self.assertInvalid("configuration.state")
+
+    def test_unrecorded_model_settings_at_question_are_rejected(self):
+        from kilin.llm import write_llm_overrides
+
+        write_llm_overrides(self.root, "unloaded/model", "mlx", True,
+                            {"seed": 42})
+        self.fixture._ask("Inspect settings")
+        write_llm_overrides(self.root, "unloaded/model", "mlx", True, {})
+        self.engine.close()
+        self.assertInvalid("configuration.history")
+
+    def test_incomplete_completion_must_match_committed_turn(self):
+        chat = self.engine.session.chat_session
+        chat.last_finish_reason = "length"
+        chat.reply.return_value = "Partial draft"
+        self.fixture._ask("Truncated")
+        self.engine.close()
+        report = self.assertValid()
+        event = next(event for event in report.events
+                     if event.event_type == "generation.incomplete")
+        self._change(self.root / event.path, event.event_type, lambda node:
+                     node["details"].update(reason="repetition"))
+        self.assertInvalid("conversation.history")
+
     def test_blank_reference(self):
         self.engine.close()
         root = self.fixture.root / "blank"

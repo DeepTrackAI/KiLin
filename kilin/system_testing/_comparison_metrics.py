@@ -569,6 +569,9 @@ def model_calls(op: TimelineOperation) -> list[dict]:
             "resolved_revision": _snapshot_revision(data),
             "thinking": data.get("thinking"),
             "generation": data.get("generation"),
+            "requested_generation": data.get("requested_generation"),
+            "resolved_generation": data.get("resolved_generation"),
+            "generation_provenance": data.get("generation_provenance"),
             "chat_template": data.get("chat_template"),
             "input_tokens": _count(data.get("input_token_count")),
             "output_tokens": _count(result.get("output_token_count")),
@@ -666,6 +669,13 @@ def inference_comparison(original: dict | None, replayed: dict | None,
             model = False
     a, b = _inference_settings(left), _inference_settings(right)
     settings = a == b if a is not None and b is not None else None
+    # F1 traces do not identify the actual inherited native filters or
+    # penalties. Do not infer equality from an absent record across schemas.
+    if settings is not None and (
+        isinstance(left.get("resolved_generation"), dict)
+        != isinstance(right.get("resolved_generation"), dict)
+    ):
+        settings = None
     prompt = (text.get("prompt") or {}).get("exact_equal")
     answer = (text.get("answer") or {}).get("exact_equal")
     finish = None

@@ -148,6 +148,7 @@ class TestSourceSnapshotInspection(unittest.TestCase):
                 DEFAULTS_ENVIRONMENT: str(self.root / "preferences.json"),
             }),
             patch.object(rag, "choose_backend", return_value="mlx"),
+            patch.object(rag, "create_llm", side_effect=models.fake_llm),
             patch.object(rag, "ChatSession", side_effect=models._chat_model),
             patch.object(rag, "EmbeddingSession",
                          side_effect=models._embedding_model),

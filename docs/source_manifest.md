@@ -77,7 +77,7 @@ An existing malformed or unsupported manifest is rejected and preserved.
 The contract requires the project's real `sources/` directory and supports
 moving the entire workspace without changing its relative binding.
 
-[Tutorial 160](../tutorials/160_project_types.ipynb) demonstrates accepted
+[Tutorial 170](../tutorials/170_project_types.ipynb) demonstrates accepted
 roles, automatic bibliography links, shared supplements, restricted views
 and stale-view rejection using fictional sources and no model inference.
 

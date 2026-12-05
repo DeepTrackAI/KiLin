@@ -156,6 +156,37 @@ class TestThinkingModels(unittest.TestCase):
                 thinking_switches(entries), thinking_switches(entries)
             )
 
+    def test_probe_prefers_cached_main_to_stale_revisions(self) -> None:
+        """Do not infer the current model's switch from an old template."""
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for revision, template in (("abc", _NO_SWITCH), ("def", _SWITCH)):
+                snapshot = root / "snapshots" / revision
+                snapshot.mkdir(parents=True)
+                (snapshot / "chat_template.jinja").write_text(
+                    template, encoding="utf-8"
+                )
+            entries = [{"model_id": "a/model", "path": str(root)}]
+            # Without a default reference, multiple revisions are unknown.
+            self.assertEqual(thinking_switches(entries), {})
+            ref = root / "refs" / "main"
+            ref.parent.mkdir()
+            for revision, expected in (
+                ("def", {"a/model": True}),
+                ("abc", {"a/model": False}),
+                ("missing", {}), ("../def", {}), ("", {}),
+            ):
+                with self.subTest(revision=revision):
+                    ref.write_text(revision, encoding="utf-8")
+                    self.assertEqual(thinking_switches(entries), expected)
+            # A broken current template must not use an older revision.
+            ref.write_text("def", encoding="utf-8")
+            (root / "snapshots/def/chat_template.jinja").write_text(
+                "{% if %}", encoding="utf-8"
+            )
+            self.assertEqual(thinking_switches(entries), {})
+
     def test_prompt_difference_does_not_verify_model_reasoning(self) -> None:
         """A template-only prompt difference is not a model load test."""
 

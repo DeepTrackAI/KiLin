@@ -22,9 +22,11 @@ reproducible local-only execution set `allow_download = false` in the saved
 profile before opening and ensure models are cached.
 
 `RAGSession` owns the authoritative `ConversationTurn` list, selected
-conversation path and project/index state. `ChatSession` separately owns the
-loaded answering model and in-memory formatted messages; the router may
-share that session or be a separate loaded chat model. The optional GUI
+conversation path and project/index state. `ChatSession` separately owns its
+in-memory messages and configured preferences while borrowing an LLM. The
+coordinator owns the loaded answering and router resources; routing can reuse
+the answering LLM without adding its messages to conversation history.
+The optional GUI
 adapts callbacks and displays core-owned timelines without maintaining a
 separate record. A `ToolContext`
 provides scoped operations for registered distribution and trusted user
@@ -151,10 +153,25 @@ structured decision (`RouteDecision`) with intent, standalone/follow-up
 judgment and related prior-turn identifiers. Parsed IDs are checked against
 available history and additional reference or distinctive-term heuristics;
 not every related ID proposed by the model is automatically accepted.
-Invalid or unusable router output falls back to the project's default
-intent when eligible, rather than interpreting an arbitrary tool name.
-If the default is unavailable, a suitable allowed ordinary intent is used;
-if no valid choice or safe fallback exists, routing fails explicitly.
+An invalid or missing intent falls back to the project's default intent
+when eligible, rather than interpreting an arbitrary tool name. If the
+default is unavailable, a suitable allowed ordinary intent is used; if no
+valid choice or safe fallback exists, routing fails explicitly.
+
+Intent validation is independent of history-field validation, including on
+an existing reroute. For example, a router response with
+`"related_turns": "1,2"` is normalized to `[1, 2]` without replacing its
+valid intent. A string is recoverable only when its entire content consists
+of unsigned decimal integers separated by commas (a single integer string
+is also accepted). Other non-list values are discarded, not interpreted as
+references. Missing or invalid standalone flags retain the position-based
+default; explicit valid related IDs still imply a nonstandalone question.
+The same integer bounds, deduplication, recency limits, relevance checks and
+excluded-turn checks apply to normalized IDs as to JSON arrays. Field repairs
+are recorded in the existing `fallback` trace diagnostic together with any
+subsequent wording-based intent replacement. The raw reply remains available
+in content-inclusive traces. Repairs require no additional model calls and
+do not bypass the configured intent's prerequisites or required wording.
 The eligibility check does not require earlier source evidence: individual
 follow-up tools still validate whether the earlier result is usable.
 
@@ -252,8 +269,12 @@ router names none); a tool with `follows_up_when` (`writing_check`, for
 "rephrase line 75") does so only for the questions it accepts, and is not
 ruled out for naming a file. When a router reply selects an unavailable
 or ruled-out intent, the router is asked once more with those intents
-left out of the list. If that call fails or still names one of them, an
-allowed ordinary fallback is used, preferring the default.
+left out of the list. If that call fails, names an unknown intent or still
+names an excluded intent, an allowed ordinary fallback is used, preferring
+the default. An allowed retry intent is not rejected merely because its
+history fields needed repair. The initial history judgement remains in use
+for wording-based rerouting; choosing "Try another way" instead uses the
+alternative route's checked history.
 
 Before routing, tools with a `routing` callback add cues and descriptions
 built from the project's own files (`with_project_routing`):
@@ -382,9 +403,15 @@ below; truncated text is not accepted as a successful final answer.
 
 The core also records `model_summary` in completed-turn parameters,
 using the active chat model ID and the recorded thinking, temperature and
-maximum output tokens. For direct answers it reports effective per-intent
-thinking when present. The GUI renders the saved description when present; otherwise it uses
-the saved individual settings.
+configured maximum output tokens. Automatic budgeting is displayed as
+`max tokens: Auto`; the saved `max_new_tokens` remains null so reopening
+restores automatic budgeting, not a fixed per-call limit. For direct
+answers it reports the resolved per-intent thinking request when present,
+and `thinking_observed` separately when the model returned nonempty
+recognized thinking content (true) or did not (false). Tool answers do not
+claim a single observed mode. The GUI renders the saved description when
+present; otherwise it uses the saved individual settings. Older stored
+summaries are not rewritten.
 
 When the question is about several documents (a number of them, "review
 the five articles", or all of them, "all the papers") and the evidence
@@ -432,11 +459,13 @@ The core checks completion separately from whether a model emitted text.
 Direct answers and tool model services reject `finish_reason=length`, unclosed
 `<think>` blocks, and replies with no final content. `IncompleteModelResponse`
 carries a reason, finish reason and raw text; only safe status metadata is
-copied to item results and saved turns. Model traces retain generated content
-according to the configured trace policy.
+copied to item results and completion status. Rejected thinking can be saved
+separately for inspection, as described below. Model traces retain generated
+content according to the configured trace policy.
 
-`side_reply(require_complete=True)` restores the original messages and settings
-on success or failure. Tools never receive truncated text as parser input.
+`side_reply(require_complete=True)` supplies isolated messages and per-call
+settings without mutating the conversation or its configured preferences.
+Tools never receive truncated text as parser input.
 
 ### One recovery attempt for internal thinking
 
@@ -458,6 +487,24 @@ trace records each attempt; `tool.generation.retry` records why recovery was
 attempted. `internal_generation.calls` records attempt numbers, thinking,
 requested caps and completion status. Failed text remains diagnostic only,
 never evidence, parser input, or successful thinking displayed in the answer.
+When a rejected reply contains thinking, the coordinator preserves that
+thinking separately in the saved turn's optional `incomplete_thinking`
+parameter. The GUI exposes it in a collapsed **Thinking from incomplete
+generation** section, including after reopening the conversation. This
+applies to direct replies and tool model calls, including failed attempts
+followed by a successful retry. Thinking is retained whether generation
+ends at the output limit or stops with an unclosed thinking block. Rejected
+final answer text, whether from a direct reply or `context.write`, is
+retained in a separate optional `incomplete_answer` parameter and displayed
+in a collapsed **Partial answer from incomplete generation** section.
+Both sections can appear together if thinking finished but the answer was
+truncated. Partial answer text is shown literally, without interpreting
+unverified citations or incomplete Markdown. Internal parser output remains
+in the trace rather than being presented as a draft answer. The answer
+remains the validated result or an explicit failure notice; neither
+history, citations, answer copying nor memory consumes the rejected text.
+Manual Stop still discards the uncommitted turn. Older saved turns without
+the diagnostic parameter are not rewritten.
 Planning estimates and tool `model_calls` fields describe logical requests;
 recovery can add one actual inference to each eligible request.
 
@@ -496,9 +543,13 @@ Schema repair is separate from completion recovery; a completion-failed
 classification batch is not sent through schema repair. Backend and
 programming errors propagate rather than triggering a general retry.
 Completion validation and partial recovery do not prove factual correctness,
-citation support, correct routing or exhaustive retrieval. A backend without
-termination metadata or visible thinking delimiters may not provide enough
-information to trigger the conservative recovery condition.
+citation support, correct routing or exhaustive retrieval. An assistant
+prompt ending in `<think>` also establishes an open thinking
+block when the output has no delimiters, even if the backend reports `stop`
+or the requested thinking setting is off. If neither the output nor the
+rendered prompt identifies thinking, the coordinator cannot infer it from
+untagged text alone. The existing recovery condition remains restricted to
+thinking calls terminated by the output limit.
 
 ## Citation checks and answer truthfulness
 
@@ -589,6 +640,16 @@ A changed visible outcome also requires review of the
 [trace records](trace_recording.md#stopped-and-failed-answers), not a new
 uncoordinated retry in each tool. Model substitutes do not establish native
 backend termination or token-callback behavior.
+
+## Repetition-terminated generation
+
+A repetition termination uses the existing incomplete-generation contract,
+with reason and finish reason `repetition`. It never constitutes a successful
+answer or a tool finding. The saved turn preserves rejected thinking and
+partial answer text separately from the notice. Incomplete history is not
+reintroduced into model prompts. Repetition never triggers the existing
+bounded token-limit-only tool retry. The user can retry or edit settings
+explicitly; no automatic recovery is performed.
 
 ## Related
 

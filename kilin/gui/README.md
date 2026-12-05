@@ -372,7 +372,7 @@ is loaded, and unknown settings are rejected. The tools are:
   at most 750 words. Edit a supplied template, or add your
   own `.md` template and name it in the question ("…with the lab_summary
   template"); the rules (limits in brackets after a heading, `{citation}`
-  and `{references}` placeholders) are in tutorial 170, in the projects'
+  and `{references}` placeholders) are in tutorial 190, in the projects'
   `templates/README.md` and in `kilin/tools/_shared/report_templates.py`.
   The headline and each section are
   written separately and checked in Python (word and item limits), with
@@ -410,8 +410,8 @@ one valid type must remain. Neither `code` nor `literature` is mandatory.
 Restart KíLín after editing. The first registered type is the initial GUI
 selection. Welcome prompts and their selection history are dynamic for all
 types; absent prompts fall back to "What would you like to work on?".
-Tutorial 160 explains
-project types and intents and builds a new type; tutorial 170 shows how to
+Tutorial 170 explains
+project types and intents and builds a new type; tutorial 190 shows how to
 write and register a new tool.
 
 Ordinary source-first intents can opt into **Logical document groups** in
@@ -484,6 +484,20 @@ where possible and the GUI asks for inspection and reopening. Rollback
 covers the profile file, **not** every intermediate index artifact; those
 are validated when the project reopens.
 
+In Models, **Answer generation settings** inspects and configures one
+answer model, backend and thinking mode without selecting it, loading
+weights or downloading files. The parameter groups and validation rules
+come from the LLM core. Inherited values are read-only until Override is
+selected; Reset removes that override. Save validates the entire selected
+record atomically. Cancel edits discards only unsaved changes; switching
+records or closing Settings asks before discarding them. Overrides are
+stored in the current project's `llm_settings.json`, or held as a validated
+draft for the next new project. The effort popup keeps the simple thinking,
+standard temperature and maximum output-token controls and links to Models.
+A native-temperature override is shown there instead of silently changing
+the project temperature. Recorded answer settings are inspectable in the
+answer timeline; the full configuration for each inference is in its trace.
+
 Settings field labels and ⓘ help popovers come from the core and
 registered tools' `settings_info.json` resources. The desktop GUI receives
 these descriptions through the existing engine protocol; it does not
@@ -552,10 +566,15 @@ off for one sample prompt. It shows "· thinking switch detected" when
 the rendered prompts differ, "· no template switch detected" when
 they are identical, or no label when the template cannot be checked.
 This probe neither loads the model nor establishes its reasoning
-capability or runtime support. The composer's Thinking switch remains
-disabled unless a template prompt difference was detected. In Answers,
-"Request thinking via chat template" passes the setting to generation;
-actual model behavior is not verified by the probe. Search depth is a
+capability or runtime support. The composer shows On/Off only when a
+template prompt difference is detected, otherwise "No switch detected"
+or "Unknown" with the saved request. In Answers, "Request thinking via
+chat template" remains the project-wide preference; switching models
+never overwrites it. Actual model behavior may differ from the request.
+The default MLX Instant model is `mlx-community/Qwen3-1.7B-4bit-DWQ`,
+whose published template supports the switch. Existing saved model
+choices are retained; download and select the new model explicitly to
+replace the former Instant model in an existing workspace. Search depth is a
 separate section of five steps, each the number of passages retrieved for
 an answer (1-200; default 5, 8, 10, 15, 20). The composer's effort picker
 shows the effort name once at the top and has two sliders: Model chooses
@@ -674,8 +693,8 @@ a change is saved and acknowledged when committed in Settings or the
 Thinking control. Every chat uses the confirmed project-wide settings,
 switching chats keeps them, and another project loads its own values.
 The completed-turn model line is formatted by the core and includes the
-model ID, effective thinking mode (when recorded), temperature (`T=`),
-and maximum output tokens. The GUI reuses this saved description and
+model ID, thinking request, observed thinking text (when available for a
+direct answer), temperature (`T=`), and maximum output tokens. The GUI reuses this saved description and
 falls back to saved fields when the description is absent. A question never
 silently commits unconfirmed settings; it must wait until
 the corresponding profile save has been acknowledged.

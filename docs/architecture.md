@@ -45,8 +45,8 @@ presentation state). Their lifetimes and owners must not be conflated.
 | Accepted source organization | `source_manifest.py` owns revisioned semantic roles and links; `source_organization.py` validates vocabulary; `source_views.py` resolves operation-specific membership against the selected physical generation. |
 | Selection and text | `repository.py` enforces scan policy and manifests; `sources/` supplies readers and provenance-bearing source units; `chunking.py` creates bounded chunks. |
 | Retrieval | `retrievals/` builds semantic, lexical, graph and optional source-card indexes, persists validated records, fuses rankings and identifies named-document context. |
-| Answering | `rag.py` coordinates an operation; `answering.py` routes intents and selects history; `chat.py` generates text; `embeddings.py` produces query/document vectors. |
-| Models | `runtime.py`, `model_defaults.py`, `huggingface.py`, `query_formats.py` choose backends, model IDs, cached snapshots and embedding-query formats. |
+| Answering | `rag.py` coordinates an operation; `answering.py` routes intents and selects history; `chat.py` retains conversation state while borrowing an LLM; `embeddings.py` produces query/document vectors. |
+| Models | `llm/` owns standalone generation, per-call settings/results, behavior selection and backend resources; `runtime.py`, `model_defaults.py`, `huggingface.py`, `query_formats.py` choose backends, model IDs, cached snapshots and embedding-query formats. |
 | Tools | `tools/_registry.py` resolves configured distribution and trusted user tool packages; `_contract.py` defines requests, context, and results; `_shared/` holds reusable private services. |
 | Plugin lifecycle | `plugins/` owns extension discovery, validation, installation and deferred activation. |
 | Conversation | `conversations.py` owns the project catalog; `conversation_format.py` defines the stored state; `conversation_ownership.py` coordinates writers; `atomic_writes.py` replaces one file safely. |
