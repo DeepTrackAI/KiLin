@@ -256,6 +256,10 @@ class TestBackendRepetition(unittest.TestCase):
         self.assertEqual(callback.call_args.args, (" tail",))
 
     def test_torch_stopping_criterion_observes_generated_ids_only(self):
+        from importlib.util import find_spec
+
+        if find_spec("torch") is None:
+            self.skipTest("PyTorch is not installed.")
         import torch
 
         runtime = TorchBackend("example/model")
