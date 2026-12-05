@@ -311,7 +311,9 @@ def thinking_switches(
     ``enable_thinking=False``. ``True`` means the rendered strings
     differ; ``False`` means they are identical for that prompt. Neither
     result establishes the model's reasoning ability or runtime support.
-    A missing, unreadable, or failing template is omitted (unknown).
+    The cached default revision (refs/main), or the sole cached snapshot
+    when no default reference exists, is examined. Ambiguous revisions
+    and missing, unreadable, or failing templates are omitted (unknown).
     No model is loaded and no capability is inferred from its name.
 
     Parameters
@@ -343,27 +345,69 @@ def thinking_switches(
     environment.globals["strftime_now"] = lambda _format: "1 January 2026"
     found: dict[str, bool] = {}
     for entry in cached_models:
-        for snapshot in sorted(
-            (Path(str(entry.get("path", ""))) / "snapshots").glob("*")
-        ):
-            template = _chat_template(snapshot)
-            if not template:
-                continue
-            try:
-                compiled = environment.from_string(template)
-                prompts = {
-                    compiled.render(
-                        messages=[{"role": "user", "content": "Hi"}],
-                        add_generation_prompt=True,
-                        enable_thinking=switch,
-                    )
-                    for switch in (True, False)
-                }
-            except Exception:  # pylint: disable=broad-exception-caught
-                continue  # A failed render gives no template-probe result.
-            found[str(entry["model_id"])] = len(prompts) == 2
-            break
+        if not entry.get("path"):
+            continue
+        snapshot = _thinking_snapshot(Path(str(entry["path"])))
+        if snapshot is None:
+            continue
+        template = _chat_template(snapshot)
+        if not template:
+            continue
+        try:
+            compiled = environment.from_string(template)
+            prompts = {
+                compiled.render(
+                    messages=[{"role": "user", "content": "Hi"}],
+                    add_generation_prompt=True,
+                    enable_thinking=switch,
+                )
+                for switch in (True, False)
+            }
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue  # A failed render gives no template-probe result.
+        found[str(entry["model_id"])] = len(prompts) == 2
     return dict(sorted(found.items()))
+
+
+def _thinking_snapshot(repository: Path) -> Path | None:
+    """Select a locally identifiable default snapshot for the probe.
+
+    Parameters
+    ----------
+    repository: pathlib.Path
+        Hugging Face model cache repository directory.
+
+    Returns
+    -------
+    pathlib.Path | None
+        Cached main revision, or the sole snapshot if no main reference
+        exists. None if the selection is missing, invalid or ambiguous.
+
+    Notes
+    -----
+    This is an offline advisory probe, not a runtime load check. Do not
+    substitute an older revision when the main reference cannot be read.
+
+    """
+
+    try:
+        snapshots = {
+            path.name: path for path in (repository / "snapshots").iterdir()
+            if path.is_dir()
+        }
+        reference = repository / "refs" / "main"
+        try:
+            revision = reference.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            if reference.is_symlink():
+                return None
+            return (
+                next(iter(snapshots.values())) if len(snapshots) == 1
+                else None
+            )
+        return snapshots.get(revision)
+    except (OSError, ValueError):
+        return None
 
 
 def _raise_template_error(message: str) -> None:

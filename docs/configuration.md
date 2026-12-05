@@ -578,8 +578,9 @@ rewritten and no profile update or reindexing is needed.
 
 Saved turn parameters keep `thinking` as the configured value used to restore
 a conversation. Direct model answers additionally record `thinking_effective`
-as the resolved value requested for that answer; tool answers do not claim a
-single effective thinking policy. See [Model management](model_management.md)
+as the resolved value requested for that answer, and `thinking_observed`
+when recognized thinking text can be assessed. Tool answers do not claim a
+single effective thinking policy or observed mode. See [Model management](model_management.md)
 and [Trace recording](trace_recording.md).
 
 ### Canonical identifiers and schemas

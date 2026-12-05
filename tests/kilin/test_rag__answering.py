@@ -132,7 +132,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             session.ask("Question", use_router=False)
         self.assertEqual(
             session.turns[-1].parameters["model_summary"],
-            "Model: chat-model (thinking off, T=0.9, 8 192 max tokens)",
+            "Model: chat-model "
+            "(thinking requested: off, T=0.9, 8 192 max tokens)",
         )
 
     def test_routed_turn_saves_the_router_summary(self) -> None:
@@ -955,7 +956,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                     self.assertIs(parameters["thinking"], configured)
                     self.assertIs(parameters["thinking_effective"], expected)
                     self.assertIn(
-                        "thinking on" if expected else "thinking off",
+                        "thinking requested: on" if expected
+                        else "thinking requested: off",
                         parameters["model_summary"],
                     )
                     self.assertIs(session.chat_session.thinking, configured)
@@ -995,6 +997,42 @@ class TestRAGIntentThinking(unittest.TestCase):
                 parameters = session.turns[-1].parameters
                 self.assertIs(parameters["thinking"], updated)
                 self.assertIs(parameters["thinking_effective"], expected)
+
+    def test_direct_answer_records_thinking_even_when_off_was_requested(
+        self,
+    ) -> None:
+        """Do not mutate the configured setting or confuse text and policy."""
+
+        session = _session()
+        chat = self._chat(thinking=True)
+        session.chat_session = chat
+        intent = replace(_intent(), thinking=False)
+        with (
+            _answer_patches(session, intent),
+            patch.object(chat, "_torch_reply", side_effect=[
+                "<think>Reasoning</think>Answer", "<think>Unfinished thought",
+                "Answer",
+            ]),
+        ):
+            session.ask("Question", use_router=False)
+            session.ask("Another", use_router=False)
+            session.ask("Third", use_router=False)
+        for turn, observed in zip(session.turns, (True, True, False)):
+            parameters = turn.parameters
+            self.assertIs(parameters["thinking"], True)
+            self.assertIs(parameters["thinking_effective"], False)
+            self.assertIs(parameters["thinking_observed"], observed)
+            self.assertIn(
+                "thinking requested: off", parameters["model_summary"]
+            )
+            self.assertIn(
+                "thinking text: present" if observed
+                else "thinking text: absent",
+                parameters["model_summary"],
+            )
+        self.assertEqual(session.turns[1].parameters["incomplete_thinking"],
+                         "Unfinished thought")
+        self.assertTrue(chat.thinking)
 
     def test_small_talk_then_normal_answer_uses_configured_thinking(
         self,
@@ -1088,6 +1126,7 @@ class TestRAGIntentThinking(unittest.TestCase):
         session.chat_session.reply.assert_not_called()
         session.chat_session.configure_generation.assert_not_called()
         self.assertNotIn("thinking_effective", session.turns[-1].parameters)
+        self.assertNotIn("thinking_observed", session.turns[-1].parameters)
 
     def test_saved_small_talk_restores_configured_not_effective_thinking(
         self,

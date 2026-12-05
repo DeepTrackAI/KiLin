@@ -552,10 +552,15 @@ off for one sample prompt. It shows "· thinking switch detected" when
 the rendered prompts differ, "· no template switch detected" when
 they are identical, or no label when the template cannot be checked.
 This probe neither loads the model nor establishes its reasoning
-capability or runtime support. The composer's Thinking switch remains
-disabled unless a template prompt difference was detected. In Answers,
-"Request thinking via chat template" passes the setting to generation;
-actual model behavior is not verified by the probe. Search depth is a
+capability or runtime support. The composer shows On/Off only when a
+template prompt difference is detected, otherwise "No switch detected"
+or "Unknown" with the saved request. In Answers, "Request thinking via
+chat template" remains the project-wide preference; switching models
+never overwrites it. Actual model behavior may differ from the request.
+The default MLX Instant model is `mlx-community/Qwen3-1.7B-4bit-DWQ`,
+whose published template supports the switch. Existing saved model
+choices are retained; download and select the new model explicitly to
+replace the former Instant model in an existing workspace. Search depth is a
 separate section of five steps, each the number of passages retrieved for
 an answer (1-200; default 5, 8, 10, 15, 20). The composer's effort picker
 shows the effort name once at the top and has two sliders: Model chooses
@@ -674,8 +679,8 @@ a change is saved and acknowledged when committed in Settings or the
 Thinking control. Every chat uses the confirmed project-wide settings,
 switching chats keeps them, and another project loads its own values.
 The completed-turn model line is formatted by the core and includes the
-model ID, effective thinking mode (when recorded), temperature (`T=`),
-and maximum output tokens. The GUI reuses this saved description and
+model ID, thinking request, observed thinking text (when available for a
+direct answer), temperature (`T=`), and maximum output tokens. The GUI reuses this saved description and
 falls back to saved fields when the description is absent. A question never
 silently commits unconfirmed settings; it must wait until
 the corresponding profile save has been acknowledged.

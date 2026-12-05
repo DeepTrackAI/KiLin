@@ -572,6 +572,7 @@ def _model_summary(
     thinking: bool,
     temperature: float,
     max_new_tokens: int | None,
+    thinking_observed: bool | None = None,
 ) -> str:
     """Format an answering model's settings for saved conversation logs.
 
@@ -580,11 +581,15 @@ def _model_summary(
     model_id: str
         Model selected for the turn.
     thinking: bool
-        Effective thinking mode for the direct answer, when applicable.
+        Resolved thinking request for a direct answer, or the configured
+        session request for a tool answer.
     temperature: float
         Temperature recorded for this turn.
     max_new_tokens: int | None
         Configured output-token limit, or None for automatic budgeting.
+    thinking_observed: bool | None, optional
+        Whether recognized nonempty thinking text was returned by the
+        direct answering model. None means unavailable. Defaults to None.
 
     Returns
     -------
@@ -593,7 +598,10 @@ def _model_summary(
 
     """
 
-    mode = "thinking on" if thinking else "thinking off"
+    mode = f"thinking requested: {'on' if thinking else 'off'}"
+    if thinking_observed is not None:
+        observed = "present" if thinking_observed else "absent"
+        mode += f", thinking text: {observed}"
     token_limit = (
         "max tokens: Auto" if max_new_tokens is None
         else f"{max_new_tokens:,} max tokens".replace(",", " ")
@@ -3078,6 +3086,11 @@ class RAGSession:
                 )
                 if finish_reason in ("length", "stop"):
                     effective["finish_reason"] = finish_reason
+                observed = getattr(
+                    self.chat_session, "last_thinking_observed", None
+                )
+                if type(observed) is bool:
+                    effective["thinking_observed"] = observed
 
             # The coverage notice is deterministic, not an assertion made
             # by the model. Stream it after the model's answer when needed.
@@ -3110,6 +3123,7 @@ class RAGSession:
                 ),
                 temperature=self.chat_session.temperature,
                 max_new_tokens=self.chat_session.max_new_tokens,
+                thinking_observed=effective.get("thinking_observed"),
             )
             # The router model writes the one-sentence summary the router
             # reads for this turn later. Only routed turns are read by the

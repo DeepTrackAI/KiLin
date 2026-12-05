@@ -165,6 +165,7 @@ import unicodedata
 from typing import Final, Literal, Protocol, TypeAlias
 
 from kilin._model_completion import (
+    extract_thinking,
     require_complete_reply,
     strip_thinking,
 )
@@ -391,41 +392,6 @@ class RouteDecision:
     dropped_turns: tuple[tuple[int, str], ...] = ()
     repeated_turn: int | None = None
     another_way: bool = False
-
-
-def extract_thinking(text: str) -> str:
-    """Extract model thinking while leaving the original reply untouched.
-
-    Parameters
-    ----------
-    text: str
-        Model output, including possible thinking delimiters.
-
-    Returns
-    -------
-    str
-        Thinking text, or an empty string when there is none. Supports
-        multiple blocks and a closing tag opened by the chat template.
-
-    """
-
-    raw = str(text)
-    parts: list[str] = []
-    first_close = raw.find("</think>")
-    first_open = raw.find("<think>")
-    if first_close != -1 and (first_open == -1 or first_close < first_open):
-        parts.append(raw[:first_close])
-        raw = raw[first_close + len("</think>"):]
-
-    for match in re.finditer(r"<think>(.*?)</think>", raw, flags=re.S):
-        parts.append(match.group(1))
-
-    last_open = raw.rfind("<think>")
-    last_close = raw.rfind("</think>")
-    if last_open > last_close:
-        parts.append(raw[last_open + len("<think>"):])
-
-    return "\n\n".join(part.strip() for part in parts if part.strip())
 
 
 def _without_citations(text: str) -> str:

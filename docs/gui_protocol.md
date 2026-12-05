@@ -652,8 +652,11 @@ empty chat and remains available for an ensuing `opened` event for the same
 project.
 
 `answered.turn.parameters.model_summary` is a core-produced model
-description that includes the active chat model, thinking, `T=`,
-and the maximum answer-token setting. The frontend displays it
+description that includes the active chat model, thinking request,
+observed thinking-text status for direct answers when available, `T=`,
+and the maximum answer-token setting. `thinking_observed` is an optional
+boolean separate from the configured and effective thinking requests.
+The frontend displays the summary
 unchanged; if that field is absent, it reconstructs the line from available
 saved parameters.
 

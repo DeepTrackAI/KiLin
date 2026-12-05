@@ -385,9 +385,12 @@ using the active chat model ID and the recorded thinking, temperature and
 configured maximum output tokens. Automatic budgeting is displayed as
 `max tokens: Auto`; the saved `max_new_tokens` remains null so reopening
 restores automatic budgeting, not a fixed per-call limit. For direct
-answers it reports effective per-intent thinking when present. The GUI
-renders the saved description when present; otherwise it uses the saved
-individual settings.
+answers it reports the resolved per-intent thinking request when present,
+and `thinking_observed` separately when the model returned nonempty
+recognized thinking content (true) or did not (false). Tool answers do not
+claim a single observed mode. The GUI renders the saved description when
+present; otherwise it uses the saved individual settings. Older stored
+summaries are not rewritten.
 
 When the question is about several documents (a number of them, "review
 the five articles", or all of them, "all the papers") and the evidence

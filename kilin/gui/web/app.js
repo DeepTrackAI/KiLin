@@ -6612,15 +6612,32 @@ function renderEffortPicker() {
  *
  * Both are one setting: the switch only sets the Answers checkbox, which
  * saves it to the open project. Without a detected template prompt
- * difference, the switch remains disabled; capability is not inferred.
+ * difference, show the probe status instead of a selected On/Off value.
+ * The project-wide request remains unchanged when switching models.
  *
  * @param model Model of the chosen effort level.
  */
 function showThinkingSwitch(model) {
   const detected = modelHasThinkingSwitch(model);
   const on = byId("thinking").checked;
+  const status = byId("effort-thinking-status");
+  const note = byId("effort-thinking-note");
+  byId("effort-thinking-switch").classList.toggle("hidden", !detected);
+  status.classList.toggle("hidden", detected);
+  note.classList.toggle("hidden", detected);
+  if (detected) {
+    status.textContent = "";
+    note.textContent = "";
+  } else {
+    const unchanged = thinkingSwitches[model] === false;
+    status.textContent = unchanged ? "No switch detected" : "Unknown";
+    const reason = unchanged
+      ? "The template did not respond to the switch."
+      : "The cached template could not be checked.";
+    note.textContent = `${reason} Saved request: ${on ? "On" : "Off"}. Actual model output may differ.`;
+  }
   for (const input of document.querySelectorAll('input[name="effort-thinking"]')) {
-    input.checked = (input.value === "on") === on;
+    input.checked = detected && (input.value === "on") === on;
     input.disabled = busy || !detected;
   }
 }
@@ -6778,7 +6795,10 @@ function renderTimeline(record, turn) {
     const thinking = typeof parameters.thinking_effective === "boolean"
       ? parameters.thinking_effective : parameters.thinking;
     if (typeof thinking === "boolean") {
-      settings.push(thinking ? "thinking on" : "thinking off");
+      settings.push(`thinking requested: ${thinking ? "on" : "off"}`);
+    }
+    if (typeof parameters.thinking_observed === "boolean") {
+      settings.push(`thinking text: ${parameters.thinking_observed ? "present" : "absent"}`);
     }
     // Previous conversations have no core-formatted model summary.
     if (!modelSummary && typeof parameters.temperature === "number"

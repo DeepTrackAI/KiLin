@@ -346,12 +346,14 @@ class TestRAGTraceIntegration(unittest.TestCase):
                 self.assertIsNone(turn.parameters["max_new_tokens"])
                 label = (
                     "Model: chat-model "
-                    "(thinking off, T=0.2, max tokens: Auto)"
+                    "(thinking requested: off, thinking text: absent, "
+                    "T=0.2, max tokens: Auto)"
                 )
                 self.assertEqual(turn.parameters["model_summary"], label)
                 saved = self._conversation()["resume_state"]["turns"][0]
                 self.assertEqual(saved["answer"], answer)
                 self.assertIsNone(saved["parameters"]["max_new_tokens"])
+                self.assertIs(saved["parameters"]["thinking_observed"], False)
                 self.assertEqual(saved["parameters"]["model_summary"], label)
                 self.assertEqual(saved["parameters"]["finish_reason"],
                                  "stop")

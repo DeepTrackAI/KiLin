@@ -138,7 +138,7 @@ assert.deepEqual(labels({ parameters: {
   temperature: 0.3, max_new_tokens: 1024,
 } }), [
   "Tokens: 5,127 read, 545 written",
-  "Model: other-model (thinking off, T=0.3, 1,024 max tokens)",
+  "Model: other-model (thinking requested: off, T=0.3, 1,024 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
   usage, chat_model: "legacy-override", thinking: true,
@@ -146,7 +146,7 @@ assert.deepEqual(labels({ parameters: {
   max_new_tokens: 8192,
 } }), [
   "Tokens: 5,127 read, 545 written",
-  "Model: legacy-override (thinking off, T=0.9, 8,192 max tokens)",
+  "Model: legacy-override (thinking requested: off, T=0.9, 8,192 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
   usage, chat_model: "configured-model", thinking: true,
@@ -164,6 +164,24 @@ assert.deepEqual(labels({ parameters: {
 } }), [
   "Tokens: 5,127 read, 545 written",
   "Model: auto-model (thinking off, T=0.2, max tokens: Auto)",
+]);
+assert.deepEqual(labels({ parameters: {
+  usage, chat_model: "uncontrolled-model", thinking: false,
+  thinking_effective: false, thinking_observed: true, temperature: 0.6,
+  model_summary: "Model: uncontrolled-model (thinking requested: off, "
+    + "thinking text: present, T=0.6, max tokens: Auto)",
+} }), [
+  "Tokens: 5,127 read, 545 written",
+  "Model: uncontrolled-model (thinking requested: off, "
+    + "thinking text: present, T=0.6, max tokens: Auto)",
+]);
+assert.deepEqual(labels({ parameters: {
+  usage, chat_model: "uncontrolled-model", thinking: false,
+  thinking_effective: false, thinking_observed: true,
+} }), [
+  "Tokens: 5,127 read, 545 written",
+  "Model: uncontrolled-model (thinking requested: off, "
+    + "thinking text: present)",
 ]);
 assert.deepEqual(labels({ parameters: { usage } }),
   ["Tokens: 5,127 read, 545 written"]);

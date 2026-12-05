@@ -31,7 +31,7 @@ Module Structure
 
     The user stopped the answer before the model finished.
 
-- ``strip_thinking`` and ``thinking_is_open``
+- ``extract_thinking``, ``strip_thinking`` and ``thinking_is_open``
 
     Separate final text from model-specific thinking delimiters.
 
@@ -54,6 +54,7 @@ import re
 __all__ = [
     "GenerationCancelled",
     "IncompleteModelResponse",
+    "extract_thinking",
     "require_complete_reply",
     "strip_thinking",
     "thinking_is_open",
@@ -149,6 +150,41 @@ class IncompleteModelResponse(RuntimeError):
             "finish_reason": self.finish_reason,
             "message": str(self),
         }
+
+
+def extract_thinking(text: str) -> str:
+    """Extract model thinking while leaving the original reply untouched.
+
+    Parameters
+    ----------
+    text: str
+        Model output, including possible thinking delimiters.
+
+    Returns
+    -------
+    str
+        Thinking text, or an empty string when there is none. Supports
+        multiple blocks and a closing tag opened by the chat template.
+
+    """
+
+    raw = str(text)
+    parts: list[str] = []
+    first_close = raw.find("</think>")
+    first_open = raw.find("<think>")
+    if first_close != -1 and (first_open == -1 or first_close < first_open):
+        parts.append(raw[:first_close])
+        raw = raw[first_close + len("</think>"):]
+
+    for match in re.finditer(r"<think>(.*?)</think>", raw, flags=re.S):
+        parts.append(match.group(1))
+
+    last_open = raw.rfind("<think>")
+    last_close = raw.rfind("</think>")
+    if last_open > last_close:
+        parts.append(raw[last_open + len("<think>"):])
+
+    return "\n\n".join(part.strip() for part in parts if part.strip())
 
 
 def strip_thinking(text: str) -> str:

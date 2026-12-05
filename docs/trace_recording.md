@@ -129,12 +129,18 @@ the configured session value used on reopening and record
 `thinking_effective` separately. The latter is absent on tool-written
 answers and may be absent from saved turns. These values describe the
 requested template policy, not proof that a particular model complied.
-An intent override is recorded within these existing events and the turn's
-checkpoint.
+`llm.call.output` additionally records the boolean `thinking_observed` for
+returned text: recognized thinking content is nonempty (including
+unfinished template-opened thinking), or is absent. This is not a test of
+internal reasoning. Direct model turns record that observation when
+available; tool-written turns do not claim a single observation, and
+legacy turns may lack it. An intent override is recorded within these
+existing events and the turn's checkpoint.
 
 Completed-turn parameters also include a core-formatted `model_summary`
-with the active chat model ID, recorded temperature, thinking setting
-(effective per-intent value for direct answers) and maximum output tokens.
+with the active chat model ID, recorded temperature, thinking request
+(resolved per-intent value for direct answers), observed thinking-text
+status when available, and maximum output tokens.
 This describes the chat session's settings; tool-owned internal model
 calls may use different generation parameters. The GUI shows the stored
 summary, with a field-based fallback when the summary is absent.

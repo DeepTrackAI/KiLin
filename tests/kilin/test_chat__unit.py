@@ -1375,6 +1375,75 @@ class TestChatTracing(unittest.TestCase):
                         self.assertIs(session.thinking, configured)
                         trace.settings_changed.assert_not_called()
 
+    def test_observes_thinking_independently_of_requested_mode(self) -> None:
+        """Record only nonempty recognized thinking, without extra calls."""
+
+        cases = (
+            ("assistant", "<think>Reasoning</think>Answer", True),
+            ("assistant", "<think>\n\n</think>Answer", False),
+            ("assistant", "Plain answer", False),
+            ("assistant\n<think>", "Reasoning</think>Answer", True),
+            ("assistant\n<think>", "Unfinished thought", True),
+            ("assistant", "<think>Unfinished thought", True),
+            ("assistant\n<think>", "</think>Answer", False),
+            ("assistant\n<think>\n\n</think>", "Answer", False),
+        )
+        for backend in ("mlx", "torch"):
+            for requested in (True, False):
+                for content in (True, False):
+                    for prompt, raw, observed in cases:
+                        with self.subTest(
+                            backend=backend, requested=requested,
+                            content=content, prompt=prompt, raw=raw,
+                        ):
+                            trace = self._trace(content=content)
+                            session = _session(
+                                trace=trace, thinking=requested,
+                                max_new_tokens=16,
+                            )
+                            session.backend = backend
+                            template = session._tokenizer.apply_chat_template
+                            template.side_effect = (
+                                lambda *args, **options: [4, 5, 6]
+                                if options["tokenize"] else prompt
+                            )
+                            session._tokenizer.encode.return_value = [7]
+                            with patch.object(
+                                session, f"_{backend}_reply", return_value=raw
+                            ) as generate:
+                                self.assertEqual(
+                                    session.reply("Question"), raw
+                                )
+                            generate.assert_called_once()
+                            self.assertIs(session.thinking, requested)
+                            self.assertIs(session.last_thinking_observed,
+                                          observed)
+                            first, last = trace.emit.call_args_list
+                            self.assertIs(first.kwargs["data"]["thinking"],
+                                          requested)
+                            self.assertIs(
+                                last.kwargs["data"]["thinking_observed"],
+                                observed,
+                            )
+                            self.assertEqual(session.messages[-1]["content"],
+                                             raw)
+
+    def test_failed_reply_does_not_reuse_thinking_observation(self) -> None:
+        """A later failure must not report an earlier model's thinking."""
+
+        session = _session(max_new_tokens=16)
+        self.assertIsNone(session.last_thinking_observed)
+        with patch.object(session, "_torch_reply", side_effect=[
+            "<think>Thought</think>Answer", "Answer", RuntimeError("failed"),
+        ]):
+            session.reply("First")
+            self.assertIs(session.last_thinking_observed, True)
+            session.reply("Second")
+            self.assertIs(session.last_thinking_observed, False)
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                session.reply("Third")
+        self.assertIsNone(session.last_thinking_observed)
+
     def test_implicit_thinking_reuses_content_trace_prompt(self) -> None:
         """Inspect the recorded template without modifying model output."""
 

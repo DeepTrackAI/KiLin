@@ -79,7 +79,7 @@
     "project.profile.thinking": {
       "title": "Request thinking",
       "summary": "Requests thinking when supported by the selected chat template.",
-      "description": "Controls the default thinking request for generated answers. An individual intent may explicitly inherit, enable, or disable it."
+      "description": "Controls the default thinking request for generated answers. An individual intent may explicitly inherit, enable, or disable it. A template probe is advisory; the selected model may generate thinking even when the request is off."
     },
     "project.profile.temperature": {
       "title": "Temperature",

@@ -105,8 +105,10 @@ exact default IDs and validation.
 
 ### GUI chat-template thinking probe
 
-`gui.model_catalog.thinking_switches()` examines cached revisions in
-sorted order and uses the first template for which both renders succeed.
+`gui.model_catalog.thinking_switches()` examines the cached default
+revision (`refs/main`), or the sole cached snapshot when no default
+reference exists. An ambiguous or unavailable revision yields an unknown
+result rather than using an arbitrary older template.
 It renders the template once with `enable_thinking=True` and once with
 `enable_thinking=False`, using one short sample prompt and a Jinja sandbox.
 It does not load a tokenizer or model, run inference, or use a model-name
@@ -116,11 +118,22 @@ be rendered successfully, the result is unknown. Neither result verifies
 the behavior of every revision, reasoning capability, or runtime
 compatibility.
 
-The GUI labels these outcomes *thinking switch detected*, *no template
-switch detected*, and no label, respectively. The composer's Thinking
-control is enabled only for a detected prompt difference; it is not a
-capability test. The Answers checkbox requests the `enable_thinking`
-setting for generation independently of what the probe can establish.
+The model dropdown labels checked outcomes *thinking switch detected* or
+*no template switch detected*; unchecked models have no mark. The composer
+shows On/Off only for a detected difference, otherwise *No switch detected*
+or *Unknown*, with the saved request and a reminder that actual output
+may differ. The Answers checkbox remains a project-wide request, not a
+verified mode or a guarantee; switching models never overwrites it.
+
+The packaged MLX Instant preset uses `mlx-community/Qwen3-1.7B-4bit-DWQ`.
+Its published tokenizer template (revision
+`4062440d03a3125266530b744e2e0e1226dcd899`) includes the conditional empty
+thinking block for `enable_thinking=False`. The previous Instant preset,
+`Qwen/Qwen3-1.7B-MLX-4bit`, has a published template that ignores the
+switch. This comparison is a template inspection, not native inference
+validation. Existing saved effort levels and preferences are not migrated;
+users can download and select the replacement in the model settings.
+Cached model files are never edited by this change.
 
 ## Chat generation lifecycle
 
@@ -142,8 +155,13 @@ reload a model, or guarantee control over an unsupported template.
 
 RAG passes an explicit intent override through this interface; see
 [Per-intent thinking policy](configuration.md#per-intent-thinking-policy).
-Tracing records the effective thinking request, timing, token statistics,
-and the requested/effective CJK token policy.
+Tracing records the resolved thinking request, timing, token statistics,
+and the requested/effective CJK token policy. `llm.call.output` additionally
+records `thinking_observed`, whether nonempty text was found inside
+recognized thinking delimiters (including implicit template-opened
+thinking). This is a textual observation, not proof of the model's
+internal reasoning or compliance with the request. It does not change
+sampling, prompts or completion validation.
 
 ### Context, history and streaming
 

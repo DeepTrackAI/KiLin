@@ -102,6 +102,7 @@ from typing import Any, cast, Final, Literal, TYPE_CHECKING, TypeAlias
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
+    extract_thinking,
 )
 from kilin.defaults import (
     load_defaults_section,
@@ -282,6 +283,10 @@ class ChatSession:
     last_finish_reason: str | None
         Why the latest generation stopped, such as ``"stop"`` or
         ``"length"``. Set by the first reply; MLX can also report None.
+    last_thinking_observed: bool | None
+        Whether the latest returned text contains nonempty recognized
+        thinking content. None before generation or without returned text.
+        This is a textual observation, not a test of reasoning ability.
     stop_requested: Callable[[], bool] | None
         Checked after every generated token; when it returns True the reply
         raises ``GenerationCancelled``. None, the default, never stops.
@@ -449,6 +454,7 @@ class ChatSession:
         self._cjk_token_ids: tuple[int, ...] | None = None
         self._block_cjk = False
         self._last_prompt_opens_thinking = False
+        self.last_thinking_observed: bool | None = None
         self.device = ""
         self._load(
             allow_download=_check_bool(allow_download, "allow_download"),
@@ -727,6 +733,8 @@ class ChatSession:
         if token_callback is not None and not callable(token_callback):
             raise ValueError("token_callback must be callable or None.")
 
+        # Do not attribute the previous reply to a failed new attempt.
+        self.last_thinking_observed = None
         effective_thinking = (
             self.thinking if thinking is None
             else _check_bool(thinking, "thinking")
@@ -915,6 +923,12 @@ class ChatSession:
                 else "unavailable"
             )
         answer = answer.strip()
+        # Reuse the same delimiter semantics as the saved thinking panel.
+        # A template-opened block without tags is entirely thinking text.
+        self.last_thinking_observed = (
+            self._last_prompt_opens_thinking
+            or bool(extract_thinking(answer))
+        )
         self.messages = [
             *messages,
             {"role": ASSISTANT_ROLE, "content": answer},
@@ -929,6 +943,7 @@ class ChatSession:
                 self._last_generation_token_count_source
             ),
             "finish_reason": self.last_finish_reason,
+            "thinking_observed": self.last_thinking_observed,
             "character_count": len(answer),
             "generation_duration_ms": round(generation_duration_ms, 3),
             "reply_duration_ms": round(

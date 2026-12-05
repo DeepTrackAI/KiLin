@@ -1,7 +1,7 @@
 """Exercise Thinking and Temperature under the composer's effort name.
 
-"Lagom ›" opens an On/Off switch that is the same setting as "Enable model
-thinking, if supported" in Settings → Answers. Run the production
+"Lagom ›" opens an On/Off switch that shares the saved thinking request
+in Settings → Answers, or shows the template probe status. Run the production
 ``showThinkingSwitch`` in Node with stubs, and check the markup and the
 wiring. Rendering is covered only by the Qt/WebEngine smoke test and manual
 checks.
@@ -165,6 +165,9 @@ console.log("effort temperature confirmed save passed");
 
         page = (_WEB / "index.html").read_text(encoding="utf-8")
         self.assertIn("Request thinking via chat template", page)
+        self.assertIn('id="effort-thinking-status"', page)
+        self.assertIn('id="effort-thinking-note"', page)
+        self.assertIn("This is a saved request, not a guarantee", page)
         self.assertNotIn("Enable model thinking, if supported", page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -176,7 +179,11 @@ console.log("effort temperature confirmed save passed");
 const assert = require("node:assert/strict");
 let busy = false;
 const thinking = { checked: true };
-const byId = () => thinking;
+const fields = { thinking };
+const byId = (id) => (fields[id] ||= {
+  textContent: "", hidden: false,
+  classList: { toggle(name, value) { fields[id].hidden = value; } },
+});
 const radios = ["on", "off"].map((value) => ({
   value, checked: false, disabled: false,
 }));
@@ -195,10 +202,31 @@ assert.deepEqual(radios.map((radio) => radio.disabled), [false, false]);
 thinking.checked = false;
 showThinkingSwitch("Qwen/Qwen3-8B-MLX-4bit");
 assert.deepEqual(radios.map((radio) => radio.checked), [false, true]);
-// No detected switch, or unknown: the switch is disabled.
-for (const model of ["Qwen/Qwen3-1.7B-MLX-4bit", "other/unknown"]) {
-  showThinkingSwitch(model);
-  assert.deepEqual(radios.map((radio) => radio.disabled), [true, true]);
+assert.equal(byId("effort-thinking-switch").hidden, false);
+assert.equal(byId("effort-thinking-status").hidden, true);
+assert.equal(byId("effort-thinking-note").hidden, true);
+// Unavailable controls never visually assert that thinking is off.
+for (const [model, status] of [
+  ["Qwen/Qwen3-1.7B-MLX-4bit", "No switch detected"],
+  ["other/unknown", "Unknown"],
+]) {
+  for (const on of [true, false]) {
+    thinking.checked = on;
+    showThinkingSwitch(model);
+    assert.deepEqual(radios.map((radio) => radio.disabled), [true, true]);
+    assert.deepEqual(radios.map((radio) => radio.checked), [false, false]);
+    assert.equal(byId("effort-thinking-switch").hidden, true);
+    assert.equal(byId("effort-thinking-status").hidden, false);
+    assert.equal(byId("effort-thinking-status").textContent, status);
+    assert.equal(byId("effort-thinking-note").hidden, false);
+    assert.match(byId("effort-thinking-note").textContent,
+      on ? /Saved request: On/ : /Saved request: Off/);
+    assert.equal(thinking.checked, on);
+    // Returning to a switchable model restores the saved preference.
+    showThinkingSwitch("Qwen/Qwen3-8B-MLX-4bit");
+    assert.deepEqual(radios.map((radio) => radio.checked), [on, !on]);
+    assert.equal(byId("effort-thinking-status").hidden, true);
+  }
 }
 // Busy: nothing can change mid-answer.
 busy = true;
