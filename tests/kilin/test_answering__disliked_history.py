@@ -95,6 +95,24 @@ class TestDislikedHistorySelection(unittest.TestCase):
         self.assertIn((2, "turn ignores the conversation"),
                       result.dropped_turns)
 
+    def test_recovered_related_ids_still_exclude_rejected_turns(self):
+        """Normalization cannot restore a turn excluded from history."""
+        config = project_type("literature")
+        reply = (
+            '{"intent": "question_answering", "standalone": false, '
+            '"related_turns": "1,2,3"}'
+        )
+        with patch.object(answering, "side_reply", return_value=reply) as rt:
+            result = answering.route_question(
+                object(), config, self.turns, "What did you say earlier?",
+                excluded_turn_ids=self.excluded,
+            )
+        self.assertEqual(result.related_turn_ids, (1, 3))
+        self.assertIn((2, "turn ignores the conversation"),
+                      result.dropped_turns)
+        self.assertNotIn("REJECTED ANSWER", rt.call_args.args[2])
+        self.assertIn("normalized to a list", result.fallback)
+
     def test_router_reuse_fallback_skips_last_rejected_turn(self):
         config = project_type("literature")
         reply = (

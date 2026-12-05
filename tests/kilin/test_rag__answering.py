@@ -1291,6 +1291,45 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         self.assertEqual(event.kwargs["data"]["dropped_turns"],
                          [{"turn_id": 2, "reason": "invalid"}])
 
+    def test_routing_traces_recovered_writing_check_history(self) -> None:
+        """Report the repaired history and the retained intent in RAG."""
+        with TemporaryDirectory() as root:
+            session = _session(Path(root))
+            config = project_type("writing")
+            session.turns = [
+                _turn("Check the grammar of SI.tex.", "Grammar issue.",
+                      parameters={"intent": "writing_check"}),
+                _turn("Check the grammar of SI.tex.", "Grammar correction.",
+                      parameters={"intent": "writing_check"}),
+            ]
+            session.trace = MagicMock()
+            session.trace.include_content = True
+            session._router_chat = Mock(return_value=sentinel.router)
+            raw = (
+                '{"intent": "writing_check", "standalone": false, '
+                '"related_turns": "1,2"}'
+            )
+            with patch.object(answering, "side_reply",
+                              return_value=raw) as router:
+                decision = session._route(
+                    "I meant the grammar", config, True, "turn", Mock()
+                )
+            router.assert_called_once()
+            self.assertEqual(decision.intent, "writing_check")
+            self.assertEqual(decision.related_turn_ids, (1, 2))
+            event = next(
+                call for call in session.trace.emit.call_args_list
+                if call.args[0] == "intent.classification.decided"
+            )
+            data = event.kwargs["data"]
+            self.assertEqual(data["classification"]["intent"],
+                             "writing_check")
+            self.assertEqual(data["classification"]["related_turn_ids"],
+                             [1, 2])
+            self.assertEqual(data["resolved"]["retrieval_mode"], "none")
+            self.assertEqual(data["raw"], raw)
+            self.assertIn("normalized to a list", data["fallback"])
+
     def test_earlier_turns_walks_related_chain_and_marks_last(self) -> None:
         """Follow related-turn links and identify the latest turn."""
         session = _session()

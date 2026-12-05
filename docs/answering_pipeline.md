@@ -151,10 +151,25 @@ structured decision (`RouteDecision`) with intent, standalone/follow-up
 judgment and related prior-turn identifiers. Parsed IDs are checked against
 available history and additional reference or distinctive-term heuristics;
 not every related ID proposed by the model is automatically accepted.
-Invalid or unusable router output falls back to the project's default
-intent when eligible, rather than interpreting an arbitrary tool name.
-If the default is unavailable, a suitable allowed ordinary intent is used;
-if no valid choice or safe fallback exists, routing fails explicitly.
+An invalid or missing intent falls back to the project's default intent
+when eligible, rather than interpreting an arbitrary tool name. If the
+default is unavailable, a suitable allowed ordinary intent is used; if no
+valid choice or safe fallback exists, routing fails explicitly.
+
+Intent validation is independent of history-field validation, including on
+an existing reroute. For example, a router response with
+`"related_turns": "1,2"` is normalized to `[1, 2]` without replacing its
+valid intent. A string is recoverable only when its entire content consists
+of unsigned decimal integers separated by commas (a single integer string
+is also accepted). Other non-list values are discarded, not interpreted as
+references. Missing or invalid standalone flags retain the position-based
+default; explicit valid related IDs still imply a nonstandalone question.
+The same integer bounds, deduplication, recency limits, relevance checks and
+excluded-turn checks apply to normalized IDs as to JSON arrays. Field repairs
+are recorded in the existing `fallback` trace diagnostic together with any
+subsequent wording-based intent replacement. The raw reply remains available
+in content-inclusive traces. Repairs require no additional model calls and
+do not bypass the configured intent's prerequisites or required wording.
 The eligibility check does not require earlier source evidence: individual
 follow-up tools still validate whether the earlier result is usable.
 
@@ -252,8 +267,12 @@ router names none); a tool with `follows_up_when` (`writing_check`, for
 "rephrase line 75") does so only for the questions it accepts, and is not
 ruled out for naming a file. When a router reply selects an unavailable
 or ruled-out intent, the router is asked once more with those intents
-left out of the list. If that call fails or still names one of them, an
-allowed ordinary fallback is used, preferring the default.
+left out of the list. If that call fails, names an unknown intent or still
+names an excluded intent, an allowed ordinary fallback is used, preferring
+the default. An allowed retry intent is not rejected merely because its
+history fields needed repair. The initial history judgement remains in use
+for wording-based rerouting; choosing "Try another way" instead uses the
+alternative route's checked history.
 
 Before routing, tools with a `routing` callback add cues and descriptions
 built from the project's own files (`with_project_routing`):

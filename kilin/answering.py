@@ -34,16 +34,17 @@ Key Features
 - **Router decision**
 
     ``route_question`` asks the router model for one line of JSON and
-    validates it. Intents requiring an earlier turn are unavailable when
-    no eligible turn exists. Unusable replies fall back to an allowed
-    intent.
+    validates the intent independently of its history fields. Intents
+    requiring an earlier turn are unavailable when no eligible turn
+    exists. Unusable intent selections fall back to an allowed intent.
 
 - **Related-turn checks**
 
     ``route_question`` drops related turns the question gives no sign of
     referring to, and ``search_text`` builds the search from the user's
-    own words. Malformed router fields fall back safely instead of
-    interrupting answering.
+    own words. Unambiguous comma-separated numeric turn IDs are recovered
+    as an integer list. Other malformed history fields fall back safely
+    without replacing a valid intent or interrupting answering.
 
 - **History selection**
 
@@ -363,7 +364,7 @@ class RouteDecision:
     raw: str
         The router's reply, for tracing.
     fallback: str | None
-        Why defaults replaced part of the reply, if they did.
+        Why fields were recovered or replaced, if any.
     shortcut: str | None
         The intent shortcut pattern that matched, when the router model
         was skipped.
@@ -819,8 +820,8 @@ Example for intent "{reuse}" referring to turn {last}: {{"intent": \
 
 def _parse_route(
     raw: str, project: ProjectType, turn_count: int
-) -> RouteDecision:
-    """Validate the router's reply.
+) -> tuple[RouteDecision, bool]:
+    """Validate the intent independently of the router's history fields.
 
     Parameters
     ----------
@@ -833,12 +834,15 @@ def _parse_route(
 
     Returns
     -------
-    RouteDecision
-        The decision. An unknown intent becomes the default intent, a
-        missing ``standalone`` is true only for a first question, related
-        turn numbers outside the conversation are dropped, and at most the
-        newest ``MAX_RELATED_TURNS`` are kept. Malformed field types do not
-        raise exceptions. ``fallback`` says what was replaced.
+    tuple[RouteDecision, bool]
+        The decision and whether the router named a known intent, rather
+        than defaulting to one. A missing or invalid ``standalone`` is true
+        only for a first question. A comma-separated string of unsigned
+        integers is normalized to a list; other non-list history values
+        are discarded. Related IDs outside the conversation are dropped,
+        and at most the newest ``MAX_RELATED_TURNS`` are kept. ``fallback``
+        records repairs without implying that the intent was invalid.
+        Eligibility and relevance are checked by the callers.
 
     """
 
@@ -855,32 +859,45 @@ def _parse_route(
     if not isinstance(value, dict):
         return RouteDecision(
             **{**_fields(default), "fallback": "reply was not JSON"}
-        )
+        ), False
 
-    fallback = None
+    issues: list[str] = []
     intent = value.get("intent")
+    valid_intent = isinstance(intent, str) and intent in project.intents
     if not isinstance(intent, str):
-        fallback = "intent was not a string"
+        issues.append("intent was not a string")
         intent = project.default_intent
-    elif intent not in project.intents:
-        fallback = f"unknown intent {intent!r}"
+    elif not valid_intent:
+        issues.append(f"unknown intent {intent!r}")
         intent = project.default_intent
     standalone = value.get("standalone")
     if not isinstance(standalone, bool):
-        if "standalone" in value and fallback is None:
-            fallback = "standalone was not a boolean"
+        if "standalone" in value:
+            issues.append("standalone was not a boolean")
         standalone = turn_count == 0
 
     related_values = value.get("related_turns", [])
     if related_values is None:
         related_values = []
+    if isinstance(related_values, str) and re.fullmatch(
+        r"[0-9]+(?:\s*,\s*[0-9]+)*", related_values.strip()
+    ):
+        # Repair the structural encoding only. Never extract numbers
+        # from arbitrary prose or infer ranges or missing IDs.
+        # Discard numbers with more significant digits than the largest
+        # possible turn ID before converting them to integers.
+        digits = len(str(turn_count))
+        numbers = [
+            item.strip().lstrip("0") or "0"
+            for item in related_values.split(",")
+        ]
+        related_values = [
+            int(number) for number in numbers if len(number) <= digits
+        ]
+        issues.append("related_turns string normalized to a list")
     if not isinstance(related_values, list):
-        return RouteDecision(
-            **{
-                **_fields(default),
-                "fallback": "related_turns was not a list",
-            }
-        )
+        issues.append("related_turns was not a list")
+        related_values = []
 
     related: list[int] = []
     for item in related_values:
@@ -893,8 +910,8 @@ def _parse_route(
         standalone=standalone and not related,
         related_turn_ids=tuple(sorted(related)[-MAX_RELATED_TURNS:]),
         raw=raw,
-        fallback=fallback,
-    )
+        fallback="; ".join(issues) if issues else None,
+    ), valid_intent
 
 
 def _fields(decision: RouteDecision) -> dict[str, object]:
@@ -953,9 +970,10 @@ def route_question(
     Returns
     -------
     RouteDecision
-        Validated decision. Errors and unusable replies fall back to the
-        project type's default intent with no related turns when allowed,
-        otherwise to an eligible ordinary alternative.
+        Validated decision. Invalid intent selections fall back to the
+        project type's default intent when allowed, otherwise to an
+        eligible ordinary alternative. Malformed history fields alone do
+        not invalidate an eligible intent.
 
     Raises
     ------
@@ -1063,7 +1081,7 @@ def route_question(
             refers_back=pointing,
             repeated_turn=repeated,
         )
-    decision = _parse_route(raw, project, len(turns))
+    decision, _ = _parse_route(raw, project, len(turns))
 
     # Keep a related turn only when the question gives a sign of it.
     terms = _content_terms(question)
@@ -1086,10 +1104,11 @@ def route_question(
     cued = _cued_intent(project, question, frozenset(unavailable))
     if cued is not None and cued != decision.intent:
         # Clear wording decides the intent; the router judged the history.
-        fallback = (
+        reason = (
             f"intent {cued} set by the question's wording (router chose "
             f"{decision.intent})"
         )
+        fallback = f"{fallback}; {reason}" if fallback else reason
         decision = RouteDecision(**{**_fields(decision), "intent": cued})
         intent = project.intents[cued]
     elif intent is not None and cued is None:
@@ -1106,10 +1125,11 @@ def route_question(
                 **{**_fields(decision), "intent": retry}
             )
             intent = project.intents[retry]
-            fallback = (
+            reason = (
                 f"intent {replaced} replaced by {retry}: "
                 + excluded[replaced]
             )
+            fallback = f"{fallback}; {reason}" if fallback else reason
     if (
         not kept
         and intent is not None
@@ -1608,14 +1628,16 @@ def _reroute(
         raw = side_reply(
             chat, system, prompt, max_new_tokens=_ROUTER_MAX_TOKENS
         )
-        decision = _parse_route(raw, project, turn_count)
+        decision, valid_intent = _parse_route(raw, project, turn_count)
     except Exception:
         return RouteDecision(
             intent=_alternative_intent(project, question, excluded),
             standalone=not refers_back(question),
             fallback="router failed; used an allowed alternative",
         )
-    if decision.fallback is not None or decision.intent in excluded:
+    # History repairs are diagnostic, not grounds for rejecting a valid
+    # choice. Unknown and excluded intents still require a safe fallback.
+    if not valid_intent or decision.intent in excluded:
         return RouteDecision(
             intent=_alternative_intent(project, question, excluded),
             standalone=not refers_back(question),
