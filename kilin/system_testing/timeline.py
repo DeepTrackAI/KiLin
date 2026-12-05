@@ -495,6 +495,19 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
             if len(opened) == 1:
                 terminal = opened[0]
         add("sync_sources", start, terminal, start.details)
+    # The core settings writer emits one event only after a changed sparse
+    # record has been saved atomically. An unchanged save has no effect and
+    # is not a replay operation. Never use its historical absolute path as
+    # an input to the replay writer.
+    for event in by_type.get("project.llm_settings.changed", []):
+        if event.path != _PROJECT:
+            recording.issue("command.scope", "LLM save in wrong trace.",
+                            event.path, event.sequence)
+        add("save_llm_settings", event, event, {
+            key: event.details.get(key) for key in (
+                "model_id", "backend", "mode", "before", "after",
+            )
+        })
     for event in by_type.get("gui.project.closed", []):
         add("close_project", event, event, event.details)
 
@@ -523,6 +536,8 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         "turn.started": ("ask",),
         "state.checkpoint.committed": ("ask",),
         "gui.question.saved": ("ask",),
+        "project.llm_settings.changed": ("save_llm_settings",),
+        "generation.incomplete": ("ask",),
     }
     # Some GUI failures precede the core span, or occur during notification
     # after it. They still make the reference unsuitable for exact replay.

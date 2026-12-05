@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from kilin.system_testing import inspect_receipt, receipt_path
+from kilin.system_testing import Experiment, inspect_receipt, receipt_path
 from kilin.system_testing.generation import (
     Recorder, generate_reference, reference_overview,
 )
@@ -61,6 +61,44 @@ class TestGeneration(unittest.TestCase):
         self.assertTrue(any("unseen-term" in row for row in
                             receipt["coverage"]))
         self.assertIn("What is saved?", reference_overview(recorder, report))
+
+    def test_recipe_records_model_save_and_incomplete_question(self):
+        fixture = test_replay.TestReplay()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.engine.close()
+
+        def record(recorder):
+            recorder.open()
+            settings = recorder.save_llm_settings(
+                "unloaded/model", "mlx", True, {"seed": 42},
+            )
+            self.assertEqual(settings, {"seed": 42})
+            recorder.ask("Q01", "Truncated",
+                         expected_completion="incomplete")
+            recorder.save_llm_settings("unloaded/model", "mlx", True, {})
+            recorder.ask("Q02", "Next", expected_completion="complete")
+
+        with fixture._model("incomplete"):
+            recorder, report = self.generate(record, operations=[
+                "create_project", "save_llm_settings", "ask",
+                "save_llm_settings", "ask", "close_project",
+            ])
+            replayed = Experiment(self.original).replay()
+        self.assertEqual(len(replayed.turn_uuids), 2)
+        self.assertTrue(replayed.validation.valid)
+        comparison = Experiment(self.original).compare(replayed.workspace)
+        self.assertTrue(comparison.complete, comparison.data["alignment"])
+        question = next(row["question"] for row in
+                        comparison.data["operations"] if row["kind"] == "ask")
+        self.assertEqual(question["completion"]["original"],
+                         question["completion"]["replayed"])
+        self.assertTrue(report.valid, report.issues)
+        self.assertEqual(recorder.results[0]["completion"]["reason"],
+                         "token_limit")
+        self.assertIsNone(recorder.results[1]["completion"])
+        self.assertIn("incomplete: token_limit",
+                      reference_overview(recorder, report))
 
     def test_existing_paths_refuse_before_engine_construction(self):
         for path in (self.original, self.workspaces / "recipe_replay",

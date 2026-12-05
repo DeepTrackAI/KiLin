@@ -22,7 +22,10 @@ semantics.
   recording version supported by the installed system-testing package.
 - Choose the project type, models and persistent project settings at creation.
   Keep persistent settings fixed during the experiment, except for generation
-  settings submitted with a question and recorded as part of that request.
+  settings submitted with a question and recorded model-specific override
+  saves or resets. Use the ordinary Models settings editor or the core
+  writer with the active project trace; do not edit `llm_settings.json`
+  directly.
 - Add sources through normal project operations, including selected folder
   subsets and additive synchronization. Do not remove, replace, rename or
   manually edit managed sources. Retain all managed copies.
@@ -31,7 +34,9 @@ semantics.
   exclusion, memory synchronization and source-card regeneration commands.
 - Do not manually alter templates, generated outputs, profile files, traces,
   indexes, or saved feedback. Avoid cancelled or interrupted operations and
-  concurrent writers. Close the project before inspection or copying it.
+  concurrent writers. A committed incomplete model result is a valid recorded
+  question outcome, not an interrupted command. Close the project before
+  inspection or copying it.
 - Renaming the project folder through KíLín is supported. The operation is
   recorded as a close followed by reopening the same active conversation.
   The replay retains its designated workspace name.
@@ -93,8 +98,8 @@ recorded successful deletion. A project rename is validated using matching
 request/completion markers around a successful close and internal reopening,
 corroborated by recorded directory paths and the restored conversation.
 Missing or incomplete rename markers, same-directory internal reopens,
-mismatched active conversations, failed renames, and persistent configuration
-mutations are blocking issues. Recorded absolute paths are compared
+mismatched active conversations, failed renames, and unsupported persistent
+configuration mutations are blocking issues. Recorded absolute paths are compared
 lexically in their original platform's path syntax, never opened on the
 inspection machine.
 
@@ -123,8 +128,30 @@ recorded revisions and final authoritative state.
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
 settings and behavior revisions are checked against historical configuration
-records. Python, platform and installed-package differences are reported as
-warnings; no model availability or inference-quality check is performed.
+records. A `save_llm_settings` operation is reconstructed from the existing
+`project.llm_settings.changed` event after an atomic replacement of one
+model/backend/mode's sparse override record. The before/after records must
+agree with the chronological state, each subsequent question's saved
+settings snapshot, reopened configurations and final `llm_settings.json`.
+An unchanged save emits no event and adds no operation. Resetting a record
+removes its explicit values, not the inherited recommendations. Replay uses
+the normal core writer on the replay workspace, never the historical
+absolute settings path. Inspection does not load model metadata or weights.
+All other unsupported persistent setting mutations remain blocking issues.
+
+Committed incomplete model responses retain the normal `ask` operation and
+`completed` command status. Validation correlates a direct
+`generation.incomplete` observation with the saved turn's `completion`
+metadata and checks tool-level partial/incomplete metadata against the
+saved tool result. Missing checkpoints, failed or cancelled commands remain
+invalid. Replay regenerates the question once under the ordinary generation
+policies; it does not force the same termination outcome. Comparison reports
+the actual completion and finish reasons, including improvements or
+regressions in completion. Incomplete display turns remain excluded from
+successful model history by the ordinary answering pipeline.
+
+Python, platform and installed-package differences are reported as warnings;
+no model availability or inference-quality check is performed.
 
 ## Replaying a reference
 
@@ -648,6 +675,16 @@ versioned and each currently uses format 1.
   uniquely matching option labels. Recipe hints are coverage observations,
   not scientific judgments. The adapter uses the ordinary engine and does
   not change answer generation, retrieval, routing or tool behavior.
+  `Recorder.save_llm_settings(model_id, backend, thinking, values)` records
+  a complete sparse override replacement for an open project, including
+  an unloaded model. An empty dictionary resets that mode; omitted keys
+  inherit defaults. Include `save_llm_settings` in the expected operation
+  sequence only when a record actually changes. `Recorder.ask(...,
+  expected_completion="incomplete")` can assert a deterministic incomplete
+  result in a recipe. Other accepted expectations are `"partial"` and
+  `"complete"` (no explicit incompletion recorded, not a correctness
+  verdict). Omit the expectation for stochastic experiments; observed
+  completion metadata is retained in the recipe results and overview.
 - `kilin.system_testing.batch` provides `discover_originals`, `run_batch`,
   `load_snapshot`, `collect_issues`, `group_issues` and `save_batch_summary`.
   It manages replay through `Experiment.run_replay`, compares each pair

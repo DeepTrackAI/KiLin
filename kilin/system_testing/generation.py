@@ -24,6 +24,8 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 
+from kilin.llm import read_llm_overrides, write_llm_overrides
+
 from .experiment import Experiment
 from .reference import publish_receipt, receipt_path
 
@@ -198,8 +200,41 @@ class Recorder:
                 self.settings["max_new_tokens"]):
             raise RuntimeError("Creation generation settings differ.")
 
+    def save_llm_settings(self, model_id, backend, thinking, values):
+        """Record one explicit model-mode override replacement or reset.
+
+        Parameters
+        ----------
+        model_id: str
+            Model identifier, which need not be loaded.
+        backend: str
+            Selected native backend.
+        thinking: bool
+            Mode to configure independently of the current answer mode.
+        values: dict
+            Complete sparse replacement record; an empty record resets it.
+
+        Returns
+        -------
+        dict
+            Actual validated saved record. An unchanged save does not add
+            a command to the recording.
+
+        """
+        session = self.engine.session
+        if session is None or session.project.root != self.directory:
+            raise RuntimeError("Open the recording project before saving.")
+        write_llm_overrides(
+            self.directory, model_id, backend, thinking, values,
+            trace=self.engine.project_trace,
+        )
+        return read_llm_overrides(
+            self.directory, model_id, backend, thinking,
+        )
+
     def ask(self, label, question, *, terms=(), source_names=(),
-            intent=None, plans=None, options=None, require=(), **kwargs):
+            intent=None, plans=None, options=None, require=(),
+            expected_completion=None, **kwargs):
         """Save a question and collect nonjudgmental review hints.
 
         Parameters
@@ -220,6 +255,10 @@ class Recorder:
             Approved option-label prefixes keyed by prompt question.
         require: sequence[str]
             Interaction kinds expected as coverage observations.
+        expected_completion: str or None, optional
+            Require a committed incomplete or partial outcome, or
+            ``"complete"`` (no reported incompletion). Defaults to None,
+            which records the observed outcome without an assertion.
         **kwargs: object
             Question-specific settings forwarded to the engine.
 
@@ -229,6 +268,9 @@ class Recorder:
             Newly committed conversation turn.
 
         """
+        if expected_completion not in (None, "complete", "incomplete",
+                                       "partial"):
+            raise ValueError("Invalid expected generation completion.")
         self.plans = dict(plans or {})
         self.options = dict(options or {})
         self.responses.clear()
@@ -252,6 +294,14 @@ class Recorder:
         turn = turns[-1]
         if turn.parameters.get("temperature") != expected_temperature:
             raise RuntimeError("Recorded temperature differs from request.")
+        completion = turn.parameters.get("completion")
+        status = (completion.get("status") if completion is not None
+                  else "complete")
+        if expected_completion is not None and status != expected_completion:
+            raise RuntimeError(
+                f"Expected completion {expected_completion}; "
+                f"observed {status}."
+            )
         paths = sorted({Path(e.path).name for e in turn.evidence})
         visible = turn.answer.rsplit("</think>", 1)[-1].strip()
         hints = [f"Expected text: {term}" for term in terms
@@ -269,6 +319,7 @@ class Recorder:
             "intent": actual, "evidence": paths, "hints": hints,
             "temperature": turn.parameters["temperature"],
             "thinking": turn.parameters.get("thinking"),
+            "completion": completion,
             "responses": list(self.responses),
         })
         return turn
@@ -511,7 +562,12 @@ def reference_overview(recorder: Recorder, report) -> str:
         hints = result["hints"]
         state = "REVIEW" if hints else "No scripted hints missing"
         title = f'{result["id"]} — {result["question"]} — {state}'
-        meta = (f'Intent: {result["intent"]}; '
+        completion = result.get("completion")
+        outcome = (f'{completion["status"]}: '
+                   f'{completion.get("reason", "unspecified")}'
+                   if completion else "No incompletion recorded")
+        meta = (f'Completion: {outcome}; '
+                f'Intent: {result["intent"]}; '
                 f'Temperature: {result["temperature"]}; '
                 f'Configured thinking: {result["thinking"]}; '
                 f'Evidence: {", ".join(result["evidence"]) or "none"}; '
