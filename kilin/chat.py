@@ -38,9 +38,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from enum import Enum
+from pathlib import Path
 from typing import Final, Literal, TypeAlias
 
 from kilin.llm import GenerationResult, GenerationSettings, LLM
+from kilin.llm._preferences import read_llm_overrides, resolve_overrides
+from kilin.llm._sampling import normalize
 from kilin.runtime import SelectedBackend
 from kilin.trace_logging import NullTraceLogger, TraceSink
 
@@ -152,6 +155,9 @@ class ChatSession:
         self.output_token_total = 0
         self.stop_requested: Callable[[], bool] | None = None
         self._closed = False
+        self._project_root: Path | None = None
+        self._mode_temperatures: tuple[float, float] | None = None
+        self._mode_temperature_sources = ("project", "project")
 
     @property
     def settings(self) -> GenerationSettings:
@@ -191,7 +197,12 @@ class ChatSession:
 
     @property
     def temperature(self) -> float:
-        """The configured native temperature; mapping is added in F3."""
+        """Return the configured temperature for the selected mode.
+
+        Project-bound sessions expose a standard temperature; standalone
+        sessions expose the native temperature.
+
+        """
 
         return self.settings.temperature
 
@@ -237,6 +248,63 @@ class ChatSession:
             else self.last_result.prompt_opens_thinking
         )
 
+    @property
+    def project_generation_settings(self) -> dict[str, object]:
+        """Return both project temperatures and the shared answer controls."""
+
+        temperatures = self._mode_temperatures or (
+            self.temperature, self.temperature,
+        )
+        return {
+            "temperature": temperatures[0],
+            "thinking_temperature": temperatures[1],
+            "thinking": self.thinking,
+            "max_new_tokens": self.max_new_tokens,
+        }
+
+    def bind_project_generation(
+        self, root: Path, settings: Mapping[str, object],
+    ) -> None:
+        """Bind independent project temperatures and model-local overrides.
+
+        Parameters
+        ----------
+        root: pathlib.Path
+            Project directory containing the profile and optional overrides.
+        settings: mapping of str to object
+            Nonthinking ``temperature``, ``thinking_temperature``, thinking
+            preference and shared ``max_new_tokens`` from the profile.
+
+        Notes
+        -----
+        This does not load weights, mutate LLM defaults, or rewrite the
+        profile. Saved mode overrides are resolved independently per call.
+
+        """
+
+        nonthinking = LLM.map_temperature(settings["temperature"], False)
+        thinking = LLM.map_temperature(settings["thinking_temperature"], True)
+        temperatures = (nonthinking, thinking)
+        if type(settings["thinking"]) is not bool:
+            raise ValueError("Thinking must be a boolean.")
+        requested = self.settings.updated({
+            "thinking": settings["thinking"],
+            "max_new_tokens": settings["max_new_tokens"],
+            "temperature": temperatures[int(settings["thinking"])],
+        })
+        before = self.project_generation_settings
+        source_map = dict(self._configuration[1])
+        for name in ("temperature", "thinking", "max_new_tokens"):
+            source_map[name] = "project"
+        self._configuration = (requested, tuple(source_map.items()))
+        self._mode_temperatures = temperatures
+        self._mode_temperature_sources = ("project", "project")
+        self._project_root = Path(root)
+        self.trace.settings_changed(
+            "generation.settings.changed", component="chat",
+            before=before, after=self.project_generation_settings,
+        )
+
     def configure_generation(
         self,
         settings: dict[str, object],
@@ -278,19 +346,41 @@ class ChatSession:
                 f"Unknown generation setting: {sorted(unknown)[0]}"
             )
         current, origins = self._configuration
-        before = {
-            key: getattr(current, key)
-            for key in ("temperature", "thinking", "max_new_tokens")
-        }
+        before = (self.project_generation_settings if
+                  self._mode_temperatures is not None else {
+                      key: getattr(current, key) for key in
+                      ("temperature", "thinking", "max_new_tokens")
+                  })
         updated = current.updated(settings)
+        temperatures = self._mode_temperatures
+        mode_sources = list(self._mode_temperature_sources)
+        if temperatures is not None:
+            values = list(temperatures)
+            if "temperature" in settings:
+                if updated.temperature != values[int(updated.thinking)]:
+                    mode_sources[int(updated.thinking)] = "conversation"
+                values[int(updated.thinking)] = LLM.map_temperature(
+                    updated.temperature, updated.thinking,
+                )
+            updated = updated.updated({
+                "temperature": values[int(updated.thinking)],
+            })
+            temperatures = tuple(values)
         source_map = dict(origins)
         changes = {
             key: "conversation" for key in settings
             if source_map[key] != "conversation"
+            and (temperatures is None
+                 or getattr(current, key) != getattr(updated, key))
         }
         source_map.update(changes)
         self._configuration = (updated, tuple(source_map.items()))
-        after = {key: getattr(updated, key) for key in before}
+        self._mode_temperatures = temperatures
+        self._mode_temperature_sources = tuple(mode_sources)
+        after = (self.project_generation_settings if
+                 temperatures is not None else {
+                     key: getattr(updated, key) for key in before
+                 })
         self.trace.settings_changed(
             "generation.settings.changed",
             component="chat",
@@ -312,6 +402,8 @@ class ChatSession:
         max_new_tokens: int | None | _Unset = _UNSET,
         thinking: bool | None = None,
         temperature: float | None = None,
+        native_temperature: float | None = None,
+        sampling: Mapping[str, object] | None = None,
         trace_turn_id: str | None = None,
         token_callback: Callable[[str], None] | None = None,
         language_context: Sequence[str] | None = None,
@@ -330,8 +422,12 @@ class ChatSession:
             Thinking request for this reply. None inherits the configured
             preference. Defaults to None.
         temperature: float | None, optional
-            Native temperature override. None inherits the conversation value.
-            Defaults to None.
+            Standard temperature in a project; native when standalone.
+            None inherits the conversation value.
+        native_temperature: float | None, optional
+            Explicit native override, mutually exclusive with temperature.
+        sampling: Mapping[str, object] | None, optional
+            Explicit advanced native parameters for this call only.
         trace_turn_id: str | None, optional
             Trace turn identity. Defaults to None.
         token_callback: Callable[[str], None] | None, optional
@@ -386,6 +482,8 @@ class ChatSession:
             max_new_tokens=max_new_tokens,
             thinking=thinking,
             temperature=temperature,
+            native_temperature=native_temperature,
+            sampling=sampling,
             trace_turn_id=trace_turn_id,
             token_callback=token_callback,
             language_context=language_context,
@@ -401,6 +499,8 @@ class ChatSession:
         max_new_tokens: int | None | _Unset = _UNSET,
         thinking: bool | None = None,
         temperature: float | None = None,
+        native_temperature: float | None = None,
+        sampling: Mapping[str, object] | None = None,
         inherit_sampling: bool = True,
         trace_turn_id: str | None = None,
         token_callback: Callable[[str], None] | None = None,
@@ -418,7 +518,12 @@ class ChatSession:
         thinking: bool | None, optional
             Thinking request; None inherits. Defaults to None.
         temperature: float | None, optional
-            Native temperature; None inherits. Defaults to None.
+            Standard temperature in a project; native when standalone.
+            None inherits the conversation value.
+        native_temperature: float | None, optional
+            Explicit native override, mutually exclusive with temperature.
+        sampling: Mapping[str, object] | None, optional
+            Explicit advanced native parameters for this call only.
         inherit_sampling: bool, optional
             False excludes the conversation's advanced sampling overrides
             and retains the independent native policy. Defaults to True.
@@ -450,6 +555,8 @@ class ChatSession:
             max_new_tokens=max_new_tokens,
             thinking=thinking,
             temperature=temperature,
+            native_temperature=native_temperature,
+            sampling=sampling,
             inherit_sampling=inherit_sampling,
             trace_turn_id=trace_turn_id,
             token_callback=token_callback,
@@ -464,6 +571,8 @@ class ChatSession:
         max_new_tokens: int | None | _Unset,
         thinking: bool | None,
         temperature: float | None,
+        native_temperature: float | None,
+        sampling: Mapping[str, object] | None,
         trace_turn_id: str | None,
         token_callback: Callable[[str], None] | None,
         language_context: Sequence[str] | None,
@@ -482,7 +591,12 @@ class ChatSession:
         thinking: bool | None
             Thinking request; None inherits the conversation preference.
         temperature: float | None
-            Native temperature; None inherits the conversation preference.
+            Standard temperature in a project; native when standalone.
+            None inherits the conversation preference.
+        native_temperature: float | None
+            Explicit native override, mutually exclusive with temperature.
+        sampling: Mapping[str, object] | None, optional
+            Explicit advanced native parameters for this call only.
         trace_turn_id: str | None
             Trace turn identity.
         token_callback: Callable[[str], None] | None
@@ -511,8 +625,14 @@ class ChatSession:
             changes["max_new_tokens"] = max_new_tokens
         if thinking is not None:
             changes["thinking"] = thinking
+        if temperature is not None and native_temperature is not None:
+            raise ValueError(
+                "Specify standard or native temperature, not both."
+            )
         if temperature is not None:
             changes["temperature"] = temperature
+        if native_temperature is not None:
+            changes["temperature"] = native_temperature
         current, origins = self._configuration
         if type(inherit_sampling) is not bool:
             raise ValueError("inherit_sampling must be a bool.")
@@ -524,6 +644,62 @@ class ChatSession:
             key: "call" if key in changes else source_map[key]
             for key in settings.to_dict()
         }
+        project_context = None
+        if inherit_sampling and self._mode_temperatures is not None:
+            mode = self.llm.sampling_mode(
+                self.llm.signature, settings.thinking,
+            )
+            standard = (
+                temperature if temperature is not None
+                else self._mode_temperatures[int(mode)]
+            )
+            # Validate the standard value before applying a family mapping.
+            standard = LLM.map_temperature(standard, mode)
+            stored = read_llm_overrides(
+                self._project_root, self.model_id, self.backend, mode,
+            )
+            saved, diagnostics = resolve_overrides(stored, self.backend)
+            override = saved.pop("native_temperature", None)
+            native = self.llm.map_temperature(standard, mode)
+            if native_temperature is not None:
+                native = native_temperature
+                source = "call"
+            elif temperature is None and override is not None:
+                native = override
+                source = "project_override"
+            else:
+                source = ("call" if temperature is not None else
+                          self._mode_temperature_sources[int(mode)])
+            settings = settings.updated({**saved, "temperature": native})
+            sources.update({key: "project_override" for key in saved})
+            sources["temperature"] = source
+            project_context = {
+                "standard_temperature": standard,
+                "standard_temperature_source": (
+                    "call" if temperature is not None else
+                    self._mode_temperature_sources[int(mode)]
+                ),
+                "sampling_mode": mode,
+                "native_temperature_override": (
+                    native_temperature if native_temperature is not None
+                    else override if source == "project_override" else None
+                ),
+                "native_temperature": native,
+                "saved_override_keys": sorted(stored),
+                "diagnostics": list(diagnostics),
+            }
+        if sampling is not None:
+            if not isinstance(sampling, Mapping):
+                raise ValueError("Sampling overrides must be a mapping.")
+            advanced = dict(sampling)
+            language = {}
+            if "block_unrequested_cjk" in advanced:
+                language["block_unrequested_cjk"] = advanced.pop(
+                    "block_unrequested_cjk"
+                )
+            explicit = {**normalize(advanced, self.backend), **language}
+            settings = settings.updated(explicit)
+            sources.update({key: "call" for key in explicit})
         stop = (
             self.stop_requested if stop_requested is _UNSET else stop_requested
         )
@@ -560,6 +736,7 @@ class ChatSession:
             settings=settings,
             inherit_sampling=inherit_sampling,
             _settings_sources=sources,
+            _project_context=project_context,
             trace=self.trace,
             trace_turn_id=trace_turn_id,
             token_callback=token_callback,

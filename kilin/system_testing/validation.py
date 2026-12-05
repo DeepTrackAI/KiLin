@@ -41,6 +41,8 @@ from kilin.conversation_memory.models import (
     require_turn_uuid,
 )
 from kilin.project import _read_project
+from kilin.llm import read_llm_settings
+from kilin.llm._preferences import validate_initial_overrides
 from kilin.repository import _manifest_files
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
@@ -1171,6 +1173,10 @@ def _creation_checks(op: TimelineOperation) -> None:
     explicit = settings.get("explicit_settings")
     _require(isinstance(requested, dict) and isinstance(explicit, dict),
              "Creation settings provenance is unavailable.")
+    config = one(op.events, "gui.project.configuration.effective").details
+    _require(validate_initial_overrides(requested.get("_gui_llm_settings", {}))
+             == config.get("llm_settings", {}),
+             "Initial LLM overrides differ from recorded configuration.")
     if settings.get("provenance") == "explicit_request":
         _require(explicit == requested, "Explicit creation settings differ.")
     else:
@@ -1253,7 +1259,8 @@ def _operation_checks(op: TimelineOperation) -> None:
         for event in op.matching("project.configuration.requested"):
             changes = event.details.get("requested_settings")
             _require(isinstance(changes, dict) and set(changes) <= {
-                "temperature", "thinking", "max_new_tokens"},
+                "temperature", "thinking_temperature", "thinking",
+                "max_new_tokens"},
                 "Unsupported configuration change inside question.")
 
 
@@ -1314,7 +1321,8 @@ def _configuration_checks(recording: Recording,
                            "project.tool_settings.saved",
                            "gui.models.change.requested",
                            "gui.models.change.applied",
-                           "gui.source_cards.settings.saved") or
+                           "gui.source_cards.settings.saved",
+                           "project.llm_settings.changed") or
                   kind.startswith(("gui.folder.", "gui.sources.remove."))):
                 raise ValueError("Unsupported persistent or resource change.")
             elif kind == "gui.project.configuration.snapshot.failed":
@@ -1352,6 +1360,9 @@ def _configuration_checks(recording: Recording,
                  configuration["behavior"].get("revision") == revision,
                  "Saved behavior overrides differ from recorded revision.")
         _saved_settings_match(parser, configuration)
+        _require(read_llm_settings(recording.root) ==
+                 configuration.get("llm_settings", {}),
+                 "Saved LLM overrides differ from recorded configuration.")
         overrides = safe_path(recording.root, "source_card_sources.json")
         _require(not overrides.exists(),
                  "Per-source card overrides are not recorded replay inputs.")

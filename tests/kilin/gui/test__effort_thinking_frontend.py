@@ -76,7 +76,7 @@ class TestEffortThinkingFrontend(unittest.TestCase):
         styles = (_WEB / "styles.css").read_text(encoding="utf-8")
         self.assertIn('.effort-heading span { color: var(--muted);', styles)
         self.assertIn('id="effort-temperature" type="number"', menu)
-        self.assertIn('min="0" step="0.1"', menu)
+        self.assertIn('min="0" max="2" step="0.1"', menu)
         # The menu is inside the question form; numeric validation must not
         # block a question while the user edits this separate setting.
         self.assertIn('form="effort-settings"', menu)
@@ -110,7 +110,8 @@ const byId = (id) => (fields[id] ||= {
   classList: {add: () => {}, remove: () => {}},
 });
 let busy = false, ready = true, openProjectPath = "/project";
-let savedAnswerNumbers = {temperature: 0.2, max_new_tokens: 1024};
+let savedAnswerNumbers = {temperature: 0.2, max_new_tokens: 1024,
+  nonthinking_temperature: 0.2, thinking_temperature: 1.0};
 let savedAnswerThinking = false;
 let answerSettingsSave = {nextId: 0, pending: null,
   queued: null, uncertain: false};
@@ -141,6 +142,7 @@ assert.equal(byId("temperature").value, "0.7");
 assert.equal(calls.length, 1);
 assert.deepEqual(calls[0].settings, {
   temperature: 0.7, thinking: false, max_new_tokens: 1024,
+  nonthinking_temperature: 0.7, thinking_temperature: 1.0,
 });
 // Invalid edits revert both controls to the latest pending value.
 byId("effort-temperature").value = "-1";

@@ -125,7 +125,7 @@ to obtain them.
 For a direct model answer, `llm.call.input` records the resolved request
 in both `thinking` and `chat_template.enable_thinking`, matching prompt
 rendering and tokenization. Turn parameters instead retain `thinking` as
-the configured session value used on reopening and record
+the configured session value at the time of the turn and record
 `thinking_effective` separately. The latter is absent on tool-written
 answers and may be absent from saved turns. These values describe the
 requested template policy, not proof that a particular model complied.
@@ -144,6 +144,12 @@ backend defaults and the actual numeric token allowance), and `generation`
 `generation_provenance.sources` identifies the origin of each resolved value;
 `inherit_sampling` records the independent-call policy and
 `sampling_diagnostics` describes ignored or unavailable recommendations.
+Project-bound calls additionally include in `generation_provenance`: standard
+temperature, its origin, resolved sampling mode, native temperature, any
+active native override, saved override keys and diagnostics.
+`project.llm_settings.changed` records a sparse before/after record and its
+model/backend/mode identity. Reopening historical turns retains current
+project preferences rather than restoring these recorded observations.
 Neutral or inactive sampling fields do not appear in the active dictionary.
 The `generation.settings.overrides.changed` event distinguishes newly explicit
 values or conversation origins even when the effective value has not changed.

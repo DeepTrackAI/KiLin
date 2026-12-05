@@ -238,7 +238,7 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
-from kilin.llm import LLM, create_llm
+from kilin.llm import GenerationResult, LLM, create_llm, read_llm_settings
 from kilin.project_layout import (
     source_scan_exclusions, validate_project_sources,
 )
@@ -1347,6 +1347,7 @@ class RAGSession:
                 "source_directory": str(self.project.source),
                 "conversation_path": str(self.conversation_path),
                 "profile": asdict(self.project.profile),
+                "llm_settings": read_llm_settings(self.project.root),
                 "environment": {
                     "python": sys.version,
                     "platform": platform.platform(),
@@ -1416,7 +1417,7 @@ class RAGSession:
                 chat_model,
                 backend=self.backend,
                 thinking=profile.thinking,
-                temperature=profile.temperature,
+                temperature=profile.temperature_for(profile.thinking),
                 max_new_tokens=profile.max_new_tokens,
                 allow_download=profile.allow_download,
                 trace=self._project_diagnostics(),
@@ -1452,19 +1453,9 @@ class RAGSession:
             )
             if messages:
                 chat_session.restore_history(messages)
-            if turns:
-                previous = turns[-1].parameters
-                chat_session.configure_generation(
-                    {
-                        key: previous[key]
-                        for key in (
-                            "temperature",
-                            "thinking",
-                            "max_new_tokens",
-                        )
-                        if key in previous
-                    }
-                )
+            chat_session.bind_project_generation(
+                self.project.root, profile.answer_settings(),
+            )
             self.embedding_session = embedding_session
             self.chat_session = chat_session
             self.chunks = chunks
@@ -3097,6 +3088,20 @@ class RAGSession:
                 )
                 if type(observed) is bool:
                     effective["thinking_observed"] = observed
+                result = self.chat_session.last_result
+                if isinstance(result, GenerationResult):
+                    effective["generation_applied"] = dict(
+                        result.applied_settings
+                    )
+                    effective["generation_provenance"] = dict(
+                        result.settings_sources
+                    )
+                    effective["generation_project"] = dict(
+                        result.project_configuration
+                    )
+                    effective["temperature_effective"] = (
+                        result.resolved_settings.temperature
+                    )
 
             # The coverage notice is deterministic, not an assertion made
             # by the model. Stream it after the model's answer when needed.
@@ -3127,7 +3132,9 @@ class RAGSession:
                 thinking=effective.get(
                     "thinking_effective", self.chat_session.thinking
                 ),
-                temperature=self.chat_session.temperature,
+                temperature=effective.get(
+                    "temperature_effective", self.chat_session.temperature
+                ),
                 max_new_tokens=self.chat_session.max_new_tokens,
                 thinking_observed=effective.get("thinking_observed"),
             )
@@ -3324,20 +3331,9 @@ class RAGSession:
         self.chat_session.reset()
         if messages:
             self.chat_session.restore_history(messages)
-        defaults = {
-            "temperature": self.project.profile.temperature,
-            "thinking": self.project.profile.thinking,
-            "max_new_tokens": self.project.profile.max_new_tokens,
-        }
-        if turns:
-            defaults.update(
-                {
-                    key: turns[-1].parameters[key]
-                    for key in defaults
-                    if key in turns[-1].parameters
-                }
-            )
-        self.chat_session.configure_generation(defaults)
+        self.chat_session.bind_project_generation(
+            self.project.root, self.project.profile.answer_settings(),
+        )
         self.turns = turns
         self._checkpoint_id = checkpoint_id
         self.trace.emit(
@@ -3724,6 +3720,7 @@ class RAGSession:
             "temperature": previous.temperature,
             "max_new_tokens": previous.max_new_tokens,
         }
+        project_settings = previous.project_generation_settings
         totals = (previous.input_token_total, previous.output_token_total)
         router = getattr(self, "_router_session", None)
         self._router_session = None
@@ -3757,6 +3754,9 @@ class RAGSession:
                 # or tracing step can fail and require session cleanup.
                 self.chat_session = restored
                 restored.trace = self.trace
+                restored.bind_project_generation(
+                    self.project.root, project_settings,
+                )
                 restored.restore_history(messages)
                 restored.input_token_total = totals[0]
                 restored.output_token_total = totals[1]
@@ -3818,6 +3818,7 @@ class RAGSession:
             "temperature": old.temperature,
             "max_new_tokens": old.max_new_tokens,
         }
+        project_settings = old.project_generation_settings
         # Release the old model first so two large models are never loaded
         # together, unless it is also the router, which must stay loaded.
         keep_old = old_model_id == getattr(self, "router_model", None)
@@ -3825,19 +3826,32 @@ class RAGSession:
             _close_chat_resources(old)
 
         router = getattr(self, "_router_session", None)
+        replacement = None
         try:
             if router is not None and router.model_id == model_id:
                 replacement = router
                 replacement.configure_generation(settings)
             else:
                 replacement = self._new_chat_session(model_id, **settings)
-        except Exception:
+            replacement.bind_project_generation(
+                self.project.root, project_settings,
+            )
+            replacement.restore_history(messages)
+        except Exception as error:
+            if replacement is not None and replacement is not router:
+                try:
+                    _close_chat_resources(replacement)
+                except Exception as cleanup:
+                    error.add_note(f"Replacement cleanup failed: {cleanup}")
             # Leave a working answering model behind before re-raising.
             if keep_old:
                 self.chat_session = old
             else:
                 self.chat_session = self._new_chat_session(
                     old_model_id, **settings
+                )
+                self.chat_session.bind_project_generation(
+                    self.project.root, project_settings,
                 )
                 self.chat_session.restore_history(messages)
             raise
@@ -3848,7 +3862,6 @@ class RAGSession:
         if keep_old:
             # The router model stays loaded for the next question.
             self._router_session = old
-        replacement.restore_history(messages)
         self.chat_session = replacement
         self.trace.emit(
             "chat.model.switched",
@@ -7852,7 +7865,7 @@ class RAGSession:
         rather than the profile default, plus live generation settings. A
         retrieval-count argument records an answer-specific
         override; callers omitting it record the profile count. Thinking
-        remains the configured session value used for restoration;
+        remains the configured session value at the time of the turn;
         ``ask`` separately records ``thinking_effective`` for direct
         model answers after resolving the selected intent.
 
@@ -7871,6 +7884,10 @@ class RAGSession:
             "temperature": self.chat_session.temperature,
             "max_new_tokens": self.chat_session.max_new_tokens,
             "system_prompt": self._system_prompt(),
+            "project_generation_settings": (
+                self.chat_session.project_generation_settings
+            ),
+            "llm_settings": read_llm_settings(self.project.root),
         }
 
     def _load_conversation(

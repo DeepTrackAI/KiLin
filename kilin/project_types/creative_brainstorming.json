@@ -61,7 +61,9 @@
   },
   "generation": {
     "temperature": 0.9,
-    "thinking": false
+    "thinking": false,
+    "thinking_temperature": 1.0,
+    "max_new_tokens": null
   },
   "default_intent": "open_ideation",
   "intents": {

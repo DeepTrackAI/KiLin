@@ -355,14 +355,14 @@ class TestRAGTraceIntegration(unittest.TestCase):
                 self.assertEqual(saved["parameters"]["finish_reason"],
                                  "stop")
 
-                # Reload through the real conversation-switch path after
-                # replacing Auto with an explicit in-memory limit.
+                # The historical Auto request must not replace the current
+                # project allowance when reopening the saved conversation.
                 chat.configure_generation({"max_new_tokens": 128})
                 reopened = session.switch_conversation(
                     session.conversation_path, trace=trace,
                 )
                 self.assertEqual(reopened, [turn])
-                self.assertIsNone(chat.max_new_tokens)
+                self.assertEqual(chat.max_new_tokens, 128)
                 self.assertEqual(chat.messages[-1]["content"], answer)
 
     def test_automatic_budget_preserves_incomplete_and_tool_turns(self):

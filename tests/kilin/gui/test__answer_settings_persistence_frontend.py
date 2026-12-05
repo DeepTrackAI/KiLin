@@ -46,7 +46,8 @@ const calls = [];
 let ready = true;
 let busy = false;
 let openProjectPath = "/saved/alpha";
-let savedAnswerNumbers = { temperature: 0, max_new_tokens: 8192 };
+let savedAnswerNumbers = { temperature: 0, nonthinking_temperature: 0.2,
+  thinking_temperature: 0, max_new_tokens: 8192 };
 let savedAnswerThinking = true;
 const answerSettingsSave = {
   nextId: 0, pending: null, queued: null, uncertain: false,
@@ -74,6 +75,40 @@ byId("question").scrollHeight = 54;
         ):
             script += extract_function(cls.source, name)
         return script
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_switch_restores_other_temperature_while_save_pending(self):
+        """Use each mode's own edited value despite delayed acknowledgments."""
+
+        start = self.source.index(
+            'byId("thinking").addEventListener("change"'
+        )
+        handler = self.source[start:self.source.index("\n});\n", start)+4]
+        script = self._save_harness() + r"""
+let toggle;
+byId("thinking").addEventListener = (_, callback) => {toggle = callback;};
+""" + handler + r"""
+byId("temperature").value = "1.4";
+saveAnswerNumbers();
+byId("thinking").checked = false;
+toggle();
+assert.equal(byId("temperature").value, "0.2");
+byId("temperature").value = "0.5";
+saveAnswerNumbers();
+byId("thinking").checked = true;
+toggle();
+assert.equal(byId("temperature").value, "1.4");
+assert.equal(answerSettingsSave.queued.thinking_temperature, 1.4);
+assert.equal(answerSettingsSave.queued.nonthinking_temperature, 0.5);
+assert.equal(calls.length, 1);
+answerSettingsSaved({request_id: calls[0].request_id,
+  project: openProjectPath, ...calls[0].settings});
+assert.equal(calls.length, 2);
+assert.equal(calls[1].settings.nonthinking_temperature, 0.5);
+assert.equal(calls[1].settings.thinking_temperature, 1.4);
+"""
+        result = run_node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_correlated_saves_are_wired_through_the_real_page(self) -> None:
         """Protect the event handlers even when Node is unavailable."""
@@ -104,7 +139,8 @@ saveAnswerNumbers();
 assert.equal(calls.length, 1);
 assert.deepEqual(calls[0], {
   request_id: 1, project: "/saved/alpha",
-  settings: { temperature: 0.5, thinking: true, max_new_tokens: 8192 },
+  settings: { temperature: 0.5, thinking: true, max_new_tokens: 8192,
+    nonthinking_temperature: 0.2, thinking_temperature: 0.5 },
 });
 assert.equal(savedAnswerNumbers.temperature, 0);
 assert.match(byId("model-download-status").textContent, /Saving/);
@@ -113,6 +149,7 @@ assert.match(byId("model-download-status").textContent, /Saving/);
 byId("max-new-tokens").value = "2048";
 saveAnswerNumbers();
 byId("thinking").checked = false;
+byId("temperature").value = answerSettingsSave.queued.nonthinking_temperature;
 saveAnswerNumbers();
 assert.equal(calls.length, 1);
 assert.equal(answerSettingsSave.queued.max_new_tokens, 2048);
@@ -129,20 +166,23 @@ assert.equal(savedAnswerNumbers.temperature, 0);
 onEvent(JSON.stringify({
   event: "answer_settings_saved", request_id: 1,
   project: "/saved/alpha", temperature: 0.5, thinking: true,
+  nonthinking_temperature: 0.2, thinking_temperature: 0.5,
   max_new_tokens: 8192,
 }));
 assert.equal(savedAnswerNumbers.temperature, 0.5);
 assert.equal(calls.length, 2);
 assert.deepEqual(calls[1], {
   request_id: 2, project: "/saved/alpha",
-  settings: { temperature: 0.5, thinking: false, max_new_tokens: 2048 },
+  settings: { temperature: 0.2, thinking: false, max_new_tokens: 2048,
+    nonthinking_temperature: 0.2, thinking_temperature: 0.5 },
 });
 
 // A failed second save can report a post-write profile, not old memory.
 onEvent(JSON.stringify({
   event: "answer_settings_failed", request_id: 2,
   project: "/saved/alpha", verified: true,
-  message: "Could not finish save", temperature: 0.5,
+  message: "Could not finish save", temperature: 0.2,
+  nonthinking_temperature: 0.2, thinking_temperature: 0.5,
   thinking: false, max_new_tokens: 2048,
 }));
 assert.equal(answerSettingsSave.pending, null);
@@ -162,7 +202,7 @@ onEvent(JSON.stringify({
   message: "Cannot read profile",
 }));
 assert.equal(answerSettingsSave.uncertain, true);
-assert.equal(byId("temperature").value, "0.5");
+assert.equal(byId("temperature").value, "0.2");
 byId("thinking").checked = true;
 saveAnswerNumbers();
 assert.equal(calls.length, 3);
@@ -171,6 +211,7 @@ assert.match(error.textContent, /Reopen the project/);
 // A different project resets the queue; late acknowledgements are ignored.
 resetAnswerSettings({
   temperature: 0.2, thinking: true, max_new_tokens: 512,
+  nonthinking_temperature: 0.4, thinking_temperature: 0.2,
 });
 openProjectPath = "/saved/beta";
 byId("temperature").value = "0.3";
@@ -185,6 +226,7 @@ assert.equal(savedAnswerNumbers.temperature, 0.2);
 onEvent(JSON.stringify({
   event: "answer_settings_saved", request_id: 4,
   project: "/saved/beta", temperature: 0.3, thinking: true,
+  nonthinking_temperature: 0.4, thinking_temperature: 0.3,
   max_new_tokens: 512,
 }));
 assert.equal(savedAnswerNumbers.temperature, 0.3);
@@ -232,12 +274,14 @@ assert.equal(sent.length, 0);
 onEvent(JSON.stringify({
   event: "answer_settings_saved", request_id: 1,
   project: "/saved/alpha", temperature: 0.8,
+  nonthinking_temperature: 0.2, thinking_temperature: 0.8,
   max_new_tokens: 8192, thinking: true,
 }));
 submit();
 assert.equal(sent.length, 1);
 assert.deepEqual(sent[0].settings, {
   temperature: 0.8, max_new_tokens: 8192, thinking: true,
+  nonthinking_temperature: 0.2, thinking_temperature: 0.8,
 });
 assert.equal(byId("question").value, "");
 

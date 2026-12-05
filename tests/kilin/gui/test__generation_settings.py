@@ -29,22 +29,21 @@ class TestGUIGenerationSettings(unittest.TestCase):
 
     def test_existing_token_limit_is_not_substituted(self) -> None:
         """Respect an explicitly saved 256-token project setting."""
-        profile = SimpleNamespace(
-            temperature=0.3, thinking=False, max_new_tokens=256
+        from dataclasses import replace
+
+        profile = replace(
+            default_project_profile("code"), temperature=0.3,
+            thinking=False, max_new_tokens=256,
         )
-        chat = SimpleNamespace(configure_generation=Mock())
+        chat = SimpleNamespace(bind_project_generation=Mock())
         engine = gui_engine.ChatEngine.__new__(gui_engine.ChatEngine)
         engine.session = SimpleNamespace(
-            project=SimpleNamespace(profile=profile),
+            project=SimpleNamespace(profile=profile, root=Path("/project")),
             chat_session=chat,
         )
         engine._use_project_answer_settings()
-        chat.configure_generation.assert_called_once_with(
-            {
-                "temperature": 0.3,
-                "thinking": False,
-                "max_new_tokens": 256,
-            }
+        chat.bind_project_generation.assert_called_once_with(
+            Path("/project"), profile.answer_settings(),
         )
 
     def test_new_project_settings_use_core_generation_defaults(self) -> None:
@@ -74,4 +73,5 @@ class TestGUIGenerationSettings(unittest.TestCase):
         )
         self.assertIs(core.thinking, False)
         self.assertEqual(core.temperature, 0.2)
-        self.assertEqual(core.max_new_tokens, 8192)
+        self.assertEqual(core.thinking_temperature, 1.0)
+        self.assertIsNone(core.max_new_tokens)

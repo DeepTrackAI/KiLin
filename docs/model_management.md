@@ -557,6 +557,68 @@ Real model trials should record exact model revision, device, backend,
 profile and tracing state. Performance and backend compatibility must be
 confirmed separately on the target macOS/Python 3.12 environment.
 
+## Model profiles and project overrides
+
+The default registry selects `Qwen3LLM` or `Qwen38LLM` from corroborated
+model metadata, otherwise `GenericLLM`. Explicit custom registries retain
+unique-match selection. Qwen3.8 identity must accompany its compatible
+architecture, which is shared with Qwen3.5. `describe_llm` reads locally
+available metadata without downloading or loading weights; its findings
+are rechecked when actual weights and the tokenizer load. A sandboxed
+chat-template probe establishes whether the thinking switch changes the
+prompt, not whether the generated answer contains reasoning. Uncertain
+capabilities remain unknown.
+
+Ordinary answers resolve sampling from backend defaults, model-native
+metadata, family profiles, exact-model profiles, explicit LLM instance
+settings, saved project overrides, and explicit call overrides, in that
+order. The Qwen family sampling profiles use documented mode-specific
+recommendations from the [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) and
+[Qwen3.8](https://huggingface.co/Qwen/Qwen3.8-27B) model cards. Profiles do
+not replace project temperature, thinking, or token allowance. Published
+native temperatures are advisory descriptor metadata only. Unknown
+thinking capability does not activate a mode-specific recommendation.
+Independent internal calls retain their previous native policies.
+
+Project `profile.ini` stores `temperature` for nonthinking answers and
+`thinking_temperature` for thinking answers. Both use the standard 0–2
+scale and currently map identically to native temperatures. Thinking
+starts off, thinking temperature starts at 1.0, and the shared output
+allowance defaults to Auto. Historical turns never replace current project
+preferences on reopen. A fixed-mode model selects its supported mode;
+unknown capability uses the requested preference.
+
+The optional `llm_settings.json` file belongs to the individual project and
+stores only explicit overrides, keyed by stable model identifier, backend,
+and thinking mode. The same record is revalidated against each loaded
+revision. Unsupported saved parameters remain preserved and inactive;
+invalid supported values raise an error until corrected or reset. Native
+temperature overrides bypass the standard mapping only for that record;
+an explicit call temperature takes precedence. Saving an empty record
+resets it to inherited defaults. No download or model load is necessary.
+
+```python
+import kilin
+
+kilin.write_llm_overrides(
+    project.root, model_id, "mlx", True,
+    {"top_p": 0.95, "seed": 42},
+)
+values = kilin.read_llm_overrides(project.root, model_id, "mlx", True)
+kilin.write_llm_overrides(project.root, model_id, "mlx", True, {})
+```
+
+Trace snapshots record the standard temperature, the applied native
+value, effective sampling mode, saved override keys and parameter origins.
+The standalone LLM API continues to accept native temperatures. Use
+`ChatSession.reply(..., native_temperature=...)` for an explicit native
+call override, mutually exclusive with its standard `temperature` argument
+in project-bound conversations. Pass `sampling={"top_p": 0.9}` to override
+advanced native values for a single conversation call.
+The full advanced GUI editor is not yet provided in F3; the core read/write
+API exposes these settings independently of model loading.
+
+
 ## Related
 
 [Configuration](configuration.md),

@@ -34,6 +34,10 @@ True
 """
 
 from ._core import GenericLLM, LLM
+from ._preferences import (
+    read_llm_settings, read_llm_overrides, write_llm_overrides,
+)
+from ._profiles import Qwen3LLM, Qwen38LLM
 from ._registry import LLMRegistry, create_llm, describe_llm
 from ._types import (
     GenerationParameter,
@@ -46,6 +50,11 @@ from ._types import (
 __all__ = [
     "LLM",
     "GenericLLM",
+    "read_llm_settings",
+    "read_llm_overrides",
+    "write_llm_overrides",
+    "Qwen3LLM",
+    "Qwen38LLM",
     "create_llm",
     "describe_llm",
     "LLMRegistry",

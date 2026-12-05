@@ -19,7 +19,7 @@ import unittest
 
 from kilin._model_completion import GenerationCancelled
 from kilin.conversation_format import conversation_state
-from kilin.gui.engine import ChatEngine
+from kilin.gui.engine import ChatEngine, _answer_settings_payload
 from kilin.project_behavior import (
     effective_project_type,
     project_behavior_settings,
@@ -430,18 +430,14 @@ class TestEngineWorkflow(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn(f"thinking = {not thinking}", saved)
-        session.chat_session.configure_generation.assert_called_with({
-            "temperature": session.project.profile.temperature,
-            "thinking": not thinking,
-            "max_new_tokens": session.project.profile.max_new_tokens,
-        })
+        session.chat_session.bind_project_generation.assert_called_with(
+            session.project.root, session.project.profile.answer_settings(),
+        )
         session.ask.assert_not_called()
         # The page is told the saved values are now in effect.
         self.assertEqual(events, [{
             "event": "answer_settings_saved",
-            "temperature": session.project.profile.temperature,
-            "thinking": not thinking,
-            "max_new_tokens": session.project.profile.max_new_tokens,
+            **_answer_settings_payload(session.project.profile),
         }])
 
         engine.session = None
@@ -464,9 +460,7 @@ class TestEngineWorkflow(unittest.TestCase):
             "event": "answer_settings_saved",
             "request_id": 7,
             "project": project,
-            "temperature": 0.6,
-            "thinking": session.project.profile.thinking,
-            "max_new_tokens": 512,
+            **_answer_settings_payload(session.project.profile),
         })
         self.assertEqual(session.project.profile.temperature, 0.6)
         self.assertEqual(session.project.profile.max_new_tokens, 512)
@@ -505,11 +499,9 @@ class TestEngineWorkflow(unittest.TestCase):
         self.assertTrue(failure["verified"])
         self.assertEqual(failure["temperature"], original.temperature)
         self.assertEqual(failure["thinking"], original.thinking)
-        session.chat_session.configure_generation.assert_called_with({
-            "temperature": original.temperature,
-            "thinking": original.thinking,
-            "max_new_tokens": original.max_new_tokens,
-        })
+        session.chat_session.bind_project_generation.assert_called_with(
+            session.project.root, original.answer_settings(),
+        )
 
     def test_answer_settings_reconcile_after_post_write_error(self) -> None:
         """Reread disk after a save succeeds but its trace step fails."""
@@ -537,11 +529,9 @@ class TestEngineWorkflow(unittest.TestCase):
         self.assertTrue(failure["verified"])
         self.assertEqual(failure["temperature"], 0.5)
         self.assertEqual(session.project.profile.temperature, 0.5)
-        session.chat_session.configure_generation.assert_called_with({
-            "temperature": 0.5,
-            "thinking": session.project.profile.thinking,
-            "max_new_tokens": session.project.profile.max_new_tokens,
-        })
+        session.chat_session.bind_project_generation.assert_called_with(
+            session.project.root, session.project.profile.answer_settings(),
+        )
 
     def test_answer_settings_unverifiable_failure_requires_reopen(
         self,

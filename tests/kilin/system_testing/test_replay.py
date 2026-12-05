@@ -513,6 +513,29 @@ class TestReplay(unittest.TestCase):
                                     ("After", names), ("Branch", names)])
         self.assertEqual(len(result.turn_uuids), 3)
 
+    def test_initial_llm_overrides_are_replayed_and_validated(self):
+        from kilin.llm import read_llm_settings, write_llm_overrides
+
+        self.engine.close()
+        root = self.fixture.root / "sampling_original"
+        overrides = {"example/model": {"torch": {
+            "thinking": {"native_temperature": 0.7, "seed": 42},
+        }}}
+        self.engine.open_project([], "writing", str(root), settings={
+            "_gui_llm_settings": overrides,
+            "thinking_temperature": 1.4,
+        })
+        self.assertEqual(self.fixture.events[-1]["event"], "opened")
+        self.engine.close()
+        original = Experiment(root)
+        self.assertTrue(original.validate().valid)
+        replayed = original.replay()
+        self.assertEqual(read_llm_settings(replayed.workspace), overrides)
+        self.assertEqual(project.open_project(replayed.workspace)
+                         .profile.thinking_temperature, 1.4)
+        write_llm_overrides(root, "example/model", "torch", True, {})
+        self.assertFalse(original.validate().valid)
+
     def test_empty_creation_and_sync_noop(self):
         self.engine.close()
         root = self.fixture.root / "blank_original"

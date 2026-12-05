@@ -47,6 +47,15 @@ def _chat_model(llm, **kwargs):
             setattr(model, key, value)
 
     model.configure_generation.side_effect = configure
+
+    def bind(root, settings):
+        values = dict(settings)
+        model.project_generation_settings = dict(settings)
+        if values["thinking"]:
+            values["temperature"] = values["thinking_temperature"]
+        configure(values)
+
+    model.bind_project_generation.side_effect = bind
     return model
 
 

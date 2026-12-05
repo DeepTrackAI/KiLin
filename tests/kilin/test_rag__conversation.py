@@ -1163,9 +1163,8 @@ class TestRAGConversationPersistence(unittest.TestCase):
         self.assertEqual(session._checkpoint_id, "restored")
         self.assertEqual(session.conversation_path, target)
         self.assertEqual(
-            session.chat_session.configure_generation.call_args.args[0],
-            {"temperature": 0.7, "thinking": True,
-             "max_new_tokens": 64},
+            session.chat_session.bind_project_generation.call_args.args,
+            (session.project.root, session.project.profile.answer_settings()),
         )
         self.assertEqual(session.chat_session.trace, session.trace)
         self.assertEqual(session.embedding_session.trace, session.trace)
@@ -1185,9 +1184,8 @@ class TestRAGConversationPersistence(unittest.TestCase):
         session.switch_conversation(target, trace=NullTraceLogger())
         old_trace.close.assert_called_once()
         self.assertEqual(
-            session.chat_session.configure_generation.call_args.args[0],
-            {"temperature": 0.2, "thinking": False,
-             "max_new_tokens": 128},
+            session.chat_session.bind_project_generation.call_args.args,
+            (session.project.root, session.project.profile.answer_settings()),
         )
 
     def test_switch_rejects_trace_mode_changes_before_side_effects(

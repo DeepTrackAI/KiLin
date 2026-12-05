@@ -100,7 +100,8 @@
                   <div id="effort-thinking" class="effort-section effort-thinking hidden">
                     <div class="effort-heading"><span>Thinking</span><div id="effort-thinking-switch" class="segmented" role="radiogroup" aria-label="Thinking"><label><input type="radio" name="effort-thinking" value="on"><span>On</span></label><label><input type="radio" name="effort-thinking" value="off"><span>Off</span></label></div><span id="effort-thinking-status" class="hidden" role="status"></span></div>
                     <div id="effort-thinking-note" class="effort-thinking-note hidden"></div>
-                    <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
+                    <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" max="2" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
+                    <small id="effort-native-temperature-note"></small>
                   </div>
                   <div class="effort-section">
                     <div class="effort-heading"><span>Model</span></div>
@@ -296,7 +297,8 @@
           </section>
           <section id="settings-answers" class="settings-section" data-settings-tab="answers">
             <div class="conversation-fields">
-              <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" step="0.1"></label>
+              <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" max="2" step="0.1"></label>
+              <small id="native-temperature-note"></small>
               <label class="chat-setting" for="max-new-tokens" data-settings-key="project.profile.max_new_tokens">Maximum answer tokens <input id="max-new-tokens" type="number" min="1" placeholder="Automatic (remaining context)"></label>
             </div>
             <!-- Filled with the Models tab's drafts, so it applies with them. -->

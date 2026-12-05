@@ -82,8 +82,12 @@ let profile = null;
 // created, instead of being reset by the next settings event.
 let answerSettingsEdited = false;
 // The last engine-confirmed answer settings; the UI may show newer edits.
-let savedAnswerNumbers = { temperature: 0, max_new_tokens: null };
-let savedAnswerThinking = true;
+let savedAnswerNumbers = {
+  temperature: 0, nonthinking_temperature: 0, thinking_temperature: 1,
+  max_new_tokens: null,
+};
+let savedAnswerThinking = false;
+let savedLLMOverrides = {};
 // One save at a time. Only the latest newer edit is queued, and every
 // acknowledgement is checked against its request and project identity.
 const answerSettingsSave = {
@@ -3138,6 +3142,7 @@ function showSettings(data) {
   }
   selectionReasonCodes = data.selection_reason_codes;
   profile = data.profile;
+  savedLLMOverrides = data.llm_settings || {};
   savedLevels = data.effort_levels || {};
   defaultLevels = data.default_effort_levels || defaultLevels;
   savedRouters = data.router_models || {};
@@ -3167,10 +3172,15 @@ function showSettings(data) {
   byId("query-format").value = profile.query_format;
   showIndexingFields();
   const keepAnswers = ready || answerSettingsEdited;
-  for (const key of ["temperature", "max_new_tokens"]) {
-    if (!keepAnswers) byId(key.replaceAll("_", "-")).value = profile[key] ?? "";
+  if (!keepAnswers) {
+    resetAnswerSettings({
+      temperature: profile.thinking ? profile.thinking_temperature : profile.temperature,
+      nonthinking_temperature: profile.temperature,
+      thinking_temperature: profile.thinking_temperature,
+      thinking: profile.thinking,
+      max_new_tokens: profile.max_new_tokens,
+    });
   }
-  if (!keepAnswers) byId("thinking").checked = profile.thinking;
   showModelFields();
   if (data.source_cards) showSourceCardSettings(data.source_cards);
   if (data.workspace) {
@@ -3354,6 +3364,8 @@ function confirmedAnswerSettings() {
  */
 function sameAnswerSettings(left, right) {
   return left.temperature === right.temperature
+    && left.nonthinking_temperature === right.nonthinking_temperature
+    && left.thinking_temperature === right.thinking_temperature
     && left.thinking === right.thinking
     && left.max_new_tokens === right.max_new_tokens;
 }
@@ -3376,6 +3388,8 @@ function displayAnswerSettings(settings) {
 function resetAnswerSettings(settings) {
   savedAnswerNumbers = {
     temperature: settings.temperature,
+    nonthinking_temperature: settings.nonthinking_temperature,
+    thinking_temperature: settings.thinking_temperature,
     max_new_tokens: settings.max_new_tokens ?? null,
   };
   savedAnswerThinking = settings.thinking;
@@ -3444,6 +3458,8 @@ function answerSettingsSaved(data) {
   if (!matchesAnswerSettingsSave(data)) return;
   savedAnswerNumbers = {
     temperature: data.temperature,
+    nonthinking_temperature: data.nonthinking_temperature,
+    thinking_temperature: data.thinking_temperature,
     max_new_tokens: data.max_new_tokens ?? null,
   };
   savedAnswerThinking = data.thinking;
@@ -3454,6 +3470,7 @@ function answerSettingsSaved(data) {
     queueAnswerSettings(queued);
     return;
   }
+  displayAnswerSettings(confirmedAnswerSettings());
   byId("model-download-status").textContent =
     "Saved in profile.ini. The next answer uses it.";
   updateSendButton();
@@ -3475,6 +3492,8 @@ function answerSettingsFailed(data) {
   if (!answerSettingsSave.uncertain) {
     savedAnswerNumbers = {
       temperature: data.temperature,
+      nonthinking_temperature: data.nonthinking_temperature,
+      thinking_temperature: data.thinking_temperature,
       max_new_tokens: data.max_new_tokens ?? null,
     };
     savedAnswerThinking = data.thinking;
@@ -3502,27 +3521,37 @@ function saveAnswerNumbers(event) {
   const temperature = Number(byId("temperature").value);
   const tokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = tokens ? Number(tokens) : null;
-  const invalid = !byId("temperature").value.trim() || !Number.isFinite(temperature) || temperature < 0
-    ? "Choose a temperature of zero or higher."
+  const invalid = !byId("temperature").value.trim() || !Number.isFinite(temperature) || (temperature < 0 || temperature > 2)
+    ? "Choose a temperature between zero and two."
     : tokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)
       ? "Choose a positive answer-token limit or leave it blank."
       : "";
-  if (!ready) return keepNewProjectValue(event?.target, invalid);
+  const last = answerSettingsSave.queued
+    || answerSettingsSave.pending?.settings
+    || confirmedAnswerSettings();
+  const thinking = byId("thinking").checked;
+  const snapshot = {
+    ...last, temperature, max_new_tokens: maxNewTokens, thinking,
+    [thinking ? "thinking_temperature" : "nonthinking_temperature"]: temperature,
+  };
+  if (!ready) {
+    keepNewProjectValue(event?.target, invalid);
+    if (!invalid) {
+      savedAnswerNumbers = { ...snapshot };
+      delete savedAnswerNumbers.thinking;
+      savedAnswerThinking = thinking;
+    }
+    return;
+  }
   const problem = invalid || (busy ? "KíLín is busy. Change this again when it finishes." : "");
   if (problem) {
     byId("model-download-status").textContent = problem;
-    const last = answerSettingsSave.queued
-      || answerSettingsSave.pending?.settings
-      || confirmedAnswerSettings();
     byId("temperature").value = last.temperature;
     byId("effort-temperature").value = last.temperature;
     byId("max-new-tokens").value = last.max_new_tokens ?? "";
     return;
   }
-  queueAnswerSettings({
-    temperature, max_new_tokens: maxNewTokens,
-    thinking: byId("thinking").checked,
-  });
+  queueAnswerSettings({ ...snapshot });
   byId("effort-temperature").value = byId("temperature").value;
 }
 
@@ -3535,10 +3564,15 @@ function saveAnswerNumbers(event) {
  *   the project keeps its defaults.
  */
 function newProjectAnswerSettings() {
-  const settings = { thinking: byId("thinking").checked };
+  const settings = {
+    thinking: byId("thinking").checked,
+    temperature: savedAnswerNumbers.nonthinking_temperature,
+    thinking_temperature: savedAnswerNumbers.thinking_temperature,
+  };
   const temperature = Number(byId("temperature").value);
-  if (byId("temperature").value.trim() && Number.isFinite(temperature) && temperature >= 0) {
-    settings.temperature = temperature;
+  if (byId("temperature").value.trim() && Number.isFinite(temperature)
+      && temperature >= 0 && temperature <= 2) {
+    settings[settings.thinking ? "thinking_temperature" : "temperature"] = temperature;
   }
   const tokens = byId("max-new-tokens").value.trim();
   if (!tokens) settings.max_new_tokens = "none";
@@ -4486,8 +4520,11 @@ function setBusy(value, message = "") {
   byId("question-form").classList.toggle("composer-disabled", value && !answering);
   byId("question-form").setAttribute("aria-busy", String(value));
   for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature"]) {
-    byId(id).disabled = value || !ready;
+    byId(id).disabled = value || !ready
+      || (id === "effort-temperature" && byId(id).dataset.nativeOverride === "true");
   }
+  byId("temperature").disabled = value
+    || byId("temperature").dataset.nativeOverride === "true";
   // The next question can be typed while an answer is generated; sending
   // waits until it is done (the submit handler checks busy).
   byId("question").disabled = !ready || (value && !answering);
@@ -6587,9 +6624,20 @@ function renderEffortPicker() {
   if (levels.length !== 5 || depth.length !== 5) return;
   // The effort is named by the model level; search depth is a count.
   byId("effort-level-name").textContent = levels[selectedModelLevel].name;
-  showThinkingSwitch(levels[selectedModelLevel].model);
+  const model = activeBackend === "mlx" ? levels[selectedModelLevel].model
+    : byId("chat-model").value;
+  showThinkingSwitch(model);
   byId("effort-temperature").value = byId("temperature").value;
-  byId("effort-temperature").disabled = busy;
+  const mode = byId("thinking").checked ? "thinking" : "nonthinking";
+  const override = savedLLMOverrides[model]?.[activeBackend]?.[mode]?.native_temperature;
+  const overridden = typeof override === "number" && Number.isFinite(override);
+  byId("effort-temperature").dataset.nativeOverride = String(overridden);
+  byId("temperature").dataset.nativeOverride = String(overridden);
+  byId("effort-temperature").disabled = busy || !ready || overridden;
+  byId("temperature").disabled = busy || overridden;
+  const label = overridden ? `Native temperature override: ${override}` : "";
+  byId("effort-native-temperature-note").textContent = label;
+  byId("native-temperature-note").textContent = label;
   for (const [kind, index] of [["model", selectedModelLevel], ["depth", selectedDepthStep]]) {
     byId(`effort-${kind}-detail`).textContent = kind === "model"
       ? levels[index].model.split("/").pop()
@@ -7794,6 +7842,7 @@ function onEvent(raw) {
     renderWorkspace(data.workspace_files);
     // Open by default, unless the user closed the panel.
     showWorkspace(sidePanelChoice ?? true);
+    savedLLMOverrides = data.llm_settings || {};
     if (!keepPendingAnswers) resetAnswerSettings(data);
     // The open project now owns its Answers settings.
     answerSettingsEdited = false;
@@ -8331,17 +8380,19 @@ byId("question-form").addEventListener("submit", (event) => {
   }
   error.classList.add("hidden");
   const temperature = Number(byId("temperature").value);
-  if (!byId("temperature").value.trim() || !Number.isFinite(temperature) || temperature < 0) {
-    return showError("Choose a temperature of zero or higher.");
+  if (!byId("temperature").value.trim() || !Number.isFinite(temperature)
+      || temperature < 0 || temperature > 2) {
+    return showError("Choose a temperature between zero and two.");
   }
   const answerTokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = answerTokens ? Number(answerTokens) : null;
   if (answerTokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)) {
     return showError("Choose a positive answer-token limit or leave it blank.");
   }
+  const thinking = byId("thinking").checked;
   const answerSettings = {
-    temperature, max_new_tokens: maxNewTokens,
-    thinking: byId("thinking").checked,
+    ...confirmedAnswerSettings(), temperature, max_new_tokens: maxNewTokens, thinking,
+    [thinking ? "thinking_temperature" : "nonthinking_temperature"]: temperature,
   };
   // An input can still contain a draft when Submit fires before Change.
   // Never let ask() persist that draft as a side effect of answering.
@@ -8753,7 +8804,11 @@ byId("thinking").addEventListener("change", () => {
     byId("thinking").checked = answerSettingsSave.queued?.thinking
       ?? answerSettingsSave.pending?.settings.thinking
       ?? savedAnswerThinking;
-  } else if (ready) {
+  } else {
+    const latest = answerSettingsSave.queued || answerSettingsSave.pending?.settings
+      || confirmedAnswerSettings();
+    byId("temperature").value = byId("thinking").checked
+      ? latest.thinking_temperature : latest.nonthinking_temperature;
     saveAnswerNumbers();
   }
   renderEffortPicker();

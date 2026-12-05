@@ -1190,7 +1190,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                     session.switch_conversation(
                         session.conversation_path, trace=trace
                     )
-                    self.assertTrue(chat.thinking)
+                    self.assertFalse(chat.thinking)
+                    self.assertEqual(chat.temperature, 0.2)
                     self.assertIs(session.chat_session, chat)
                     self.assertEqual(len(session.turns), 1)
                 finally:

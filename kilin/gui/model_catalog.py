@@ -329,20 +329,8 @@ def thinking_switches(
 
     """
 
-    try:
-        from jinja2.ext import loopcontrols
-        from jinja2.sandbox import ImmutableSandboxedEnvironment
-    except ImportError:
-        return {}
+    from kilin.llm._profiles import cached_chat_template, thinking_switch
 
-    environment = ImmutableSandboxedEnvironment(
-        trim_blocks=True, lstrip_blocks=True, extensions=[loopcontrols]
-    )
-    # The helpers the Hugging Face tokenizer gives templates; the date is
-    # fixed so both renders differ only by the switch.
-    environment.filters["tojson"] = lambda value, **_: json.dumps(value)
-    environment.globals["raise_exception"] = _raise_template_error
-    environment.globals["strftime_now"] = lambda _format: "1 January 2026"
     found: dict[str, bool] = {}
     for entry in cached_models:
         if not entry.get("path"):
@@ -350,22 +338,9 @@ def thinking_switches(
         snapshot = _thinking_snapshot(Path(str(entry["path"])))
         if snapshot is None:
             continue
-        template = _chat_template(snapshot)
-        if not template:
-            continue
-        try:
-            compiled = environment.from_string(template)
-            prompts = {
-                compiled.render(
-                    messages=[{"role": "user", "content": "Hi"}],
-                    add_generation_prompt=True,
-                    enable_thinking=switch,
-                )
-                for switch in (True, False)
-            }
-        except Exception:  # pylint: disable=broad-exception-caught
-            continue  # A failed render gives no template-probe result.
-        found[str(entry["model_id"])] = len(prompts) == 2
+        result = thinking_switch(cached_chat_template(snapshot))
+        if result is not None:
+            found[str(entry["model_id"])] = result
     return dict(sorted(found.items()))
 
 
@@ -410,69 +385,6 @@ def _thinking_snapshot(repository: Path) -> Path | None:
         return None
 
 
-def _raise_template_error(message: str) -> None:
-    """Stop rendering, as a template's ``raise_exception`` does.
-
-    Parameters
-    ----------
-    message: str
-        The template's own error message.
-
-    Raises
-    ------
-    ValueError
-        Always, so the model is not marked.
-
-    """
-
-    raise ValueError(message)
-
-
-def _chat_template(snapshot: Path) -> str:
-    """Return a cached model's chat template, or "" when it has none.
-
-    The same files the Hugging Face tokenizer reads, in its order:
-    ``chat_template.jinja``, ``chat_template.json``, then the
-    ``chat_template`` in ``tokenizer_config.json`` (the "default" one when
-    several are named).
-
-    Parameters
-    ----------
-    snapshot: pathlib.Path
-        One snapshot folder of a cached model.
-
-    Returns
-    -------
-    str
-        The template text, or "" when none can be read.
-
-    """
-
-    try:
-        jinja = snapshot / "chat_template.jinja"
-        if jinja.is_file():
-            return jinja.read_text(encoding="utf-8")
-        for name in ("chat_template.json", "tokenizer_config.json"):
-            path = snapshot / name
-            if not path.is_file():
-                continue
-            value = json.loads(path.read_text(encoding="utf-8"))
-            template = value.get("chat_template")
-            if isinstance(template, list):
-                template = next(
-                    (
-                        item.get("template")
-                        for item in template
-                        if isinstance(item, dict)
-                        and item.get("name") == "default"
-                    ),
-                    None,
-                )
-            if isinstance(template, str):
-                return template
-    except (OSError, ValueError, AttributeError):
-        return ""
-    return ""
 
 
 # Recognize only weight and tokenizer layouts supported by the cache

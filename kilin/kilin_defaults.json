@@ -224,10 +224,11 @@
     "MAX_TOKENS": 400,
     "OVERLAP_TOKENS": 40,
     "RETRIEVAL_COUNT": 5,
-    "THINKING": true,
+    "THINKING": false,
     "TEMPERATURE": 0.0,
+    "THINKING_TEMPERATURE": 1.0,
     "BLOCK_UNREQUESTED_CJK": true,
-    "MAX_NEW_TOKENS": 8192
+    "MAX_NEW_TOKENS": null
   },
   "CHUNKING": {
     "TARGET_TOKENS": 500,

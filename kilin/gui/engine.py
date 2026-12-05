@@ -88,6 +88,10 @@ from uuid import uuid4
 
 from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
+from kilin.llm import read_llm_settings
+from kilin.llm._preferences import (
+    initialize_llm_settings, validate_initial_overrides,
+)
 from kilin.model_settings import (
     SourceCardGenerationSettings,
     read_source_card_generation_settings,
@@ -201,6 +205,7 @@ from kilin.project import (
     ProjectAlreadyExistsError,
     WorkspaceOccupiedError,
     QAProject,
+    ProjectProfile,
     configure_project,
     default_project_profile,
     delete_project,
@@ -307,6 +312,30 @@ class _AnswerStream:
             self._send("answer_delta", text="".join(self._pieces))
             self._pieces.clear()
         self._last = perf_counter()
+
+
+def _answer_settings_payload(profile: ProjectProfile) -> dict[str, object]:
+    """Return the active quick control and both project temperatures.
+
+    Parameters
+    ----------
+    profile: ProjectProfile
+        Authoritative saved project profile.
+
+    Returns
+    -------
+    dict[str, object]
+        GUI snapshot, including the inactive mode for correlated saves.
+
+    """
+
+    return {
+        "temperature": profile.temperature_for(profile.thinking),
+        "nonthinking_temperature": profile.temperature,
+        "thinking_temperature": profile.thinking_temperature,
+        "thinking": profile.thinking,
+        "max_new_tokens": profile.max_new_tokens,
+    }
 
 
 class ChatEngine:
@@ -1534,6 +1563,7 @@ class ChatEngine:
                     "_gui_search_depth": depth,
                     "_gui_router_models": routers,
                     "_gui_source_cards": cards,
+                    "_gui_llm_settings": {},
                 }
                 self._creation_defaults = (
                     type_id, json.loads(json.dumps(defaults))
@@ -1541,6 +1571,7 @@ class ChatEngine:
             self._send(
                 "settings",
                 profile=asdict(profile),
+                llm_settings=read_llm_settings(root),
                 effort_levels=levels,
                 default_effort_levels={
                     backend: default_effort_levels(backend)
@@ -2050,6 +2081,9 @@ class ChatEngine:
             created_depth = settings.pop("_gui_search_depth", None)
             created_routers = settings.pop("_gui_router_models", None)
             created_cards = settings.pop("_gui_source_cards", None)
+            created_llm = validate_initial_overrides(
+                settings.pop("_gui_llm_settings", {})
+            )
             if created_cards is not None:
                 card_policy, card_models = (
                     self._validate_source_card_settings(created_cards)
@@ -2112,6 +2146,7 @@ class ChatEngine:
             # The profile is now published. Stop must preserve it, even
             # if Qt has not yet processed the later opened event.
             self._send("project_created", workspace=str(project.root))
+            initialize_llm_settings(project.root, created_llm)
             if created_depth is not None:
                 write_search_depth(project.root, created_depth)
             if created_levels:
@@ -2266,6 +2301,7 @@ class ChatEngine:
             try:
                 effective = {
                     "profile": asdict(open_project(project.root).profile),
+                    "llm_settings": read_llm_settings(project.root),
                     "effort_levels": _effort_levels_by_backend(
                         project.root, project.profile
                     ),
@@ -2345,6 +2381,7 @@ class ChatEngine:
                 "suggestions": list(behavior.suggestions),
             },
             profile=asdict(project.profile),
+            llm_settings=read_llm_settings(project.root),
             effort_levels=_effort_levels_by_backend(
                 project.root, project.profile
             ),
@@ -2366,9 +2403,7 @@ class ChatEngine:
                 if session.turns
                 else project.profile.retrieval_count
             ),
-            temperature=session.chat_session.temperature,
-            thinking=session.chat_session.thinking,
-            max_new_tokens=session.chat_session.max_new_tokens,
+            **_answer_settings_payload(project.profile),
             active_conversation_id=conversation.conversation_id,
             conversations=[
                 {
@@ -2434,12 +2469,8 @@ class ChatEngine:
         """
 
         profile = self.session.project.profile
-        self.session.chat_session.configure_generation(
-            {
-                "temperature": profile.temperature,
-                "thinking": profile.thinking,
-                "max_new_tokens": profile.max_new_tokens,
-            }
+        self.session.chat_session.bind_project_generation(
+            self.session.project.root, profile.answer_settings(),
         )
 
     def _save_answer_settings(self, settings: dict[str, object]) -> None:
@@ -2453,10 +2484,33 @@ class ChatEngine:
         """
 
         profile = self.session.project.profile
+        mode = settings.get("thinking", profile.thinking)
+        if type(mode) is not bool:
+            raise ValueError("Thinking must be a boolean.")
+        values = {key: settings[key] for key in (
+            "thinking", "max_new_tokens", "thinking_temperature",
+        ) if key in settings}
+        if "nonthinking_temperature" in settings:
+            values["temperature"] = settings["nonthinking_temperature"]
+        if "temperature" in settings:
+            if type(settings["temperature"]) not in (int, float):
+                raise ValueError("Temperature must be numeric.")
+            key = "thinking_temperature" if mode else "temperature"
+            if key in values and values[key] != settings["temperature"]:
+                raise ValueError("Inconsistent answer temperature snapshot.")
+            values[key] = settings["temperature"]
+        for key in ("temperature", "thinking_temperature"):
+            if key in values and (
+                type(values[key]) not in (int, float)
+                or not 0 <= values[key] <= 2
+            ):
+                raise ValueError("Temperature must be between zero and two.")
+        limit = values.get("max_new_tokens")
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError("Output limit must be positive or Auto.")
         changes = {
-            key: settings[key]
-            for key in ("temperature", "thinking", "max_new_tokens")
-            if key in settings and settings[key] != getattr(profile, key)
+            key: value for key, value in values.items()
+            if value != getattr(profile, key)
         }
         if not changes:
             return
@@ -2513,11 +2567,7 @@ class ChatEngine:
             self._save_answer_settings(settings)
             self._use_project_answer_settings()
             profile = self.session.project.profile
-            response = {
-                "temperature": profile.temperature,
-                "thinking": profile.thinking,
-                "max_new_tokens": profile.max_new_tokens,
-            }
+            response = _answer_settings_payload(profile)
             if request_id is not None:
                 response.update(
                     request_id=request_id, project=event_project
@@ -2549,11 +2599,7 @@ class ChatEngine:
                     )
                     self._use_project_answer_settings()
                     profile = self.session.project.profile
-                    response = {
-                        "temperature": profile.temperature,
-                        "thinking": profile.thinking,
-                        "max_new_tokens": profile.max_new_tokens,
-                    }
+                    response = _answer_settings_payload(profile)
                     verified = True
                 except Exception as recovery_error:
                     self.project_trace.exception(
@@ -3977,16 +4023,18 @@ class ChatEngine:
                 "title_question": title_question,
                 "retrieval_count": retrieval_count,
                 "generation_settings": generation_settings,
-                "profile_generation_settings": {
-                    key: getattr(profile, key)
-                    for key in ("temperature", "thinking", "max_new_tokens")
-                },
+                "profile_generation_settings": _answer_settings_payload(
+                    profile
+                ),
                 "generation_provenance": (
                     "profile_difference" if full_form else "explicit_request"
                 ),
                 "explicit_generation_settings": {
-                    key: value for key, value in generation_settings.items()
-                    if not full_form or value != getattr(profile, key, None)
+                    key: value
+                    for key, value in generation_settings.items()
+                    if not full_form or value != _answer_settings_payload(
+                        profile
+                    ).get(key)
                 },
                 "effort": effort,
                 "conversation_id": (
@@ -4010,6 +4058,7 @@ class ChatEngine:
             ):
                 # Answer settings belong to the project; every chat uses them.
                 self._save_answer_settings(generation_settings)
+                self._use_project_answer_settings()
                 backend = self.session.backend
                 levels = read_effort_levels(self.session.project.root, backend)
                 indexes = _effort_indexes(effort)
@@ -4063,7 +4112,11 @@ class ChatEngine:
                 if retrieval_count is not None:
                     options["retrieval_count"] = retrieval_count
                 if generation_settings:
-                    options["generation_settings"] = generation_settings
+                    options["generation_settings"] = {
+                        key: value
+                        for key, value in generation_settings.items()
+                        if key in ("temperature", "thinking", "max_new_tokens")
+                    }
                 # The RAG core resolves project-type and intent guidance.
                 stream = _AnswerStream(self._send)
                 options["token_callback"] = stream.add
@@ -5194,9 +5247,7 @@ class ChatEngine:
                 if turns
                 else self.session.project.profile.retrieval_count
             ),
-            temperature=self.session.chat_session.temperature,
-            thinking=self.session.chat_session.thinking,
-            max_new_tokens=self.session.chat_session.max_new_tokens,
+            **_answer_settings_payload(self.session.project.profile),
             usage=self._usage_totals(),
         )
 

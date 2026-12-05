@@ -68,6 +68,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_helpers.py`](../kilin/llm/_helpers.py) | Keep shared validation and language safeguards independent of conversations. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_preferences.py`](../kilin/llm/_preferences.py) | Persist sparse model/backend/mode overrides in each project. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_profiles.py`](../kilin/llm/_profiles.py) | Describe built-in model families and shared metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_registry.py`](../kilin/llm/_registry.py) | Select LLM behavior from explicit signatures with a generic fallback. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_rng.py`](../kilin/llm/_rng.py) | Isolate explicitly seeded native inference calls. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_sampling.py`](../kilin/llm/_sampling.py) | Define and resolve the managed native sampling parameters. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
@@ -286,7 +288,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
 | GUI architecture | 13 |
-| Model management | 16 |
+| Model management | 18 |
 | Per-tool README | 59 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
@@ -301,7 +303,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 253.**
+**Total production Python modules: 255.**
 
 ## Non-Python resources and UI assets
 

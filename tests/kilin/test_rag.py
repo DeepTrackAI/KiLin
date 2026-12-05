@@ -804,7 +804,7 @@ class TestRAGSessionConstruction(unittest.TestCase):
     def test_constructor_restores_history_and_generation_settings(
         self,
     ) -> None:
-        """Restore saved conversation and effective model settings."""
+        """Restore history, but take generation settings from the project."""
         previous = _turn(parameters={
             "thinking": True, "temperature": 0.3,
             "max_new_tokens": 64,
@@ -820,15 +820,16 @@ class TestRAGSessionConstruction(unittest.TestCase):
         mocks.chat.return_value.restore_history.assert_called_once_with(
             history
         )
-        mocks.chat.return_value.configure_generation.assert_called_once_with(
-            {"thinking": True, "temperature": 0.3,
-             "max_new_tokens": 64}
+        bind = mocks.chat.return_value.bind_project_generation
+        bind.assert_called_once_with(
+            self.root, self.project.profile.answer_settings(),
         )
+        mocks.chat.return_value.configure_generation.assert_not_called()
 
     def test_constructor_ignores_saved_effective_thinking_for_restore(
         self,
     ) -> None:
-        """Newly loaded sessions restore configuration, not intent policy."""
+        """Neither history nor intent policy replaces project settings."""
 
         previous = _turn(parameters={
             "thinking": True, "thinking_effective": False,
@@ -839,9 +840,11 @@ class TestRAGSessionConstruction(unittest.TestCase):
         ) as mocks:
             session = rag.RAGSession(self.root)
         self.addCleanup(session.close)
-        mocks.chat.return_value.configure_generation.assert_called_once_with(
-            {"thinking": True, "temperature": 0.3, "max_new_tokens": 64}
+        bind = mocks.chat.return_value.bind_project_generation
+        bind.assert_called_once_with(
+            self.root, self.project.profile.answer_settings(),
         )
+        mocks.chat.return_value.configure_generation.assert_not_called()
 
     def test_untraced_constructor_holds_lease_until_close(self) -> None:
         """Protect conversation history even with tracing disabled."""

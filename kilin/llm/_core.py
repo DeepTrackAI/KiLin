@@ -299,7 +299,23 @@ class LLM:
         return ModelDescriptor(
             self.signature, f"{cls.__module__}.{cls.__qualname__}",
             self.selection_reason, self.parameter_schema(self.backend),
-            self.thinking_capability,
+            self.capability(self.signature),
+            tuple(sorted(self.recommended_parameters(
+                self.signature, False
+            ).items())),
+            tuple(sorted(self.recommended_parameters(
+                self.signature, True
+            ).items())),
+            native_recommendations=tuple(sorted(
+                self._runtime.native_sampling.items()
+            )),
+            sampling_diagnostics=self.sampling_diagnostics,
+            recommended_nonthinking_temperature=(
+                cls.advisory_temperature(self.signature, False)
+            ),
+            recommended_thinking_temperature=(
+                cls.advisory_temperature(self.signature, True)
+            ),
         )
 
     @classmethod
@@ -319,6 +335,177 @@ class LLM:
         """
 
         return False
+
+    @classmethod
+    def capability(cls, signature: ModelSignature) -> str:
+        """Resolve declared or metadata-detected thinking control.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Actual or locally cached model metadata.
+
+        Returns
+        -------
+        str
+            Declared capability, detected switch, or unknown.
+
+        """
+
+        from ._profiles import thinking_switch
+
+        if cls.thinking_capability != "unknown":
+            return cls.thinking_capability
+        if thinking_switch(signature.chat_template) is True:
+            return "controllable"
+        return "unknown"
+
+    @classmethod
+    def sampling_mode(cls, signature: ModelSignature, thinking: bool) -> bool:
+        """Select the profile mode, without changing the saved request.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Available model architecture and template evidence.
+        thinking: bool
+            Requested thinking mode.
+
+        """
+
+        capability = cls.capability(signature)
+        if capability == "always_thinking":
+            return True
+        if capability == "nonthinking_only":
+            return False
+        return thinking
+
+    @classmethod
+    def map_temperature(cls, standard: float, thinking: bool) -> float:
+        """Map a project-standard temperature to a native value.
+
+        Parameters
+        ----------
+        standard: float
+            Finite project temperature between zero and two.
+        thinking: bool
+            Effective sampling mode.
+
+        Returns
+        -------
+        float
+            Native temperature. F3 deliberately uses the identity mapping.
+
+        """
+
+        from ._helpers import _check_temperature
+
+        standard = _check_temperature(standard)
+        if standard > 2:
+            raise ValueError("Standard temperature must not exceed 2.")
+        return standard
+
+    @classmethod
+    def recommended_native_temperature(cls, thinking: bool) -> float | None:
+        """Return a published native temperature without applying it.
+
+        Parameters
+        ----------
+        thinking: bool
+            Effective requested mode.
+
+        Returns
+        -------
+        float | None
+            Advisory native recommendation, if available.
+
+        """
+
+        return None
+
+    @classmethod
+    def advisory_temperature(
+        cls, signature: ModelSignature, thinking: bool,
+    ) -> float | None:
+        """Expose a recommendation only with reliable mode evidence.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Model metadata supporting mode selection.
+        thinking: bool
+            Requested thinking mode.
+
+        Returns
+        -------
+        float | None
+            Recommendation for the effective mode, or None if unknown.
+
+        """
+
+        if cls.capability(signature) == "unknown":
+            return None
+        return cls.recommended_native_temperature(
+            cls.sampling_mode(signature, thinking)
+        )
+
+    @classmethod
+    def recommended_sampling(cls, thinking: bool, backend: str) -> dict:
+        """Return sparse family recommendations before explicit overrides.
+
+        Parameters
+        ----------
+        thinking: bool
+            Requested thinking mode.
+        backend: str
+            Selected native execution backend.
+
+        """
+
+        return {}
+
+    @classmethod
+    def model_recommendations(
+        cls, signature: ModelSignature, thinking: bool,
+    ) -> dict:
+        """Return sparse exact-model profile recommendations.
+
+        No calibrated model-specific overrides are shipped in F3. Family
+        classes may supply exact model/backend/mode profiles independently.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Available model identity, architecture and backend.
+        thinking: bool
+            Effective requested mode.
+
+        """
+
+        return {}
+
+    @classmethod
+    def recommended_parameters(
+        cls, signature: ModelSignature, thinking: bool,
+    ) -> dict:
+        """Resolve family and model profiles from reliable mode evidence.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Available model architecture and template evidence.
+        thinking: bool
+            Requested thinking mode.
+
+        """
+
+        if cls.capability(signature) == "unknown":
+            return {}
+        mode = cls.sampling_mode(signature, thinking)
+        return {
+            **cls.recommended_sampling(mode, signature.backend),
+            **cls.model_recommendations(signature, mode),
+        }
 
     @classmethod
     def parameter_schema(
@@ -496,6 +683,7 @@ class LLM:
         settings: Mapping[str, object] | GenerationSettings | None = None,
         inherit_sampling: bool = True,
         _settings_sources: Mapping[str, str] | None = None,
+        _project_context: Mapping[str, object] | None = None,
         trace: TraceSink | None = None,
         trace_turn_id: str | None = None,
         token_callback: Callable[[str], None] | None = None,
@@ -520,6 +708,8 @@ class LLM:
             Explicit call overrides remain possible. Defaults to True.
         _settings_sources: Mapping[str, str] | None, optional
             Internal provenance for a complete conversation snapshot.
+        _project_context: mapping of str to object | None, optional
+            Standard temperature and saved override provenance for a project.
         trace: TraceSink | None, optional
             Trace sink for this call only. Defaults to a null sink.
         trace_turn_id: str | None, optional
@@ -563,6 +753,7 @@ class LLM:
                 messages, settings=settings, trace=trace,
                 inherit_sampling=inherit_sampling,
                 _settings_sources=_settings_sources,
+                _project_context=_project_context,
                 trace_turn_id=trace_turn_id, token_callback=token_callback,
                 stop_requested=stop_requested,
                 language_context=language_context,
@@ -626,9 +817,31 @@ class LLM:
         if inherit or self.backend == "torch":
             native.update(self._runtime.native_sampling)
             sources.update(self._runtime.native_sampling_sources)
+        diagnostics = list(self.sampling_diagnostics)
+        project_context = options["_project_context"] or {}
+        diagnostics.extend(project_context.get("diagnostics", ()))
+        if inherit and self.capability(self.signature) != "unknown":
+            mode = self.sampling_mode(self.signature, requested.thinking)
+            for label, recommendations in (
+                ("family_profile", self.recommended_sampling(
+                    mode, self.backend
+                )),
+                ("model_profile", self.model_recommendations(
+                    self.signature, mode
+                )),
+            ):
+                for name, value in recommendations.items():
+                    try:
+                        native.update(normalize(
+                            {name: value}, self.backend,
+                            vocabulary_size=self._runtime.vocabulary_size,
+                        ))
+                    except ValueError as error:
+                        diagnostics.append(f"Ignored {label}: {error}")
+                    else:
+                        sources[name] = label
         native.update(dict(requested.sampling))
         sources.update(origins)
-        diagnostics = self.sampling_diagnostics
         checked = _checked_messages(messages)
         for name in (
             "token_callback", "stop_requested", "usage_callback",
@@ -721,6 +934,7 @@ class LLM:
                 "sources": dict(sources),
                 "inherit_sampling": inherit,
                 "sampling_diagnostics": list(diagnostics),
+                **project_context,
             },
         }
         artifact_stem = trace_turn_id or sink.new_id("chat-input")
@@ -802,7 +1016,8 @@ class LLM:
             model_signature=descriptor.signature,
             implementation=descriptor.implementation,
             selection_reason=descriptor.selection_reason,
-            sampling_diagnostics=diagnostics,
+            sampling_diagnostics=tuple(diagnostics),
+            project_configuration=_freeze_mapping(project_context),
         )
         if options["result_callback"] is not None:
             options["result_callback"](result)

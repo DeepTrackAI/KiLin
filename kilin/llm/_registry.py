@@ -45,7 +45,8 @@ from kilin.trace_logging import NullTraceLogger, TraceSink
 from ._backends import load_backend
 from ._core import GenericLLM, LLM
 from ._helpers import _check_bool
-from ._sampling import normalize
+from ._profiles import Qwen3LLM, Qwen38LLM, cached_chat_template
+from ._sampling import model_defaults, normalize
 from ._types import GenerationSettings, ModelDescriptor, ModelSignature
 
 __all__ = ["LLMRegistry", "create_llm", "describe_llm"]
@@ -173,7 +174,7 @@ def create_llm(
     block_unrequested_cjk: bool, optional
         Default best-effort language safeguard. Defaults to True.
     registry: LLMRegistry | None, optional
-        Explicit behavior-family registry. None uses the generic fallback.
+        Explicit behavior-family registry. None uses the built-in registry.
     **sampling: object
         Explicit native sampling overrides for the selected backend.
 
@@ -217,7 +218,7 @@ def create_llm(
                 "implementation": llm.descriptor.implementation,
                 "selection_reason": reason,
                 "resolved_revision": runtime.resolved_revision,
-                "thinking_capability": llm.thinking_capability,
+                "thinking_capability": llm.descriptor.thinking_capability,
             },
         )
         return llm
@@ -247,7 +248,7 @@ def describe_llm(
     revision: str | None, optional
         Exact requested cached revision when available.
     registry: LLMRegistry | None, optional
-        Registry used for selection. None uses generic behavior.
+        Registry used for selection. None uses built-in behavior.
 
     Returns
     -------
@@ -274,16 +275,19 @@ def describe_llm(
         except FileNotFoundError:
             source = None
     config = _metadata_object(source, "config.json")
-    tokenizer = _metadata_object(source, "tokenizer_config.json")
     model_type = config.get("model_type")
     architectures = config.get("architectures")
-    template = tokenizer.get("chat_template")
-    if source is not None:
-        template_path = source / "chat_template.jinja"
-        try:
-            template = template_path.read_text(encoding="utf-8")
-        except (FileNotFoundError, UnicodeDecodeError):
-            pass
+    template = (cached_chat_template(source) or None
+                if source is not None else None)
+    vocabulary = config.get("vocab_size")
+    if type(vocabulary) is not int:
+        text_config = config.get("text_config")
+        vocabulary = (text_config.get("vocab_size")
+                      if isinstance(text_config, dict) else None)
+    native, diagnostics = model_defaults(
+        _metadata_object(source, "generation_config.json"), selected,
+        vocabulary_size=vocabulary if type(vocabulary) is int else None,
+    )
     resolved = None
     if source is not None and source.parent.name == "snapshots":
         if re.fullmatch(r"[0-9a-fA-F]{40}", source.name):
@@ -302,12 +306,26 @@ def describe_llm(
         signature,
         f"{implementation.__module__}.{implementation.__qualname__}",
         reason, implementation.parameter_schema(selected),
-        implementation.thinking_capability,
+        implementation.capability(signature),
+        tuple(sorted(implementation.recommended_parameters(
+            signature, False
+        ).items())),
+        tuple(sorted(implementation.recommended_parameters(
+            signature, True
+        ).items())),
+        native_recommendations=tuple(sorted(native.items())),
+        sampling_diagnostics=diagnostics,
+        recommended_nonthinking_temperature=(
+            implementation.advisory_temperature(signature, False)
+        ),
+        recommended_thinking_temperature=(
+            implementation.advisory_temperature(signature, True)
+        ),
     )
 
 
 def _registry_or_default(registry: LLMRegistry | None) -> LLMRegistry:
-    """Validate an explicit registry or create an empty generic registry.
+    """Validate an explicit registry or create the built-in registry.
 
     Parameters
     ----------
@@ -323,7 +341,12 @@ def _registry_or_default(registry: LLMRegistry | None) -> LLMRegistry:
 
     if registry is not None and not isinstance(registry, LLMRegistry):
         raise ValueError("registry must be an LLMRegistry or None.")
-    return registry if registry is not None else LLMRegistry()
+    if registry is not None:
+        return registry
+    registry = LLMRegistry()
+    registry.register(Qwen3LLM)
+    registry.register(Qwen38LLM)
+    return registry
 
 
 def _metadata_object(source: Path | None, name: str) -> dict:

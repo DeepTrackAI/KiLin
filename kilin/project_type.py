@@ -611,7 +611,13 @@ class ProjectType:
     generation_thinking: bool | None
         New-project thinking default, or None to use the packaged setting.
     generation_temperature: float | None
-        New-project sampling temperature, or None to use the packaged value.
+        Nonthinking temperature, or None to use the packaged value.
+    generation_thinking_temperature: float | None
+        Thinking temperature, or None to use the packaged value.
+    generation_max_new_tokens: int | None
+        Shared output-token limit; None denotes Auto or an omitted default.
+    generation_max_new_tokens_explicit: bool
+        Distinguish an explicit Auto default from an omitted token limit.
     source_organization: SourceOrganization
         Immutable role, relationship and discovery defaults, not assignments
         to individual files.
@@ -644,6 +650,9 @@ class ProjectType:
     source_cards_automatic: bool = False
     generation_thinking: bool | None = None
     generation_temperature: float | None = None
+    generation_thinking_temperature: float | None = None
+    generation_max_new_tokens: int | None = None
+    generation_max_new_tokens_explicit: bool = False
     source_organization: SourceOrganization = DEFAULT_SOURCE_ORGANIZATION
 
     @property
@@ -1475,7 +1484,7 @@ def _parse_project_type(
     generation = _object(type_id, data, "generation")
     reject_unknown(
         f"{type_id}.generation", generation,
-        ("thinking", "temperature"),
+        ("thinking", "temperature", "thinking_temperature", "max_new_tokens"),
     )
     thinking = generation.get("thinking")
     if "thinking" in generation and type(thinking) is not bool:
@@ -1483,25 +1492,31 @@ def _parse_project_type(
             f"Project type {type_id!r} generation.thinking must be "
             "true or false."
         )
-    temperature = generation.get("temperature")
-    if "temperature" in generation:
-        if type(temperature) not in (int, float):
-            raise ValueError(
-                f"Project type {type_id!r} generation.temperature must "
-                "be a finite nonnegative number."
-            )
+    temperatures = {}
+    for name in ("temperature", "thinking_temperature"):
+        if name not in generation:
+            continue
+        value = generation[name]
+        if type(value) not in (int, float):
+            raise ValueError(f"{type_id}.generation.{name} must be numeric.")
         try:
-            temperature = float(temperature)
+            value = float(value)
         except OverflowError as error:
             raise ValueError(
-                f"Project type {type_id!r} generation.temperature must "
-                "be a finite nonnegative number."
+                f"{type_id}.generation.{name} must be finite."
             ) from error
-        if not isfinite(temperature) or temperature < 0:
+        if not isfinite(value) or not 0 <= value <= 2:
             raise ValueError(
-                f"Project type {type_id!r} generation.temperature must "
-                "be a finite nonnegative number."
+                f"{type_id}.generation.{name} must be between 0 and 2."
             )
+        temperatures[name] = value
+    max_new_tokens = generation.get("max_new_tokens")
+    if max_new_tokens is not None and (
+        type(max_new_tokens) is not int or max_new_tokens < 1
+    ):
+        raise ValueError(
+            f"{type_id}.generation.max_new_tokens must be positive or null."
+        )
 
     organization = (
         parse_source_organization(
@@ -1558,7 +1573,12 @@ def _parse_project_type(
         source_card_kind=source_card_kind,
         source_cards_automatic=source_cards_automatic,
         generation_thinking=thinking,
-        generation_temperature=temperature,
+        generation_temperature=temperatures.get("temperature"),
+        generation_thinking_temperature=temperatures.get(
+            "thinking_temperature"
+        ),
+        generation_max_new_tokens=max_new_tokens,
+        generation_max_new_tokens_explicit="max_new_tokens" in generation,
         source_organization=organization,
     )
 

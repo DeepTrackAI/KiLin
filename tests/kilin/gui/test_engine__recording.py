@@ -98,6 +98,14 @@ class TestEngineRecording(unittest.TestCase):
                 setattr(session.chat_session, name, value)
 
         session.chat_session.configure_generation.side_effect = configure
+
+        def bind(root, settings):
+            values = dict(settings)
+            if values["thinking"]:
+                values["temperature"] = values["thinking_temperature"]
+            configure(values)
+
+        session.chat_session.bind_project_generation.side_effect = bind
         session.use_chat_model = Mock(side_effect=lambda model: setattr(
             session.chat_session, "model_id", model
         ))

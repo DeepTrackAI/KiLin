@@ -76,8 +76,8 @@ class GenerationParameter:
     Notes
     -----
     The schema describes semantics and validation, not GUI layout. Temperature
-    is the existing native nonnegative value in F1; the project-standard scale
-    and model-specific mappings are separate later features.
+    is the native nonnegative value; project-standard temperature is
+    resolved separately before a model call.
 
     """
 
@@ -269,7 +269,19 @@ class ModelDescriptor:
     parameters: tuple[GenerationParameter, ...]
         Parameters supported by the selected implementation.
     thinking_capability: str, optional
-        Declared capability; generic behavior remains ``unknown``.
+        Declared or detected thinking capability, otherwise ``unknown``.
+    nonthinking_recommendations: tuple, optional
+        Sparse family and exact-model profile for the nonthinking mode.
+    thinking_recommendations: tuple, optional
+        Sparse family and exact-model profile for the thinking mode.
+    recommended_nonthinking_temperature: float | None, optional
+        Advisory native temperature; not used to map the project scale.
+    recommended_thinking_temperature: float | None, optional
+        Advisory native thinking temperature, if reliably known.
+    native_recommendations: tuple, optional
+        Valid model-native sampling recommendations.
+    sampling_diagnostics: tuple[str, ...], optional
+        Diagnostics for rejected model-native metadata.
 
     """
 
@@ -278,6 +290,12 @@ class ModelDescriptor:
     selection_reason: str
     parameters: tuple[GenerationParameter, ...]
     thinking_capability: str = "unknown"
+    nonthinking_recommendations: tuple[tuple[str, object], ...] = ()
+    thinking_recommendations: tuple[tuple[str, object], ...] = ()
+    native_recommendations: tuple[tuple[str, object], ...] = ()
+    sampling_diagnostics: tuple[str, ...] = ()
+    recommended_nonthinking_temperature: float | None = None
+    recommended_thinking_temperature: float | None = None
 
     def __post_init__(self) -> None:
         """Retain a tuple rather than a caller-owned schema collection.
@@ -285,6 +303,14 @@ class ModelDescriptor:
         """
 
         object.__setattr__(self, "parameters", tuple(self.parameters))
+        for name in ("nonthinking_recommendations", "thinking_recommendations",
+                     "native_recommendations"):
+            object.__setattr__(
+                self, name, _freeze_mapping(dict(getattr(self, name)))
+            )
+        object.__setattr__(
+            self, "sampling_diagnostics", tuple(self.sampling_diagnostics)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +357,8 @@ class GenerationResult:
         Registry selection outcome or ``explicit`` for direct construction.
     sampling_diagnostics: tuple[str, ...], optional
         Diagnostics for unavailable or invalid model sampling recommendations.
+    project_configuration: tuple, optional
+        Standard temperature, effective mode and saved override provenance.
 
     Notes
     -----
@@ -360,6 +388,7 @@ class GenerationResult:
     implementation: str = ""
     selection_reason: str = "explicit"
     sampling_diagnostics: tuple[str, ...] = ()
+    project_configuration: tuple[tuple[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         """Copy nested value records into immutable generation observations.
@@ -371,6 +400,7 @@ class GenerationResult:
         )
         for name in (
             "settings_sources", "applied_settings", "template_arguments",
+            "project_configuration",
         ):
             value = _freeze_mapping(dict(getattr(self, name)))
             object.__setattr__(self, name, value)

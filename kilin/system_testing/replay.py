@@ -618,10 +618,21 @@ class _Runner:
         before = self._ids()
         explicit = request["explicit_generation_settings"]
         if request["generation_provenance"] == "profile_difference":
+            from kilin.gui.engine import _answer_settings_payload
+
             profile = self.engine.session.project.profile
-            settings = {key: getattr(profile, key) for key in
-                        request["generation_settings"]}
+            snapshot = _answer_settings_payload(profile)
+            settings = {
+                key: snapshot[key] for key in request["generation_settings"]
+            }
             settings.update(explicit)
+            # The active control is derived from the two authoritative
+            # temperatures. Do not replay a mode switch as a temperature
+            # edit merely because the displayed number changed.
+            if "nonthinking_temperature" in settings:
+                key = ("thinking_temperature" if settings["thinking"]
+                       else "nonthinking_temperature")
+                settings["temperature"] = settings[key]
             settings["_title_question"] = request["title_question"]
         else:
             settings = deepcopy(explicit)

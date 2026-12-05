@@ -235,8 +235,10 @@ class Recorder:
         before = len(self.engine.session.turns)
         generation = kwargs.get("generation_settings") or {}
         profile = self.engine.session.project.profile
+        mode = generation.get("thinking", profile.thinking)
+        key = "thinking_temperature" if mode else "nonthinking_temperature"
         expected_temperature = generation.get(
-            "temperature", profile.temperature
+            "temperature", generation.get(key, profile.temperature_for(mode))
         )
         print(f"\n{label}: {question}")
         try:
