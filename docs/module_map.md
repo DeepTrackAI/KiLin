@@ -286,7 +286,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
 | GUI architecture | 13 |
-| Model management | 14 |
+| Model management | 16 |
 | Per-tool README | 59 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
@@ -301,7 +301,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 251.**
+**Total production Python modules: 253.**
 
 ## Non-Python resources and UI assets
 
