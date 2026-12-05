@@ -696,3 +696,10 @@ parameter adjustment, or extra model inference is triggered.
 [Retrieval pipeline](retrieval_pipeline.md),
 [Answering pipeline](answering_pipeline.md),
 [GUI architecture](gui_architecture.md).
+
+
+For explicit, researcher-initiated comparisons of generation configurations,
+see [independent generation sweeps](system_testing.md#independent-generation-sweeps).
+`LLM.count_text_tokens(text)` uses the loaded tokenizer to count re-encoded
+text without inference. This best-effort estimate must not be interpreted as
+an exact count of the original generated token IDs.

@@ -271,6 +271,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/generation.py`](../kilin/system_testing/generation.py) | Record, validate and publish scripted reference experiments. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/batch.py`](../kilin/system_testing/batch.py) | Run managed experiments and execute independent report notebooks. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/analysis.py`](../kilin/system_testing/analysis.py) | Render saved comparison snapshots and diagnostics with verified local trace references. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/sweep.py`](../kilin/system_testing/sweep.py) | Run explicit independent generation experiments and summarize recorded outcomes offline. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/_trace_configuration.py`](../kilin/_trace_configuration.py) | Encode complete effective configurations and verify exact or path-preserving content references. | [Trace architecture](trace_architecture.md) | [Configuration trace tests](../tests/kilin/test_trace_logging__configuration.py) |
 | [`kilin/_trace_snapshots.py`](../kilin/_trace_snapshots.py) | Encode canonical snapshots and verify direct source-group and shared semantic-manifest references. | [Trace architecture](trace_architecture.md) | [Source trace tests](../tests/kilin/test_trace_logging__sources.py), [semantic trace tests](../tests/kilin/test_trace_logging__semantics.py) |
 | [`kilin/_trace_json.py`](../kilin/_trace_json.py) | Format long integer arrays compactly without changing diagnostic JSON values. | [Trace architecture](trace_architecture.md) | [Trace JSON tests](../tests/kilin/test__trace_json.py) |
@@ -298,14 +299,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 24 |
-| System testing | 22 |
+| System testing | 23 |
 | Tool extension contracts | 29 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 257.**
+**Total production Python modules: 258.**
 
 ## Non-Python resources and UI assets
 

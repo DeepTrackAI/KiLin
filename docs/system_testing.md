@@ -750,3 +750,97 @@ not require importing the original plugins. Fresh replay resolves the current
 compatible requirements before creating a destination, loading models or
 archiving a previous managed replay. It does not reconstruct historical code.
 See [the plugin API provenance contract](PLUGIN_API.md#system-testing-provenance-and-replay).
+
+
+## Independent generation sweeps
+
+A sweep uses the existing LLM call and trace interfaces rather than replaying
+an entire workspace. It is an explicitly launched, sequential experiment.
+It neither edits a project nor selects, retries or optimizes configurations
+on behalf of the researcher. Compare one variable at a time where possible.
+The [generation evaluation tutorial](../tutorials/220_evaluate_llm_generation.ipynb)
+shows a small opt-in experiment using cached weights.
+
+```python
+from kilin.system_testing.sweep import run_generation_sweep
+
+summary = run_generation_sweep(
+    "new-experiment",  # must not already exist
+    models={"local": {"model_id": "/path/to/cached/model", "backend": "mlx"}},
+    questions={"addition": "What is 23 + 19? Return only the integer."},
+    configurations={
+        "thinking-06": {"thinking": True, "temperature": 0.6,
+                        "max_new_tokens": 2048},
+        "thinking-10": {"thinking": True, "temperature": 1.0,
+                        "max_new_tokens": 2048},
+    },
+    seeds=(42, 43),
+    allow_download=False,
+    evaluator=lambda label, question, answer: answer.strip() == "42",
+)
+```
+
+Use native temperatures, not project-standard temperature mappings. Models
+must specify `mlx` or `torch`, and may pin a revision. All configurations
+must explicitly specify temperature, thinking and output-token allowance
+(`None` means Auto). Optional advanced settings must be supported by all
+selected backends. Omitted sampling settings inherit the normal model policy;
+set every relevant parameter explicitly for strict cross-model comparisons.
+Seeds are a separate axis; `None` retains native randomness. A seed does not
+make greedy decoding stochastic and cannot guarantee identical results
+across hardware, versions, model revisions or backend implementations.
+
+The runner validates the finite cross product before creating the destination
+or loading weights. It loads one model at a time, closes it when done, and
+supplies the same optional system message and independent question to every
+case. Each planned case is attempted once. Failed model loads leave their
+cases unrun, ordinary inference errors are recorded, and cancellation stops
+the entire sweep. Trace I/O failure aborts rather than continuing an
+unrecordable experiment. The destination must be a new directory in an
+existing parent; files are never overwritten by the runner.
+
+Retained files:
+
+| File | Contents |
+|---|---|
+| `plan.json` | Explicit configurations, questions, seeds, environment and evaluator identity. |
+| `loads.jsonl` | Loaded model identity, revision where known, device, timing and loading failures. |
+| `runs.jsonl` | Flushed per-attempt records: raw text, result, requested/resolved/applied settings, sources, completion, timing, observed usage and quality score where available. |
+| `traces/` | Ordinary inference and model-loading traces with referenced artifacts. |
+| `status.json` | Finished or cancelled; absence means an interrupted run. |
+| `summary.json` | Offline aggregation of recorded outcomes and planned denominators. |
+
+A successful generation is not necessarily a correct answer. Repetition,
+token exhaustion and unfinished thinking remain incomplete. Quality scores
+are evaluated only for complete answers by an optional trusted local
+callback; missing or failed assessments remain unscored. Retain the evaluator
+source with the experiment if its identity alone is insufficient to
+reproduce assessment. No LLM judge is invoked by the framework. For manual
+assessment, keep a separate mapping of completed attempt numbers to human
+scores (0–1) and supply it when summarizing:
+
+```python
+from kilin.system_testing.sweep import summarize_generation_sweep
+
+# Read-only; human scores remain separate from evaluator scores.
+# Only supply scores for completed recorded attempt numbers.
+report = summarize_generation_sweep("new-experiment", manual_scores={1: 0.8})
+```
+
+Summaries distinguish planned, recorded and not-run cases, with completion
+rate computed over recorded attempts (including failures/cancellation) and
+`None` for empty groups. They report counts, means and population standard
+deviations for measured values, including per-question variation over seeds.
+Token counts of decoded thinking and final-answer segments are explicitly
+retokenized estimates, not exact generated-token partitions. Total native
+generated counts retain their source; observed usage may be incomplete on
+errors or cancellation. Use the per-attempt records to inspect uncertainty,
+quality, timing and reliability jointly, rather than ranking by a single
+mean. Interruption leaves the plan, existing complete journal rows and trace
+artifacts available; malformed journal records are rejected, not silently
+repaired. A sweep does not resume automatically.
+
+All recorded prompts and outputs are local, unredacted experiment data.
+Review them before sharing. Neither an experiment nor a summary modifies
+packaged model defaults. Use measured evidence and independent validation
+before proposing a separate model-profile change.

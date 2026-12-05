@@ -57,6 +57,7 @@ reopening an existing project preserves its saved setting.
 - [190 · Research-assistant capstone](./190_end_to_end_research_assistant.ipynb): Create a literature project from bundled example notes, evaluate offline retrieval and citations, and optionally run a complete RAG session.
 - [200 · Develop project types with an LLM](./200_develop_project_types_with_llm.ipynb): Specify, generate, review, validate, and evaluate a JSON project type using a reproducible reference draft.
 - [210 · Develop tools with an LLM](./210_develop_tools_with_llm.ipynb): Generate and test a bounded CSV statistics tool and bind it to a project type using only the public plugin API.
+- [220 · Evaluate LLM generation](./220_evaluate_llm_generation.ipynb): Plan independent sampling experiments and optionally measure completion, reliability, quality, cost and seed variability.
 
 ## Choose a learning path
 
@@ -75,6 +76,7 @@ reopening an existing project preserves its saved setting.
 | Design tools for research workflows | [180](./180_create_custom_tool.ipynb) | No for the main example; real-model section optional |
 | Apply and verify the complete research workflow | [190](./190_end_to_end_research_assistant.ipynb) | No for the core checks; chat and embedding models optional |
 | Develop plugins with an LLM | [200](./200_develop_project_types_with_llm.ipynb), [210](./210_develop_tools_with_llm.ipynb) | No for reference checks; external LLM optional |
+| Evaluate generation settings | [25](./25_llm_generation.ipynb), [220](./220_evaluate_llm_generation.ipynb) | No for planning; explicit inference optional |
 
 If you only want an introduction to KíLín as an end user, start with 10,
 20, and 140, then try the integrated example in 190. The intermediate

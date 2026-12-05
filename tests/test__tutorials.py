@@ -52,7 +52,7 @@ class TestTutorials(unittest.TestCase):
         items = notebooks()
         self.assertEqual(
             [int(item.name.split("_", 1)[0]) for item in items],
-            [10, 20, 25, *range(30, 220, 10)],
+            [10, 20, 25, *range(30, 230, 10)],
         )
         self.assertTrue((TUTORIALS / "README.md").is_file())
         for file in items:
@@ -513,3 +513,28 @@ class TestTutorials(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGenerationSweepTutorial(unittest.TestCase):
+    def test_planning_and_assessment_do_not_load_or_write_by_default(self):
+        notebook = json.loads((
+            TUTORIALS / "220_evaluate_llm_generation.ipynb"
+        ).read_text(encoding="utf-8"))
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            namespace = {"root": Path(directory), "Path": Path}
+            with (
+                patch("kilin.system_testing.sweep.create_llm",
+                      side_effect=AssertionError("Unexpected model load")),
+                patch.object(Path, "cwd", return_value=Path(directory)),
+            ):
+                for cell in notebook["cells"]:
+                    if (cell["cell_type"] != "code" or cell["id"] in {
+                        "llm-root", "llm-import-path", "llm-environment",
+                    }):
+                        continue
+                    exec(compile("".join(cell["source"]), cell["id"],
+                                 "exec"), namespace)
+            self.assertEqual(namespace["planned"], 8)
+            self.assertFalse(namespace["RUN_SWEEP"])
+            self.assertFalse(namespace["ALLOW_DOWNLOAD"])
+            self.assertFalse(namespace["OUTPUT"].exists())

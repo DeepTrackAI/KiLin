@@ -1142,6 +1142,28 @@ class LLM:
         )
         return result
 
+    def count_text_tokens(self, text: str) -> int | None:
+        """Retokenize decoded text without invoking model inference.
+
+        Parameters
+        ----------
+        text: str
+            Text to encode with this model's loaded tokenizer.
+
+        Returns
+        -------
+        int or None
+            Count of re-encoded tokens, or None when unavailable. This is
+            not an observation of the original generated token IDs.
+
+        """
+
+        if self.closed:
+            raise RuntimeError("This LLM is closed.")
+        if not isinstance(text, str):
+            raise ValueError("Expected text to tokenize.")
+        return _text_token_count(self._runtime.tokenizer, text)
+
     def close(self) -> None:
         """Close owned resources once when no generation is active.
 
