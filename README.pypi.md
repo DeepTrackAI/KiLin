@@ -159,18 +159,18 @@ covers setup, dependency and test requirements.
 
 ## Tutorials and documentation
 
-KíLín includes **21 progressive Jupyter notebooks** covering models,
+KíLín includes **23 progressive Jupyter notebooks** covering models,
 source processing, semantic/lexical/code retrieval, indexing, project chat,
 diagnostic traces, project types and source organization, conversation
 memory, custom tools, an end-to-end research assistant, and LLM-assisted
-plugin development.
+plugin development, independent LLM generation, and generation evaluation.
 
 Begin with the
 [complete tutorial guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/README.md),
 or start directly with
 [10 — Setup](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/10_setup.ipynb),
 [20 — Hugging Face models](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/20_huggingface_models.ipynb),
-and [140 — Project chat](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/140_project_chat.ipynb).
+and [150 — Project chat](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/tutorials/150_project_chat.ipynb).
 Some notebooks need previously downloaded models; others work offline with
 bundled examples.
 

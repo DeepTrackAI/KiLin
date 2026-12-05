@@ -1,6 +1,6 @@
 """A deterministic word counter for a Markdown file in workspace outputs.
 
-This example accompanies Tutorial 180. It uses no private KíLín imports,
+This example accompanies Tutorial 190. It uses no private KíLín imports,
 models or external services. It accepts an exact output basename.
 
 """

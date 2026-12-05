@@ -305,7 +305,7 @@ messages without an eligible matching question can also appear alone, with
 their separate turn identity and unverified status.
 
 For an executable, no-model illustration of these policies, see
-[Tutorial 170 — Conversation memory](../tutorials/170_conversation_memory.ipynb).
+[Tutorial 180 — Conversation memory](../tutorials/180_conversation_memory.ipynb).
 
 For non-historical questions, memory query formatting has its own
 instruction rather than reusing the source-evidence retrieval instruction.

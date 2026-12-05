@@ -795,7 +795,7 @@ A sweep uses the existing LLM call and trace interfaces rather than replaying
 an entire workspace. It is an explicitly launched, sequential experiment.
 It neither edits a project nor selects, retries or optimizes configurations
 on behalf of the researcher. Compare one variable at a time where possible.
-The [generation evaluation tutorial](../tutorials/220_evaluate_llm_generation.ipynb)
+The [generation evaluation tutorial](../tutorials/230_evaluate_llm_generation.ipynb)
 shows a small opt-in experiment using cached weights.
 
 ```python

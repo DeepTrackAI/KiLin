@@ -24,7 +24,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TUTORIALS = ROOT / "tutorials"
-DATA = TUTORIALS / "data" / "200_210_llm_plugins"
+DATA = TUTORIALS / "data" / "210_220_llm_plugins"
 TYPES = DATA / "project_types"
 BASE = TYPES / "tutorial-research-notes.json"
 CSV_TYPE = TYPES / "tutorial-research-notes-csv.json"
@@ -121,7 +121,7 @@ class TestLLMPluginTutorials(unittest.TestCase):
                             self.assertFalse(alias.name.startswith("kilin"))
 
     def test_notebooks_are_offline_first(self) -> None:
-        for number in (200, 210):
+        for number in (210, 220):
             path = next(TUTORIALS.glob(f"{number}_*.ipynb"))
             notebook = json.loads(path.read_text(encoding="utf-8"))
             code = "\n".join("".join(cell["source"])

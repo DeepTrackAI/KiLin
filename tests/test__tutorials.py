@@ -52,7 +52,7 @@ class TestTutorials(unittest.TestCase):
         items = notebooks()
         self.assertEqual(
             [int(item.name.split("_", 1)[0]) for item in items],
-            [10, 20, 25, *range(30, 230, 10)],
+            list(range(10, 240, 10)),
         )
         self.assertTrue((TUTORIALS / "README.md").is_file())
         for file in items:
@@ -90,14 +90,20 @@ class TestTutorials(unittest.TestCase):
                 last = "".join(notebook["cells"][-1]["source"])
                 self.assertTrue(first.startswith(f"# Tutorial {number} "))
                 self.assertIn(f"./{path.name}", guide)
+                self.assertRegex(
+                    guide,
+                    rf"\[{number} · [^\]]+\]\(\./{re.escape(path.name)}\)",
+                )
                 if index:
                     self.assertIn(f"./{items[index - 1].name}", last)
-                    self.assertIn("**Previous:**", last)
+                    previous = int(items[index - 1].name.split("_", 1)[0])
+                    self.assertIn(f"**Previous:** [Tutorial {previous} ", last)
                 else:
                     self.assertNotIn("**Previous:**", last)
                 if index < len(items) - 1:
                     self.assertIn(f"./{items[index + 1].name}", last)
-                    self.assertIn("**Next:**", last)
+                    following = int(items[index + 1].name.split("_", 1)[0])
+                    self.assertIn(f"**Next:** [Tutorial {following} ", last)
                 else:
                     self.assertNotIn("**Next:**", last)
 
@@ -138,7 +144,7 @@ class TestTutorials(unittest.TestCase):
     ) -> None:
         """Keep card examples independent of downloaded inference models."""
 
-        path = TUTORIALS / "130_source_cards.ipynb"
+        path = TUTORIALS / "140_source_cards.ipynb"
         document = json.loads(path.read_text(encoding="utf-8"))
         code = "\n".join(
             "".join(cell["source"])
@@ -162,7 +168,7 @@ class TestTutorials(unittest.TestCase):
         import kilin
 
         notebook = json.loads((
-            TUTORIALS / "25_llm_generation.ipynb"
+            TUTORIALS / "30_llm_generation.ipynb"
         ).read_text(encoding="utf-8"))
         code = "\n".join(
             "".join(cell["source"])
@@ -208,7 +214,7 @@ class TestTutorials(unittest.TestCase):
         import kilin
 
         notebook = json.loads((
-            TUTORIALS / "160_project_types.ipynb"
+            TUTORIALS / "170_project_types.ipynb"
         ).read_text(encoding="utf-8"))
         cells = [cell for cell in notebook["cells"]
                  if cell["id"].startswith("organization-")
@@ -248,7 +254,7 @@ class TestTutorials(unittest.TestCase):
         from kilin.project_type import project_type
 
         notebook = json.loads((
-            TUTORIALS / "160_project_types.ipynb"
+            TUTORIALS / "170_project_types.ipynb"
         ).read_text(encoding="utf-8"))
         cells = {cell["id"]: cell for cell in notebook["cells"]}
         namespace = {"project_type_literature": project_type("literature")}
@@ -276,7 +282,7 @@ class TestTutorials(unittest.TestCase):
     def test_capstone_bundled_corpus_and_model_gate(self) -> None:
         """Keep the capstone offline-first and its data complete."""
 
-        path = TUTORIALS / "190_end_to_end_research_assistant.ipynb"
+        path = TUTORIALS / "200_end_to_end_research_assistant.ipynb"
         notebook = json.loads(path.read_text(encoding="utf-8"))
         code = "\n".join(
             "".join(cell["source"])
@@ -294,7 +300,7 @@ class TestTutorials(unittest.TestCase):
         self.assertIn("allow_download", code)
         self.assertNotIn("download_model(", code)
 
-        source_dir = TUTORIALS / "data" / "190_research_pilot"
+        source_dir = TUTORIALS / "data" / "200_research_pilot"
         expected = {
             "study_plan.md", "automated_tracking.md",
             "manual_tracking.md", "interpretation.md",
@@ -310,7 +316,7 @@ class TestTutorials(unittest.TestCase):
                 )
 
     def test_optional_article_corpus_paths(self) -> None:
-        for number in (150, 180):
+        for number in (160, 190):
             file = next(TUTORIALS.glob(f"{number}_*.ipynb"))
             document = json.loads(file.read_text(encoding="utf-8"))
             code = "\n".join(
@@ -331,7 +337,7 @@ class TestTutorials(unittest.TestCase):
         """Keep the memory tutorial complete without model downloads."""
 
         notebook = json.loads((
-            TUTORIALS / "170_conversation_memory.ipynb"
+            TUTORIALS / "180_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
         code = "\n".join(
             "".join(cell["source"])
@@ -349,12 +355,18 @@ class TestTutorials(unittest.TestCase):
         self.assertNotIn("download_model(", code)
         self.assertNotIn("ChatSession(", code)
         self.assertNotIn("RAGSession(", code)
-        self.assertTrue((TUTORIALS / "180_tool_execution_flow.svg").is_file())
+        self.assertTrue((TUTORIALS / "190_tool_execution_flow.svg").is_file())
         self.assertFalse(
             (TUTORIALS / "170_tool_execution_flow.svg").exists()
         )
         self.assertFalse(
             (TUTORIALS / "data" / "180_research_pilot").exists()
+        )
+        self.assertFalse(
+            (TUTORIALS / "180_tool_execution_flow.svg").exists()
+        )
+        self.assertFalse(
+            (TUTORIALS / "data" / "190_research_pilot").exists()
         )
 
     def test_conversation_memory_tutorial_runs_without_models(self) -> None:
@@ -363,7 +375,7 @@ class TestTutorials(unittest.TestCase):
         from kilin.conversation_format import validate_conversation_payload
 
         notebook = json.loads((
-            TUTORIALS / "170_conversation_memory.ipynb"
+            TUTORIALS / "180_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             namespace = {"root": Path(directory), "Path": Path,
@@ -401,7 +413,7 @@ class TestTutorials(unittest.TestCase):
         """Save checkpoints through an aliased workspace parent."""
 
         notebook = json.loads((
-            TUTORIALS / "170_conversation_memory.ipynb"
+            TUTORIALS / "180_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             parent = Path(directory).resolve()
@@ -435,7 +447,7 @@ class TestTutorials(unittest.TestCase):
         import kilin
 
         notebook = json.loads((
-            TUTORIALS / "180_create_custom_tool.ipynb"
+            TUTORIALS / "190_create_custom_tool.ipynb"
         ).read_text(encoding="utf-8"))
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             root = Path(directory)
@@ -518,7 +530,7 @@ if __name__ == "__main__":
 class TestGenerationSweepTutorial(unittest.TestCase):
     def test_planning_and_assessment_do_not_load_or_write_by_default(self):
         notebook = json.loads((
-            TUTORIALS / "220_evaluate_llm_generation.ipynb"
+            TUTORIALS / "230_evaluate_llm_generation.ipynb"
         ).read_text(encoding="utf-8"))
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             namespace = {"root": Path(directory), "Path": Path}

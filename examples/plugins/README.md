@@ -9,7 +9,7 @@ trusted validation or installation. See the [authoring guide](../../docs/PLUGIN_
 | --- | --- | --- |
 | [repeat_question](tools/repeat_question/) | [repetition.json](project_types/repetition.json) | Minimal descriptor, settings parser, deterministic answer. |
 | [source_note](tools/source_note/) | [source-notes.json](project_types/source-notes.json) | Public data contracts, optional metadata, declared resource, recorded choice, exact evidence and unique output. |
-| [word_count](tools/word_count/) | [output-word-count.json](project_types/output-word-count.json) | Tutorial 180's bounded deterministic analysis of a Markdown output. |
+| [word_count](tools/word_count/) | [output-word-count.json](project_types/output-word-count.json) | Tutorial 190's bounded deterministic analysis of a Markdown output. |
 
 All example tools use the public tool API v1 and declare their individual
 version as `0.1.0`. Each example project type declares version `0.1.0` and
