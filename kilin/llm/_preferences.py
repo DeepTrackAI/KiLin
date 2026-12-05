@@ -38,7 +38,7 @@ from kilin.conversation_ownership import ConversationFileLock
 from kilin.trace_logging import NullTraceLogger, TraceSink
 
 from ._helpers import _check_bool, _check_temperature
-from ._sampling import defaults, normalize
+from ._sampling import DETECTION_DEFAULTS, defaults, normalize
 
 __all__ = ["read_llm_settings", "read_llm_overrides", "write_llm_overrides"]
 
@@ -242,7 +242,7 @@ def resolve_overrides(
 
     checked = {}
     diagnostics = []
-    supported = defaults(backend)
+    supported = defaults(backend).keys() | DETECTION_DEFAULTS.keys()
     for key, value in values.items():
         if key == "native_temperature":
             checked[key] = _check_temperature(value)

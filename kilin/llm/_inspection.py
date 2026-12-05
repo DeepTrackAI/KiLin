@@ -33,7 +33,7 @@ from ._core import LLM
 from ._helpers import _check_bool
 from ._preferences import override_revision, resolve_overrides
 from ._registry import describe_llm, _registry_or_default
-from ._sampling import active_sampling, normalize
+from ._sampling import DETECTION_DEFAULTS, active_sampling, normalize
 from ._types import GenerationSettings
 
 __all__ = ["inspect_llm_settings"]
@@ -177,6 +177,7 @@ def inspect_llm_settings(
                 if type(schema[bound]) is int:
                     schema[bound] = str(schema[bound])
         is_active = (key in active or key == "native_temperature"
+                     or (key in DETECTION_DEFAULTS and bool(applied))
                      or (key == "block_unrequested_cjk" and bool(applied)))
         rows.append({
             **schema, "value": value, "inherited": baseline,
@@ -191,7 +192,8 @@ def inspect_llm_settings(
             "activity": (
                 "invalid" if key in errors else
                 "inactive" if effective_mode != thinking or not is_active else
-                "conditional" if key == "block_unrequested_cjk" else
+                "conditional" if key in DETECTION_DEFAULTS or
+                key == "block_unrequested_cjk" else
                 "active"
             ),
             "error": errors.get(key), "supported": True,

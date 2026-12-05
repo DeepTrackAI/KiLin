@@ -656,6 +656,40 @@ represented exactly in JavaScript are referred to the trace rather than
 rounded.
 
 
+## Repetition detection
+
+`detect_repetition_thinking` (default true) and
+`detect_repetition_answer` (default false) are Boolean LLM controls, not
+native sampling penalties. Configure them in Settings → Models or through
+explicit instance/call overrides. Independent internal calls disable both
+unless explicitly requested. Neither native generation metadata nor
+sampling temperature activates or deactivates the detector.
+
+The shared initial `LLM.repetition_policy` checks a 512-token rolling window
+within each phase every 64 tokens. It computes the fraction of window tokens
+covered by 3-, 8- or 16-token sequences occurring at least 4, 3 or
+2 times, respectively. Three successive windows with a maximum density of
+at least 0.65 trigger termination (earliest 640 phase tokens). These are
+conservative initial heuristics, not empirically calibrated model profiles.
+The window and counters are reset at each delimiter; each LLM class may
+specialize the policy. Only generated tokens enter the detector.
+
+Default thinking-only detection requires reliable dedicated `<think>` and
+`</think>` added-token IDs and either an observed opener in generated tokens
+or a rendered prompt ending with an opener. Unknown phase formats are not
+silently inferred from the requested mode. Explicit answer detection also
+monitors unclassified output, so use it cautiously for tables, code or
+structured data. No arbitrary semantic repetition can be guaranteed to be
+detected. A Torch call decoding multiple sequences disables the detector.
+
+`GenerationResult.repetition` and the output trace report the observed
+phase, policy, window counts, density and availability. The distinct
+`repetition` finish reason is an incomplete response. `ChatSession.reply`
+retains `last_result` but raises `IncompleteModelResponse` without committing
+its text to history. Direct `LLM.generate` returns the structured incomplete
+result. Model resources and configured settings remain unchanged. No retry,
+parameter adjustment, or extra model inference is triggered.
+
 ## Related
 
 [Configuration](configuration.md),

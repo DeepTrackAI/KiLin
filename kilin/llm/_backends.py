@@ -56,9 +56,10 @@ from ._helpers import (
     _configured_context_size,
     _mlx_token_blocker,
 )
+from ._repetition import RepetitionMonitor
 from ._rng import mlx_sampler, torch_rng
 from ._sampling import (
-    FILTERS, SAMPLING_KEYS, active_sampling, defaults, model_defaults,
+    FILTERS, NATIVE_SAMPLING_KEYS, active_sampling, defaults, model_defaults,
 )
 from ._types import GenerationSettings, ModelSignature
 
@@ -106,6 +107,8 @@ class CallState:
         Consumer of input/output token deltas, including live MLX output.
     blocked_token_ids: tuple[int, ...], optional
         Cached vocabulary IDs selected for suppression on this call.
+    repetition: RepetitionMonitor | None, optional
+        Call-local phase tracker and detector owned by the LLM.
 
     """
 
@@ -115,6 +118,7 @@ class CallState:
     stop_requested: Callable[[], bool] | None = None
     usage_callback: Callable[[int, int], None] | None = None
     blocked_token_ids: tuple[int, ...] = ()
+    repetition: RepetitionMonitor | None = None
 
     def stopped(self) -> bool:
         """Return whether this call's caller has requested cancellation.
@@ -456,25 +460,60 @@ class MLXBackend(BackendRuntime):
         parts: list[str] = []
         generated = 0
         finish_reason = None
-        for response in mlx_lm.stream_generate(
+        observed_ids: list[int] = []
+        stream = mlx_lm.stream_generate(
             self.model,
             self.tokenizer,
             prompt=tokens,
             max_tokens=settings.max_new_tokens,
             sampler=sampler,
             **options,
-        ):
-            # Empty decoded fragments still represent generated tokens.
-            generated += 1
-            call.count(0, 1)
-            parts.append(response.text)
-            finish_reason = response.finish_reason
-            if call.token_callback is not None and response.text:
-                call.token_callback(response.text)
-            if call.stopped():
-                raise GenerationCancelled("Stopped by the user.")
+        )
+        try:
+            for response in stream:
+                # Empty decoded fragments still represent generated tokens.
+                generated += 1
+                call.count(0, 1)
+                parts.append(response.text)
+                finish_reason = response.finish_reason
+                if call.token_callback is not None and response.text:
+                    call.token_callback(response.text)
+                if call.stopped():
+                    raise GenerationCancelled("Stopped by the user.")
+                monitor = call.repetition
+                if (monitor is not None and monitor.unavailable is None
+                        and finish_reason is None):
+                    token = getattr(response, "token", None)
+                    if type(token) is not int:
+                        monitor.disable("Generated token ID is unavailable.")
+                    else:
+                        observed_ids.append(token)
+                        if monitor.observe(token):
+                            finish_reason = "repetition"
+                            break
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                close()
+        text = "".join(parts)
+        if finish_reason == "repetition":
+            # stream_generate normally finalizes its own detokenizer only
+            # at native EOS/length. The wrapper supplies a fresh instance;
+            # replay observed IDs locally to flush pending bytes, no inference.
+            detokenizer = self.tokenizer.detokenizer
+            for token in observed_ids:
+                detokenizer.add_token(token)
+            detokenizer.finalize()
+            finalized = detokenizer.text
+            if isinstance(finalized, str) and finalized.startswith(text):
+                remainder = finalized[len(text):]
+                if remainder and call.token_callback is not None:
+                    call.token_callback(remainder)
+                text = finalized
+            elif isinstance(finalized, str) and finalized:
+                text = finalized
         return BackendResult(
-            "".join(parts), finish_reason, generated, "generated_tokens"
+            text, finish_reason, generated, "generated_tokens"
         )
 
 
@@ -537,7 +576,7 @@ class TorchBackend(BackendRuntime):
         # rather than relying on None to override an existing native value.
         native = dict(settings.sampling)
         for key, value in native.items():
-            if key == "seed":
+            if key == "seed" or key not in NATIVE_SAMPLING_KEYS:
                 continue
             if settings.temperature == 0 and key in FILTERS:
                 # A native model may itself configure a stochastic filter.
@@ -552,10 +591,20 @@ class TorchBackend(BackendRuntime):
             options[key] = value
         if call.blocked_token_ids:
             options["suppress_tokens"] = list(call.blocked_token_ids)
-        if call.stop_requested is not None:
+        monitor = call.repetition
+        monitoring = monitor is not None and monitor.unavailable is None
+        eos = getattr(
+            getattr(self.model, "generation_config", None),
+            "eos_token_id", None
+        )
+        if eos is None:
+            eos = self.tokenizer.eos_token_id
+        eos_ids = set(eos if isinstance(eos, (list, tuple)) else [eos])
+        cursor = len(tokens)
+        if call.stop_requested is not None or monitoring:
 
             def stop(input_ids, scores, **kwargs):
-                """Return the current Stop predicate for every sequence.
+                """Stop for cancellation or detected phase-local repetition.
 
                 Parameters
                 ----------
@@ -573,8 +622,23 @@ class TorchBackend(BackendRuntime):
 
                 """
 
+                nonlocal cursor
+                stopped = call.stopped()
+                if not stopped and monitoring:
+                    if input_ids.shape[0] != 1:
+                        monitor.disable("Multiple decoding sequences.")
+                    elif (monitor.unavailable is None and
+                          input_ids.shape[1] - len(tokens) <
+                          settings.max_new_tokens):
+                        new = input_ids[0, cursor:].tolist()
+                        cursor = input_ids.shape[1]
+                        if not new or new[-1] not in eos_ids:
+                            for token in new:
+                                if monitor.observe(token):
+                                    stopped = True
+                                    break
                 return torch.full(
-                    (input_ids.shape[0],), call.stopped(),
+                    (input_ids.shape[0],), stopped,
                     dtype=torch.bool, device=input_ids.device,
                 )
 
@@ -586,18 +650,13 @@ class TorchBackend(BackendRuntime):
             raise GenerationCancelled("Stopped by the user.")
         generated = output[0, len(tokens):].tolist()
         call.count(0, len(generated))
-        eos = getattr(
-            getattr(self.model, "generation_config", None),
-            "eos_token_id", None
-        )
-        if eos is None:
-            eos = self.tokenizer.eos_token_id
-        eos_ids = set(eos if isinstance(eos, (list, tuple)) else [eos])
         ended_with_eos = bool(generated) and generated[-1] in eos_ids
         reached_budget = len(generated) >= settings.max_new_tokens
         finish_reason = (
             "length" if reached_budget and not ended_with_eos else "stop"
         )
+        if monitor is not None and monitor.detected:
+            finish_reason = "repetition"
         data: dict[str, object] = {
             "input_token_count": len(tokens),
             "output_token_count": len(generated),
@@ -831,7 +890,7 @@ def _inspect_native_sampling(
     if runtime.backend == "torch":
         native = getattr(runtime.model, "generation_config", None)
         backend_defaults = defaults("torch")
-        for name in SAMPLING_KEYS - {"seed"}:
+        for name in NATIVE_SAMPLING_KEYS - {"seed"}:
             value = _config_value(native, name)
             if type(value) in (bool, int, float, str) and (
                 name in raw_accepted or (

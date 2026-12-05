@@ -72,6 +72,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/llm/_preferences.py`](../kilin/llm/_preferences.py) | Persist sparse model/backend/mode overrides in each project. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_profiles.py`](../kilin/llm/_profiles.py) | Describe built-in model families and shared metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_registry.py`](../kilin/llm/_registry.py) | Select LLM behavior from explicit signatures with a generic fallback. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_repetition.py`](../kilin/llm/_repetition.py) | Monitor generated token repetition within identifiable phases. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_rng.py`](../kilin/llm/_rng.py) | Isolate explicitly seeded native inference calls. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_sampling.py`](../kilin/llm/_sampling.py) | Define and resolve the managed native sampling parameters. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_types.py`](../kilin/llm/_types.py) | Describe immutable generation settings, model metadata, and results. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
@@ -289,7 +290,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
 | GUI architecture | 13 |
-| Model management | 19 |
+| Model management | 20 |
 | Per-tool README | 59 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
@@ -304,7 +305,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 256.**
+**Total production Python modules: 257.**
 
 ## Non-Python resources and UI assets
 

@@ -41,6 +41,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Final, Literal, TypeAlias
 
+from kilin._model_completion import require_complete_reply
 from kilin.llm import GenerationResult, GenerationSettings, LLM
 from kilin.llm._preferences import read_llm_overrides, resolve_overrides
 from kilin.llm._sampling import normalize
@@ -446,6 +447,12 @@ class ChatSession:
             Stripped generated text, which may still require completion or
             application-specific validation.
 
+        Raises
+        ------
+        IncompleteModelResponse
+            If repetition detection stopped this call. The rejected result
+            remains available as ``last_result`` without a history commit.
+
         Notes
         -----
         Failures before a result leave history unchanged. History is committed
@@ -472,6 +479,8 @@ class ChatSession:
             """
 
             self.last_result = result
+            if result.finish_reason == "repetition":
+                return
             self.messages = [
                 *messages,
                 {"role": ASSISTANT_ROLE, "content": result.text},
@@ -490,6 +499,12 @@ class ChatSession:
             stop_requested=stop_requested,
             result_callback=commit,
         )
+        if result.finish_reason == "repetition":
+            require_complete_reply(
+                result.text, result.finish_reason,
+                prompt_opens_thinking=result.prompt_opens_thinking,
+                repetition_phase=dict(result.repetition).get("phase"),
+            )
         return result.text
 
     def generate(

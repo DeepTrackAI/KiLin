@@ -6954,6 +6954,14 @@ function renderTimeline(record, turn) {
       standard.textContent = `Standard temperature: ${project.standard_temperature}${project.standard_temperature_source ? ` (${project.standard_temperature_source})` : ""}`;
       generation.append(standard);
     }
+    const repetition = turn.parameters.generation_repetition;
+    if (repetition && typeof repetition === "object") {
+      const detector = document.createElement("div");
+      detector.textContent = repetition.unavailable
+        ? `Repetition detection unavailable: ${repetition.unavailable}`
+        : `Repetition: ${repetition.detected ? "detected" : "not detected"}; phase ${repetition.phase}; ${repetition.windows_checked} windows checked; peak density ${Number(repetition.peak_density).toFixed(2)}`;
+      generation.append(detector);
+    }
     const note = document.createElement("div");
     note.className = "hint";
     note.textContent = "Saved answer call. Full requested, resolved and applied records for all calls are in the conversation trace.";

@@ -97,6 +97,7 @@ class TestToolRecovery(unittest.TestCase):
             ("reference_check", "<think>done</think>Partial", "length"),
             ("reference_check", "<think>unfinished", "stop"),
             ("reference_check", "<think>done</think>", "stop"),
+            ("reference_check", "<think>repeat", "repetition"),
         ]
         for tool, text, finish in cases:
             with self.subTest(tool=tool, text=text, finish=finish):

@@ -58,7 +58,12 @@ _DEFAULTS = {
         "repetition_penalty": 1.0, "seed": None,
     },
 }
-SAMPLING_KEYS = frozenset(_DESCRIPTIONS)
+DETECTION_DEFAULTS = {
+    "detect_repetition_thinking": True,
+    "detect_repetition_answer": False,
+}
+NATIVE_SAMPLING_KEYS = frozenset(_DESCRIPTIONS)
+SAMPLING_KEYS = NATIVE_SAMPLING_KEYS | DETECTION_DEFAULTS.keys()
 FILTERS = ("top_p", "top_k", "min_p")
 PENALTIES = ("repetition_penalty", "presence_penalty", "frequency_penalty")
 
@@ -108,6 +113,17 @@ def definitions(backend: str) -> tuple[dict[str, object], ...]:
             minimum_exclusive=(
                 name == "repetition_penalty" and backend == "torch"
             ),
+        ))
+    for name, default in DETECTION_DEFAULTS.items():
+        description = (
+            "Stop sustained repetition inside identifiable thinking."
+            if name.endswith("thinking") else
+            "Stop sustained repetition outside identifiable thinking, "
+            "including output whose phase cannot be established."
+        )
+        result.append(dict(
+            name=name, kind="boolean", default=default,
+            description=description, group="Other generation settings",
         ))
     return tuple(result)
 
@@ -159,11 +175,17 @@ def normalize(
 
     if not isinstance(values, Mapping):
         raise ValueError("Sampling settings must be a mapping.")
-    supported = SAMPLING_KEYS if backend is None else _DEFAULTS[backend]
+    supported = (SAMPLING_KEYS if backend is None else
+                 _DEFAULTS[backend].keys() | DETECTION_DEFAULTS.keys())
     checked = {}
     for name, value in values.items():
         if name not in supported:
             raise ValueError(f"Unsupported sampling setting: {name}")
+        if name in DETECTION_DEFAULTS:
+            if type(value) is not bool:
+                raise ValueError(f"{name} must be a bool.")
+            checked[name] = value
+            continue
         if value is None and (
             name == "seed" or (name == "min_p" and backend != "mlx")
         ):
@@ -230,7 +252,8 @@ def model_defaults(
     accepted = {}
     diagnostics = []
     for name, value in recommendations.items():
-        if name not in SAMPLING_KEYS or name == "seed" or value is None:
+        if (name not in NATIVE_SAMPLING_KEYS
+                or name == "seed" or value is None):
             continue
         try:
             accepted.update(normalize(

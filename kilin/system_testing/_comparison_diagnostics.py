@@ -372,7 +372,7 @@ def _completion(tool: object, completion: object, *,
         status = "unknown"
     elif (a.get("valid") is False or failures or
           a.get("incomplete_items") or b.get("incomplete_items") or
-          finish_reason == "length"):
+          finish_reason in ("length", "repetition")):
         status = "incomplete"
     elif a.get("valid") is True or a.get("status") in (
             "completed", "complete", "success", "ok") or b.get("status") in (

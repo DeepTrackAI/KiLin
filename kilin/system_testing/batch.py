@@ -408,7 +408,7 @@ def _incomplete_answer(completion: object, finish: object) -> bool:
 
     """
     status = completion.get("status") if isinstance(completion, dict) else None
-    return finish == "length" or status in (
+    return finish in ("length", "repetition") or status in (
         "incomplete", "partial", "failed", "error", "cancelled", "aborted",
         "interrupted")
 

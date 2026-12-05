@@ -233,6 +233,7 @@ def thinking_is_open(text: str) -> bool:
 def require_complete_reply(
     text: str, finish_reason: str | None = None,
     *, prompt_opens_thinking: bool = False,
+    repetition_phase: str | None = None,
 ) -> None:
     """Require a complete final response before parsing or publishing it.
 
@@ -248,6 +249,9 @@ def require_complete_reply(
         Whether the rendered generation prompt ends in a thinking opener.
         Untagged output then belongs to an unfinished thinking block.
         Defaults to ``False``.
+    repetition_phase: str | None, optional
+        Observed phase when repetition stopped decoding, even if the native
+        decoder removed the thinking delimiter from the returned text.
 
     Raises
     ------
@@ -268,10 +272,19 @@ def require_complete_reply(
     """
 
     if (
-        prompt_opens_thinking
+        (prompt_opens_thinking or (finish_reason == "repetition"
+                                   and repetition_phase == "thinking"))
         and "<think>" not in text and "</think>" not in text
     ):
         text = "<think>" + text
+    if finish_reason == "repetition":
+        phase = ("thinking" if repetition_phase == "thinking" or
+                 thinking_is_open(text) else "output")
+        raise IncompleteModelResponse(
+            f"Generation stopped because repetitive {phase} was detected. "
+            "The partial output has been preserved.",
+            reason="repetition", finish_reason=finish_reason, raw_text=text,
+        )
     if finish_reason == "length":
         raise IncompleteModelResponse(
             "The model reached its output-token limit before finishing.",

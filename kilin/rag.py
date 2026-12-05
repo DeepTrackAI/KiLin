@@ -559,6 +559,9 @@ def _incomplete_answer(error: IncompleteModelResponse) -> str:
 
     """
 
+    if error.reason == "repetition":
+        return (f"{error} No reliable result was produced. "
+                "You can change the generation settings or retry manually.")
     return (
         f"This operation could not be completed. {error} "
         "No reliable result was produced; this is not a finding that "
@@ -3081,7 +3084,7 @@ class RAGSession:
                 finish_reason = getattr(
                     self.chat_session, "last_finish_reason", None
                 )
-                if finish_reason in ("length", "stop"):
+                if finish_reason in ("length", "stop", "repetition"):
                     effective["finish_reason"] = finish_reason
                 observed = getattr(
                     self.chat_session, "last_thinking_observed", None
@@ -3099,6 +3102,10 @@ class RAGSession:
                     effective["generation_project"] = dict(
                         result.project_configuration
                     )
+                    if result.repetition:
+                        effective["generation_repetition"] = dict(
+                            result.repetition
+                        )
                     effective["temperature_effective"] = (
                         result.resolved_settings.temperature
                     )
@@ -6244,6 +6251,11 @@ class RAGSession:
                     retain_incomplete_thinking(
                         error, f"Internal model call {len(model_calls)}"
                     )
+                    if (error.reason == "repetition"
+                            and incomplete_answers is not None):
+                        draft = strip_thinking(error.raw_text)
+                        if draft:
+                            incomplete_answers.append(draft)
                     if not (
                         attempt == 1
                         and call["thinking"]

@@ -178,6 +178,7 @@ class _FakeChat:
         result = SimpleNamespace(
             text=self.response,
             finish_reason=getattr(self, "last_finish_reason", None),
+            repetition=(),
             prompt_opens_thinking=getattr(
                 self, "_last_prompt_opens_thinking", False,
             ),

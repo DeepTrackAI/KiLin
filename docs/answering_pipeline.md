@@ -641,6 +641,16 @@ A changed visible outcome also requires review of the
 uncoordinated retry in each tool. Model substitutes do not establish native
 backend termination or token-callback behavior.
 
+## Repetition-terminated generation
+
+A repetition termination uses the existing incomplete-generation contract,
+with reason and finish reason `repetition`. It never constitutes a successful
+answer or a tool finding. The saved turn preserves rejected thinking and
+partial answer text separately from the notice. Incomplete history is not
+reintroduced into model prompts. Repetition never triggers the existing
+bounded token-limit-only tool retry. The user can retry or edit settings
+explicitly; no automatic recovery is performed.
+
 ## Related
 
 [Architecture](architecture.md),

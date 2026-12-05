@@ -59,8 +59,11 @@ from ._helpers import (
     _freeze_mapping,
     _text_token_count,
 )
+from ._repetition import (
+    RepetitionMonitor, RepetitionPolicy, thinking_markers,
+)
 from ._sampling import (
-    active_sampling, defaults, definitions, normalize,
+    DETECTION_DEFAULTS, active_sampling, defaults, definitions, normalize,
 )
 from ._types import (
     GenerationParameter,
@@ -112,6 +115,9 @@ class LLM:
     """
 
     thinking_capability: ClassVar[str] = "unknown"
+    # A family may specialize the deterministic thresholds without changing
+    # the adapters, settings schema, or conversation orchestration.
+    repetition_policy: ClassVar[RepetitionPolicy] = RepetitionPolicy()
 
     def __init__(
         self,
@@ -542,6 +548,12 @@ class LLM:
         backend = signature.backend
         native = defaults(backend)
         sources = {key: "backend_default" for key in native}
+        native.update(DETECTION_DEFAULTS if inherit else
+                      dict.fromkeys(DETECTION_DEFAULTS, False))
+        sources.update(dict.fromkeys(
+            DETECTION_DEFAULTS, "class_default" if inherit else
+            "independent_policy",
+        ))
         diagnostics = []
         if inherit or backend == "torch":
             native.update(recommendations)
@@ -612,6 +624,19 @@ class LLM:
             GenerationParameter(**definition)
             for definition in definitions(backend)
         )
+
+    def repetition_markers(self) -> tuple[int, int] | None:
+        """Return verified thinking marker IDs for this implementation.
+
+        Returns
+        -------
+        tuple[int, int] or None
+            Opening and closing IDs, or unknown. Subclasses may specialize
+            the phase protocol when it is supported by completion handling.
+
+        """
+
+        return thinking_markers(self._runtime.tokenizer)
 
     @property
     def sampling_defaults(self) -> dict[str, object]:
@@ -920,7 +945,11 @@ class LLM:
         arguments = deepcopy(arguments)
         tokenizer = self._runtime.tokenizer
         rendered_prompt = None
-        if sink.include_content:
+        detect_thinking = native["detect_repetition_thinking"]
+        detect_answer = native["detect_repetition_answer"]
+        markers = (self.repetition_markers()
+                   if detect_thinking or detect_answer else None)
+        if sink.include_content or markers is not None:
             try:
                 rendered_prompt = tokenizer.apply_chat_template(
                     checked, tokenize=False, **arguments
@@ -941,9 +970,22 @@ class LLM:
             and not _allows_cjk(language_context)
         )
         blocked = self._runtime.blocked_token_ids(block_cjk)
+        initial_thinking = (
+            rendered_prompt.rstrip().endswith("<think>")
+            if isinstance(rendered_prompt, str) else None
+        )
+        monitor = None
+        if detect_thinking or detect_answer:
+            monitor = RepetitionMonitor(
+                self.repetition_policy, markers, initial_thinking,
+                detect_thinking, detect_answer,
+            )
+            if markers is None and not detect_answer:
+                monitor.disable("Thinking delimiters are not reliable IDs.")
         call = CallState(
             sink, trace_turn_id, options["token_callback"],
             options["stop_requested"], options["usage_callback"], blocked,
+            monitor,
         )
         generation = {
             "temperature": resolved.temperature,
@@ -954,6 +996,11 @@ class LLM:
             "cjk_suppressed_token_count": len(blocked),
             **active_sampling(native, self.backend, resolved.temperature),
         }
+        if monitor is not None and monitor.unavailable is None:
+            generation["detect_repetition_thinking"] = bool(
+                detect_thinking and markers is not None
+            )
+            generation["detect_repetition_answer"] = detect_answer
         descriptor = self.descriptor
         current_user = int(checked[-1]["role"] == "user")
         input_data: dict[str, object] = {
@@ -1019,10 +1066,11 @@ class LLM:
         answer = output.text
         prompt_opens = False
         if (
-            isinstance(answer, str) and answer.strip()
+            isinstance(answer, str)
+            and (answer.strip() or output.finish_reason == "repetition")
             and "<think>" not in answer and "</think>" not in answer
         ):
-            if not sink.include_content:
+            if not sink.include_content and rendered_prompt is None:
                 try:
                     rendered_prompt = tokenizer.apply_chat_template(
                         checked, tokenize=False, **arguments
@@ -1033,7 +1081,8 @@ class LLM:
                 isinstance(rendered_prompt, str)
                 and rendered_prompt.rstrip().endswith("<think>")
             )
-        if not isinstance(answer, str) or not answer.strip():
+        if (not isinstance(answer, str) or
+                (not answer.strip() and output.finish_reason != "repetition")):
             raise IncompleteModelResponse(
                 "The model returned no text.", reason="empty_answer",
                 finish_reason=output.finish_reason,
@@ -1048,9 +1097,12 @@ class LLM:
                 else "unavailable"
             )
         text = answer.strip()
+        repetition = monitor.report() if monitor is not None else {}
         result = GenerationResult(
             text=text, raw_text=answer, finish_reason=output.finish_reason,
-            thinking_observed=(prompt_opens or bool(extract_thinking(text))),
+            thinking_observed=(prompt_opens or bool(extract_thinking(text))
+                               or (repetition.get("detected", False) and
+                                   repetition.get("phase") == "thinking")),
             prompt_opens_thinking=prompt_opens, input_token_count=len(tokens),
             output_token_count=count, output_token_count_source=count_source,
             requested_settings=requested, resolved_settings=resolved,
@@ -1064,6 +1116,7 @@ class LLM:
             selection_reason=descriptor.selection_reason,
             sampling_diagnostics=tuple(diagnostics),
             project_configuration=_freeze_mapping(project_context),
+            repetition=_freeze_mapping(repetition),
         )
         if options["result_callback"] is not None:
             options["result_callback"](result)
@@ -1074,6 +1127,7 @@ class LLM:
             "output_token_count_source": count_source,
             "finish_reason": result.finish_reason,
             "thinking_observed": result.thinking_observed,
+            "repetition": repetition,
             "character_count": len(text),
             "generation_duration_ms": round(duration, 3),
             "reply_duration_ms": round((perf_counter() - started) * 1000, 3),

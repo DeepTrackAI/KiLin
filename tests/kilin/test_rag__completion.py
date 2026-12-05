@@ -62,6 +62,23 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertIn("</think>", "".join(streamed))
         session.chat_session.reply.assert_called_once()
 
+    def test_repetition_is_saved_as_incomplete_without_retry(self):
+        session = _session()
+        session.chat_session.reply.return_value = "<think>Repeated draft"
+        session.chat_session.last_finish_reason = "repetition"
+        with _answer_patches(session, _intent()):
+            answer = session.ask("Question", use_router=False)
+        turn = session.turns[-1]
+        self.assertIn("repetitive thinking", answer)
+        self.assertEqual(turn.parameters["completion"]["reason"],
+                         "repetition")
+        self.assertEqual(turn.parameters["incomplete_thinking"],
+                         "Repeated draft")
+        self.assertEqual(turn.parameters["finish_reason"], "repetition")
+        self.assertEqual(rag.history_messages(session.turns, [1]), [])
+        self.assertEqual(turn.evidence, ())
+        session.chat_session.reply.assert_called_once()
+
     def test_implicit_thinking_is_retained_on_stop_or_length(self) -> None:
         """A template opener can be absent from the generated text."""
 

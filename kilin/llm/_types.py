@@ -365,6 +365,8 @@ class GenerationResult:
         Diagnostics for unavailable or invalid model sampling recommendations.
     project_configuration: tuple, optional
         Standard temperature, effective mode and saved override provenance.
+    repetition: tuple, optional
+        Detection policy, phase, statistics and termination observations.
 
     Notes
     -----
@@ -395,6 +397,7 @@ class GenerationResult:
     selection_reason: str = "explicit"
     sampling_diagnostics: tuple[str, ...] = ()
     project_configuration: tuple[tuple[str, object], ...] = ()
+    repetition: tuple[tuple[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         """Copy nested value records into immutable generation observations.
@@ -406,7 +409,7 @@ class GenerationResult:
         )
         for name in (
             "settings_sources", "applied_settings", "template_arguments",
-            "project_configuration",
+            "project_configuration", "repetition",
         ):
             value = _freeze_mapping(dict(getattr(self, name)))
             object.__setattr__(self, name, value)

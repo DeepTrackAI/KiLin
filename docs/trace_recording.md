@@ -344,6 +344,16 @@ or lock ownership changes, also follow
 Timing optimization must not silently weaken checkpoint or diagnostic
 visibility guarantees.
 
+## Repetition observations
+
+The model output event may carry a `repetition` record with detector policy,
+phase, availability, generated-token observations, window counts and density.
+A finish reason of `repetition` denotes an incomplete generation. Saved
+ordinary answers retain the corresponding `generation_repetition` metadata;
+individual tool-call observations remain in the full execution trace.
+Resolved detection flags are distinct from native sampling penalties. The
+observations refer to the recorded call, not the current model preferences.
+
 ## Related
 
 [Conversation ownership](conversation_ownership.md), [Answering](answering_pipeline.md),
