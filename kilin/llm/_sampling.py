@@ -102,6 +102,9 @@ def definitions(backend: str) -> tuple[dict[str, object], ...]:
             name=name, kind="integer" if integer else "number",
             default=default, description=description, minimum=minimum,
             maximum=maximum, nullable=default is None,
+            group=("Sampling" if name in FILTERS else
+                   "Other generation settings" if name == "seed" else
+                   "Penalties"),
             minimum_exclusive=(
                 name == "repetition_penalty" and backend == "torch"
             ),

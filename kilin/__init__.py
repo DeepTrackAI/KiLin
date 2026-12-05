@@ -79,6 +79,7 @@ from .llm import (
     read_llm_overrides,
     write_llm_overrides,
     describe_llm,
+    inspect_llm_settings,
 )
 from .model_defaults import (
     DEFAULT_CHAT_MODEL_MLX,
@@ -484,6 +485,7 @@ __all__ = [
     "compare_repository_manifests",
     "create_llm",
     "describe_llm",
+    "inspect_llm_settings",
     "detect_repository_changes",
     "download_model",
     "expand_retrieval_context",

@@ -241,5 +241,40 @@ console.log("live steps passed");
         self.assertIn("live steps passed", result.stdout)
 
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_generation_preview_uses_recorded_settings_only(self):
+        """Show actual saved settings even without timing or token usage."""
+        source = _APP.read_text(encoding="utf-8")
+        script = r"""
+const assert = require("node:assert/strict");
+const document = { createElement: type => ({
+  type, children: [], textContent: "", className: "",
+  append(...nodes) { this.children.push(...nodes); },
+}) };
+const usageSum = () => 0;
+const formatDuration = ms => String(ms);
+const formatTokens = n => String(n);
+"""
+        script += _function(source, "appendTimelineRows")
+        script += _function(source, "renderTimeline")
+        script += r"""
+const line = renderTimeline(null, {parameters: {
+  generation_applied: {temperature: 0.7, top_p: 0.9, seed: 2**63},
+  generation_provenance: {temperature: "project_override",
+    top_p: "family_profile", seed: "project_override"},
+  generation_project: {standard_temperature: 1,
+    standard_temperature_source: "project"},
+}});
+const text = el => [el.textContent, ...el.children.map(text)].join(" ");
+assert.match(text(line), /temperature: 0.7 \(project_override\)/);
+assert.match(text(line), /top p: 0.9 \(family_profile\)/);
+assert.match(text(line), /seed: Exact integer in trace file/);
+assert.match(text(line), /Standard temperature: 1 \(project\)/);
+assert.equal(renderTimeline(null, {parameters: {}}), null);
+"""
+        result = run_node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

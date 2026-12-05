@@ -288,6 +288,22 @@ suites, plus the relevant source/model/reference tests. Native dialogs,
 rendering and PDF behavior still require isolated supported-host checks,
 including the opt-in [WebEngine smoke suite](../tests/kilin/gui/test__webengine_smoke.py).
 
+## Answer generation model settings
+
+The existing Models tab hosts a schema-driven answer generation editor.
+`model_generation_panel.js` stages sparse edits while the engine delegates
+inspection, defaults, activation, validation and atomic record replacement
+to the LLM core. The editor can inspect cached metadata for either backend
+without native runtime availability; it uses an already loaded instance
+only when the model and backend match. It keeps its selected mode separate
+from the project's answering preference. Unavailable metadata is marked
+provisional. Request identity and record revision protect against stale
+responses and conflicting saves. Creation drafts use JSON text so integer
+seeds survive the web bridge unchanged. The main effort popup shares the
+existing project answer-settings save queue for thinking, temperature and
+output tokens, and links to this editor. Saved answer timelines show the
+recorded native settings and provenance without recomputing defaults.
+
 ## Source-card project controls
 
 The Models panel includes independent source-card generation models for MLX

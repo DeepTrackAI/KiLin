@@ -310,6 +310,7 @@ class LLM:
                 self._runtime.native_sampling.items()
             )),
             sampling_diagnostics=self.sampling_diagnostics,
+            vocabulary_size=self._runtime.vocabulary_size,
             recommended_nonthinking_temperature=(
                 cls.advisory_temperature(self.signature, False)
             ),
@@ -508,6 +509,62 @@ class LLM:
         }
 
     @classmethod
+    def resolve_sampling_defaults(
+        cls, signature: ModelSignature, thinking: bool,
+        recommendations: Mapping[str, object],
+        recommendation_sources: Mapping[str, str], *,
+        vocabulary_size: int | None = None, inherit: bool = True,
+    ) -> tuple[dict, dict, list[str]]:
+        """Resolve native and profile defaults before explicit overrides.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Reliable loaded or cached model identity and format evidence.
+        thinking: bool
+            Requested thinking mode.
+        recommendations: mapping of str to object
+            Validated native recommendations from the selected revision.
+        recommendation_sources: mapping of str to str
+            Provenance labels of the native recommendations.
+        vocabulary_size: int | None, optional
+            Known vocabulary bound used to validate profile values.
+        inherit: bool, optional
+            Whether to use model profiles rather than independent policy.
+
+        Returns
+        -------
+        tuple[dict, dict, list[str]]
+            Resolved defaults, their provenance, and diagnostics.
+
+        """
+
+        backend = signature.backend
+        native = defaults(backend)
+        sources = {key: "backend_default" for key in native}
+        diagnostics = []
+        if inherit or backend == "torch":
+            native.update(recommendations)
+            sources.update(recommendation_sources)
+        if inherit and cls.capability(signature) != "unknown":
+            mode = cls.sampling_mode(signature, thinking)
+            for label, profile in (
+                ("family_profile", cls.recommended_sampling(mode, backend)),
+                ("model_profile", cls.model_recommendations(signature, mode)),
+            ):
+                for name, value in profile.items():
+                    try:
+                        native.update(normalize(
+                            {name: value}, backend,
+                            vocabulary_size=vocabulary_size,
+                        ))
+                    except ValueError as error:
+                        diagnostics.append(f"Ignored {label}: {error}")
+                    else:
+                        sources[name] = label
+        return native, sources, diagnostics
+
+    @classmethod
     def parameter_schema(
         cls, backend: str | None = None,
     ) -> tuple[GenerationParameter, ...]:
@@ -534,7 +591,7 @@ class LLM:
                 "temperature", "number", 0.0,
                 "Finite nonnegative native temperature; zero disables "
                 "sampling through the existing backend policy.",
-                minimum=0,
+                minimum=0, group="Sampling",
             ),
             GenerationParameter(
                 "max_new_tokens", "integer", None,
@@ -568,6 +625,12 @@ class LLM:
         """
 
         return {**defaults(self.backend), **self._runtime.native_sampling}
+
+    @property
+    def native_recommendation_sources(self) -> dict[str, str]:
+        """Return native recommendation provenance from the loaded model."""
+
+        return dict(self._runtime.native_sampling_sources)
 
     @property
     def sampling_diagnostics(self) -> tuple[str, ...]:
@@ -812,34 +875,17 @@ class LLM:
         self.validate_generation(requested)
         # Internal calls preserve F1's native sampling behavior: Torch
         # inherited model defaults, MLX did not import recommendations.
-        native = defaults(self.backend)
-        sources = {key: "backend_default" for key in native}
-        if inherit or self.backend == "torch":
-            native.update(self._runtime.native_sampling)
-            sources.update(self._runtime.native_sampling_sources)
-        diagnostics = list(self.sampling_diagnostics)
         project_context = options["_project_context"] or {}
-        diagnostics.extend(project_context.get("diagnostics", ()))
-        if inherit and self.capability(self.signature) != "unknown":
-            mode = self.sampling_mode(self.signature, requested.thinking)
-            for label, recommendations in (
-                ("family_profile", self.recommended_sampling(
-                    mode, self.backend
-                )),
-                ("model_profile", self.model_recommendations(
-                    self.signature, mode
-                )),
-            ):
-                for name, value in recommendations.items():
-                    try:
-                        native.update(normalize(
-                            {name: value}, self.backend,
-                            vocabulary_size=self._runtime.vocabulary_size,
-                        ))
-                    except ValueError as error:
-                        diagnostics.append(f"Ignored {label}: {error}")
-                    else:
-                        sources[name] = label
+        native, sources, diagnostics = self.resolve_sampling_defaults(
+            self.signature, requested.thinking,
+            self._runtime.native_sampling,
+            self._runtime.native_sampling_sources,
+            vocabulary_size=self._runtime.vocabulary_size,
+            inherit=inherit,
+        )
+        diagnostics = (list(self.sampling_diagnostics)
+                       + list(project_context.get("diagnostics", ()))
+                       + diagnostics)
         native.update(dict(requested.sampling))
         sources.update(origins)
         checked = _checked_messages(messages)

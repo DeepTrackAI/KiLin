@@ -484,6 +484,20 @@ where possible and the GUI asks for inspection and reopening. Rollback
 covers the profile file, **not** every intermediate index artifact; those
 are validated when the project reopens.
 
+In Models, **Answer generation settings** inspects and configures one
+answer model, backend and thinking mode without selecting it, loading
+weights or downloading files. The parameter groups and validation rules
+come from the LLM core. Inherited values are read-only until Override is
+selected; Reset removes that override. Save validates the entire selected
+record atomically. Cancel edits discards only unsaved changes; switching
+records or closing Settings asks before discarding them. Overrides are
+stored in the current project's `llm_settings.json`, or held as a validated
+draft for the next new project. The effort popup keeps the simple thinking,
+standard temperature and maximum output-token controls and links to Models.
+A native-temperature override is shown there instead of silently changing
+the project temperature. Recorded answer settings are inspectable in the
+answer timeline; the full configuration for each inference is in its trace.
+
 Settings field labels and ⓘ help popovers come from the core and
 registered tools' `settings_info.json` resources. The desktop GUI receives
 these descriptions through the existing engine protocol; it does not

@@ -34,6 +34,7 @@ True
 """
 
 from ._core import GenericLLM, LLM
+from ._inspection import inspect_llm_settings
 from ._preferences import (
     read_llm_settings, read_llm_overrides, write_llm_overrides,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "Qwen38LLM",
     "create_llm",
     "describe_llm",
+    "inspect_llm_settings",
     "LLMRegistry",
     "GenerationParameter",
     "GenerationSettings",

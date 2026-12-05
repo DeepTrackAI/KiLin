@@ -615,8 +615,45 @@ The standalone LLM API continues to accept native temperatures. Use
 call override, mutually exclusive with its standard `temperature` argument
 in project-bound conversations. Pass `sampling={"top_p": 0.9}` to override
 advanced native values for a single conversation call.
-The full advanced GUI editor is not yet provided in F3; the core read/write
-API exposes these settings independently of model loading.
+The Settings → Models panel exposes these settings using the same semantic
+parameter schema and native/profile default resolver used during inference.
+Select an answer model, backend and thinking mode independently of the
+active chat. Opening the editor reads only cached metadata or an existing
+matching runtime; it never loads weights or downloads files. Missing
+metadata is provisional, and loaded-model constraints are revalidated
+before inference.
+
+```python
+values = kilin.read_llm_overrides(project.root, model_id, "mlx", True)
+preview = kilin.inspect_llm_settings(model_id, "mlx", True, 1.0, values)
+for row in preview["parameters"]:
+    print(row["name"], row.get("source"), row.get("activity"))
+```
+
+The preview reports the model identity, known revision, implementation,
+thinking capability, inherited and recommended values, override presence,
+and conditional activity. Unsupported saved entries remain inspectable and
+removable; invalid entries must be corrected or reset. Preview activity is
+not a claim that a particular inference used those values. Integer inputs
+and bounds use decimal strings in the editor schema to preserve exact
+64-bit seeds across the web bridge.
+
+Only explicit edits are staged. **Save model settings** validates the whole
+sparse record and checks its revision under the project write lock. Reset
+removes override keys rather than copying inherited values. Other models,
+backends and modes remain unchanged. Before project creation the same
+editor stages a validated draft for the next new project. These choices do
+not change the application-wide model catalog or independent internal-call
+policies. The quick menu retains thinking, active standard temperature and
+maximum output tokens, with a shortcut to Models settings. The standard
+temperature control is disabled for an active native-temperature override.
+
+Saved answers expose their recorded applied settings and provenance in the
+answer timeline. All calls retain their complete requested, resolved and
+applied configuration in trace files; the timeline does not attempt to
+reconstruct settings that were not recorded. Large integers that cannot be
+represented exactly in JavaScript are referred to the trace rather than
+rounded.
 
 
 ## Related

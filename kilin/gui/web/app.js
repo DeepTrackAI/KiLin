@@ -1386,6 +1386,37 @@ function restoreDefaultModels(role) {
 }
 
 /**
+ * Return the selected answering model and available inspection identities.
+ */
+function modelGenerationContext() {
+  const levels = currentLevels();
+  const selected = activeBackend === "mlx" ? levels[selectedModelLevel]?.model
+    : byId("chat-model").value;
+  const models = {};
+  for (const backend of ["mlx", "torch"]) {
+    const ids = new Set((savedLevels[backend] || defaultLevels[backend] || [])
+      .map((level) => level.model));
+    if (profile?.[`chat_${backend}`]) ids.add(profile[`chat_${backend}`]);
+    for (const choice of modelChoices) {
+      if (choice.backend === backend && choice.role === "chat") ids.add(choice.model_id);
+    }
+    for (const id of roleModelIds("chat", "")) ids.add(id);
+    for (const [id, records] of Object.entries(savedLLMOverrides)) {
+      if (records[backend]) ids.add(id);
+    }
+    if (backend === activeBackend && selected) ids.add(selected);
+    models[backend] = [...ids].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }
+  const settings = answerSettingsSave.queued || answerSettingsSave.pending?.settings
+    || confirmedAnswerSettings();
+  return { project: ready ? openProjectPath : "", backend: activeBackend,
+    model_id: selected, thinking: settings.thinking, models,
+    available: Boolean(profile && bridge && !answerSettingsSave.uncertain),
+    block_unrequested_cjk: profile?.block_unrequested_cjk ?? true,
+    temperatures: [settings.nonthinking_temperature, settings.thinking_temperature] };
+}
+
+/**
  * Show one Settings tab and hide the sections of the others.
  *
  * @param name Project settings tab name.
@@ -1411,6 +1442,7 @@ function showSettingsTab(name) {
   for (const section of document.querySelectorAll("#models-panel [data-settings-tab]")) {
     section.classList.toggle("tab-hidden", section.dataset.settingsTab !== name);
   }
+  globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -2538,7 +2570,8 @@ async function saveIndexCapabilities(restore = false) {
  * Render and open the models panel, then focus its close control.
  */
 function openModels() {
-  if (byId("models-panel").classList.contains("hidden")) {
+  const opening = byId("models-panel").classList.contains("hidden");
+  if (opening) {
     clearSettingsStatus();
     // An open project's saved values, not an edit left unsaved earlier.
     if (ready && profile) showIndexingFields();
@@ -2562,6 +2595,8 @@ function openModels() {
   byId("close-models").focus();
   globalThis.kilinPluginPanel?.opened();
   globalThis.kilinVersionPanel?.opened();
+  if (opening) globalThis.kilinModelGenerationPanel?.opened();
+  else globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -2605,6 +2640,7 @@ function modelEditsPending() {
  * Close the model settings panel and refresh source-drop bounds.
  */
 function hideModels() {
+  globalThis.kilinModelGenerationPanel?.closed();
   dismissSettingsHelp();
   setupCompletionVisible = false;
   byId("models-panel").classList.add("hidden");
@@ -2950,11 +2986,20 @@ function pointToSourceControls(turn) {
 }
 
 /**
- * Close Settings; every change has been saved when it was made. Until the
- * projects folder and terms of use are confirmed, Settings stays open.
+ * Close Settings after immediate saves and explicit model-editor changes.
+ * Until the projects folder and terms of use are confirmed, stay open.
  */
 function closeModels() {
   if (!folderConfirmed || !termsAccepted) return remindSetupConfirmations();
+  const editor = globalThis.kilinModelGenerationPanel;
+  if (editor?.saving()) { editor.status("Saving model settings…"); return; }
+  if (editor?.dirty()) {
+    const selection = editor.selection;
+    editor.confirmDiscard().then((discard) => {
+      if (discard && selection === editor.selection) { editor.discard(); closeModels(); }
+    });
+    return;
+  }
   if (document.activeElement?.matches(".model-id-input")) document.activeElement.blur();
   // A save still running closes Settings once it is done.
   if (applyingModels) closeAfterModelsApply = true;
@@ -3116,6 +3161,7 @@ function showModelFields() {
   renderEffortPicker();
   refreshModelStatus();
   if (!byId("models-panel").classList.contains("hidden")) renderModelsPanel();
+  globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -3217,6 +3263,8 @@ function collectSettings() {
     _gui_search_depth: [...currentDepth()],
     _gui_router_models: { [activeBackend]: currentRouter() },
     _gui_source_cards: sourceCardValues(),
+    ...(globalThis.kilinModelGenerationPanel?.creationDraft !== undefined
+        ? { _gui_llm_settings: globalThis.kilinModelGenerationPanel.creationDraft } : {}),
     chat_mlx: profile.chat_mlx, chat_torch: profile.chat_torch,
     embedding_mlx: profile.embedding_mlx, embedding_torch: profile.embedding_torch,
     query_format: byId("query-format").value,
@@ -3377,6 +3425,7 @@ function sameAnswerSettings(left, right) {
 function displayAnswerSettings(settings) {
   byId("temperature").value = settings.temperature;
   byId("max-new-tokens").value = settings.max_new_tokens ?? "";
+  if (byId("effort-max-new-tokens")) byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
   byId("thinking").checked = settings.thinking;
   renderEffortPicker();
 }
@@ -3553,6 +3602,7 @@ function saveAnswerNumbers(event) {
   }
   queueAnswerSettings({ ...snapshot });
   byId("effort-temperature").value = byId("temperature").value;
+  if (byId("effort-max-new-tokens")) byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
 }
 
 /**
@@ -4519,7 +4569,7 @@ function setBusy(value, message = "") {
   const answering = value && ready && activity.classList.contains("answer-progress");
   byId("question-form").classList.toggle("composer-disabled", value && !answering);
   byId("question-form").setAttribute("aria-busy", String(value));
-  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature"]) {
+  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature", "effort-max-new-tokens"]) {
     byId(id).disabled = value || !ready
       || (id === "effort-temperature" && byId(id).dataset.nativeOverride === "true");
   }
@@ -4557,6 +4607,7 @@ function setBusy(value, message = "") {
   globalThis.kilinPluginPanel?.refreshIfOpen();
   globalThis.kilinVersionPanel?.refreshIfOpen();
   globalThis.kilinSourceOrganizationPanel?.updateControls();
+  globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -6628,14 +6679,21 @@ function renderEffortPicker() {
     : byId("chat-model").value;
   showThinkingSwitch(model);
   byId("effort-temperature").value = byId("temperature").value;
+  if (byId("effort-max-new-tokens")) {
+    byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
+    byId("effort-max-new-tokens").disabled = busy || !ready;
+  }
   const mode = byId("thinking").checked ? "thinking" : "nonthinking";
-  const override = savedLLMOverrides[model]?.[activeBackend]?.[mode]?.native_temperature;
-  const overridden = typeof override === "number" && Number.isFinite(override);
+  const record = savedLLMOverrides[model]?.[activeBackend]?.[mode] || {};
+  const override = record.native_temperature;
+  const overridden = Object.prototype.hasOwnProperty.call(record, "native_temperature");
+  const validOverride = typeof override === "number" && Number.isFinite(override) && override >= 0;
   byId("effort-temperature").dataset.nativeOverride = String(overridden);
   byId("temperature").dataset.nativeOverride = String(overridden);
   byId("effort-temperature").disabled = busy || !ready || overridden;
   byId("temperature").disabled = busy || overridden;
-  const label = overridden ? `Native temperature override: ${override}` : "";
+  const label = overridden ? validOverride ? `Native temperature override: ${override}`
+    : "Invalid native temperature override. Correct or reset it in Models settings." : "";
   byId("effort-native-temperature-note").textContent = label;
   byId("native-temperature-note").textContent = label;
   for (const [kind, index] of [["model", selectedModelLevel], ["depth", selectedDepthStep]]) {
@@ -6816,14 +6874,16 @@ function appendTimelineRows(list, steps, running = false) {
 function renderTimeline(record, turn) {
   const usage = turn.parameters?.usage;
   const tokens = usageSum(usage);
-  if (!record && !tokens) return null;
+  const applied = turn.parameters?.generation_applied;
+  const hasApplied = applied && typeof applied === "object" && !Array.isArray(applied);
+  if (!record && !tokens && !hasApplied) return null;
   const details = document.createElement("details");
   details.className = "answer-duration";
   const summary = document.createElement("summary");
   summary.textContent = [
     record ? `Took ${formatDuration(record.elapsed_ms)}` : "",
     tokens ? `${formatTokens(tokens)} tokens` : "",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(" · ") || "Recorded generation settings";
   if (tokens) {
     summary.title = `${usage.input_tokens.toLocaleString()} tokens read, ${usage.output_tokens.toLocaleString()} written`;
   }
@@ -6872,6 +6932,34 @@ function renderTimeline(record, turn) {
       modelRow.append(modelLabel);
       list.append(modelRow);
     }
+  }
+  if (hasApplied) {
+    const row = document.createElement("li");
+    row.className = "timeline-model";
+    const generation = document.createElement("details");
+    const heading = document.createElement("summary");
+    heading.textContent = "Recorded generation settings";
+    generation.append(heading);
+    const project = turn.parameters.generation_project || {};
+    const origins = turn.parameters.generation_provenance || {};
+    for (const [key, value] of Object.entries({ ...applied })) {
+      const setting = document.createElement("div");
+      const display = typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)
+        ? "Exact integer in trace file" : value == null ? "Unset" : String(value);
+      setting.textContent = `${key.replaceAll("_", " ")}: ${display}${origins[key] ? ` (${origins[key]})` : ""}`;
+      generation.append(setting);
+    }
+    if (typeof project.standard_temperature === "number") {
+      const standard = document.createElement("div");
+      standard.textContent = `Standard temperature: ${project.standard_temperature}${project.standard_temperature_source ? ` (${project.standard_temperature_source})` : ""}`;
+      generation.append(standard);
+    }
+    const note = document.createElement("div");
+    note.className = "hint";
+    note.textContent = "Saved answer call. Full requested, resolved and applied records for all calls are in the conversation trace.";
+    generation.append(note);
+    row.append(generation);
+    list.append(row);
   }
   details.append(summary, list);
   return details;
@@ -7726,10 +7814,14 @@ function onEvent(raw) {
     renderModelsPanel();
     if (closeAfterModelsApply) hideModels();
     closeAfterModelsApply = false;
+  } else if (data.event === "model_generation_settings") {
+    globalThis.kilinModelGenerationPanel?.accept(data);
   } else if (data.event === "answer_settings_saved") {
     answerSettingsSaved(data);
+    globalThis.kilinModelGenerationPanel?.refreshIfOpen();
   } else if (data.event === "answer_settings_failed") {
     answerSettingsFailed(data);
+    globalThis.kilinModelGenerationPanel?.refreshIfOpen();
   } else if (data.event === "source_cards_applied"
       || data.event === "source_cards_regenerated") {
     applyingSourceCards = false;
@@ -7996,6 +8088,7 @@ function onEvent(raw) {
     updateFloatingHeader();
     setBusy(false);
   } else if (data.event === "stopped") {
+    globalThis.kilinModelGenerationPanel?.interrupted();
     if (answerSettingsSave.pending) answerSettingsSave.uncertain = true;
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
@@ -8053,6 +8146,7 @@ function onEvent(raw) {
       bridge.listSavedProjects("");
     }
   } else if (data.event === "backend_failed") {
+    globalThis.kilinModelGenerationPanel?.interrupted();
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
     answerSettingsSave.uncertain = true;
@@ -8067,6 +8161,7 @@ function onEvent(raw) {
     clearReferences();
     showError(data.message, data.trace_path || activeTracePath);
   } else if (data.event === "backend_restarted") {
+    globalThis.kilinModelGenerationPanel?.interrupted();
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
     answerSettingsSave.uncertain = true;
@@ -8672,6 +8767,7 @@ function returnToLaunch() {
   bridge.closeProject();
   openProjectPath = "";
   globalThis.kilinSourceOrganizationPanel?.interrupted();
+  globalThis.kilinModelGenerationPanel?.interrupted();
   projectPresentation = null;
   sourceQuestions = [];
   sourceWelcome = [];
@@ -8797,6 +8893,19 @@ byId("effort-temperature").addEventListener("change", () => {
   byId("temperature").dispatchEvent(new Event("change"));
   byId("effort-temperature").value = byId("temperature").value;
 });
+byId("effort-max-new-tokens").addEventListener("change", () => {
+  byId("max-new-tokens").value = byId("effort-max-new-tokens").value;
+  byId("max-new-tokens").dispatchEvent(new Event("change"));
+  byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
+});
+byId("effort-model-settings").addEventListener("click", () => {
+  byId("effort-menu").classList.add("hidden");
+  byId("effort-button").setAttribute("aria-expanded", "false");
+  showSettingsTab("models");
+  openModels();
+  byId("model-generation-editor").open = true;
+  byId("model-generation-model").focus();
+});
 byId("thinking").addEventListener("change", () => {
   // Both Thinking controls share the Answers setting and its save queue.
   // On the start screen the selected value belongs to the next project.
@@ -8889,6 +8998,15 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
   bridge = channel.objects.kilin;
   bridge.setAppearance(document.documentElement.dataset.appearance || "system");
   bridge.event.connect(onEvent);
+  if (globalThis.ModelGenerationPanel) {
+    globalThis.kilinModelGenerationPanel = new globalThis.ModelGenerationPanel(
+      bridge, modelGenerationContext,
+      () => busy || Boolean(answerSettingsSave.pending),
+      () => settingsTab === "models" && !byId("models-panel").classList.contains("hidden"),
+      askKilin,
+      (snapshot) => { savedLLMOverrides = snapshot; renderEffortPicker(); },
+    );
+  }
   if (globalThis.PluginPanel) {
     globalThis.kilinPluginPanel = new globalThis.PluginPanel(
       bridge, () => busy, setBusy, askKilin,

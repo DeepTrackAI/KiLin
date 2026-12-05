@@ -88,9 +88,13 @@ from uuid import uuid4
 
 from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
-from kilin.llm import read_llm_settings
+from kilin.llm import (
+    GenerationSettings, inspect_llm_settings, read_llm_settings,
+    read_llm_overrides, write_llm_overrides,
+)
+from kilin.llm._inspection import apply_editor_edits
 from kilin.llm._preferences import (
-    initialize_llm_settings, validate_initial_overrides,
+    initialize_llm_settings, resolve_overrides, validate_initial_overrides,
 )
 from kilin.model_settings import (
     SourceCardGenerationSettings,
@@ -386,6 +390,8 @@ class ChatEngine:
         Emit saved or default settings and cached model IDs.
     download(model_id)
         Download only a model explicitly chosen from the GUI catalog.
+    model_generation_settings(request)
+        Inspect or save one mode of model-specific generation settings.
     apply_model_settings(request)
         Apply confirmed model edits and retain the active chat.
     save_answer_settings(settings)
@@ -2059,6 +2065,11 @@ class ChatEngine:
             if type_id not in project_type_ids():
                 project_type(type_id)
             settings = dict(settings or {})
+            # GUI drafts travel as JSON text so integer seeds survive JS.
+            if isinstance(settings.get("_gui_llm_settings"), str):
+                settings["_gui_llm_settings"] = validate_initial_overrides(
+                    json.loads(settings["_gui_llm_settings"])
+                )
             full_snapshot = settings.pop("_gui_full_snapshot", False)
             if type(full_snapshot) is not bool:
                 raise ValueError("Invalid creation-settings provenance.")
@@ -2620,6 +2631,138 @@ class ChatEngine:
                 message=f"Could not save the answer settings: {error}",
                 **response,
             )
+
+    def model_generation_settings(self, request: object) -> None:
+        """Inspect or save one mode's schema-driven sampling configuration.
+
+        Parameters
+        ----------
+        request: object
+            Correlated project/model/backend/mode identity, operation and
+            optional sparse edits with an expected record revision. Before
+            project creation, draft records are transported as JSON text to
+            preserve exact integer values through JavaScript.
+
+        Notes
+        -----
+        Inspection uses an existing runtime only when its identity matches;
+        otherwise it reads cached metadata. Neither operation loads models,
+        downloads files, changes the selected model, or performs inference.
+        An existing project's record is replaced under its core write lock.
+        Creation drafts do not write files until normal project creation.
+
+        """
+
+        data = request if isinstance(request, dict) else {}
+        identity = {key: data.get(key) for key in (
+            "project", "request_id", "model_id", "backend", "thinking",
+            "operation",
+        )}
+        saved = False
+        root = draft = None
+        try:
+            project = identity["project"]
+            model_id = identity["model_id"]
+            backend = identity["backend"]
+            thinking = identity["thinking"]
+            request_id = identity["request_id"]
+            operation = identity["operation"]
+            if (not isinstance(project, str)
+                    or not isinstance(model_id, str) or not model_id.strip()
+                    or backend not in ("mlx", "torch")
+                    or type(thinking) is not bool
+                    or type(request_id) is not int or request_id < 1
+                    or operation not in ("inspect", "save")):
+                raise ValueError("Invalid model settings request.")
+            llm = instance = None
+            mode = "thinking" if thinking else "nonthinking"
+            if project:
+                if (self.session is None or
+                        str(self.session.project.root) != project):
+                    raise ValueError("A different project is now open.")
+                root = self.session.project.root
+                profile = self.session.project.profile
+                instance = GenerationSettings(
+                    block_unrequested_cjk=profile.block_unrequested_cjk,
+                )
+                standard = (profile.thinking_temperature if thinking
+                            else profile.temperature)
+                values = read_llm_overrides(root, model_id, backend, thinking)
+                chat = self.session.chat_session
+                if (chat.model_id, chat.backend) == (model_id, backend):
+                    llm, instance = chat.llm, chat.settings
+            else:
+                if self.session is not None:
+                    raise ValueError(
+                        "Close the project before editing a draft."
+                    )
+                draft = validate_initial_overrides(json.loads(
+                    data.get("draft", "{}")
+                ))
+                standard = data.get("standard_temperature")
+                instance = GenerationSettings(
+                    block_unrequested_cjk=data.get(
+                        "block_unrequested_cjk", True,
+                    ),
+                )
+                values = draft.get(model_id, {}).get(backend, {}).get(mode, {})
+            preview = inspect_llm_settings(
+                model_id, backend, thinking, standard, values,
+                llm=llm, instance_settings=instance,
+            )
+            if operation == "save":
+                revision = data.get("revision")
+                if revision != preview["record_revision"]:
+                    raise ValueError("Model settings changed. Refresh first.")
+                values = apply_editor_edits(
+                    values, preview["parameters"],
+                    data.get("changes"), data.get("remove"),
+                )
+                if root is not None:
+                    write_llm_overrides(
+                        root, model_id, backend, thinking, values,
+                        expected_revision=revision, trace=self.project_trace,
+                        vocabulary_size=preview["vocabulary_size"],
+                    )
+                    saved = True
+                    values = read_llm_overrides(
+                        root, model_id, backend, thinking
+                    )
+                else:
+                    checked, diagnostics = resolve_overrides(
+                        values, backend,
+                        vocabulary_size=preview["vocabulary_size"],
+                    )
+                    if diagnostics:
+                        raise ValueError(diagnostics[0])
+                    draft.setdefault(model_id, {}).setdefault(
+                        backend, {}
+                    )[mode] = checked
+                    draft = validate_initial_overrides(draft)
+                    values = checked
+                    saved = True
+                preview = inspect_llm_settings(
+                    model_id, backend, thinking, standard, values,
+                    llm=llm, instance_settings=instance,
+                )
+            response = {"preview": preview, "saved": saved}
+            if root is not None:
+                response["llm_settings"] = read_llm_settings(root)
+            else:
+                response["draft"] = json.dumps(draft, allow_nan=False)
+            self._send("model_generation_settings", **identity, **response)
+        except Exception as error:
+            response = {"saved": saved, "error": str(error)}
+            # Reconcile a completed save even when the subsequent preview
+            # fails. Never present an unverified write as a success.
+            if root is not None:
+                try:
+                    response["llm_settings"] = read_llm_settings(root)
+                except (OSError, ValueError):
+                    pass
+            elif saved and draft is not None:
+                response["draft"] = json.dumps(draft, allow_nan=False)
+            self._send("model_generation_settings", **identity, **response)
 
     def settings_info(self) -> None:
         """Send core- and tool-owned setting explanations to clients.
@@ -6044,6 +6187,10 @@ def main() -> None:
                     elif action == "settings":
                         engine.settings(
                             command["type_id"], command["workspace"]
+                        )
+                    elif action == "model_generation_settings":
+                        engine.model_generation_settings(
+                            command.get("request")
                         )
                     elif action == "apply_models":
                         engine.apply_model_settings(command["settings"])

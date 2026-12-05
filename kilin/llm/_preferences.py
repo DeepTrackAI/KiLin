@@ -29,6 +29,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Mapping
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -256,9 +257,30 @@ def resolve_overrides(
     return checked, tuple(diagnostics)
 
 
+def override_revision(values: Mapping[str, object]) -> str:
+    """Identify the exact sparse record, including absence and value type.
+
+    Parameters
+    ----------
+    values: mapping of str to object
+        JSON-compatible saved override record.
+
+    Returns
+    -------
+    str
+        Digest of its deterministic JSON representation.
+
+    """
+
+    serialized = json.dumps(dict(values), sort_keys=True, ensure_ascii=True)
+    return sha256(serialized.encode("utf-8")).hexdigest()
+
+
 def write_llm_overrides(
     root: str | Path, model_id: str, backend: str, thinking: bool,
     values: Mapping[str, object], *, trace: TraceSink | None = None,
+    expected_revision: str | None = None,
+    vocabulary_size: int | None = None,
 ) -> None:
     """Atomically replace one mode's sparse record, or reset it with {}.
 
@@ -276,6 +298,10 @@ def write_llm_overrides(
         Complete sparse record to save; omitted keys inherit defaults.
     trace: TraceSink | None, optional
         Project configuration event sink.
+    expected_revision: str | None, optional
+        Digest of the previous sparse record required by an editor save.
+    vocabulary_size: int | None, optional
+        Known vocabulary bound, if available during inspection.
 
     Notes
     -----
@@ -298,12 +324,18 @@ def write_llm_overrides(
     with owner:
         data = read_llm_settings(root)
         before = data.get(model_id, {}).get(backend, {}).get(mode, {})
-        checked, diagnostics = resolve_overrides(values, backend)
+        if (expected_revision is not None
+                and override_revision(before) != expected_revision):
+            raise ValueError("Model settings changed. Refresh before saving.")
+        checked, diagnostics = resolve_overrides(
+            values, backend, vocabulary_size=vocabulary_size,
+        )
         for key in values.keys() - checked.keys():
-            if key not in before or values[key] != before[key]:
+            if (key not in before or override_revision({key: values[key]})
+                    != override_revision({key: before[key]})):
                 raise ValueError(f"Unsupported sampling setting: {key}")
             checked[key] = before[key]
-        if before == checked:
+        if override_revision(before) == override_revision(checked):
             return
         modes = data.setdefault(model_id, {}).setdefault(backend, {})
         if checked:

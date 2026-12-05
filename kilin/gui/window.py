@@ -211,6 +211,8 @@ class ChatBridge(QObject):
         Use installed models in place of missing preferred ones.
     applyModelSettings(settings_json)
         Send the JSON-decoded model settings to the backend.
+    modelGenerationSettings(request_json)
+        Inspect or save a correlated mode-specific sampling record.
     setAppearance(mode)
         Report the page's color mode: system, light, or dark.
     setBackendPreference(backend)
@@ -955,6 +957,22 @@ class ChatBridge(QObject):
                 "conversation_id": conversation_id,
             }
         )
+
+    @Slot(str)
+    def modelGenerationSettings(self, request_json: str) -> None:
+        """Forward one correlated model-generation editor request.
+
+        Parameters
+        ----------
+        request_json: str
+            JSON request containing identity, operation and sparse edits.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "model_generation_settings",
+            "request": json.loads(request_json),
+        })
 
     @Slot(str)
     def applyModelSettings(self, settings_json: str) -> None:

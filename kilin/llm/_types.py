@@ -72,12 +72,14 @@ class GenerationParameter:
         Inclusive upper bound when applicable.
     minimum_exclusive: bool, optional
         Whether the minimum itself is excluded.
+    group: str, optional
+        Semantic settings group used by schema-driven editors.
 
     Notes
     -----
-    The schema describes semantics and validation, not GUI layout. Temperature
-    is the native nonnegative value; project-standard temperature is
-    resolved separately before a model call.
+    The schema describes semantics, validation and grouping, not GUI layout.
+    Temperature is the native nonnegative value; project-standard temperature
+    is resolved separately before a model call.
 
     """
 
@@ -89,6 +91,7 @@ class GenerationParameter:
     nullable: bool = False
     maximum: float | int | None = None
     minimum_exclusive: bool = False
+    group: str = "Other generation settings"
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,6 +285,8 @@ class ModelDescriptor:
         Valid model-native sampling recommendations.
     sampling_diagnostics: tuple[str, ...], optional
         Diagnostics for rejected model-native metadata.
+    vocabulary_size: int | None, optional
+        Known vocabulary bound, or None until reliable metadata exists.
 
     """
 
@@ -296,6 +301,7 @@ class ModelDescriptor:
     sampling_diagnostics: tuple[str, ...] = ()
     recommended_nonthinking_temperature: float | None = None
     recommended_thinking_temperature: float | None = None
+    vocabulary_size: int | None = None
 
     def __post_init__(self) -> None:
         """Retain a tuple rather than a caller-owned schema collection.

@@ -1057,3 +1057,15 @@ details[open]::details-content { block-size: auto; }
 .source-org-dialog .source-org-rule { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .source-org-rule select { flex: 0 1 190px; margin-left: auto; }
 .context-menu { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; overflow-wrap: anywhere; }
+
+/* Model sampling follows the existing Settings field and action styles. */
+#model-generation-title { cursor: pointer; font-size: 13px; font-weight: 650; }
+.model-generation-group { margin: 18px 0; }
+.model-generation-group h4 { font-size: 13px; }
+.model-generation-parameter { padding: 10px 0; border-top: 1px solid var(--line); }
+.model-generation-parameter > label:not(.check-row) { display: grid; gap: 7px; }
+.model-generation-parameter .hint { margin: 5px 0; overflow-wrap: anywhere; }
+#model-generation-metadata { overflow-wrap: anywhere; }
+#model-generation-draft-note { margin: 12px 0; }
+.effort-model-settings { margin-top: 8px; width: 100%; font-size: 12px; }
+.answer-timeline .timeline-model details { width: 100%; overflow-wrap: anywhere; }

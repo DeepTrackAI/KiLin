@@ -260,13 +260,15 @@ def describe_llm(
     -----
     This operation never downloads model files or imports MLX/Torch. Missing or
     malformed optional metadata permits generic inspection. Backend loading
-    later remains responsible for reporting unusable model files.
+    later remains responsible for reporting unusable model files. Explicit
+    backend inspection is also available on hosts that cannot execute it.
 
     """
 
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("Enter a Hugging Face model ID or local model path.")
-    selected = choose_backend(backend)
+    selected = (backend if backend in ("mlx", "torch")
+                else choose_backend(backend))
     catalog = _registry_or_default(registry)
     source = Path(model_id).expanduser()
     if not source.is_dir():
@@ -315,6 +317,7 @@ def describe_llm(
         ).items())),
         native_recommendations=tuple(sorted(native.items())),
         sampling_diagnostics=diagnostics,
+        vocabulary_size=vocabulary if type(vocabulary) is int else None,
         recommended_nonthinking_temperature=(
             implementation.advisory_temperature(signature, False)
         ),

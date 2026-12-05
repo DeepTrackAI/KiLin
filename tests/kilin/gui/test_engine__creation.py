@@ -149,6 +149,20 @@ class TestEngineCreation(unittest.TestCase):
         self.assertIn("depth = 3, 4, 5, 6, 7", profile)
         self.assertIn("mlx = Qwen/Qwen3-1.7B-MLX-4bit", profile)
 
+    def test_model_generation_draft_survives_project_creation(self):
+        """Preserve sparse values and exact seeds across the web bridge."""
+        target = self.root / "draft-created"
+        draft = ('{"example/model":{"mlx":{"thinking":'
+                 '{"seed":9223372036854775807}}}}')
+        self.engine.open_project(
+            [str(self.source)], "literature", str(target),
+            settings={"_gui_llm_settings": draft},
+        )
+        self.assertEqual(self.events[-1]["event"], "opened")
+        self.assertEqual(kilin.read_llm_overrides(
+            target, "example/model", "mlx", True,
+        ), {"seed": 2**63 - 1})
+
     def test_source_card_preferences_precede_first_indexing(self):
         """Save card choices before a new project session is constructed."""
         from kilin.gui import engine as gui_engine
