@@ -69,6 +69,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_helpers.py`](../kilin/llm/_helpers.py) | Keep shared validation and language safeguards independent of conversations. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_registry.py`](../kilin/llm/_registry.py) | Select LLM behavior from explicit signatures with a generic fallback. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_rng.py`](../kilin/llm/_rng.py) | Isolate explicitly seeded native inference calls. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/_sampling.py`](../kilin/llm/_sampling.py) | Define and resolve the managed native sampling parameters. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_types.py`](../kilin/llm/_types.py) | Describe immutable generation settings, model metadata, and results. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/model_defaults.py`](../kilin/model_defaults.py) | Define shared model purposes and default model identifiers. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/model_settings.py`](../kilin/model_settings.py) | Resolve and persist auxiliary model settings in the KíLín core. | [Model management](model_management.md) | [Core tests](../tests/kilin/test_model_settings.py) |

@@ -35,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import gc
+import json
 from importlib import import_module
 from pathlib import Path
 import re
@@ -54,6 +55,10 @@ from ._helpers import (
     _config_value,
     _configured_context_size,
     _mlx_token_blocker,
+)
+from ._rng import mlx_sampler, torch_rng
+from ._sampling import (
+    FILTERS, SAMPLING_KEYS, active_sampling, defaults, model_defaults,
 )
 from ._types import GenerationSettings, ModelSignature
 
@@ -181,6 +186,9 @@ class BackendRuntime:
         self.requested_revision: str | None = None
         self.resolved_revision: str | None = None
         self._cjk_token_ids: tuple[int, ...] | None = None
+        self.native_sampling: dict[str, object] = {}
+        self.native_sampling_sources: dict[str, str] = {}
+        self.sampling_diagnostics: tuple[str, ...] = ()
 
     @property
     def closed(self) -> bool:
@@ -227,6 +235,29 @@ class BackendRuntime:
             requested_revision=self.requested_revision,
             resolved_revision=self.resolved_revision,
         )
+
+    @property
+    def vocabulary_size(self) -> int | None:
+        """Return an explicit model vocabulary bound when available.
+
+        Returns
+        -------
+        int | None
+            Known model vocabulary size, not tokenizer length; unknown is None.
+
+        """
+
+        config = self.mlx_config if self.backend == "mlx" else getattr(
+            self.model, "config", None
+        )
+        for candidate in (
+            getattr(self.model, "args", None),
+            _config_value(config, "text_config"), config,
+        ):
+            size = _config_value(candidate, "vocab_size")
+            if type(size) is int and size > 0:
+                return size
+        return None
 
     def remaining_context(self, prompt_tokens: int) -> int:
         """Resolve Auto using the loaded model's explicit context metadata.
@@ -397,12 +428,31 @@ class MLXBackend(BackendRuntime):
 
         mlx_lm = import_module("mlx_lm")
         sampling = import_module("mlx_lm.sample_utils")
-        sampler = sampling.make_sampler(temp=settings.temperature)
-        options: dict[str, object] = {}
+        values = {**defaults("mlx"), **dict(settings.sampling)}
+        active = active_sampling(values, "mlx", settings.temperature)
+        filters = {key: active[key] for key in FILTERS if key in active}
+        if "seed" in active:
+            sampler = mlx_sampler(
+                import_module("mlx.core"), sampling,
+                settings.temperature, active,
+            )
+        else:
+            sampler = sampling.make_sampler(
+                temp=settings.temperature, **filters
+            )
+        penalty_options = {
+            key: value for key, value in active.items()
+            if key.endswith(("_penalty", "_context_size"))
+        }
+        processors = (
+            list(sampling.make_logits_processors(**penalty_options))
+            if penalty_options else []
+        )
         if call.blocked_token_ids:
-            options["logits_processors"] = [
-                _mlx_token_blocker(call.blocked_token_ids)
-            ]
+            processors.append(_mlx_token_blocker(call.blocked_token_ids))
+        options: dict[str, object] = {}
+        if processors:
+            options["logits_processors"] = processors
         parts: list[str] = []
         generated = 0
         finish_reason = None
@@ -482,6 +532,24 @@ class TorchBackend(BackendRuntime):
         }
         if settings.temperature > 0:
             options["temperature"] = settings.temperature
+        # Override managed values only; leave EOS, cache, and all other native
+        # configuration fields to Transformers. Explicitly disable min-p
+        # rather than relying on None to override an existing native value.
+        native = dict(settings.sampling)
+        for key, value in native.items():
+            if key == "seed":
+                continue
+            if settings.temperature == 0 and key in FILTERS:
+                # A native model may itself configure a stochastic filter.
+                # Use the greedy defaults, not the inactive user overrides.
+                value = defaults("torch")[key]
+            if value is None:
+                if _config_value(
+                    getattr(self.model, "generation_config", None), key
+                ) is None:
+                    continue
+                value = 0.0
+            options[key] = value
         if call.blocked_token_ids:
             options["suppress_tokens"] = list(call.blocked_token_ids)
         if call.stop_requested is not None:
@@ -511,7 +579,8 @@ class TorchBackend(BackendRuntime):
                 )
 
             options["stopping_criteria"] = [stop]
-        with torch.inference_mode():
+        seed = native.get("seed") if settings.temperature > 0 else None
+        with torch_rng(torch, self.device, seed), torch.inference_mode():
             output = self.model.generate(**options)
         if call.stopped():
             raise GenerationCancelled("Stopped by the user.")
@@ -625,6 +694,14 @@ def load_backend(
                 if not mx.metal.is_available():
                     raise RuntimeError("MLX Metal is not available.")
                 mlx_lm = import_module("mlx_lm")
+                if allow_download and not source_path.is_dir():
+                    # MLX-LM's pinned loader resolves the snapshot internally.
+                    # Resolve it once here so metadata and weights share the
+                    # exact directory, even if a branch moves during loading.
+                    utils = import_module("mlx_lm.utils")
+                    source = str(utils._download(source, revision=revision))
+                    revision = None
+                    runtime.model_source = source
                 model, tokenizer, config = mlx_lm.load(
                     source,
                     tokenizer_config={"trust_remote_code": False},
@@ -666,6 +743,7 @@ def load_backend(
                 and re.fullmatch(r"[0-9a-fA-F]{40}", commit)
             ):
                 runtime.resolved_revision = commit.lower()
+            _inspect_native_sampling(runtime, source, allow_download)
             sink.emit(
                 "model.chat.resolved", component="chat",
                 data={
@@ -674,6 +752,10 @@ def load_backend(
                     "loaded_revision": revision,
                     "resolved_revision": runtime.resolved_revision,
                     "backend": backend, "device": runtime.device,
+                    "native_sampling": dict(runtime.native_sampling),
+                    "sampling_diagnostics": list(
+                        runtime.sampling_diagnostics
+                    ),
                 },
             )
         return runtime
@@ -683,3 +765,91 @@ def load_backend(
         except Exception as cleanup_error:
             error.add_note(f"Model cleanup also failed: {cleanup_error}")
         raise
+
+
+def _inspect_native_sampling(
+    runtime: BackendRuntime, source: str, allow_download: bool,
+) -> None:
+    """Capture model recommendations without consulting a mutable revision.
+
+    Parameters
+    ----------
+    runtime: BackendRuntime
+        Actual loaded model and tokenizer, before publication to a caller.
+    source: str
+        Path or model identifier passed to the native loader.
+    allow_download: bool
+        Loading policy; this inspection itself never permits downloads.
+
+    Notes
+    -----
+    Torch's actual generation_config remains authoritative for native values.
+    Exact JSON metadata distinguishes explicitly provided values equal to the
+    library defaults. When unavailable, nondefault loaded values are retained
+    with an explicit weaker provenance label.
+
+    """
+
+    path = Path(source)
+    diagnostics = []
+    if not path.is_dir():
+        if (
+            runtime.backend == "torch" and allow_download
+            and source == runtime.model_id and runtime.resolved_revision
+        ):
+            try:
+                path = cached_model_snapshot(
+                    runtime.model_id, revision=runtime.resolved_revision
+                )
+            except OSError:
+                pass
+    exact = path.is_dir()
+    recommendations = {}
+    if exact:
+        metadata = path / "generation_config.json"
+        try:
+            data = json.loads(metadata.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Expected a JSON object.")
+            recommendations.update(data)
+        except FileNotFoundError:
+            pass
+        except (ValueError, OSError) as error:
+            diagnostics.append(f"Cannot inspect generation config: {error}")
+    else:
+        diagnostics.append("Exact generation configuration is unavailable.")
+    explicit = set(recommendations)
+    # Validate raw recommendations before considering values normalized by
+    # the native loader. An invalid explicit recommendation must not acquire
+    # a new, apparently valid provenance merely because a loader repaired it.
+    raw_accepted, rejected = model_defaults(
+        recommendations, runtime.backend,
+        vocabulary_size=runtime.vocabulary_size,
+    )
+    diagnostics.extend(rejected)
+    recommendations = raw_accepted
+    if runtime.backend == "torch":
+        native = getattr(runtime.model, "generation_config", None)
+        backend_defaults = defaults("torch")
+        for name in SAMPLING_KEYS - {"seed"}:
+            value = _config_value(native, name)
+            if type(value) in (bool, int, float, str) and (
+                name in raw_accepted or (
+                    name not in explicit
+                    and value != backend_defaults.get(name)
+                )
+            ):
+                recommendations[name] = value
+    accepted, rejected = model_defaults(
+        recommendations, runtime.backend,
+        vocabulary_size=runtime.vocabulary_size,
+    )
+    runtime.native_sampling = accepted
+    runtime.native_sampling_sources = {
+        key: (
+            "model_native" if key in explicit or runtime.backend == "mlx"
+            else "loaded_native"
+        )
+        for key in accepted
+    }
+    runtime.sampling_diagnostics = (*diagnostics, *rejected)

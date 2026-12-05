@@ -59,6 +59,9 @@ from ._helpers import (
     _freeze_mapping,
     _text_token_count,
 )
+from ._sampling import (
+    active_sampling, defaults, definitions, normalize,
+)
 from ._types import (
     GenerationParameter,
     GenerationResult,
@@ -93,6 +96,8 @@ class LLM:
         Loading trace only. Every generation supplies its own trace sink.
     block_unrequested_cjk: bool, optional
         Existing best-effort language safeguard. Defaults to True.
+    **sampling: object
+        Explicit native sampling overrides supported by the selected backend.
     _runtime: BackendRuntime | None, optional
         Internal ownership transfer from the factory; skips duplicate loading.
 
@@ -121,6 +126,7 @@ class LLM:
         trace: TraceSink | None = None,
         block_unrequested_cjk: bool = True,
         _runtime: BackendRuntime | None = None,
+        **sampling: object,
     ) -> None:
         """Validate defaults and load or take ownership of one runtime.
 
@@ -146,6 +152,8 @@ class LLM:
             Default language safeguard. Defaults to True.
         _runtime: BackendRuntime | None, optional
             Factory-owned loaded runtime transferred to this instance.
+        **sampling: object
+            Explicit native sampling overrides, validated before loading.
 
         """
 
@@ -156,7 +164,8 @@ class LLM:
             )
         _check_bool(allow_download, "allow_download")
         self._settings = GenerationSettings(
-            thinking, temperature, max_new_tokens, block_unrequested_cjk
+            thinking, temperature, max_new_tokens, block_unrequested_cjk,
+            sampling=normalize(sampling, selected),
         )
         self._generation_lock = Lock()
         self.selection_reason = "explicit"
@@ -172,6 +181,17 @@ class LLM:
                 model_id, selected, allow_download=allow_download,
                 revision=revision, trace=trace,
             )
+        try:
+            self.validate_generation(self._settings)
+        except BaseException as error:
+            if _runtime is None:
+                try:
+                    self._runtime.close()
+                except Exception as cleanup_error:
+                    error.add_note(
+                        f"Model cleanup also failed: {cleanup_error}"
+                    )
+            raise
 
     @property
     def settings(self) -> GenerationSettings:
@@ -278,7 +298,7 @@ class LLM:
         cls = type(self)
         return ModelDescriptor(
             self.signature, f"{cls.__module__}.{cls.__qualname__}",
-            self.selection_reason, self.parameter_schema(),
+            self.selection_reason, self.parameter_schema(self.backend),
             self.thinking_capability,
         )
 
@@ -301,8 +321,15 @@ class LLM:
         return False
 
     @classmethod
-    def parameter_schema(cls) -> tuple[GenerationParameter, ...]:
-        """Describe supported F1 settings without loading a model.
+    def parameter_schema(
+        cls, backend: str | None = None,
+    ) -> tuple[GenerationParameter, ...]:
+        """Describe core or backend-specific settings without loading weights.
+
+        Parameters
+        ----------
+        backend: str | None, optional
+            Explicit mlx or torch backend. None describes common core settings.
 
         Returns
         -------
@@ -311,7 +338,7 @@ class LLM:
 
         """
 
-        return (
+        common = (
             GenerationParameter(
                 "thinking", "boolean", False,
                 "Request thinking through the compatible chat template.",
@@ -332,6 +359,60 @@ class LLM:
                 "Best-effort suppression of CJK script not requested in "
                 "the original user-authored language context.",
             ),
+        )
+        if backend is None:
+            return common
+        if backend not in ("mlx", "torch"):
+            raise ValueError("Select mlx or torch for the native schema.")
+        return common + tuple(
+            GenerationParameter(**definition)
+            for definition in definitions(backend)
+        )
+
+    @property
+    def sampling_defaults(self) -> dict[str, object]:
+        """Return backend defaults with valid model-native recommendations.
+
+        Returns
+        -------
+        dict[str, object]
+            Independent native defaults before explicit instance overrides.
+
+        """
+
+        return {**defaults(self.backend), **self._runtime.native_sampling}
+
+    @property
+    def sampling_diagnostics(self) -> tuple[str, ...]:
+        """Return diagnostics from model-native sampling inspection.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Immutable descriptions of ignored or unavailable recommendations.
+
+        """
+
+        return self._runtime.sampling_diagnostics
+
+    def validate_generation(self, settings: GenerationSettings) -> None:
+        """Validate a snapshot against the actual backend and model.
+
+        Parameters
+        ----------
+        settings: GenerationSettings
+            Validated generic settings with sparse native sampling overrides.
+
+        Raises
+        ------
+        ValueError
+            If an explicit override is unsupported or invalid for this model.
+
+        """
+
+        normalize(
+            dict(settings.sampling), self.backend,
+            vocabulary_size=self._runtime.vocabulary_size,
         )
 
     def template_arguments(
@@ -390,19 +471,31 @@ class LLM:
         """
 
         before = self._settings
-        self._settings = before.updated(settings)
+        updated = before.updated(settings)
+        self.validate_generation(updated)
+        self._settings = updated
         sink = trace if trace is not None else NullTraceLogger()
         sink.settings_changed(
             "generation.settings.changed", component="llm",
             before=before.to_dict(), after=self._settings.to_dict(),
             turn_id=trace_turn_id,
         )
+        # Presence matters even when an explicit value equals its default.
+        added = set(dict(updated.sampling)) - set(dict(before.sampling))
+        if added:
+            sink.emit(
+                "generation.settings.overrides.changed", component="llm",
+                data={"added": sorted(added), "settings": updated.to_dict()},
+                turn_id=trace_turn_id,
+            )
 
     def generate(
         self,
         messages: Sequence[Mapping[str, str]],
         *,
         settings: Mapping[str, object] | GenerationSettings | None = None,
+        inherit_sampling: bool = True,
+        _settings_sources: Mapping[str, str] | None = None,
         trace: TraceSink | None = None,
         trace_turn_id: str | None = None,
         token_callback: Callable[[str], None] | None = None,
@@ -421,6 +514,12 @@ class LLM:
         settings: Mapping[str, object] | GenerationSettings | None, optional
             Sparse overrides or a complete immutable snapshot. Omission uses
             instance defaults; an explicit max_new_tokens=None requests Auto.
+        inherit_sampling: bool, optional
+            Inherit instance sampling overrides and imported MLX defaults.
+            False retains independent native defaults for bounded side calls.
+            Explicit call overrides remain possible. Defaults to True.
+        _settings_sources: Mapping[str, str] | None, optional
+            Internal provenance for a complete conversation snapshot.
         trace: TraceSink | None, optional
             Trace sink for this call only. Defaults to a null sink.
         trace_turn_id: str | None, optional
@@ -462,6 +561,8 @@ class LLM:
         try:
             return self._generate(
                 messages, settings=settings, trace=trace,
+                inherit_sampling=inherit_sampling,
+                _settings_sources=_settings_sources,
                 trace_turn_id=trace_turn_id, token_callback=token_callback,
                 stop_requested=stop_requested,
                 language_context=language_context,
@@ -493,17 +594,41 @@ class LLM:
             raise RuntimeError("This LLM is closed. Create a new instance.")
         started = perf_counter()
         supplied = options["settings"]
+        inherit = options["inherit_sampling"]
+        _check_bool(inherit, "inherit_sampling")
         if isinstance(supplied, GenerationSettings):
             requested = supplied
-            overridden = supplied.to_dict().keys()
+            provenance = options["_settings_sources"]
+            origins = {key: "call" for key in requested.to_dict()}
+            if provenance is not None:
+                if not isinstance(provenance, Mapping):
+                    raise ValueError("Settings provenance must be a mapping.")
+                if provenance.keys() != origins.keys():
+                    raise ValueError(
+                        "Settings provenance does not match values."
+                    )
+                origins.update(provenance)
         else:
             overrides = {} if supplied is None else supplied
-            requested = self._settings.updated(overrides)
-            overridden = overrides.keys()
-        sources = tuple(
-            (key, "call" if key in overridden else "instance")
-            for key in requested.to_dict()
-        )
+            base = self._settings if inherit else replace(
+                self._settings, sampling=()
+            )
+            requested = base.updated(overrides)
+            origins = {
+                key: "call" if key in overrides else "instance"
+                for key in requested.to_dict()
+            }
+        self.validate_generation(requested)
+        # Internal calls preserve F1's native sampling behavior: Torch
+        # inherited model defaults, MLX did not import recommendations.
+        native = defaults(self.backend)
+        sources = {key: "backend_default" for key in native}
+        if inherit or self.backend == "torch":
+            native.update(self._runtime.native_sampling)
+            sources.update(self._runtime.native_sampling_sources)
+        native.update(dict(requested.sampling))
+        sources.update(origins)
+        diagnostics = self.sampling_diagnostics
         checked = _checked_messages(messages)
         for name in (
             "token_callback", "stop_requested", "usage_callback",
@@ -549,7 +674,9 @@ class LLM:
         token_budget = requested.max_new_tokens
         if token_budget is None:
             token_budget = self._runtime.remaining_context(len(tokens))
-        resolved = replace(requested, max_new_tokens=token_budget)
+        resolved = replace(
+            requested, max_new_tokens=token_budget, sampling=native,
+        )
         block_cjk = (
             requested.block_unrequested_cjk
             and not _allows_cjk(language_context)
@@ -566,6 +693,7 @@ class LLM:
             "cjk_blocking_requested": block_cjk,
             "cjk_tokens_blocked": bool(blocked),
             "cjk_suppressed_token_count": len(blocked),
+            **active_sampling(native, self.backend, resolved.temperature),
         }
         descriptor = self.descriptor
         current_user = int(checked[-1]["role"] == "user")
@@ -585,11 +713,14 @@ class LLM:
             "thinking": requested.thinking,
             "generation": generation, "chat_template": dict(arguments),
             "requested_generation": requested.to_dict(),
+            "resolved_generation": resolved.to_dict(),
             "generation_provenance": {
                 "implementation": descriptor.implementation,
                 "selection_reason": descriptor.selection_reason,
                 "thinking_capability": descriptor.thinking_capability,
                 "sources": dict(sources),
+                "inherit_sampling": inherit,
+                "sampling_diagnostics": list(diagnostics),
             },
         }
         artifact_stem = trace_turn_id or sink.new_id("chat-input")
@@ -663,13 +794,15 @@ class LLM:
             prompt_opens_thinking=prompt_opens, input_token_count=len(tokens),
             output_token_count=count, output_token_count_source=count_source,
             requested_settings=requested, resolved_settings=resolved,
-            settings_sources=sources, call_id=input_data["call_id"],
+            settings_sources=tuple(sources.items()),
+            call_id=input_data["call_id"],
             generation_duration_ms=duration,
             applied_settings=tuple(generation.items()),
             template_arguments=frozen_arguments,
             model_signature=descriptor.signature,
             implementation=descriptor.implementation,
             selection_reason=descriptor.selection_reason,
+            sampling_diagnostics=diagnostics,
         )
         if options["result_callback"] is not None:
             options["result_callback"](result)

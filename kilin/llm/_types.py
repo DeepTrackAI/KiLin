@@ -32,6 +32,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
+from ._sampling import SAMPLING_KEYS, normalize
+
 from ._helpers import (
     _check_bool,
     _check_max_new_tokens,
@@ -66,6 +68,10 @@ class GenerationParameter:
         Inclusive lower bound when applicable. Defaults to ``None``.
     nullable: bool, optional
         Whether ``None`` is a supported explicit value. Defaults to False.
+    maximum: float | int | None, optional
+        Inclusive upper bound when applicable.
+    minimum_exclusive: bool, optional
+        Whether the minimum itself is excluded.
 
     Notes
     -----
@@ -81,6 +87,8 @@ class GenerationParameter:
     description: str
     minimum: float | int | None = None
     nullable: bool = False
+    maximum: float | int | None = None
+    minimum_exclusive: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +110,10 @@ class GenerationSettings:
         Apply the existing best-effort user-language safeguard. Defaults to
         True.
 
+    sampling: Mapping[str, object] | tuple, optional
+        Sparse native sampling overrides. Omitted values inherit the backend
+        and model defaults; use ``updated`` with flat sampling keys.
+
     Raises
     ------
     ValueError
@@ -119,6 +131,7 @@ class GenerationSettings:
     temperature: float = 0.0
     max_new_tokens: int | None = None
     block_unrequested_cjk: bool = True
+    sampling: tuple[tuple[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         """Validate all fields before exposing this immutable snapshot.
@@ -131,6 +144,13 @@ class GenerationSettings:
         )
         _check_max_new_tokens(self.max_new_tokens)
         _check_bool(self.block_unrequested_cjk, "block_unrequested_cjk")
+        try:
+            values = dict(self.sampling)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Invalid sampling settings.") from error
+        object.__setattr__(
+            self, "sampling", tuple(sorted(normalize(values).items()))
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a new mutable mapping of the configured values.
@@ -147,6 +167,7 @@ class GenerationSettings:
             "temperature": self.temperature,
             "max_new_tokens": self.max_new_tokens,
             "block_unrequested_cjk": self.block_unrequested_cjk,
+            **dict(self.sampling),
         }
 
     def updated(self, settings: Mapping[str, object]) -> GenerationSettings:
@@ -172,11 +193,20 @@ class GenerationSettings:
 
         if not isinstance(settings, Mapping):
             raise ValueError("Generation settings must be a mapping.")
-        unknown = settings.keys() - self.to_dict().keys()
+        unknown = settings.keys() - self.to_dict().keys() - SAMPLING_KEYS
         if unknown:
             key = sorted(unknown, key=str)[0]
             raise ValueError(f"Unknown generation setting: {key}")
-        return replace(self, **dict(settings))
+        sampling = dict(self.sampling)
+        sampling.update({
+            key: value for key, value in settings.items()
+            if key in SAMPLING_KEYS
+        })
+        basic = {
+            key: value for key, value in settings.items()
+            if key not in SAMPLING_KEYS
+        }
+        return replace(self, sampling=sampling, **basic)
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,6 +329,8 @@ class GenerationResult:
         Qualified name of the behavior implementation.
     selection_reason: str, optional
         Registry selection outcome or ``explicit`` for direct construction.
+    sampling_diagnostics: tuple[str, ...], optional
+        Diagnostics for unavailable or invalid model sampling recommendations.
 
     Notes
     -----
@@ -327,12 +359,16 @@ class GenerationResult:
     model_signature: ModelSignature | None = None
     implementation: str = ""
     selection_reason: str = "explicit"
+    sampling_diagnostics: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Copy nested value records into immutable generation observations.
 
         """
 
+        object.__setattr__(
+            self, "sampling_diagnostics", tuple(self.sampling_diagnostics)
+        )
         for name in (
             "settings_sources", "applied_settings", "template_arguments",
         ):

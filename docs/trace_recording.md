@@ -137,6 +137,19 @@ available; tool-written turns do not claim a single observation, and
 legacy turns may lack it. An intent override is recorded within these
 existing events and the turn's checkpoint.
 
+Native sampling observations distinguish `requested_generation` (core values
+and sparse advanced overrides), `resolved_generation` (including model and
+backend defaults and the actual numeric token allowance), and `generation`
+(active managed controls and the existing language-suppression fields).
+`generation_provenance.sources` identifies the origin of each resolved value;
+`inherit_sampling` records the independent-call policy and
+`sampling_diagnostics` describes ignored or unavailable recommendations.
+Neutral or inactive sampling fields do not appear in the active dictionary.
+The `generation.settings.overrides.changed` event distinguishes newly explicit
+values or conversation origins even when the effective value has not changed.
+These observations describe KíLín's managed native controls, not every internal
+backend option or numerical operation.
+
 Completed-turn parameters also include a core-formatted `model_summary`
 with the active chat model ID, recorded temperature, thinking request
 (resolved per-intent value for direct answers), observed thinking-text

@@ -44,7 +44,7 @@ class TestGenerationSettings(unittest.TestCase):
             {"max_new_tokens": value} for value in (0, -1, True, 2.5, "10")
         ] + [
             {"thinking": 1}, {"block_unrequested_cjk": "yes"},
-            {"top_p": 0.9}, {"unknown": None}, [], None,
+            {"top_p": 1.1}, {"unknown": None}, [], None,
         ]
         for value in invalid:
             with self.subTest(value=value):

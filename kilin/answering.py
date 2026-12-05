@@ -309,8 +309,9 @@ class _Chat(Protocol):
         messages: Sequence[Mapping[str, str]],
         *,
         max_new_tokens: int | None,
-        thinking: bool,
-        temperature: float,
+        thinking: bool | None,
+        temperature: float | None,
+        inherit_sampling: bool = True,
         token_callback: Callable[[str], None] | None = None,
         language_context: Sequence[str] = (),
     ) -> GenerationResult:
@@ -322,10 +323,12 @@ class _Chat(Protocol):
             The side call's own system and user messages.
         max_new_tokens: int | None
             Explicit allowance, or None for Auto.
-        thinking: bool
-            Thinking preference for this call.
-        temperature: float
-            Sampling temperature for this call.
+        thinking: bool | None
+            Thinking preference for this call; None inherits.
+        temperature: float | None
+            Sampling temperature for this call; None inherits.
+        inherit_sampling: bool, optional
+            Whether to inherit advanced user sampling overrides.
         token_callback: Callable[[str], None] | None, optional
             Optional text callback. Defaults to None.
         language_context: Sequence[str], optional
@@ -608,7 +611,7 @@ def side_reply(
         Original user messages authorizing CJK output, oldest first. The
         generated side prompt cannot authorize scripts. Defaults to ``()``.
     inherit_settings: bool, optional
-        Keep session thinking and temperature unless explicitly overridden.
+        Keep session thinking, temperature, and advanced sampling settings.
         Only nonthinking calls may use a smaller local cap; it never exceeds
         the user's maximum. False retains deterministic router behavior.
     preserve_thinking: bool, optional
@@ -664,7 +667,6 @@ def side_reply(
         (chat.thinking if thinking is None else thinking)
         if inherit_settings else False
     )
-    temperature = chat.temperature if inherit_settings else 0.0
     session_limit = getattr(chat, "max_new_tokens", None)
     token_limit = session_limit if max_new_tokens is None else max_new_tokens
     if inherit_settings:
@@ -678,8 +680,9 @@ def side_reply(
             {"role": SYSTEM_ROLE, "content": system.strip()},
             {"role": USER_ROLE, "content": prompt.strip()},
         ],
-        thinking=effective_thinking,
-        temperature=temperature,
+        thinking=thinking if inherit_settings else False,
+        temperature=None if inherit_settings else 0.0,
+        inherit_sampling=inherit_settings,
         max_new_tokens=token_limit,
         token_callback=token_callback,
         language_context=language_context,

@@ -163,7 +163,9 @@ class TestModelDescription(unittest.TestCase):
         self.assertIsNone(descriptor.signature.model_type)
         self.assertIsNone(descriptor.signature.resolved_revision)
         self.assertEqual(descriptor.thinking_capability, "unknown")
-        self.assertEqual(descriptor.parameters, GenericLLM.parameter_schema())
+        self.assertEqual(
+            descriptor.parameters, GenericLLM.parameter_schema("torch")
+        )
 
     def test_description_uses_requested_snapshot_and_template_file(self):
         registry = LLMRegistry()

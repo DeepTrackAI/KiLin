@@ -151,6 +151,7 @@ class _FakeChat:
         max_new_tokens=None,
         thinking=None,
         temperature=None,
+        inherit_sampling=True,
         token_callback=None,
         language_context=(),
     ):
@@ -167,6 +168,7 @@ class _FakeChat:
                 "history": [dict(item) for item in messages[:-1]],
                 "token_callback": token_callback,
                 "language_context": language_context,
+                "inherit_sampling": inherit_sampling,
             }
         )
         if self.reply_error is not None:
@@ -340,6 +342,7 @@ class TestSideReply(unittest.TestCase):
                     ],
                     "token_callback": None,
                     "language_context": (),
+                    "inherit_sampling": False,
                 }
             ],
         )

@@ -116,6 +116,7 @@ class TestSourceCardGenerator(unittest.TestCase):
                 session.prompts[0][1]["max_new_tokens"], 512
             )
             self.assertTrue(session.prompts[0][1]["language_context"] == ())
+            self.assertFalse(session.prompts[0][1]["inherit_sampling"])
 
     def test_generation_strips_prompt_boundaries(self):
         """Preserve the former chat adapter's normalization of card input."""

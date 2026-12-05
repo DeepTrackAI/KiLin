@@ -45,6 +45,7 @@ from kilin.trace_logging import NullTraceLogger, TraceSink
 from ._backends import load_backend
 from ._core import GenericLLM, LLM
 from ._helpers import _check_bool
+from ._sampling import normalize
 from ._types import GenerationSettings, ModelDescriptor, ModelSignature
 
 __all__ = ["LLMRegistry", "create_llm", "describe_llm"]
@@ -147,6 +148,7 @@ def create_llm(
     trace: TraceSink | None = None,
     block_unrequested_cjk: bool = True,
     registry: LLMRegistry | None = None,
+    **sampling: object,
 ) -> LLM:
     """Load one model and select behavior using its actual runtime metadata.
 
@@ -172,6 +174,8 @@ def create_llm(
         Default best-effort language safeguard. Defaults to True.
     registry: LLMRegistry | None, optional
         Explicit behavior-family registry. None uses the generic fallback.
+    **sampling: object
+        Explicit native sampling overrides for the selected backend.
 
     Returns
     -------
@@ -189,7 +193,8 @@ def create_llm(
 
     selected = choose_backend(backend)
     settings = GenerationSettings(
-        thinking, temperature, max_new_tokens, block_unrequested_cjk
+        thinking, temperature, max_new_tokens, block_unrequested_cjk,
+        sampling=normalize(sampling, selected),
     )
     _check_bool(allow_download, "allow_download")
     catalog = _registry_or_default(registry)
@@ -296,7 +301,7 @@ def describe_llm(
     return ModelDescriptor(
         signature,
         f"{implementation.__module__}.{implementation.__qualname__}",
-        reason, implementation.parameter_schema(),
+        reason, implementation.parameter_schema(selected),
         implementation.thinking_capability,
     )
 

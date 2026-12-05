@@ -332,7 +332,9 @@ class TestChatModelLoading(unittest.TestCase):
         model, tokenizer = Mock(), Mock()
         config = {"max_position_embeddings": 64}
         mlx_lm.load.return_value = (model, tokenizer, config)
-        modules = {"mlx.core": mx, "mlx_lm": mlx_lm}
+        utils = Mock()
+        utils._download.return_value = Path("/cache/snapshots/" + "a" * 40)
+        modules = {"mlx.core": mx, "mlx_lm": mlx_lm, "mlx_lm.utils": utils}
         with (
             patch.object(_core, "choose_backend", return_value="mlx"),
             patch.object(_backends, "import_module", side_effect=modules.get),
@@ -340,13 +342,15 @@ class TestChatModelLoading(unittest.TestCase):
             session = GenericLLM("group/model", backend="mlx")
 
         mx.metal.is_available.assert_called_once_with()
+        utils._download.assert_called_once_with("group/model", revision=None)
         mlx_lm.load.assert_called_once_with(
-            "group/model",
+            str(utils._download.return_value),
             tokenizer_config={"trust_remote_code": False},
             return_config=True,
             revision=None,
         )
         self.assertEqual(session.device, "metal")
+        self.assertEqual(session.signature.resolved_revision, "a" * 40)
         self.assertIs(session._runtime.model, model)
         self.assertIs(session._runtime.tokenizer, tokenizer)
         self.assertIs(session._runtime.mlx_config, config)

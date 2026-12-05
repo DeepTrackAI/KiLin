@@ -520,6 +520,20 @@ compare each independently. Leave replay disabled unless explicitly
 requested, never automatically delete an existing replay, and collect errors
 per experiment so a divergent run does not suppress unrelated comparisons.
 
+### Native sampling observations
+
+F2 model-call comparisons retain requested, resolved, and provenance records
+separately from the active `generation` dictionary. Differences in inactive
+filters or seeds at temperature zero do not establish a difference in active
+sampling settings; nonneutral penalties remain part of that comparison. A
+comparison between traces with and without the resolved native sampling record
+leaves settings equivalence unknown. The active dictionary describes managed
+controls, not all native model configuration, accelerator state, or effective
+kernel behavior. Application replay still reexecutes the recorded operation;
+it does not reconstruct arbitrary Python-only sampling overrides or historical
+native RNG states. Project-local advanced override persistence is outside F2.
+A matching seed is not a guarantee of identical generated output.
+
 ## Limits and ownership
 
 Inspection assumes a stable, closed workspace. It does not acquire a writer

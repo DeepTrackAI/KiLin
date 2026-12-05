@@ -210,6 +210,22 @@ class TestInferenceAndPerformance(unittest.TestCase):
         self.assertFalse(inference_comparison(a, b, self.text)[
             "finish_reason_equal"])
 
+    def test_inactive_sampling_values_do_not_change_effective_comparison(self):
+        a = self._row({**self.input, "resolved_generation": {"top_p": 0.8}})
+        b = self._row({**self.input, "resolved_generation": {"top_p": 0.9}})
+        self.assertTrue(inference_comparison(a, b, self.text)[
+            "settings_equal"])
+        b["generation"] = {**b["generation"], "repetition_penalty": 1.2}
+        self.assertFalse(inference_comparison(a, b, self.text)[
+            "settings_equal"])
+
+    def test_legacy_trace_does_not_establish_native_sampling_equality(self):
+        a = self._row()
+        b = self._row({**self.input, "resolved_generation": {"top_p": 0.9}})
+        result = inference_comparison(a, b, self.text)
+        self.assertIsNone(result["settings_equal"])
+        self.assertIsNone(result["conditional_category"])
+
     def test_missing_revision_settings_and_prompt_never_qualify(self):
         a = self._row()
         for field in ("device", "resolved_revision", "thinking",

@@ -234,6 +234,7 @@ class SourceCardGenerator:
                 {"role": "user", "content": prompt.strip()},
             ],
             trace=self.trace,
+            inherit_sampling=False,
             language_context=(),
         )
         require_complete_reply(

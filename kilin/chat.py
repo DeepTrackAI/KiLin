@@ -141,7 +141,10 @@ class ChatSession:
         if llm.closed:
             raise RuntimeError("The supplied LLM is closed.")
         self.llm = llm
-        self._settings = replace(llm.settings)
+        settings = replace(llm.settings)
+        self._configuration = (
+            settings, tuple((key, "instance") for key in settings.to_dict())
+        )
         self.trace = trace if trace is not None else NullTraceLogger()
         self.messages = self._new_history()
         self.last_result: GenerationResult | None = None
@@ -154,7 +157,7 @@ class ChatSession:
     def settings(self) -> GenerationSettings:
         """The immutable configured preferences for this conversation."""
 
-        return self._settings
+        return self._configuration[0]
 
     @property
     def model_id(self) -> str:
@@ -184,25 +187,25 @@ class ChatSession:
     def thinking(self) -> bool:
         """The configured thinking request for this conversation."""
 
-        return self._settings.thinking
+        return self.settings.thinking
 
     @property
     def temperature(self) -> float:
         """The configured native temperature; mapping is added in F3."""
 
-        return self._settings.temperature
+        return self.settings.temperature
 
     @property
     def max_new_tokens(self) -> int | None:
         """The configured output ceiling, or None for remaining context."""
 
-        return self._settings.max_new_tokens
+        return self.settings.max_new_tokens
 
     @property
     def block_unrequested_cjk(self) -> bool:
         """Whether original user language controls CJK token suppression."""
 
-        return self._settings.block_unrequested_cjk
+        return self.settings.block_unrequested_cjk
 
     @property
     def last_finish_reason(self) -> str | None:
@@ -274,12 +277,20 @@ class ChatSession:
             raise ValueError(
                 f"Unknown generation setting: {sorted(unknown)[0]}"
             )
+        current, origins = self._configuration
         before = {
-            key: getattr(self._settings, key)
+            key: getattr(current, key)
             for key in ("temperature", "thinking", "max_new_tokens")
         }
-        self._settings = self._settings.updated(settings)
-        after = {key: getattr(self._settings, key) for key in before}
+        updated = current.updated(settings)
+        source_map = dict(origins)
+        changes = {
+            key: "conversation" for key in settings
+            if source_map[key] != "conversation"
+        }
+        source_map.update(changes)
+        self._configuration = (updated, tuple(source_map.items()))
+        after = {key: getattr(updated, key) for key in before}
         self.trace.settings_changed(
             "generation.settings.changed",
             component="chat",
@@ -287,6 +298,12 @@ class ChatSession:
             after=after,
             turn_id=trace_turn_id,
         )
+        if changes:
+            self.trace.emit(
+                "generation.settings.overrides.changed", component="chat",
+                data={"sources": source_map, "changed": sorted(changes)},
+                turn_id=trace_turn_id,
+            )
 
     def reply(
         self,
@@ -384,6 +401,7 @@ class ChatSession:
         max_new_tokens: int | None | _Unset = _UNSET,
         thinking: bool | None = None,
         temperature: float | None = None,
+        inherit_sampling: bool = True,
         trace_turn_id: str | None = None,
         token_callback: Callable[[str], None] | None = None,
         language_context: Sequence[str] | None = None,
@@ -401,6 +419,9 @@ class ChatSession:
             Thinking request; None inherits. Defaults to None.
         temperature: float | None, optional
             Native temperature; None inherits. Defaults to None.
+        inherit_sampling: bool, optional
+            False excludes the conversation's advanced sampling overrides
+            and retains the independent native policy. Defaults to True.
         trace_turn_id: str | None, optional
             Trace turn identity. Defaults to None.
         token_callback: Callable[[str], None] | None, optional
@@ -429,6 +450,7 @@ class ChatSession:
             max_new_tokens=max_new_tokens,
             thinking=thinking,
             temperature=temperature,
+            inherit_sampling=inherit_sampling,
             trace_turn_id=trace_turn_id,
             token_callback=token_callback,
             language_context=language_context,
@@ -447,6 +469,7 @@ class ChatSession:
         language_context: Sequence[str] | None,
         stop_requested: Callable[[], bool] | None | _Unset,
         result_callback: Callable[[GenerationResult], None] | None = None,
+        inherit_sampling: bool = True,
     ) -> GenerationResult:
         """Snapshot wrapper preferences and dispatch one isolated call.
 
@@ -470,6 +493,8 @@ class ChatSession:
             Explicit or inherited cancellation predicate.
         result_callback: Callable[[GenerationResult], None] | None, optional
             History commit hook. Defaults to retaining only result metadata.
+        inherit_sampling: bool, optional
+            Whether to retain the configured advanced sampling overrides.
 
         Returns
         -------
@@ -488,7 +513,17 @@ class ChatSession:
             changes["thinking"] = thinking
         if temperature is not None:
             changes["temperature"] = temperature
-        settings = self._settings.updated(changes)
+        current, origins = self._configuration
+        if type(inherit_sampling) is not bool:
+            raise ValueError("inherit_sampling must be a bool.")
+        if not inherit_sampling:
+            current = replace(current, sampling=())
+        settings = current.updated(changes)
+        source_map = dict(origins)
+        sources = {
+            key: "call" if key in changes else source_map[key]
+            for key in settings.to_dict()
+        }
         stop = (
             self.stop_requested if stop_requested is _UNSET else stop_requested
         )
@@ -523,6 +558,8 @@ class ChatSession:
         return self.llm.generate(
             messages,
             settings=settings,
+            inherit_sampling=inherit_sampling,
+            _settings_sources=sources,
             trace=self.trace,
             trace_turn_id=trace_turn_id,
             token_callback=token_callback,

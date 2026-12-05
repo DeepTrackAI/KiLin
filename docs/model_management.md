@@ -144,7 +144,8 @@ Cached model files are never edited by this change.
 ## Independent LLM generation
 
 `create_llm(model_id, *, backend, thinking, temperature, max_new_tokens,
-allow_download, revision, trace, block_unrequested_cjk, registry)` loads one
+allow_download, revision, trace, block_unrequested_cjk, registry,
+**sampling)` loads one
 runtime and selects its behavior class from the available model signature.
 The default registry uses `GenericLLM` when no reliable specialization
 matches. A generic selection does not conceal a failed model load or make an
@@ -205,6 +206,91 @@ adds locally available signature and selection information. Missing metadata
 produces a conservative generic/unknown description; it never downloads a
 model merely for inspection. Loading selects against the actual runtime
 signature, so its result can be more specific than a preliminary description.
+
+### Native sampling settings
+
+F2 adds native sampling controls to the standalone LLM API. Inspect the
+backend-specific schema with `GenericLLM.parameter_schema("mlx")` or
+`GenericLLM.parameter_schema("torch")`, or the loaded LLM's
+`descriptor.parameters`. The schema describes backend defaults, not model
+recommendations or explicitly configured overrides. Its bounds are inclusive
+unless `minimum_exclusive` is true. The loaded model may impose additional
+constraints (for example, a known MLX vocabulary size bounds top-k).
+
+| Parameter | MLX default | Torch default | Validation and meaning |
+| --- | --- | --- | --- |
+| `top_p` | `0.0` | `1.0` | Probability mass in [0, 1]; MLX treats both 0 and 1 as neutral. |
+| `top_k` | `0` | `50` | Nonnegative integer; 0 disables it. A nonzero MLX value must be smaller than the known vocabulary size. |
+| `min_p` | `0.0` | `None` | Relative probability in [0, 1]; 0 is neutral. Torch also accepts None to disable it. |
+| `repetition_penalty` | `1.0` | `1.0` | Sign-aware multiplicative factor. MLX accepts zero or a positive value; Torch requires a positive value. One is neutral, as is zero on MLX. |
+| `repetition_context_size` | `20` | Unsupported | Positive integer, recent tokens considered for the repetition penalty. |
+| `presence_penalty` | `0.0` | Unsupported | Finite signed additive penalty per token present in the context. |
+| `presence_context_size` | `20` | Unsupported | Positive integer, recent tokens considered for the presence penalty. |
+| `frequency_penalty` | `0.0` | Unsupported | Finite signed additive penalty per token occurrence in the context. |
+| `frequency_context_size` | `20` | Unsupported | Positive integer, recent tokens considered for the frequency penalty. |
+| `seed` | `None` | `None` | Optional nonnegative integer up to 2^63 - 1; None uses ordinary backend randomness. |
+
+These are native controls, not a guarantee of identical distributions across
+backends. In particular, filter order and penalty history differ. The MLX
+repetition default is represented as the neutral factor one, with no processor
+installed. Torch can bound top-k internally by the vocabulary. No unsupported
+penalty is approximated by a different algorithm. Unsupported explicit settings
+and invalid types or ranges raise `ValueError`, including inactive settings.
+
+The resolution order is backend defaults, valid model-native recommendations,
+explicit LLM instance overrides, and explicit per-call overrides. Model-native
+inspection uses the loaded local directory or exact cached revision; it does
+not download a separate configuration. Only the managed advanced parameters
+are imported, never temperature, thinking, output limit, sampling activation,
+or seed. Native null recommendations are treated as absent. Invalid or
+unsupported recommendations are ignored with diagnostics. For Torch, the
+loaded generation configuration is also inspected; unrelated native options,
+including EOS and cache handling, are retained. Where explicit file provenance
+is unavailable, nondefault loaded values are labeled `loaded_native` rather
+than `model_native`.
+
+```python
+# With an already loaded, compatible LLM:
+llm.configure_generation({"top_p": 0.9, "top_k": 20})
+result = llm.generate(
+    [{"role": "user", "content": "Give one Brownian-motion example."}],
+    settings={"temperature": 0.6, "seed": 42},
+)
+print(llm.sampling_defaults)             # Backend + model recommendations.
+print(llm.settings.to_dict())            # Sparse explicit overrides + core.
+print(result.requested_settings.to_dict())
+print(result.resolved_settings.to_dict())
+print(dict(result.settings_sources))     # Origins of resolved settings.
+print(dict(result.applied_settings))     # Active native managed controls.
+print(result.sampling_diagnostics)
+```
+
+A supplied `GenerationSettings` is a complete requested snapshot; a mapping
+is a sparse override. `GenerationSettings(sampling={"top_p": 0.9})` and
+`settings.updated({"top_p": 0.9})` both retain immutable sparse sampling
+values. `ChatSession` snapshots its borrowed LLM's overrides when constructed;
+later instance edits affect new conversations and direct calls, not existing
+conversation snapshots. Project-level editing and persistence of advanced
+settings are not introduced in F2.
+
+Temperature zero disables stochastic filtering and seed application, not
+nonneutral logits penalties or the language safeguard. Penalty context sizes
+are active only with the corresponding penalty. Resolved but inactive values
+remain visible and validated. A fixed seed initializes the random sequence
+once per sampling call. MLX uses a private key sequence with its native filters
+and categorical primitive. Torch temporarily saves and restores the CPU and
+selected accelerator RNG states, including on exceptions, and serializes
+KíLín Torch generation while doing so. Other libraries' concurrent RNG use
+is outside that guard. A seed improves reproducibility in an equivalent
+execution environment; it does not guarantee identical results across devices,
+versions, revisions, or nondeterministic kernels.
+
+Ordinary answers and inherited tool calls retain the conversation's sampling
+settings. Independent side calls and source-card generation explicitly exclude
+inherited advanced overrides; their MLX policy retains F1's backend defaults,
+and Torch retains its native model recommendations. No additional model call
+is introduced. The configured token allowance, cancellation, thinking and
+completion policies are unchanged.
 
 An application can supply an `LLMRegistry` and register a subclass whose
 `matches(signature)` class method recognizes its supported behavior. Multiple
