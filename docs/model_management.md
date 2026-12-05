@@ -151,7 +151,19 @@ A tokenizer template, model context length, thinking tags, EOS behavior and
 backend streaming granularity can vary across models. The generation
 budget is the explicit per-reply `max_new_tokens`, the session's configured
 `max_new_tokens`, or the remaining model context if neither is supplied,
-in that order. An explicit cap limits generation but does not increase
+in that order. Automatic budgeting subtracts the actual rendered prompt
+length from the reported context size. MLX uses the configuration returned
+by its loader for the loaded snapshot, with runtime model arguments as a
+fallback; Torch uses the loaded model's configuration. Both prefer a nested
+`text_config` when it provides a usable size and recognize the fields
+`max_position_embeddings`, `n_positions`, `max_seq_len`,
+`max_sequence_length` and `seq_length` in that order. Only positive,
+non-Boolean integer values are accepted. Tokenizer truncation limits,
+sliding attention windows and RoPE scaling are not treated as independent
+context sizes. If no supported field reports a usable size, select an
+explicit maximum output-token limit instead of Auto. Automatic mode also
+fails clearly if the prompt already fills or exceeds the reported context.
+An explicit cap limits generation but does not increase
 the model's context window. KíLín does not automatically reduce an
 explicit budget to the remaining context; backend context constraints
 still apply.

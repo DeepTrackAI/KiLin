@@ -74,6 +74,7 @@ class TestChatSessionInitialization(unittest.TestCase):
         self.assertEqual(session.input_token_total, 0)
         self.assertEqual(session.output_token_total, 0)
         self.assertIsNone(session._model)
+        self.assertIsNone(session._mlx_config)
         self.assertIsNone(session._tokenizer)
         self.assertIsInstance(session.trace, chat.NullTraceLogger)
 
@@ -271,7 +272,8 @@ class TestChatModelLoading(unittest.TestCase):
         mx.metal.is_available.return_value = True
         mlx_lm = Mock()
         model, tokenizer = Mock(), Mock()
-        mlx_lm.load.return_value = (model, tokenizer)
+        config = {"max_position_embeddings": 64}
+        mlx_lm.load.return_value = (model, tokenizer, config)
         modules = {"mlx.core": mx, "mlx_lm": mlx_lm}
         with (
             patch.object(chat, "_choose_backend", return_value="mlx"),
@@ -283,11 +285,14 @@ class TestChatModelLoading(unittest.TestCase):
         mlx_lm.load.assert_called_once_with(
             "group/model",
             tokenizer_config={"trust_remote_code": False},
+            return_config=True,
             revision=None,
         )
         self.assertEqual(session.device, "metal")
         self.assertIs(session._model, model)
         self.assertIs(session._tokenizer, tokenizer)
+        self.assertIs(session._mlx_config, config)
+        self.assertEqual(session._remaining_context(3), 61)
 
     def test_mlx_rejects_unavailable_metal_before_loading(self) -> None:
         """Fail explicitly without calling the model loader."""
@@ -861,7 +866,7 @@ class TestChatContext(unittest.TestCase):
         """Reject missing usable context and exhausted token budgets."""
 
         session = _session()
-        for context in (None, 0, -1, "32", 2.5):
+        for context in (None, 0, -1, "32", 2.5, True, False):
             with self.subTest(context=context):
                 session._model.config.max_position_embeddings = context
                 with self.assertRaisesRegex(ValueError, "context size"):
@@ -872,24 +877,187 @@ class TestChatContext(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "filled"):
             session._remaining_context(4)
 
-    def test_unavailable_context_attribute_propagates(self) -> None:
-        """Expose missing backend context metadata to the caller."""
+    def test_unavailable_context_reports_manual_limit(self) -> None:
+        """Report missing metadata without leaking an AttributeError."""
 
-        session = _session()
-        session._model = SimpleNamespace(config=SimpleNamespace())
-        with self.assertRaises(AttributeError):
-            session._remaining_context(3)
+        for backend in ("torch", "mlx"):
+            for model in (object(), SimpleNamespace(config=None, args=None)):
+                with self.subTest(backend=backend, model=model):
+                    session = _session()
+                    session.backend = backend
+                    session._model = model
+                    with self.assertRaisesRegex(
+                        ValueError, "max_new_tokens.*Auto"
+                    ):
+                        session._remaining_context(3)
 
     def test_explicit_limit_avoids_context_lookup(self) -> None:
         """Do not require context metadata with an explicit token limit."""
 
-        session = _session(max_new_tokens=4)
-        session._model = SimpleNamespace(config=SimpleNamespace())
+        for backend in ("torch", "mlx"):
+            with self.subTest(backend=backend):
+                session = _session(max_new_tokens=4)
+                session.backend = backend
+                session._model = SimpleNamespace(config=SimpleNamespace())
+                with (
+                    patch.object(
+                        session, f"_{backend}_reply", return_value="Answer"
+                    ) as generate,
+                    patch.object(session, "_remaining_context") as context,
+                ):
+                    session.reply("Hello")
+                    generate.assert_called_once_with([4, 5, 6], 4)
+                    session.reply("Again", max_new_tokens=9)
+                    self.assertEqual(generate.call_args.args, ([4, 5, 6], 9))
+                    session.configure_generation({"max_new_tokens": None})
+                    session.reply("Third", max_new_tokens=7)
+                    self.assertEqual(generate.call_args.args, ([4, 5, 6], 7))
+                    context.assert_not_called()
+
+    def test_mlx_config_without_runtime_context_attribute(self) -> None:
+        """Recover the reported size when MLX arguments omit the field."""
+
+        session = _session()
+        session.backend = "mlx"
+        session._model = SimpleNamespace(args=SimpleNamespace())
+        session._mlx_config = {
+            "model_type": "qwen3_5",
+            "text_config": {"max_position_embeddings": 262144},
+        }
+        with patch.object(
+            session, "_mlx_reply", return_value="Answer"
+        ) as generate:
+            session.reply("Question")
+        generate.assert_called_once_with([4, 5, 6], 262141)
+        self.assertIsNone(session.max_new_tokens)
+
+    def test_mlx_config_precedes_runtime_context(self) -> None:
+        """Use the loaded snapshot's metadata before runtime arguments."""
+
+        session = _session()
+        session.backend = "mlx"
+        session._model = SimpleNamespace(
+            args=SimpleNamespace(max_position_embeddings=128)
+        )
+        session._mlx_config = {"max_position_embeddings": 64}
+        self.assertEqual(session._remaining_context(3), 61)
+        session._mlx_config = {"max_position_embeddings": False}
+        self.assertEqual(session._remaining_context(3), 125)
+
+    def test_nested_config_precedes_outer_context(self) -> None:
+        """Resolve the text-model rather than outer model context."""
+
+        for backend in ("torch", "mlx"):
+            with self.subTest(backend=backend):
+                session = _session()
+                session.backend = backend
+                config = {
+                    "max_position_embeddings": 64,
+                    "text_config": {"max_position_embeddings": 32},
+                }
+                if backend == "mlx":
+                    session._mlx_config = config
+                else:
+                    session._model.config = SimpleNamespace(
+                        max_position_embeddings=64,
+                        text_config=SimpleNamespace(
+                            max_position_embeddings=32
+                        ),
+                    )
+                self.assertEqual(session._remaining_context(3), 29)
+
+    def test_context_field_aliases_and_precedence(self) -> None:
+        """Recognize explicit architecture-specific context field names."""
+
+        fields = (
+            "max_position_embeddings",
+            "n_positions",
+            "max_seq_len",
+            "max_sequence_length",
+            "seq_length",
+        )
+        for index, field in enumerate(fields):
+            with self.subTest(field=field):
+                config = {
+                    name: 100 + offset
+                    for offset, name in enumerate(fields)
+                    if offset >= index
+                }
+                self.assertEqual(
+                    chat._configured_context_size(config), 100 + index
+                )
+                self.assertEqual(
+                    chat._configured_context_size(SimpleNamespace(**config)),
+                    100 + index,
+                )
+        self.assertEqual(
+            chat._configured_context_size({
+                "max_position_embeddings": "64",
+                "text_config": {"n_positions": 32},
+                "n_positions": 128,
+            }),
+            32,
+        )
+        self.assertEqual(
+            chat._configured_context_size({
+                "max_position_embeddings": 64,
+                "text_config": {"max_position_embeddings": -1},
+            }),
+            64,
+        )
+
+    def test_context_does_not_use_tokenizer_or_attention_limits(self) -> None:
+        """Do not invent a context size from other length metadata."""
+
+        session = _session()
+        session._model.config = SimpleNamespace(
+            sliding_window=4096,
+            model_max_length=8192,
+            rope_scaling={"factor": 4, "original_max_position_embeddings": 64},
+        )
+        session._tokenizer.model_max_length = 2048
+        with self.assertRaisesRegex(ValueError, "max_new_tokens.*Auto"):
+            session._remaining_context(3)
+
+    def test_auto_budget_uses_rendered_prompt_and_allows_one_token(
+        self,
+    ) -> None:
+        """Budget actual input tokens including retained history."""
+
+        session = _session()
+        session._model.config.max_position_embeddings = 7
+        template = session._tokenizer.apply_chat_template
+        template.side_effect = [[4, 5, 6], "prompt", [1] * 6, "prompt"]
         with patch.object(
             session, "_torch_reply", return_value="Answer"
         ) as generate:
-            session.reply("Hello")
-        generate.assert_called_once_with([4, 5, 6], 4)
+            session.reply("First")
+            self.assertEqual(generate.call_args.args, ([4, 5, 6], 4))
+            session.reply("Second")
+            self.assertEqual(generate.call_args.args, ([1] * 6, 1))
+
+    def test_auto_budget_failure_does_not_generate_or_commit(self) -> None:
+        """Leave the session usable when Auto cannot compute a budget."""
+
+        for backend in ("torch", "mlx"):
+            for context_size in (None, 2, 3):
+                with self.subTest(backend=backend, size=context_size):
+                    session = _session()
+                    session.backend = backend
+                    config = {"max_position_embeddings": context_size}
+                    session._model = SimpleNamespace(config=config, args=None)
+                    session._mlx_config = config if backend == "mlx" else None
+                    with patch.object(
+                        session, f"_{backend}_reply", return_value="Answer"
+                    ) as generate:
+                        with self.assertRaises(ValueError):
+                            session.reply("Question")
+                        generate.assert_not_called()
+                        self.assertEqual(session.messages, [])
+                        self.assertEqual(session.input_token_total, 0)
+                        self.assertEqual(session.output_token_total, 0)
+                        session.reply("Question", max_new_tokens=4)
+                        generate.assert_called_once_with([4, 5, 6], 4)
 
     def test_retokenizes_text_with_supported_encoders(self) -> None:
         """Count decoded tokens with both encoder call signatures."""
@@ -1419,6 +1587,7 @@ class TestChatSessionClose(unittest.TestCase):
         """Clear model references while preserving initial instructions."""
 
         session = _session(system_prompt="Instruction")
+        session._mlx_config = {"max_position_embeddings": 32}
         session.restore_history(
             [{"role": chat.USER_ROLE, "content": "Conversation"}]
         )
@@ -1432,6 +1601,7 @@ class TestChatSessionClose(unittest.TestCase):
         collect.assert_called_once_with()
         imports.assert_not_called()
         self.assertIsNone(session._model)
+        self.assertIsNone(session._mlx_config)
         self.assertIsNone(session._tokenizer)
         self.assertEqual(
             session.messages,

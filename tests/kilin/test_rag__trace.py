@@ -13,8 +13,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import warnings
 from kilin import rag
 from kilin.conversation_format import CONVERSATION_SESSION_KEY
@@ -281,6 +282,118 @@ class TestRAGTraceIntegration(unittest.TestCase):
             "Sensitive question",
         )
         self.assertFalse(trace.output_path.with_suffix(".json.tmp").exists())
+
+    def test_automatic_budget_commits_and_restores_settings(self) -> None:
+        """Run both backend paths through a real reply and checkpoint."""
+
+        for backend in ("mlx", "torch"):
+            with self.subTest(backend=backend):
+                session = _session(self.root)
+                self.session = session
+                session.backend = backend
+                session.conversation_path = (
+                    self.root / "logs" / "traces"
+                    / f"conversation_auto_{backend}.json"
+                )
+                trace = self._bind_trace()
+                with (
+                    patch("kilin.chat._choose_backend", return_value=backend),
+                    patch.object(rag.ChatSession, "_load"),
+                ):
+                    chat = rag.ChatSession(
+                        "chat-model", backend=backend, temperature=0.2,
+                        max_new_tokens=128, trace=trace,
+                        block_unrequested_cjk=False,
+                    )
+                session.chat_session = chat
+                # Use nested configuration even without MLX runtime
+                # arguments, as in the original automatic-budget failure.
+                config = {"text_config": {"max_position_embeddings": 32}}
+                chat._model = SimpleNamespace(config=config)
+                if backend == "mlx":
+                    chat._mlx_config = config
+                chat._tokenizer = Mock()
+                chat._tokenizer.apply_chat_template.side_effect = (
+                    lambda *args, **options: [1, 2, 3]
+                    if options["tokenize"] else "Rendered prompt"
+                )
+                chat._tokenizer.encode.return_value = [4]
+
+                def generate(tokens, budget, **options):
+                    """Return a complete answer using the resolved limit."""
+                    self.assertEqual(tokens, [1, 2, 3])
+                    self.assertEqual(budget, 29)
+                    chat.last_finish_reason = "stop"
+                    return "Complete answer."
+
+                with (
+                    _answer_patches(session, _intent()) as mocks,
+                    patch.object(chat, f"_{backend}_reply",
+                                 side_effect=generate) as reply,
+                ):
+                    mocks.save.side_effect = lambda **options: (
+                        rag.RAGSession._save_conversation(session, **options)
+                    )
+                    answer = session.ask(
+                        "Question", use_router=False,
+                        generation_settings={"max_new_tokens": None},
+                    )
+                reply.assert_called_once()
+                self.assertEqual(answer, "Complete answer.")
+                self.assertEqual(len(session.turns), 1)
+                turn = session.turns[0]
+                self.assertEqual(turn.answer, answer)
+                self.assertIsNone(turn.parameters["max_new_tokens"])
+                label = (
+                    "Model: chat-model "
+                    "(thinking off, T=0.2, max tokens: Auto)"
+                )
+                self.assertEqual(turn.parameters["model_summary"], label)
+                saved = self._conversation()["resume_state"]["turns"][0]
+                self.assertEqual(saved["answer"], answer)
+                self.assertIsNone(saved["parameters"]["max_new_tokens"])
+                self.assertEqual(saved["parameters"]["model_summary"], label)
+                self.assertEqual(saved["parameters"]["finish_reason"],
+                                 "stop")
+
+                # Reload through the real conversation-switch path after
+                # replacing Auto with an explicit in-memory limit.
+                chat.configure_generation({"max_new_tokens": 128})
+                reopened = session.switch_conversation(
+                    session.conversation_path, trace=trace,
+                )
+                self.assertEqual(reopened, [turn])
+                self.assertIsNone(chat.max_new_tokens)
+                self.assertEqual(chat.messages[-1]["content"], answer)
+
+    def test_automatic_budget_preserves_incomplete_and_tool_turns(self):
+        """Commit failure notices and tool answers with Auto metadata."""
+
+        self._bind_trace()
+        chat = self.session.chat_session
+        chat.max_new_tokens = None
+        chat.reply.return_value = "Partial answer"
+        chat.last_finish_reason = "length"
+        answer = self._ask_with_real_save("Truncated question", _intent())
+        first = self.session.turns[0]
+        self.assertIn("No reliable result", answer)
+        self.assertEqual(first.parameters["incomplete_answer"],
+                         "Partial answer")
+        self.assertEqual(first.parameters["completion"]["status"],
+                         "incomplete")
+        intent = _intent(
+            RETRIEVAL_MODE_NONE,
+            tool=ToolUse("project_inventory", object()),
+        )
+        self.assertEqual(self._ask_with_real_save("Inventory", intent),
+                         "tool answer")
+        saved = self._conversation()["resume_state"]["turns"]
+        self.assertEqual(len(saved), 2)
+        for turn in saved:
+            self.assertIsNone(turn["parameters"]["max_new_tokens"])
+            self.assertIn("max tokens: Auto",
+                          turn["parameters"]["model_summary"])
+        chat.reply.assert_called_once()
 
     def test_trace_keeps_question_and_related_turn_operations(
         self,

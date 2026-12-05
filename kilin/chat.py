@@ -16,7 +16,8 @@ access-control or instruction-enforcement mechanism.
 Every reply renders the complete retained history. This layer does not
 summarize, truncate, persist, or retrieve old messages. A caller-specified
 generation limit takes precedence over the automatic remaining-context
-calculation. Explicit limits are not checked against the context size here.
+calculation. Automatic limits use the loaded model configuration or runtime
+metadata. Explicit limits are not checked against the context size here.
 A per-reply thinking override changes only the chat-template request, not
 the configured session setting. Thinking control depends on the selected
 model and its template. Tracing can retain prompts and answers according
@@ -89,7 +90,7 @@ can also be the model id.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import gc
 from importlib import import_module
 from math import isfinite
@@ -348,6 +349,7 @@ class ChatSession:
     messages: list[dict[str, str]]
     _system_prompt: str | None
     _model: Model | None
+    _mlx_config: Mapping[str, object] | None
     _tokenizer: Tokenizer | None
 
     # Token totals start at zero; replies add to them on the instance.
@@ -439,6 +441,7 @@ class ChatSession:
         self._system_prompt = _check_system_prompt(system_prompt)
         self.messages = self._new_history()
         self._model = None
+        self._mlx_config = None
         self._tokenizer = None
         self.block_unrequested_cjk = _check_bool(
             block_unrequested_cjk, "block_unrequested_cjk"
@@ -507,11 +510,14 @@ class ChatSession:
                 if not mx.metal.is_available():
                     raise RuntimeError("MLX Metal is not available.")
                 mlx_lm = import_module("mlx_lm")
-                loaded_model, loaded_tokenizer = mlx_lm.load(
+                loaded_model, loaded_tokenizer, config = mlx_lm.load(
                     source,
                     tokenizer_config={"trust_remote_code": False},
+                    return_config=True,
                     revision=revision,
                 )
+                # Retain metadata from the exact snapshot used by the loader.
+                self._mlx_config = config
                 self._model = loaded_model
                 self._tokenizer = loaded_tokenizer
                 self.device = "metal"
@@ -964,37 +970,44 @@ class ChatSession:
         Raises
         ------
         ValueError
-            If a present context size is not a positive integer, or no
-            generation token remains.
-        AttributeError
-            If the selected model does not expose the expected context-size
-            attribute.
+            If no usable context size is reported, or no generation token
+            remains.
 
         Notes
         -----
-        The configured max_position_embeddings field is read directly. An
-        absent model args/config field can raise AttributeError before the
-        explicit ValueError checks.
+        MLX uses the configuration returned by its loader, falling back to
+        runtime model arguments if necessary. Torch uses the loaded model's
+        configuration. Both use the text-model context when available.
+        Tokenizer limits and attention-window sizes are not substitutes for
+        model context metadata.
 
         """
 
         if self.backend == BACKEND_MLX:
-            model = cast("MlxModel", self._model)
-            context = model.args.max_position_embeddings
+            context = _configured_context_size(self._mlx_config)
+            if context is None:
+                context = _configured_context_size(
+                    getattr(self._model, "args", None)
+                )
         else:
-            model = cast("TorchModel", self._model)
-            context = model.config.max_position_embeddings
+            context = _configured_context_size(
+                getattr(self._model, "config", None)
+            )
 
-        if not isinstance(context, int) or context < 1:
+        if context is None:
             raise ValueError(
-                "This model does not report its context size. Set "
-                "max_new_tokens when creating the session or sending a reply."
+                "This model does not report a usable context size. Set an "
+                "explicit maximum output-token limit (max_new_tokens) "
+                "instead of Auto."
             )
 
         remaining = context - prompt_tokens
 
         if remaining < 1:
-            raise ValueError("The conversation has filled the model context.")
+            raise ValueError(
+                "The conversation has filled the model context "
+                f"({prompt_tokens} prompt tokens, {context} context tokens)."
+            )
 
         return remaining
 
@@ -1286,6 +1299,7 @@ class ChatSession:
             return
 
         self._model = None
+        self._mlx_config = None
         self._tokenizer = None
         self._cjk_token_ids = None
         self.reset()
@@ -1452,6 +1466,67 @@ def _text_token_count(tokenizer: object, text: str) -> int | None:
         return len(tokens)
     except TypeError:
         return None
+
+
+def _config_value(config: object, name: str) -> object:
+    """Read a field from a model configuration mapping or object.
+
+    Parameters
+    ----------
+    config: object
+        Configuration dictionary, runtime arguments, or configuration object.
+    name: str
+        Field to read.
+
+    Returns
+    -------
+    object
+        Field value, or ``None`` when the field is absent.
+
+    """
+
+    if isinstance(config, Mapping):
+        return config.get(name)
+    return getattr(config, name, None)
+
+
+def _configured_context_size(config: object) -> int | None:
+    """Resolve an explicitly declared language-model context size.
+
+    Parameters
+    ----------
+    config: object
+        Loaded model configuration or runtime arguments.
+
+    Returns
+    -------
+    int | None
+        Positive non-Boolean integer context size, or ``None`` if no
+        supported field contains a usable value.
+
+    Notes
+    -----
+    Prefer a nested text configuration to the outer model configuration.
+    Recognize common architecture-specific names, with the canonical
+    ``max_position_embeddings`` field taking precedence within each config.
+    Do not infer a limit from RoPE scaling, sliding attention windows, or
+    tokenizer truncation metadata.
+
+    """
+
+    for candidate in (_config_value(config, "text_config"), config):
+        for field in (
+            "max_position_embeddings",
+            "n_positions",
+            "max_seq_len",
+            "max_sequence_length",
+            "seq_length",
+        ):
+            value = _config_value(candidate, field)
+            if isinstance(value, int) and not isinstance(value, bool):
+                if value > 0:
+                    return value
+    return None
 
 
 def _check_max_new_tokens(value: int | None) -> int | None:

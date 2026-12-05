@@ -382,9 +382,12 @@ below; truncated text is not accepted as a successful final answer.
 
 The core also records `model_summary` in completed-turn parameters,
 using the active chat model ID and the recorded thinking, temperature and
-maximum output tokens. For direct answers it reports effective per-intent
-thinking when present. The GUI renders the saved description when present; otherwise it uses
-the saved individual settings.
+configured maximum output tokens. Automatic budgeting is displayed as
+`max tokens: Auto`; the saved `max_new_tokens` remains null so reopening
+restores automatic budgeting, not a fixed per-call limit. For direct
+answers it reports effective per-intent thinking when present. The GUI
+renders the saved description when present; otherwise it uses the saved
+individual settings.
 
 When the question is about several documents (a number of them, "review
 the five articles", or all of them, "all the papers") and the evidence

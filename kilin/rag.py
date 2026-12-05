@@ -571,7 +571,7 @@ def _model_summary(
     *,
     thinking: bool,
     temperature: float,
-    max_new_tokens: int,
+    max_new_tokens: int | None,
 ) -> str:
     """Format an answering model's settings for saved conversation logs.
 
@@ -583,8 +583,8 @@ def _model_summary(
         Effective thinking mode for the direct answer, when applicable.
     temperature: float
         Temperature recorded for this turn.
-    max_new_tokens: int
-        Maximum output tokens recorded for this turn.
+    max_new_tokens: int | None
+        Configured output-token limit, or None for automatic budgeting.
 
     Returns
     -------
@@ -594,10 +594,11 @@ def _model_summary(
     """
 
     mode = "thinking on" if thinking else "thinking off"
-    tokens = f"{max_new_tokens:,}".replace(",", " ")
-    return (
-        f"Model: {model_id} " f"({mode}, T={temperature}, {tokens} max tokens)"
+    token_limit = (
+        "max tokens: Auto" if max_new_tokens is None
+        else f"{max_new_tokens:,} max tokens".replace(",", " ")
     )
+    return f"Model: {model_id} ({mode}, T={temperature}, {token_limit})"
 
 
 class _CitationNormalizer:

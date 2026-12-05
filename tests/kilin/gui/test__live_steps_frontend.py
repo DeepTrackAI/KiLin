@@ -157,6 +157,14 @@ assert.deepEqual(labels({ parameters: {
   "Tokens: 5,127 read, 545 written",
   "Model: configured-model (thinking off, T=0.9, 8 192 max tokens)",
 ]);
+assert.deepEqual(labels({ parameters: {
+  usage, chat_model: "auto-model", thinking: false,
+  temperature: 0.2, max_new_tokens: null,
+  model_summary: "Model: auto-model (thinking off, T=0.2, max tokens: Auto)",
+} }), [
+  "Tokens: 5,127 read, 545 written",
+  "Model: auto-model (thinking off, T=0.2, max tokens: Auto)",
+]);
 assert.deepEqual(labels({ parameters: { usage } }),
   ["Tokens: 5,127 read, 545 written"]);
 assert.deepEqual(labels({ parameters: {
