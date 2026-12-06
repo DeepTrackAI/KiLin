@@ -245,9 +245,11 @@ are imported, never temperature, thinking, output limit, sampling activation,
 or seed. Native null recommendations are treated as absent. Invalid or
 unsupported recommendations are ignored with diagnostics. For Torch, the
 loaded generation configuration is also inspected; unrelated native options,
-including EOS and cache handling, are retained. Where explicit file provenance
-is unavailable, nondefault loaded values are labeled `loaded_native` rather
-than `model_native`.
+including EOS, cache handling, and `return_dict_in_generate`, are retained.
+The adapter extracts generated IDs from the sequence tensor in either native
+return form; requesting structured results does not change the KíLín result
+interface. Where explicit file provenance is unavailable, nondefault loaded
+values are labeled `loaded_native` rather than `model_native`.
 
 ```python
 # With an already loaded, compatible LLM:
@@ -415,6 +417,9 @@ answer = chat.reply(
 
 Tokens whose individual decoded text contains covered characters are
 suppressed with an MLX logits processor or PyTorch `suppress_tokens`.
+On PyTorch, the per-call mask is combined with the model's native suppression
+list without modifying that list. If the call adds no exclusions, the native
+configuration is inherited unchanged.
 The cached scan runs once per loaded tokenizer on the first blocked reply.
 It may add cold latency and does not cover characters assembled across
 multiple byte-level tokens. A tokenizer without a usable vocabulary cannot

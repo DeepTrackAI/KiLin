@@ -32,7 +32,7 @@ True
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import gc
 import json
@@ -542,7 +542,10 @@ class TorchBackend(BackendRuntime):
     def generate(
         self, tokens: list[int], settings: GenerationSettings, call: CallState,
     ) -> BackendResult:
-        """Generate one response with native config inheritance unchanged.
+        """Generate one response while preserving native configuration.
+
+        Accept both tensor and structured generation results. Add call-local
+        token exclusions to the native suppression list without mutating it.
 
         Parameters
         ----------
@@ -590,7 +593,14 @@ class TorchBackend(BackendRuntime):
                 value = 0.0
             options[key] = value
         if call.blocked_token_ids:
-            options["suppress_tokens"] = list(call.blocked_token_ids)
+            # Preserve model exclusions when adding the call-local mask.
+            native_suppression = _config_value(
+                getattr(self.model, "generation_config", None),
+                "suppress_tokens",
+            ) or ()
+            options["suppress_tokens"] = list(dict.fromkeys(
+                (*native_suppression, *call.blocked_token_ids)
+            ))
         monitor = call.repetition
         monitoring = monitor is not None and monitor.unavailable is None
         eos = getattr(
@@ -648,7 +658,12 @@ class TorchBackend(BackendRuntime):
             output = self.model.generate(**options)
         if call.stopped():
             raise GenerationCancelled("Stopped by the user.")
-        generated = output[0, len(tokens):].tolist()
+        # Structured Transformers results expose the same sequence tensor
+        # through the ModelOutput mapping; keep native return options intact.
+        sequences = (
+            output["sequences"] if isinstance(output, Mapping) else output
+        )
+        generated = sequences[0, len(tokens):].tolist()
         call.count(0, len(generated))
         ended_with_eos = bool(generated) and generated[-1] in eos_ids
         reached_budget = len(generated) >= settings.max_new_tokens

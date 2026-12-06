@@ -1228,6 +1228,7 @@ class TestTorchGeneration(unittest.TestCase):
         model = Mock()
         model.generate.return_value = output
         model.generation_config.eos_token_id = 99
+        model.generation_config.suppress_tokens = None
         model.config = SimpleNamespace(max_position_embeddings=32)
         return torch, model, output
 
