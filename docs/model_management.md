@@ -337,10 +337,16 @@ passing `None` requests Auto for that reply. Both prompt rendering and
 tokenization receive the resolved thinking request. This does not guarantee
 control over an unsupported template.
 
-Final output tracing follows history commitment, preserving the existing
-failure boundary: a final trace failure may raise after the messages have been
-retained. RAG separately validates completion and restores its committed
-history when an answer is incomplete or cancelled.
+Final output tracing follows history commitment for returned results,
+preserving the existing failure boundary: a final trace failure may raise
+after the messages have been retained. A terminal observation is also
+recorded when native generation, validation, or a caller callback raises.
+Raw decoded text, normalized reply, available native IDs and token usage
+remain separate from committed history. Torch accounts for returned tokens
+even on Stop; MLX retains its yielded fragments and IDs. RAG separately
+validates completion and restores its committed history when an answer is
+incomplete or cancelled. See [trace recording](trace_recording.md#model-call-observations-and-outcomes)
+for exact outcome and partial-coverage semantics.
 
 RAG passes an explicit intent override through this interface; see
 [Per-intent thinking policy](configuration.md#per-intent-thinking-policy).

@@ -463,7 +463,11 @@ never qualify. A fresh replay reproduces the entire valid history.
 Each paired model call retains the recorded backend, device, model source,
 recognized Hugging Face snapshot revision, effective generation settings
 (including suppression fields), template settings, thinking flag, token
-counts, and termination reason. Comparisons are by enclosing stage and
+counts, count coverage, native termination reason, and LLM outcome. Exact
+model-output metrics and hashes use `02_raw_generated_text`, not the
+normalized `01_generated_answer` section. Older traces without a raw
+artifact have unavailable exact output. A paired terminal event may have
+no decoded text or only partial usage. Comparisons are by enclosing stage and
 occurrence, not by semantic equivalence. Snapshot revisions are recognized
 lexically in the matching repository cache path. Unversioned local model
 paths do not establish revision identity; no model files are opened.
@@ -475,7 +479,10 @@ effective settings, exact rendered prompt and input-token count. Metadata-
 normalized structured prompts are reported separately and never used to
 qualify exact-input reproducibility. For zero and nonzero temperatures the
 report records `identical_inputs`, `available_outputs` and `equal_outputs`.
-Missing, ambiguous or incomplete input metadata cannot qualify. Equal output
+Missing, ambiguous or incomplete input metadata cannot qualify. Explicitly
+failed, cancelled or rejected LLM outcomes do not qualify for conditional
+output metrics, although their available raw text remains inspectable.
+Equal output
 text is not proof of answer correctness or a universal determinism guarantee.
 
 Tool outcomes are `complete`, `incomplete`, `unknown` or `not_applicable`.
@@ -501,9 +508,10 @@ is omitted. Generation and reply throughput use measured generated-token
 counts from either MLX (`generated_tokens`) or PyTorch
 (`generated_token_ids`) with positive corresponding durations, as a ratio
 of total covered tokens to total covered time. Estimated counts (including
-`retokenized_decoded_text`), unknown count sources and missing measurements
-are excluded from these rates. Recorded output-token totals can still
-include estimated counts. Neither rate is necessarily decoding-only
+`retokenized_decoded_text`), unknown count sources, explicitly partial count
+coverage and missing measurements are excluded from these rates. Recorded
+output-token totals can still include estimated counts and observed partial
+prefixes. Neither rate is necessarily decoding-only
 throughput. Missing samples remain unavailable. Hardware/cache conditions
 are not controlled by these observations.
 

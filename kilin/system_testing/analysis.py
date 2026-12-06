@@ -1870,7 +1870,7 @@ def _exact_model_text(row, field, index):
     """
     key = "input" if field == "prompt" else "output"
     artifact = "02_rendered_prompt" if key == "input" else (
-        "01_generated_answer")
+        "02_raw_generated_text")
     sequence = _at(row, key + "_sequence")
     digest = _at(row, field + "_sha256")
     if type(sequence) is not int or not isinstance(digest, str):
@@ -1920,7 +1920,8 @@ def _model_calls(op, roots, cache, include_text):
                       "thinking", "generation", "chat_template",
                       "input_sequence",
                       "output_sequence", "input_tokens", "output_tokens",
-                      "finish_reason", "reply_duration_ms",
+                      "finish_reason", "outcome",
+                      "output_token_count_complete", "reply_duration_ms",
                       "generation_duration_ms", "output_available"):
             pairs.append((field, *(_at(row, side, field) for side in SIDES)))
         panel = _table(("Call field", "Original", "Replay"), pairs)

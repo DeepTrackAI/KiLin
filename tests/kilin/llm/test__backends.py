@@ -87,6 +87,10 @@ class TestTorchBackendReturns(unittest.TestCase):
                     data={
                         "input_token_count": 2, "output_token_count": 2,
                         "generated_token_count": 2,
+                        "output_token_count_source": "generated_token_ids",
+                        "output_token_count_complete": True,
+                        "output_token_ids_observed_count": 2,
+                        "output_token_ids_complete": True,
                         "output_token_ids_artifact": {
                             "artifact": "output-ids",
                         },

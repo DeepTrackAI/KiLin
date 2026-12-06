@@ -539,8 +539,9 @@ def model_calls(op: TimelineOperation) -> list[dict]:
     -------
     list[dict]
         Chronological call metadata, token counts, timing, finish reason,
-        and optional exact-text artifacts. Missing output is not zero tokens.
-        Repeated or unpaired call identities remain explicitly ambiguous.
+        and optional exact raw-text artifacts. A paired terminal outcome
+        need not contain text or a complete token count. Missing output is
+        not zero tokens. Repeated or unpaired identities remain ambiguous.
 
     """
     inputs = op.matching("llm.call.input")
@@ -578,13 +579,16 @@ def model_calls(op: TimelineOperation) -> list[dict]:
             "output_token_count_source": result.get(
                 "output_token_count_source"),
             "finish_reason": result.get("finish_reason"),
+            "outcome": result.get("outcome"),
+            "output_token_count_complete": result.get(
+                "output_token_count_complete"),
             "generation_duration_ms": _number(result.get(
                 "generation_duration_ms", end.metadata.get("duration_ms")
                 if end is not None else None)),
             "reply_duration_ms": _number(result.get("reply_duration_ms")),
             "output_available": valid,
             "prompt": _artifact_text(event, "02_rendered_prompt"),
-            "answer": _artifact_text(end, "01_generated_answer"),
+            "answer": _artifact_text(end, "02_raw_generated_text"),
         })
     used = {row["output_sequence"] for row in rows}
     for event in outputs:
@@ -653,7 +657,8 @@ def inference_comparison(original: dict | None, replayed: dict | None,
         Independent tri-state equality observations and conditional category.
         Equal recorded settings are not proof of equal model binaries or
         complete backend state. Normalized prompts are never used as exact
-        inputs for conditional reproducibility.
+        inputs for conditional reproducibility. Explicit failed, cancelled
+        or rejected outcomes do not qualify for conditional output metrics.
 
     """
     left, right = original or {}, replayed or {}
@@ -688,7 +693,8 @@ def inference_comparison(original: dict | None, replayed: dict | None,
         tokens = left["input_tokens"] == right["input_tokens"]
     category = None
     if (model is True and settings is True and prompt is True and
-            tokens is True):
+            tokens is True and all(row.get("outcome") in (None, "returned")
+                                   for row in (left, right))):
         generation = a["generation"]
         if (generation["temperature"] == 0 and not generation["sampling"]):
             category = "zero_temperature"
@@ -859,6 +865,7 @@ def performance_summary(events: tuple[TraceEvent, ...]) -> dict:
         duration is taken from the output event (the producer records that
         same duration in its metadata). Throughput includes only measured
         generated-token counts from MLX or PyTorch, with positive durations.
+        Explicitly partial counts contribute only to the recorded total.
         Reply time includes prompt work; neither rate is guaranteed to be
         pure decoding throughput.
 
@@ -879,6 +886,7 @@ def performance_summary(events: tuple[TraceEvent, ...]) -> dict:
     for kind in ("generation", "reply"):
         samples = [(row["output_tokens"], row[kind + "_duration_ms"])
                    for row in calls if row.get("output_available") and
+                   row.get("output_token_count_complete") is not False and
                    row.get("output_token_count_source") in (
                        "generated_tokens", "generated_token_ids") and
                    row.get("output_tokens") is not None and

@@ -102,12 +102,29 @@ class TestComparisonMetrics(unittest.TestCase):
         })
         output = _event(3, "llm.call.output", {
             "call_id": "b", "output_token_count": 5,
-        }, exact={"01_generated_answer": {"value": "answer"}})
+        }, exact={"02_raw_generated_text": {"value": "answer"}})
         a, b = model_calls(_op(first, second, output))
         self.assertIsNone(a["output_tokens"])
         self.assertEqual(a["prompt"], "prompt")
         self.assertEqual(b["output_tokens"], 5)
         self.assertEqual(b["answer"], "answer")
+
+    def test_legacy_normalized_text_is_not_exact_raw_text(self):
+        first = _event(1, "llm.call.input", {"call_id": "a"})
+        legacy = _event(2, "llm.call.output", {"call_id": "a"},
+                        exact={"01_generated_answer": {"value": "answer"}})
+        row = model_calls(_op(first, legacy))[0]
+        self.assertTrue(row["output_available"])
+        self.assertIsNone(row["answer"])
+        output = _event(2, "llm.call.output", {
+            "call_id": "a", "outcome": "returned",
+        }, exact={"01_generated_answer": {"value": "answer"},
+                  "02_raw_generated_text": {"value": "  answer\n"}})
+        row = model_calls(_op(first, output))[0]
+        self.assertEqual(row["answer"], "  answer\n")
+        self.assertFalse(text_metrics(row["answer"], "answer")["exact_equal"])
+        self.assertTrue(text_metrics(row["answer"], "answer")[
+            "normalized_equal"])
 
     def test_stage_totals_require_every_duration(self):
         a = _op(_event(1, "stage", {}, duration=1.5),
@@ -190,7 +207,7 @@ class TestInferenceAndPerformance(unittest.TestCase):
                    exact={"02_rendered_prompt": {"value": "prompt"}}),
             _event(2, "llm.call.output", result or self.output,
                    duration=500,
-                   exact={"01_generated_answer": {"value": "answer"}})
+                   exact={"02_raw_generated_text": {"value": "answer"}})
         ))[0]
 
     def test_equal_recorded_inputs_across_cache_roots(self):
@@ -209,6 +226,30 @@ class TestInferenceAndPerformance(unittest.TestCase):
         b["finish_reason"] = "length"
         self.assertFalse(inference_comparison(a, b, self.text)[
             "finish_reason_equal"])
+
+    def test_explicit_partial_outcome_does_not_qualify_for_repeatability(self):
+        original = self._row()
+        for outcome in ("failed", "cancelled", "incomplete"):
+            with self.subTest(outcome=outcome):
+                replay = dict(original, outcome=outcome)
+                result = inference_comparison(original, replay, self.text)
+                self.assertIsNone(result["conditional_category"])
+
+    def test_partial_counts_remain_observable_but_not_throughput_samples(self):
+        first = _event(1, "llm.call.input", self.input)
+        output = _event(2, "llm.call.output", {
+            **self.output, "outcome": "failed",
+            "output_token_count_complete": False,
+        }, duration=500)
+        row = model_calls(_op(first, output))[0]
+        self.assertEqual(row["outcome"], "failed")
+        self.assertIs(row["output_token_count_complete"], False)
+        self.assertEqual(row["output_tokens"], 10)
+        summary = performance_summary((first, output))
+        self.assertEqual(summary["output_tokens"]["recorded_total"], 10)
+        self.assertEqual(summary["throughput"]["generation"]["available"], 0)
+        self.assertIsNone(summary["throughput"]["generation"][
+            "tokens_per_second"])
 
     def test_inactive_sampling_values_do_not_change_effective_comparison(self):
         a = self._row({**self.input, "resolved_generation": {"top_p": 0.8}})

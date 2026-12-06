@@ -16,7 +16,8 @@ Module Structure
 ----------------
 ``BackendRuntime`` stores reusable resources and context metadata.
 ``MLXBackend`` and ``TorchBackend`` implement inference. ``CallState`` carries
-execution services, while ``BackendResult`` returns native observations.
+execution services and private failure observations, while ``BackendResult``
+returns available native output.
 ``load_backend`` resolves the model source and loads its resources once.
 
 Examples
@@ -33,7 +34,7 @@ True
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import gc
 import json
 from importlib import import_module
@@ -72,8 +73,8 @@ class BackendResult:
 
     Parameters
     ----------
-    text: str
-        Decoded generated text.
+    text: str | None
+        Decoded generated text; None when decoding was not available.
     finish_reason: str | None, optional
         Native termination reason when supplied by the backend.
     output_token_count: int | None, optional
@@ -83,10 +84,48 @@ class BackendResult:
 
     """
 
-    text: str
+    text: str | None
     finish_reason: str | None = None
     output_token_count: int | None = None
     output_token_count_source: str | None = None
+
+
+@dataclass(slots=True)
+class _CallObservation:
+    """Retain available native output even when the adapter raises.
+
+    Attributes
+    ----------
+    result: BackendResult | None
+        Latest available decoded text, termination and usage observation.
+    count_complete: bool | None
+        Whether the count covers the returned or yielded native sequence.
+        False for a partial snapshot; None when no count is known.
+    errors: dict[str, dict[str, str]]
+        Errors encountered while retaining diagnostics after a native failure
+        or cancellation. They must not replace the primary outcome.
+
+    """
+
+    result: BackendResult | None = None
+    count_complete: bool | None = None
+    errors: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    def note_error(self, stage: str, error: BaseException) -> None:
+        """Retain a secondary diagnostic failure without replacing Stop.
+
+        Parameters
+        ----------
+        stage: str
+            Diagnostic operation that could not be completed.
+        error: BaseException
+            Error from that diagnostic operation.
+
+        """
+
+        self.errors[stage] = {
+            "error_type": type(error).__name__, "message": str(error),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +148,10 @@ class CallState:
         Cached vocabulary IDs selected for suppression on this call.
     repetition: RepetitionMonitor | None, optional
         Call-local phase tracker and detector owned by the LLM.
+    call_id: str | None, optional
+        Identity of the LLM call, independent of the conversation turn.
+    observation: _CallObservation, optional
+        Private mutable evidence for this attempt, never stored on a runtime.
 
     """
 
@@ -119,6 +162,56 @@ class CallState:
     usage_callback: Callable[[int, int], None] | None = None
     blocked_token_ids: tuple[int, ...] = ()
     repetition: RepetitionMonitor | None = None
+    call_id: str | None = None
+    observation: _CallObservation = field(default_factory=_CallObservation)
+
+    def record_tokens(
+        self, input_count: int, ids: list[int | None] | None,
+    ) -> None:
+        """Record the available token sequence without guessing missing IDs.
+
+        Parameters
+        ----------
+        input_count: int
+            Number of prompt tokens.
+        ids: list[int | None] | None
+            Observed output IDs in order, with None for unavailable IDs.
+            None means the sequence was not collected.
+
+        Notes
+        -----
+        Completeness of IDs is relative to the observed count, not proof
+        that a failed backend exposed every token it generated.
+
+        """
+
+        result = self.observation.result
+        if (not self.trace.enabled or result is None
+                or result.output_token_count is None):
+            return
+        count = result.output_token_count
+        data: dict[str, object] = {
+            "input_token_count": input_count,
+            "output_token_count": count,
+            "generated_token_count": count,
+            "output_token_count_source": result.output_token_count_source,
+            "output_token_count_complete": self.observation.count_complete,
+        }
+        if self.call_id is not None:
+            data["call_id"] = self.call_id
+        if self.trace.include_token_ids and ids is not None:
+            stem = (self.call_id or self.trace_turn_id
+                    or self.trace.new_id("chat-output"))
+            observed = sum(type(token) is int for token in ids)
+            data["output_token_ids_observed_count"] = observed
+            data["output_token_ids_complete"] = observed == count
+            data["output_token_ids_artifact"] = self.trace.artifact(
+                f"{stem}-output-token-ids", ids
+            )
+        self.trace.emit(
+            TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS,
+            component="chat", data=data, turn_id=self.trace_turn_id,
+        )
 
     def stopped(self) -> bool:
         """Return whether this call's caller has requested cancellation.
@@ -460,7 +553,14 @@ class MLXBackend(BackendRuntime):
         parts: list[str] = []
         generated = 0
         finish_reason = None
+        monitor = call.repetition
+        # Collect IDs for tracing independently of repetition detection.
+        traced_ids: list[int | None] | None = (
+            [] if call.trace.include_token_ids else None
+        )
         observed_ids: list[int] = []
+        complete = False
+        text = None
         stream = mlx_lm.stream_generate(
             self.model,
             self.tokenizer,
@@ -470,51 +570,70 @@ class MLXBackend(BackendRuntime):
             **options,
         )
         try:
-            for response in stream:
-                # Empty decoded fragments still represent generated tokens.
-                generated += 1
-                call.count(0, 1)
-                parts.append(response.text)
-                finish_reason = response.finish_reason
-                if call.token_callback is not None and response.text:
-                    call.token_callback(response.text)
-                if call.stopped():
-                    raise GenerationCancelled("Stopped by the user.")
-                monitor = call.repetition
-                if (monitor is not None and monitor.unavailable is None
-                        and finish_reason is None):
+            try:
+                for response in stream:
+                    # Retain observations before invoking caller callbacks.
+                    # The terminal response also carries a native token ID.
+                    generated += 1
+                    parts.append(response.text)
+                    finish_reason = response.finish_reason
                     token = getattr(response, "token", None)
-                    if type(token) is not int:
-                        monitor.disable("Generated token ID is unavailable.")
-                    else:
-                        observed_ids.append(token)
-                        if monitor.observe(token):
-                            finish_reason = "repetition"
-                            break
+                    if traced_ids is not None:
+                        traced_ids.append(token if type(token) is int
+                                          else None)
+                    if finish_reason is not None:
+                        complete = True
+                    call.count(0, 1)
+                    if call.token_callback is not None and response.text:
+                        call.token_callback(response.text)
+                    if call.stopped():
+                        complete = True
+                        raise GenerationCancelled("Stopped by the user.")
+                    if (monitor is not None and monitor.unavailable is None
+                            and finish_reason is None):
+                        if type(token) is not int:
+                            monitor.disable(
+                                "Generated token ID is unavailable."
+                            )
+                        else:
+                            observed_ids.append(token)
+                            if monitor.observe(token):
+                                finish_reason = "repetition"
+                                break
+                complete = True
+            finally:
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    close()
+            text = "".join(parts)
+            if finish_reason == "repetition":
+                # stream_generate finalizes its own detokenizer only at
+                # native EOS/length. Replay IDs locally to flush pending
+                # bytes after a repetition stop, without extra inference.
+                detokenizer = self.tokenizer.detokenizer
+                for token in observed_ids:
+                    detokenizer.add_token(token)
+                detokenizer.finalize()
+                finalized = detokenizer.text
+                if isinstance(finalized, str) and finalized.startswith(text):
+                    remainder = finalized[len(text):]
+                    text = finalized
+                    if remainder and call.token_callback is not None:
+                        call.token_callback(remainder)
+                elif isinstance(finalized, str) and finalized:
+                    text = finalized
         finally:
-            close = getattr(stream, "close", None)
-            if callable(close):
-                close()
-        text = "".join(parts)
-        if finish_reason == "repetition":
-            # stream_generate normally finalizes its own detokenizer only
-            # at native EOS/length. The wrapper supplies a fresh instance;
-            # replay observed IDs locally to flush pending bytes, no inference.
-            detokenizer = self.tokenizer.detokenizer
-            for token in observed_ids:
-                detokenizer.add_token(token)
-            detokenizer.finalize()
-            finalized = detokenizer.text
-            if isinstance(finalized, str) and finalized.startswith(text):
-                remainder = finalized[len(text):]
-                if remainder and call.token_callback is not None:
-                    call.token_callback(remainder)
-                text = finalized
-            elif isinstance(finalized, str) and finalized:
-                text = finalized
-        return BackendResult(
-            text, finish_reason, generated, "generated_tokens"
-        )
+            # A failed stream can expose fewer IDs than it generated. Keep
+            # only the yielded observations and label their coverage.
+            if generated or complete:
+                call.observation.result = BackendResult(
+                    text if text is not None else "".join(parts),
+                    finish_reason, generated, "generated_tokens",
+                )
+                call.observation.count_complete = complete
+                call.record_tokens(len(tokens), traced_ids)
+        return call.observation.result
+
 
 
 class TorchBackend(BackendRuntime):
@@ -611,6 +730,10 @@ class TorchBackend(BackendRuntime):
             eos = self.tokenizer.eos_token_id
         eos_ids = set(eos if isinstance(eos, (list, tuple)) else [eos])
         cursor = len(tokens)
+        latest = None
+        retain_snapshot = (
+            call.trace.include_token_ids or call.usage_callback is not None
+        )
         if call.stop_requested is not None or monitoring:
 
             def stop(input_ids, scores, **kwargs):
@@ -632,7 +755,9 @@ class TorchBackend(BackendRuntime):
 
                 """
 
-                nonlocal cursor
+                nonlocal cursor, latest
+                if retain_snapshot:
+                    latest = input_ids
                 stopped = call.stopped()
                 if not stopped and monitoring:
                     if input_ids.shape[0] != 1:
@@ -654,46 +779,122 @@ class TorchBackend(BackendRuntime):
 
             options["stopping_criteria"] = [stop]
         seed = native.get("seed") if settings.temperature > 0 else None
-        with torch_rng(torch, self.device, seed), torch.inference_mode():
-            output = self.model.generate(**options)
-        if call.stopped():
-            raise GenerationCancelled("Stopped by the user.")
-        # Structured Transformers results expose the same sequence tensor
-        # through the ModelOutput mapping; keep native return options intact.
-        sequences = (
-            output["sequences"] if isinstance(output, Mapping) else output
-        )
-        generated = sequences[0, len(tokens):].tolist()
-        call.count(0, len(generated))
-        ended_with_eos = bool(generated) and generated[-1] in eos_ids
-        reached_budget = len(generated) >= settings.max_new_tokens
-        finish_reason = (
-            "length" if reached_budget and not ended_with_eos else "stop"
-        )
-        if monitor is not None and monitor.detected:
-            finish_reason = "repetition"
-        data: dict[str, object] = {
-            "input_token_count": len(tokens),
-            "output_token_count": len(generated),
-            "generated_token_count": len(generated),
-        }
-        if call.trace.include_token_ids:
-            stem = call.trace_turn_id or call.trace.new_id("chat-output")
-            data["output_token_ids_artifact"] = call.trace.artifact(
-                f"{stem}-output-token-ids", generated
+        generated = None
+        text = None
+        finish_reason = None
+        source = "generated_token_ids"
+        complete = False
+        try:
+            try:
+                with (
+                    torch_rng(torch, self.device, seed),
+                    torch.inference_mode(),
+                ):
+                    output = self.model.generate(**options)
+            except BaseException:
+                # A failed native call has no returned sequence. A stopping
+                # criterion may already have exposed a partial snapshot.
+                # Diagnostic decoding must not replace the original error.
+                if latest is not None:
+                    try:
+                        generated = latest[0, len(tokens):].tolist()
+                    except Exception as error:
+                        call.observation.note_error("token_extraction", error)
+                    else:
+                        source = "stopping_criteria_token_ids"
+                        text = self._diagnostic_text(generated, call)
+                raise
+            # Structured results expose the same sequence tensor. Extract
+            # available IDs before checking cooperative cancellation.
+            sequences = (
+                output["sequences"] if isinstance(output, Mapping)
+                else output
             )
-        call.trace.emit(
-            TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS,
-            component="chat",
-            data=data,
-            turn_id=call.trace_turn_id,
-        )
-        text = self.tokenizer.decode(generated, skip_special_tokens=True)
-        if call.token_callback is not None and isinstance(text, str):
-            call.token_callback(text)
-        return BackendResult(
-            text, finish_reason, len(generated), "generated_token_ids"
-        )
+            generated = sequences[0, len(tokens):].tolist()
+            complete = True
+            try:
+                cancelled = call.stopped()
+            except BaseException:
+                text = self._diagnostic_text(generated, call)
+                raise
+            ended_with_eos = bool(generated) and generated[-1] in eos_ids
+            reached_budget = len(generated) >= settings.max_new_tokens
+            if not cancelled or ended_with_eos or reached_budget:
+                finish_reason = (
+                    "length" if reached_budget and not ended_with_eos
+                    else "stop"
+                )
+            if monitor is not None and monitor.detected:
+                finish_reason = "repetition"
+            if cancelled:
+                # Stop still propagates if diagnostic decoding or a usage
+                # observer fails. Neither failure makes this a usable reply.
+                text = self._diagnostic_text(generated, call)
+                raise GenerationCancelled("Stopped by the user.")
+            try:
+                text = self.tokenizer.decode(
+                    generated, skip_special_tokens=True
+                )
+            except BaseException:
+                self._diagnostic_count(generated, call)
+                raise
+            call.count(0, len(generated))
+            if call.token_callback is not None and isinstance(text, str):
+                call.token_callback(text)
+        finally:
+            if generated is not None:
+                call.observation.result = BackendResult(
+                    text, finish_reason, len(generated), source,
+                )
+                call.observation.count_complete = complete
+                call.record_tokens(len(tokens), generated)
+        return call.observation.result
+
+    @staticmethod
+    def _diagnostic_count(ids: list[int], call: CallState) -> None:
+        """Report observed tokens without masking an existing failure.
+
+        Parameters
+        ----------
+        ids: list[int]
+            Available generated sequence or last exposed prefix.
+        call: CallState
+            Current call's usage consumer and diagnostic observations.
+
+        """
+
+        try:
+            call.count(0, len(ids))
+        except (Exception, GenerationCancelled) as error:
+            call.observation.note_error("usage_callback", error)
+
+    def _diagnostic_text(
+        self, ids: list[int], call: CallState,
+    ) -> str | None:
+        """Retain available usage and decode rejected output for the trace.
+
+        Parameters
+        ----------
+        ids: list[int]
+            Available generated sequence or last exposed prefix.
+        call: CallState
+            Current call's diagnostic sink and usage consumer.
+
+        Returns
+        -------
+        str or None
+            Available decoded text, or None when tracing omits content or
+            decoding fails. Secondary errors remain diagnostic only.
+
+        """
+
+        self._diagnostic_count(ids, call)
+        if call.trace.include_content:
+            try:
+                return self.tokenizer.decode(ids, skip_special_tokens=True)
+            except Exception as error:
+                call.observation.note_error("decode", error)
+        return None
 
 
 def load_backend(

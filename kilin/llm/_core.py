@@ -41,6 +41,7 @@ from time import perf_counter
 from typing import ClassVar
 
 from kilin._model_completion import (
+    GenerationCancelled,
     IncompleteModelResponse,
     extract_thinking,
 )
@@ -52,7 +53,9 @@ from kilin.trace_logging import (
     TraceSink,
 )
 
-from ._backends import BackendRuntime, CallState, load_backend
+from ._backends import (
+    BackendResult, BackendRuntime, CallState, load_backend,
+)
 from ._helpers import (
     _allows_cjk,
     _check_bool,
@@ -84,7 +87,7 @@ class LLM:
     model_id: str
         Hugging Face identifier or local model directory.
     backend: "auto" | "mlx" | "torch", optional
-        Backend selected by KíLín's existing runtime policy. Defaults to auto.
+        Backend selected by the existing runtime policy. Defaults to auto.
     thinking: bool, optional
         Default requested thinking mode. Defaults to False.
     temperature: float, optional
@@ -982,10 +985,11 @@ class LLM:
             )
             if markers is None and not detect_answer:
                 monitor.disable("Thinking delimiters are not reliable IDs.")
+        call_id = sink.new_id("llm-call")
         call = CallState(
             sink, trace_turn_id, options["token_callback"],
             options["stop_requested"], options["usage_callback"], blocked,
-            monitor,
+            monitor, call_id=call_id,
         )
         generation = {
             "temperature": resolved.temperature,
@@ -1004,7 +1008,7 @@ class LLM:
         descriptor = self.descriptor
         current_user = int(checked[-1]["role"] == "user")
         input_data: dict[str, object] = {
-            "call_id": sink.new_id("llm-call"),
+            "call_id": call_id,
             "call_count_for_question": 1,
             "model_id": self.model_id, "model_source": self.model_source,
             "requested_revision": descriptor.signature.requested_revision,
@@ -1030,7 +1034,7 @@ class LLM:
                 **project_context,
             },
         }
-        artifact_stem = trace_turn_id or sink.new_id("chat-input")
+        artifact_stem = call_id
         if sink.include_content:
             input_data["messages_artifact"] = sink.artifact(
                 f"{artifact_stem}-messages", checked
@@ -1048,99 +1052,208 @@ class LLM:
             TRACE_EVENT_LLM_CALL_INPUT, component="chat", data=input_data,
             turn_id=trace_turn_id,
         )
-        call.count(len(tokens), 0)
-        generation_started = perf_counter()
-        with sink.span(
-            "llm.call", component="chat",
-            data={
-                "backend": self.backend, "model_id": self.model_id,
-                "prompt_token_count": len(tokens),
-                "max_new_tokens": token_budget,
-                "temperature": resolved.temperature,
-                "call_id": input_data["call_id"],
-            },
-            turn_id=trace_turn_id,
-        ):
-            output = self._runtime.generate(tokens, resolved, call)
-        duration = (perf_counter() - generation_started) * 1000
-        answer = output.text
-        prompt_opens = False
-        if (
-            isinstance(answer, str)
-            and (answer.strip() or output.finish_reason == "repetition")
-            and "<think>" not in answer and "</think>" not in answer
-        ):
-            if not sink.include_content and rendered_prompt is None:
-                try:
-                    rendered_prompt = tokenizer.apply_chat_template(
-                        checked, tokenize=False, **arguments
-                    )
-                except (TypeError, ValueError):
-                    rendered_prompt = None
-            prompt_opens = (
-                isinstance(rendered_prompt, str)
-                and rendered_prompt.rstrip().endswith("<think>")
+        output = None
+        result = None
+        error = None
+        generation_started = None
+        generation_span_id = None
+        duration = None
+        try:
+            call.count(len(tokens), 0)
+            generation_started = perf_counter()
+            with sink.span(
+                "llm.call", component="chat",
+                data={
+                    "backend": self.backend, "model_id": self.model_id,
+                    "prompt_token_count": len(tokens),
+                    "max_new_tokens": token_budget,
+                    "temperature": resolved.temperature,
+                    "call_id": call_id,
+                },
+                turn_id=trace_turn_id,
+            ) as generation_span_id:
+                output = self._runtime.generate(tokens, resolved, call)
+            duration = (perf_counter() - generation_started) * 1000
+            answer = output.text
+            prompt_opens = False
+            if (
+                isinstance(answer, str)
+                and (answer.strip() or output.finish_reason == "repetition")
+                and "<think>" not in answer and "</think>" not in answer
+            ):
+                if not sink.include_content and rendered_prompt is None:
+                    try:
+                        rendered_prompt = tokenizer.apply_chat_template(
+                            checked, tokenize=False, **arguments
+                        )
+                    except (TypeError, ValueError):
+                        rendered_prompt = None
+                prompt_opens = (
+                    isinstance(rendered_prompt, str)
+                    and rendered_prompt.rstrip().endswith("<think>")
+                )
+            if (not isinstance(answer, str) or (not answer.strip() and
+                    output.finish_reason != "repetition")):
+                raise IncompleteModelResponse(
+                    "The model returned no text.", reason="empty_answer",
+                    finish_reason=output.finish_reason,
+                    raw_text=answer if isinstance(answer, str) else "",
+                )
+            count, count_source = (
+                output.output_token_count, output.output_token_count_source
             )
-        if (not isinstance(answer, str) or
-                (not answer.strip() and output.finish_reason != "repetition")):
-            raise IncompleteModelResponse(
-                "The model returned no text.", reason="empty_answer",
-                finish_reason=output.finish_reason,
+            if sink.enabled and count is None:
+                count = _text_token_count(tokenizer, answer)
+                count_source = (
+                    "retokenized_decoded_text" if count is not None
+                    else "unavailable"
+                )
+            text = answer.strip()
+            repetition = monitor.report() if monitor is not None else {}
+            result = GenerationResult(
+                text=text, raw_text=answer, finish_reason=output.finish_reason,
+                thinking_observed=(prompt_opens or bool(extract_thinking(text))
+                                   or (repetition.get("detected", False) and
+                                       repetition.get("phase") == "thinking")),
+                prompt_opens_thinking=prompt_opens,
+                input_token_count=len(tokens), output_token_count=count,
+                output_token_count_source=count_source,
+                requested_settings=requested, resolved_settings=resolved,
+                settings_sources=tuple(sources.items()),
+                call_id=call_id,
+                generation_duration_ms=duration,
+                applied_settings=tuple(generation.items()),
+                template_arguments=frozen_arguments,
+                model_signature=descriptor.signature,
+                implementation=descriptor.implementation,
+                selection_reason=descriptor.selection_reason,
+                sampling_diagnostics=tuple(diagnostics),
+                project_configuration=_freeze_mapping(project_context),
+                repetition=_freeze_mapping(repetition),
             )
-        count, count_source = (
-            output.output_token_count, output.output_token_count_source
-        )
-        if sink.enabled and count is None:
-            count = _text_token_count(tokenizer, answer)
-            count_source = (
-                "retokenized_decoded_text" if count is not None
-                else "unavailable"
+            if options["result_callback"] is not None:
+                options["result_callback"](result)
+        except BaseException as caught:
+            error = caught
+            raise
+        finally:
+            # The native result and its terminal outcome are independent of
+            # acceptance by the caller. Preserve available evidence even if
+            # the adapter, validation, or result callback raises.
+            if duration is None and generation_started is not None:
+                duration = (perf_counter() - generation_started) * 1000
+            observed = (output if output is not None
+                        else call.observation.result)
+            self._record_output(
+                call, observed, result, error, len(tokens), started,
+                duration, generation_span_id,
             )
-        text = answer.strip()
-        repetition = monitor.report() if monitor is not None else {}
-        result = GenerationResult(
-            text=text, raw_text=answer, finish_reason=output.finish_reason,
-            thinking_observed=(prompt_opens or bool(extract_thinking(text))
-                               or (repetition.get("detected", False) and
-                                   repetition.get("phase") == "thinking")),
-            prompt_opens_thinking=prompt_opens, input_token_count=len(tokens),
-            output_token_count=count, output_token_count_source=count_source,
-            requested_settings=requested, resolved_settings=resolved,
-            settings_sources=tuple(sources.items()),
-            call_id=input_data["call_id"],
-            generation_duration_ms=duration,
-            applied_settings=tuple(generation.items()),
-            template_arguments=frozen_arguments,
-            model_signature=descriptor.signature,
-            implementation=descriptor.implementation,
-            selection_reason=descriptor.selection_reason,
-            sampling_diagnostics=tuple(diagnostics),
-            project_configuration=_freeze_mapping(project_context),
-            repetition=_freeze_mapping(repetition),
-        )
-        if options["result_callback"] is not None:
-            options["result_callback"](result)
+        return result
+
+    def _record_output(
+        self, call: CallState, observed: BackendResult | None,
+        result: GenerationResult | None, error: BaseException | None,
+        input_count: int, started: float, duration: float | None,
+        generation_span_id: str | None,
+    ) -> None:
+        """Persist one terminal call observation, including rejected output.
+
+        Parameters
+        ----------
+        call: CallState
+            Call identity, trace sink and retained backend diagnostics.
+        observed: BackendResult | None
+            Returned native result or the latest partial observation.
+        result: GenerationResult | None
+            Prepared LLM result, if validation reached that boundary.
+        error: BaseException | None
+            Error to propagate; None when a result is returned.
+        input_count: int
+            Number of formatted input tokens.
+        started: float
+            Reply start time on the monotonic clock.
+        duration: float | None
+            Native generation duration in milliseconds, when attempted.
+        generation_span_id: str | None
+            Correlation to the native generation span, when started.
+
+        Notes
+        -----
+        A returned result is not proof of application-level completion.
+        RAG and tools retain their own completion and acceptance policies.
+        The success callback remains before final trace emission so a trace
+        storage failure does not roll back an already committed reply.
+
+        """
+
+        sink = call.trace
+        if not sink.enabled:
+            return
+        if isinstance(error, GenerationCancelled):
+            outcome = "cancelled"
+        elif isinstance(error, IncompleteModelResponse):
+            outcome = "incomplete"
+        elif error is not None:
+            outcome = "failed"
+        else:
+            outcome = "returned"
+        answer = observed.text if observed is not None else None
+        count = (observed.output_token_count
+                 if observed is not None else None)
+        source = (observed.output_token_count_source
+                  if observed is not None else None)
+        if result is not None:
+            count = result.output_token_count
+            source = result.output_token_count_source
+        complete = call.observation.count_complete
+        if complete is None and source in (
+            "generated_tokens", "generated_token_ids",
+        ) and count is not None:
+            complete = True
+        repetition = (call.repetition.report()
+                      if call.repetition is not None else {})
         data: dict[str, object] = {
-            "call_id": result.call_id, "call_count_for_question": 1,
-            "model_id": self.model_id, "input_token_count": len(tokens),
+            "call_id": call.call_id, "call_count_for_question": 1,
+            "generation_span_id": generation_span_id,
+            "model_id": self.model_id, "input_token_count": input_count,
+            "outcome": outcome,
             "output_token_count": count,
-            "output_token_count_source": count_source,
-            "finish_reason": result.finish_reason,
-            "thinking_observed": result.thinking_observed,
+            "output_token_count_source": source,
+            "output_token_count_complete": complete,
+            "finish_reason": (observed.finish_reason
+                              if observed is not None else None),
+            "thinking_observed": (result.thinking_observed
+                                  if result is not None else None),
             "repetition": repetition,
-            "character_count": len(text),
-            "generation_duration_ms": round(duration, 3),
+            "generation_duration_ms": (round(duration, 3)
+                                       if duration is not None else None),
             "reply_duration_ms": round((perf_counter() - started) * 1000, 3),
         }
-        if sink.include_content:
-            data["answer_artifact"] = sink.artifact(
-                f"{artifact_stem}-answer", text, text=True
-            )
+        if call.observation.errors:
+            data["observation_errors"] = dict(call.observation.errors)
+        if error is not None:
+            data["error_type"] = type(error).__name__
+            data["message"] = str(error)
+            if isinstance(error, GenerationCancelled):
+                data["reason"] = "user_stop"
+            elif isinstance(error, IncompleteModelResponse):
+                data["reason"] = error.reason
+        if isinstance(answer, str):
+            text = answer.strip()
+            data["character_count"] = len(text)
+            data["raw_character_count"] = len(answer)
+            if sink.include_content:
+                data["raw_text_artifact"] = sink.artifact(
+                    f"{call.call_id}-raw-text", answer, text=True,
+                )
+                data["answer_artifact"] = sink.artifact(
+                    f"{call.call_id}-answer", text, text=True,
+                )
         sink.emit(
             TRACE_EVENT_LLM_CALL_OUTPUT, component="chat", data=data,
-            turn_id=trace_turn_id, duration_ms=duration,
+            turn_id=call.trace_turn_id, duration_ms=duration,
+            status="completed" if outcome == "returned" else outcome,
         )
-        return result
 
     def count_text_tokens(self, text: str) -> int | None:
         """Retokenize decoded text without invoking model inference.

@@ -80,6 +80,15 @@ Conversation switching and archival follow their ownership rules.
 Before archival, pending diagnostics are published; a trace that already
 contains all recorded events is left byte-for-byte unchanged.
 
+### Generation observations
+
+The LLM records a call identity separately from the conversation turn, links
+native token observations to the generation span, and writes a terminal
+outcome for each recorded input under normal Python return/exception handling.
+Native decoded output and token IDs are retained independently of acceptance
+by RAG or a tool. See [model-call observations and outcomes](trace_recording.md#model-call-observations-and-outcomes)
+for exact artifacts, unknown/partial count coverage and failure boundaries.
+
 ### Project operations
 
 Project creation starts its trace only after the destination has been safely

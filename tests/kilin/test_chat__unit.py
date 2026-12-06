@@ -1658,11 +1658,20 @@ class TestChatTracing(unittest.TestCase):
                 mlx_lm.stream_generate.assert_called_once()
                 self.assertEqual(session.input_token_total, 3)
                 self.assertEqual(session.output_token_total, 3)
-                self.assertEqual(trace.emit.call_count, 2)
-                first, second = trace.emit.call_args_list
+                self.assertEqual(trace.emit.call_count, 3)
+                first, tokens, second = trace.emit.call_args_list
                 self.assertEqual(first.args[0], TRACE_EVENT_LLM_CALL_INPUT)
                 self.assertEqual(second.args[0], TRACE_EVENT_LLM_CALL_OUTPUT)
-                for event in (first, second, trace.span.call_args):
+                self.assertEqual(
+                    tokens.args[0], TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS
+                )
+                self.assertEqual(
+                    tokens.kwargs["data"]["output_token_ids_observed_count"], 0
+                )
+                self.assertFalse(
+                    tokens.kwargs["data"]["output_token_ids_complete"]
+                )
+                for event in (first, tokens, second, trace.span.call_args):
                     self.assertEqual(event.kwargs["turn_id"], "turn-1")
                     self.assertEqual(
                         event.kwargs["data"]["call_id"], "llm-call-1"

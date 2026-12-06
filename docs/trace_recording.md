@@ -122,6 +122,71 @@ explicitly enabled. Diagnostic coverage follows the producing component;
 the logger does not synthesize missing backend details or run model inference
 to obtain them.
 
+### Model-call observations and outcomes
+
+For each generation attempt whose `llm.call.input` was recorded, the LLM
+writes one terminal `llm.call.output` event on normal return or exception,
+subject to trace-storage health. The `call_id` links input, native generation
+span, token observations and terminal outcome, even when several calls share
+a conversation turn. `generation_span_id` links the outcome to its native
+span when one started. A native span can complete while the LLM rejects its
+result. Validation failures before input recording do not constitute recorded
+native calls.
+
+| Outcome | Meaning at the LLM boundary |
+| --- | --- |
+| `returned` | A `GenerationResult` was returned; application-level validation may still reject it. |
+| `incomplete` | Output was rejected with `IncompleteModelResponse`, including empty decoded text. |
+| `cancelled` | Cooperative Stop propagated; no successful result was returned. |
+| `failed` | Native execution or another call-stage operation raised. |
+
+The terminal event records available output usage, finish reason, repetition
+observations, durations, and, on an exception, its type, message and applicable
+reason. Diagnostic errors encountered while recovering partial output are
+reported separately in `observation_errors`. An unknown count or finish
+reason remains null. A known zero count is not replaced by an unknown value.
+`finish_reason` describes backend termination (inferred from Torch's returned
+sequence when necessary); `outcome` describes the LLM call, not the same
+thing. A nonempty repetition- or length-limited result can be returned by the
+LLM and subsequently rejected by the conversation or tool. RAG's completion
+validation and history rollback remain independent. Cancelled/rejected
+observations are diagnostic evidence, not successful conversation messages.
+
+The terminal event stores two inline text sections when decoded text is
+available: `02_raw_generated_text` preserves the adapter's decoded string
+exactly (including whitespace); `01_generated_answer` is the normalized
+reply with surrounding whitespace removed. Raw text means the available
+**decoded** output, not undecoded bytes or special tokens excluded by the
+native decoder. An empty decoded string is recorded as such, whereas absent
+decoded text produces no text artifact. Older traces containing only the
+normalized section do not establish the exact raw string.
+
+Both native adapters emit `llm.call.output.tokens` when a generated-token
+count is available. `01_output_token_ids` in its exact content preserves
+native IDs in sequence order, including MLX's terminal EOS or length response,
+with null entries for unavailable IDs. `output_token_ids_observed_count`
+counts the known integer entries; `output_token_ids_complete` describes
+coverage relative to the recorded count. These fields do not establish that
+a failing backend exposed its entire generation.
+
+`output_token_count_complete` distinguishes a returned sequence or a normally
+ended/cooperatively stopped MLX stream from a partial observation after an
+exception. For MLX the count is the number of yielded responses; any pending
+detokenizer bytes that were not yielded on cancellation are unavailable.
+For Torch, returned sequence IDs and their count are retained even on Stop.
+If native generation raises after an existing stopping criterion exposed a
+sequence, the last available prefix is recorded with source
+`stopping_criteria_token_ids` and incomplete count coverage. No additional
+stopping criterion, inference, or tokenization is required to reconstruct
+missing observations. The existing `retokenized_decoded_text` fallback for
+returned custom-backend results is an estimate, not a native count.
+
+These guarantees apply to ordinary Python execution, including cooperative
+cancellation and handled exceptions. A process kill, power loss, backend
+failure before exposing output, or failed trace write can leave observations
+unavailable. `trace_incomplete: false` describes storage/recording health,
+not proof that every backend exposed every requested diagnostic.
+
 For a direct model answer, `llm.call.input` records the resolved request
 in both `thinking` and `chat_template.enable_thinking`, matching prompt
 rendering and tokenization. Turn parameters instead retain `thinking` as
@@ -130,7 +195,7 @@ the configured session value at the time of the turn and record
 answers and may be absent from saved turns. These values describe the
 requested template policy, not proof that a particular model complied.
 `llm.call.output` additionally records the boolean `thinking_observed` for
-returned text: recognized thinking content is nonempty (including
+returned text (null when no result was prepared): recognized thinking content is nonempty (including
 unfinished template-opened thinking), or is absent. This is not a test of
 internal reasoning. Direct model turns record that observation when
 available; tool-written turns do not claim a single observation, and
