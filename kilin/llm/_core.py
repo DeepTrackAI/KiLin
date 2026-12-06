@@ -404,7 +404,7 @@ class LLM:
         Returns
         -------
         float
-            Native temperature. F3 deliberately uses the identity mapping.
+            Native temperature. The default uses the identity mapping.
 
         """
 
@@ -480,8 +480,8 @@ class LLM:
     ) -> dict:
         """Return sparse exact-model profile recommendations.
 
-        No calibrated model-specific overrides are shipped in F3. Family
-        classes may supply exact model/backend/mode profiles independently.
+        The default is empty; specialized classes may supply exact
+        model/backend/mode profiles when supported by evidence.
 
         Parameters
         ----------
@@ -901,8 +901,8 @@ class LLM:
                 for key in requested.to_dict()
             }
         self.validate_generation(requested)
-        # Internal calls preserve F1's native sampling behavior: Torch
-        # inherited model defaults, MLX did not import recommendations.
+        # Independent calls retain native policies without model profiles:
+        # Torch imports native recommendations, MLX uses backend defaults.
         project_context = options["_project_context"] or {}
         native, sources, diagnostics = self.resolve_sampling_defaults(
             self.signature, requested.thinking,

@@ -209,7 +209,7 @@ signature, so its result can be more specific than a preliminary description.
 
 ### Native sampling settings
 
-F2 adds native sampling controls to the standalone LLM API. Inspect the
+The standalone LLM API exposes native sampling controls. Inspect the
 backend-specific schema with `GenericLLM.parameter_schema("mlx")` or
 `GenericLLM.parameter_schema("torch")`, or the loaded LLM's
 `descriptor.parameters`. The schema describes backend defaults, not model
@@ -237,8 +237,12 @@ installed. Torch can bound top-k internally by the vocabulary. No unsupported
 penalty is approximated by a different algorithm. Unsupported explicit settings
 and invalid types or ranges raise `ValueError`, including inactive settings.
 
-The resolution order is backend defaults, valid model-native recommendations,
-explicit LLM instance overrides, and explicit per-call overrides. Model-native
+For ordinary generation, the resolution order is backend defaults, valid
+model-native recommendations, applicable family and exact-model profiles,
+explicit LLM instance overrides, saved project overrides (for project-bound
+conversations), and explicit per-call overrides. See
+[Model profiles and project overrides](#model-profiles-and-project-overrides)
+for the separate project temperature and thinking policies. Model-native
 inspection uses the loaded local directory or exact cached revision; it does
 not download a separate configuration. Only the managed advanced parameters
 are imported, never temperature, thinking, output limit, sampling activation,
@@ -258,7 +262,7 @@ result = llm.generate(
     [{"role": "user", "content": "Give one Brownian-motion example."}],
     settings={"temperature": 0.6, "seed": 42},
 )
-print(llm.sampling_defaults)             # Backend + model recommendations.
+print(llm.sampling_defaults)             # Backend + native recommendations.
 print(llm.settings.to_dict())            # Sparse explicit overrides + core.
 print(result.requested_settings.to_dict())
 print(result.resolved_settings.to_dict())
@@ -272,8 +276,8 @@ is a sparse override. `GenerationSettings(sampling={"top_p": 0.9})` and
 `settings.updated({"top_p": 0.9})` both retain immutable sparse sampling
 values. `ChatSession` snapshots its borrowed LLM's overrides when constructed;
 later instance edits affect new conversations and direct calls, not existing
-conversation snapshots. Project-level editing and persistence of advanced
-settings are not introduced in F2.
+conversation snapshots. Project-bound conversations additionally resolve saved
+model/backend/mode overrides at call time.
 
 Temperature zero disables stochastic filtering and seed application, not
 nonneutral logits penalties or the language safeguard. Penalty context sizes
@@ -289,10 +293,10 @@ versions, revisions, or nondeterministic kernels.
 
 Ordinary answers and inherited tool calls retain the conversation's sampling
 settings. Independent side calls and source-card generation explicitly exclude
-inherited advanced overrides; their MLX policy retains F1's backend defaults,
-and Torch retains its native model recommendations. No additional model call
-is introduced. The configured token allowance, cancellation, thinking and
-completion policies are unchanged.
+inherited advanced overrides; their MLX policy uses backend defaults,
+and Torch retains its native model recommendations. This policy controls
+sampling inheritance; each caller still supplies its output allowance,
+thinking request, cancellation and completion policy.
 
 An application can supply an `LLMRegistry` and register a subclass whose
 `matches(signature)` class method recognizes its supported behavior. Multiple

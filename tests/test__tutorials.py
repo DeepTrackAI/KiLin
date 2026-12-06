@@ -549,4 +549,6 @@ class TestGenerationSweepTutorial(unittest.TestCase):
             self.assertEqual(namespace["planned"], 8)
             self.assertFalse(namespace["RUN_SWEEP"])
             self.assertFalse(namespace["ALLOW_DOWNLOAD"])
+            self.assertEqual(namespace["OUTPUT"].name,
+                             "generation-sweep-230")
             self.assertFalse(namespace["OUTPUT"].exists())

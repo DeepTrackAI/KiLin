@@ -557,7 +557,7 @@ per experiment so a divergent run does not suppress unrelated comparisons.
 
 ### Native sampling observations
 
-F2 model-call comparisons retain requested, resolved, and provenance records
+Model-call comparisons retain requested, resolved, and provenance records
 separately from the active `generation` dictionary. Differences in inactive
 filters or seeds at temperature zero do not establish a difference in active
 sampling settings; nonneutral penalties remain part of that comparison. A
@@ -566,7 +566,8 @@ leaves settings equivalence unknown. The active dictionary describes managed
 controls, not all native model configuration, accelerator state, or effective
 kernel behavior. Application replay still reexecutes the recorded operation;
 it does not reconstruct arbitrary Python-only sampling overrides or historical
-native RNG states. Project-local advanced override persistence is outside F2.
+native RNG states. Recorded project-local advanced override changes can be
+replayed through the supported project settings commands described above.
 A matching seed is not a guarantee of identical generated output.
 
 ## Limits and ownership

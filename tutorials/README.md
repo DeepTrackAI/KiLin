@@ -38,7 +38,7 @@ reopening an existing project preserves its saved setting.
 - [10 · Setup](./10_setup.ipynb): Check the environment and computation backend without loading a model.
 - [20 · Hugging Face models](./20_huggingface_models.ipynb): Inspect the model cache and optionally download a chat model.
 - [30 · Independent LLM generation](./30_llm_generation.ipynb): Inspect parameters without loading weights, optionally generate structured results, compare call overrides, and share a loaded LLM between conversations.
-- [40 · Model chat](./40_model_chat.ipynb): Give a loaded LLM to a conversation, exchange messages, and close the conversation and its owned runtime.
+- [40 · Model chat](./40_model_chat.ipynb): Give a loaded LLM to a conversation, exchange messages, and close the borrowing conversation and then the separately owned LLM.
 - [50 · Repository files](./50_repository_files.ipynb): Select the files KíLín will read from a repository.
 - [60 · Source structure](./60_source_structure.ipynb): Read source files and split their structural units into searchable chunks.
 - [70 · Embeddings](./70_embeddings.ipynb): Convert chunks and questions into vectors with an embedding model.
@@ -50,7 +50,7 @@ reopening an existing project preserves its saved setting.
 - [130 · Retrieval expansion](./130_context_expansion.ipynb): Add context for explicitly named files, functions, and code relationships.
 - [140 · Source cards](./140_source_cards.ipynb): Inspect scientific-paper cards, provenance, independent persistence, and four-channel source-first retrieval without loading a model.
 - [150 · Project chat](./150_project_chat.ipynb): Prepare or synchronize a project, explicitly resume a saved conversation, and ask questions with citations.
-- [160 · Execution traces](./160_logging_trace.ipynb): Inspect the recorded inputs, outputs, retrieval steps, and timings of a session.
+- [160 · Execution traces](./160_logging_trace.ipynb): Inspect project and conversation traces, exact available generation evidence, call outcomes and timings.
 - [170 · Project types](./170_project_types.ipynb): Author and validate a JSON user project type, inspect intent routing, and exercise accepted source roles, relationships and scoped views without a model.
 - [180 · Conversation memory](./180_conversation_memory.ipynb): Explore project-local indexing, Save/Like/Dislike, exclusion, branch origins, and verified historical recall using a model-free example.
 - [190 · Custom tools](./190_create_custom_tool.ipynb): Explore a paper-summary tool and test a user tool package with the public plugin API.
@@ -149,7 +149,9 @@ disposable store. Other tutorials may write to documented paths below
 
 Traces may contain prompts, retrieved passages, model output, paths, and
 other sensitive information. A trace file may also contain the resumable
-conversation record. Keep workspaces private and review the
+conversation record. For audit or replay, retain project and conversation
+traces, the shared `.sequence.json` counter, configuration and source files
+together. Keep workspaces private and review the
 [trace-recording guide](../docs/trace_recording.md) before deleting or
 sharing them. Disable detailed tracing in Tutorial 150 if not needed.
 
