@@ -190,10 +190,10 @@ preserving the active answering model, temperature and user allowance.
 | `ToolContext.write` | Inherits the active session setting | Streams and returns the full user-visible reply, including thinking. |
 | `ToolContext.ask_router` | Separate deterministic, nonthinking router policy | Isolated router reply; not controlled by the tool's answering-model policy. |
 
-Side calls restore isolated conversation history on success and failure;
-internal temporary thinking overrides are restored as well. Their replies
-are not inserted as extra persistent conversation turns. Models still need
-to support the existing template control; a policy request does not guarantee
+Side calls supply isolated messages and immutable per-call settings. They
+do not mutate conversation history or configured thinking preferences, and
+their replies are not inserted as extra persistent conversation turns. Models
+still need to support the existing template control; a policy request does not guarantee
 that an unsupported model obeys it.
 
 ### Internal thinking policy

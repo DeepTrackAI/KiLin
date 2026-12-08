@@ -58,6 +58,7 @@ class FakeSession:
             thinking=False,
             max_new_tokens=self.project.profile.max_new_tokens,
             configure_generation=self.configure,
+            bind_project_generation=self.bind_project_generation,
         )
         self.closed = False
         self.backend = "mlx"
@@ -83,6 +84,14 @@ class FakeSession:
             for path in project.source.rglob("*")
             if path.is_file()
         ]
+
+    def bind_project_generation(self, root, settings):
+        """Use the active mode's project temperature without loading."""
+        values = dict(settings)
+        values["temperature"] = values.pop("thinking_temperature") if (
+            values["thinking"]
+        ) else values["temperature"]
+        self.configure(values)
 
     def configure(self, settings):
         """Apply generation settings to the fake chat session."""

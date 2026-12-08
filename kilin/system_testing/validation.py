@@ -23,6 +23,7 @@ Examples
 from __future__ import annotations
 
 from configparser import ConfigParser, Error as ConfigError
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
@@ -41,13 +42,20 @@ from kilin.conversation_memory.models import (
     require_turn_uuid,
 )
 from kilin.project import _read_project
+from kilin.llm import read_llm_settings
+from kilin.llm._preferences import (
+    LLM_SETTINGS_FILE, _validate_document, override_revision,
+    resolve_overrides, validate_initial_overrides,
+)
 from kilin.repository import _manifest_files
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
 from ._filesystem import is_incidental_metadata
 from ._plugin_provenance import plugin_observations
 from ._semantic_replay import validate_semantic_history
-from .timeline import TimelineOperation, build_timeline, one
+from .timeline import (
+    TimelineOperation, _historical_directory, build_timeline, one,
+)
 from .traces import (
     Recording, TraceEvent, ValidationIssue, read_json, safe_path,
 )
@@ -931,6 +939,12 @@ class _ConversationHistory:
         _require(all(saved.details.get(k) == data.get(k) for k in (
             "conversation_turn_uuid", "turn_count", "checkpoint_id")),
             "GUI save result disagrees with core checkpoint.")
+        # A rejected generation can still be a durably committed display
+        # turn. Validate its observations, not the quality of its answer.
+        stored = [turn for turn in self.recording.states[start.path]["turns"]
+                  if turn["conversation_turn_uuid"] == uid]
+        _require(len(stored) == 1, "Missing committed question state.")
+        _question_completion(op, core, committed, stored[0]["parameters"])
         self.questions[uid] = question
         self.checkpoints.add(checkpoint)
         item.turns.append(uid)
@@ -1060,6 +1074,56 @@ class _ConversationHistory:
                             "memory/feedback.json")
 
 
+def _question_completion(op: TimelineOperation, core: TraceEvent,
+                         committed: TraceEvent, parameters: dict) -> None:
+    """Correlate a rejected generation with its committed display turn.
+
+    Parameters
+    ----------
+    op: TimelineOperation
+        Recorded question command.
+    core: TraceEvent
+        Owning turn start.
+    committed: TraceEvent
+        Durable checkpoint event.
+    parameters: dict
+        Parameters retained in the committed conversation state.
+
+    Notes
+    -----
+    An incomplete model result is not a failed command. Tool-level partial
+    outcomes are recorded in the tool summary instead of the direct-answer
+    event. A missing completion record does not prove answer quality.
+
+    """
+    completion = parameters.get("completion")
+    tool = parameters.get("tool")
+    events = op.matching("generation.incomplete")
+    if completion is not None:
+        _require(isinstance(completion, dict) and completion.get("status")
+                 in ("incomplete", "partial"),
+                 "Invalid saved generation completion.")
+    if isinstance(tool, dict) and tool.get("status") in (
+        "incomplete", "partial",
+    ):
+        _require(completion == {key: tool[key] for key in (
+            "status", "reason", "finish_reason", "message",
+            "incomplete_items",
+        ) if key in tool}, "Tool completion differs from saved outcome.")
+    elif completion is not None:
+        _require(len(events) == 1,
+                 "Missing direct generation failure observation.")
+    if events:
+        event = one(events, "generation.incomplete")
+        _require(event.path == core.path and core.sequence < event.sequence <
+                 committed.sequence and event.metadata.get("turn_id") ==
+                 core.metadata.get("turn_id") and
+                 isinstance(completion, dict) and
+                 event.details == completion and
+                 completion.get("status") == "incomplete",
+                 "Generation failure differs from saved completion.")
+
+
 def _interactions(op: TimelineOperation, core: TraceEvent) -> None:
     """Verify proposal/decision pairs and semantic user responses.
 
@@ -1171,6 +1235,13 @@ def _creation_checks(op: TimelineOperation) -> None:
     explicit = settings.get("explicit_settings")
     _require(isinstance(requested, dict) and isinstance(explicit, dict),
              "Creation settings provenance is unavailable.")
+    config = one(op.events, "gui.project.configuration.effective").details
+    initial = validate_initial_overrides(
+        requested.get("_gui_llm_settings", {}),
+    )
+    observed = _validate_document(config.get("llm_settings", {}))
+    _require(override_revision(initial) == override_revision(observed),
+             "Initial LLM overrides differ from recorded configuration.")
     if settings.get("provenance") == "explicit_request":
         _require(explicit == requested, "Explicit creation settings differ.")
     else:
@@ -1248,18 +1319,69 @@ def _operation_checks(op: TimelineOperation) -> None:
                  or (provenance == "profile_difference" and explicit ==
                      _differences(profile, settings)),
                  "Question settings provenance does not match the request.")
-        # Generation values can be persisted inside an answer request. Other
-        # persistent setting mutations are not permitted in reference runs.
+        # Quick generation values can be persisted inside an answer request.
+        # Model-specific changes use their separate committed save operation.
         for event in op.matching("project.configuration.requested"):
             changes = event.details.get("requested_settings")
             _require(isinstance(changes, dict) and set(changes) <= {
-                "temperature", "thinking", "max_new_tokens"},
+                "temperature", "thinking_temperature", "thinking",
+                "max_new_tokens"},
                 "Unsupported configuration change inside question.")
+
+
+def _llm_change(settings: dict, event: TraceEvent) -> dict:
+    """Apply one recorded sparse replacement to historical settings only.
+
+    Parameters
+    ----------
+    settings: dict
+        Overrides reconstructed at the preceding operation.
+    event: TraceEvent
+        Committed LLM settings change in the project trace.
+
+    Returns
+    -------
+    dict
+        Independent settings snapshot after the recorded replacement.
+
+    """
+    data = event.details
+    model, backend, mode = (data[key] for key in (
+        "model_id", "backend", "mode",
+    ))
+    before, after = data["before"], data["after"]
+    _validate_document({model: {backend: {mode: before}}})
+    _validate_document({model: {backend: {mode: after}}})
+    current = settings.get(model, {}).get(backend, {}).get(mode, {})
+    _require(override_revision(before) == override_revision(current) and
+             override_revision(before) != override_revision(after),
+             "LLM settings change does not follow prior sparse record.")
+    checked, _ = resolve_overrides(after, backend)
+    # The ordinary writer permits retention or removal, but not addition,
+    # of unsupported values. Use exactly the same typed-value comparison.
+    for key in after.keys() - checked.keys():
+        _require(key in before and override_revision({key: after[key]}) ==
+                 override_revision({key: before[key]}),
+                 "Unsupported new LLM override.")
+        checked[key] = before[key]
+    _require(override_revision(checked) == override_revision(after),
+             "Invalid recorded LLM override value.")
+    result = deepcopy(settings)
+    modes = result.setdefault(model, {}).setdefault(backend, {})
+    if after:
+        modes[mode] = deepcopy(after)
+    else:
+        modes.pop(mode, None)
+    if not modes:
+        result[model].pop(backend, None)
+    if not result[model]:
+        del result[model]
+    return result
 
 
 def _configuration_checks(recording: Recording,
                           operations: tuple[TimelineOperation, ...]) -> None:
-    """Check fixed recorded configuration and its saved profile.
+    """Check recorded configuration transitions and durable final settings.
 
     Parameters
     ----------
@@ -1271,6 +1393,7 @@ def _configuration_checks(recording: Recording,
     """
     profile = None
     configuration = None
+    directory = None
     for event in recording.events:
         data = event.details
         kind = event.event_type
@@ -1285,15 +1408,33 @@ def _configuration_checks(recording: Recording,
                 profile = current
                 # Plugin implementation identity may change between
                 # closed runtimes without changing persistent settings.
-                fixed = {k: v for k, v in data.items()
-                         if k not in ("profile", "plugins")}
+                fixed = deepcopy({k: v for k, v in data.items()
+                                  if k not in ("profile", "plugins")})
+                _validate_document(fixed.get("llm_settings", {}))
                 if isinstance(fixed.get("behavior"), dict):
+                    directory = fixed["behavior"].get("project")
                     fixed["behavior"] = {k: v for k, v in
                                          fixed["behavior"].items()
                                          if k != "project"}
-                _require(configuration is None or configuration == fixed,
-                         "Persistent settings changed between openings.")
+                _require(configuration is None or (
+                    configuration == fixed and override_revision(
+                        configuration.get("llm_settings", {})
+                    ) == override_revision(fixed.get("llm_settings", {}))
+                ), "Persistent settings changed between openings.")
                 configuration = fixed
+            elif kind == "project.llm_settings.changed":
+                _require(configuration is not None and
+                         _historical_directory(data["path"]) ==
+                         _historical_directory(directory) / LLM_SETTINGS_FILE,
+                         "LLM settings save has wrong project identity.")
+                configuration["llm_settings"] = _llm_change(
+                    configuration.get("llm_settings", {}), event,
+                )
+            elif kind == "turn.settings.snapshot":
+                _require(configuration is not None and override_revision(
+                    _validate_document(data.get("llm_settings", {}))
+                ) == override_revision(configuration.get("llm_settings", {})),
+                    "Question LLM settings differ from recorded history.")
             elif kind == "project.configuration.saved":
                 _require(profile is not None and data.get("before") == profile
                          and isinstance(data.get("effective"), dict),
@@ -1352,6 +1493,9 @@ def _configuration_checks(recording: Recording,
                  configuration["behavior"].get("revision") == revision,
                  "Saved behavior overrides differ from recorded revision.")
         _saved_settings_match(parser, configuration)
+        _require(override_revision(read_llm_settings(recording.root)) ==
+                 override_revision(configuration.get("llm_settings", {})),
+                 "Saved LLM overrides differ from recorded configuration.")
         overrides = safe_path(recording.root, "source_card_sources.json")
         _require(not overrides.exists(),
                  "Per-source card overrides are not recorded replay inputs.")

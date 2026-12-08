@@ -429,7 +429,7 @@ class TestCleanRepository(unittest.TestCase):
                 self.assertEqual((self.root / relative).read_bytes(), content)
 
     def test_repository_tutorial_excludes_article_sources(self) -> None:
-        notebook = ROOT / "tutorials/40_repository_files.ipynb"
+        notebook = ROOT / "tutorials/50_repository_files.ipynb"
         content = json.loads(notebook.read_text(encoding="utf-8"))
         exclusions = None
         for cell in content["cells"]:

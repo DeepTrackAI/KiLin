@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.llm import read_llm_overrides, write_llm_overrides
+from kilin.llm._preferences import override_revision
 
 from ._plugin_provenance import compare_plugins, preflight_plugins
 from ._replay_interactions import InteractionReplay
@@ -605,7 +607,11 @@ class _Runner:
             ))
 
     def _ask(self, op: TimelineOperation) -> None:
-        """Reissue a question and map its newly committed turn.
+        """Reissue a question and map its newly committed display turn.
+
+        Incomplete generations are committed observations, not command
+        failures. Their outcomes may differ between runs; comparison reports
+        those changes without requiring the same stochastic termination.
 
         Parameters
         ----------
@@ -618,10 +624,21 @@ class _Runner:
         before = self._ids()
         explicit = request["explicit_generation_settings"]
         if request["generation_provenance"] == "profile_difference":
+            from kilin.gui.engine import _answer_settings_payload
+
             profile = self.engine.session.project.profile
-            settings = {key: getattr(profile, key) for key in
-                        request["generation_settings"]}
+            snapshot = _answer_settings_payload(profile)
+            settings = {
+                key: snapshot[key] for key in request["generation_settings"]
+            }
             settings.update(explicit)
+            # The active control is derived from the two authoritative
+            # temperatures. Do not replay a mode switch as a temperature
+            # edit merely because the displayed number changed.
+            if "nonthinking_temperature" in settings:
+                key = ("thinking_temperature" if settings["thinking"]
+                       else "nonthinking_temperature")
+                settings["temperature"] = settings[key]
             settings["_title_question"] = request["title_question"]
         else:
             settings = deepcopy(explicit)
@@ -649,6 +666,32 @@ class _Runner:
                  request["question"].strip(),
                  "Committed question or turn identity differs from history.")
         self.turns[original] = after[-1]
+
+    def _save_llm_settings(self, op: TimelineOperation) -> None:
+        """Replay a changed sparse record through the normal core writer.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Recorded replacement of one model/backend/mode record.
+
+        """
+        self._active()
+        request = op.request
+        identity = (request["model_id"], request["backend"],
+                    request["mode"] == "thinking")
+        before = override_revision(request["before"])
+        after = override_revision(request["after"])
+        _require(override_revision(read_llm_overrides(
+            self.workspace, *identity,
+        )) == before, "Prior replay LLM settings differ from recording.")
+        write_llm_overrides(
+            self.workspace, *identity, request["after"],
+            expected_revision=before, trace=self.engine.project_trace,
+        )
+        _require(override_revision(read_llm_overrides(
+            self.workspace, *identity,
+        )) == after, "Saved replay LLM settings differ from recording.")
 
     def _create_conversation(self, op: TimelineOperation) -> None:
         """Reproduce a new chat, empty-chat reuse, branch or reset.
@@ -820,6 +863,8 @@ class _Runner:
             _require(self.engine.session is None, "Project did not close.")
         elif kind == "ask":
             self._ask(op)
+        elif kind == "save_llm_settings":
+            self._save_llm_settings(op)
         elif kind in ("add_sources", "sync_sources"):
             command = self.sources.commands[op.start_sequence]
             if kind == "add_sources":

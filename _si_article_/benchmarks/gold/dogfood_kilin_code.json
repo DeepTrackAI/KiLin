@@ -1,6 +1,6 @@
 {
   "corpus": "kilin-code",
-  "corpus_description": "KíLín kilin/ package and tutorials/ notebooks at commit 6cb105d20 (2026-12-03). The source includes the packaged JSON defaults and project types. Citation positions must be rechecked when the KíLín source changes.",
+  "corpus_description": "KíLín kilin/ package and tutorials/ notebooks at commit 6cb105d20 (2026-12-03). The source includes the packaged JSON defaults and project types. Tutorial citation filenames follow the renumbered series; original cell and line positions are unchanged. Citation positions must be rechecked when the KíLín source changes.",
   "tasks": [
     {
       "task_id": "A1",
@@ -291,7 +291,7 @@
       "task_id": "A21",
       "question": "According to KíLín's context-expansion tutorial, what extra code relationships are included for a named function?",
       "gold_citations": [
-        "tutorials/120_context_expansion.ipynb#37:1-8"
+        "tutorials/130_context_expansion.ipynb#37:1-8"
       ],
       "fact_checklist": [
         "The exact function and direct graph neighbors can be included.",
@@ -306,7 +306,7 @@
       "question": "What query string layout does KíLín's Qwen3 embedding format use, and who applies it?",
       "gold_citations": [
         "kilin/query_formats.py:79-119",
-        "tutorials/60_embeddings.ipynb#25:1-12"
+        "tutorials/70_embeddings.ipynb#25:1-12"
       ],
       "fact_checklist": [
         "The formatter builds Instruct: ... followed by Query: ... .",

@@ -82,8 +82,12 @@ let profile = null;
 // created, instead of being reset by the next settings event.
 let answerSettingsEdited = false;
 // The last engine-confirmed answer settings; the UI may show newer edits.
-let savedAnswerNumbers = { temperature: 0, max_new_tokens: null };
-let savedAnswerThinking = true;
+let savedAnswerNumbers = {
+  temperature: 0, nonthinking_temperature: 0, thinking_temperature: 1,
+  max_new_tokens: null,
+};
+let savedAnswerThinking = false;
+let savedLLMOverrides = {};
 // One save at a time. Only the latest newer edit is queued, and every
 // acknowledgement is checked against its request and project identity.
 const answerSettingsSave = {
@@ -1382,6 +1386,37 @@ function restoreDefaultModels(role) {
 }
 
 /**
+ * Return the selected answering model and available inspection identities.
+ */
+function modelGenerationContext() {
+  const levels = currentLevels();
+  const selected = activeBackend === "mlx" ? levels[selectedModelLevel]?.model
+    : byId("chat-model").value;
+  const models = {};
+  for (const backend of ["mlx", "torch"]) {
+    const ids = new Set((savedLevels[backend] || defaultLevels[backend] || [])
+      .map((level) => level.model));
+    if (profile?.[`chat_${backend}`]) ids.add(profile[`chat_${backend}`]);
+    for (const choice of modelChoices) {
+      if (choice.backend === backend && choice.role === "chat") ids.add(choice.model_id);
+    }
+    for (const id of roleModelIds("chat", "")) ids.add(id);
+    for (const [id, records] of Object.entries(savedLLMOverrides)) {
+      if (records[backend]) ids.add(id);
+    }
+    if (backend === activeBackend && selected) ids.add(selected);
+    models[backend] = [...ids].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }
+  const settings = answerSettingsSave.queued || answerSettingsSave.pending?.settings
+    || confirmedAnswerSettings();
+  return { project: ready ? openProjectPath : "", backend: activeBackend,
+    model_id: selected, thinking: settings.thinking, models,
+    available: Boolean(profile && bridge && !answerSettingsSave.uncertain),
+    block_unrequested_cjk: profile?.block_unrequested_cjk ?? true,
+    temperatures: [settings.nonthinking_temperature, settings.thinking_temperature] };
+}
+
+/**
  * Show one Settings tab and hide the sections of the others.
  *
  * @param name Project settings tab name.
@@ -1407,6 +1442,7 @@ function showSettingsTab(name) {
   for (const section of document.querySelectorAll("#models-panel [data-settings-tab]")) {
     section.classList.toggle("tab-hidden", section.dataset.settingsTab !== name);
   }
+  globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -2534,7 +2570,8 @@ async function saveIndexCapabilities(restore = false) {
  * Render and open the models panel, then focus its close control.
  */
 function openModels() {
-  if (byId("models-panel").classList.contains("hidden")) {
+  const opening = byId("models-panel").classList.contains("hidden");
+  if (opening) {
     clearSettingsStatus();
     // An open project's saved values, not an edit left unsaved earlier.
     if (ready && profile) showIndexingFields();
@@ -2558,6 +2595,8 @@ function openModels() {
   byId("close-models").focus();
   globalThis.kilinPluginPanel?.opened();
   globalThis.kilinVersionPanel?.opened();
+  if (opening) globalThis.kilinModelGenerationPanel?.opened();
+  else globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -2601,6 +2640,7 @@ function modelEditsPending() {
  * Close the model settings panel and refresh source-drop bounds.
  */
 function hideModels() {
+  globalThis.kilinModelGenerationPanel?.closed();
   dismissSettingsHelp();
   setupCompletionVisible = false;
   byId("models-panel").classList.add("hidden");
@@ -2946,11 +2986,20 @@ function pointToSourceControls(turn) {
 }
 
 /**
- * Close Settings; every change has been saved when it was made. Until the
- * projects folder and terms of use are confirmed, Settings stays open.
+ * Close Settings after immediate saves and explicit model-editor changes.
+ * Until the projects folder and terms of use are confirmed, stay open.
  */
 function closeModels() {
   if (!folderConfirmed || !termsAccepted) return remindSetupConfirmations();
+  const editor = globalThis.kilinModelGenerationPanel;
+  if (editor?.saving()) { editor.status("Saving model settings…"); return; }
+  if (editor?.dirty()) {
+    const selection = editor.selection;
+    editor.confirmDiscard().then((discard) => {
+      if (discard && selection === editor.selection) { editor.discard(); closeModels(); }
+    });
+    return;
+  }
   if (document.activeElement?.matches(".model-id-input")) document.activeElement.blur();
   // A save still running closes Settings once it is done.
   if (applyingModels) closeAfterModelsApply = true;
@@ -3112,6 +3161,7 @@ function showModelFields() {
   renderEffortPicker();
   refreshModelStatus();
   if (!byId("models-panel").classList.contains("hidden")) renderModelsPanel();
+  globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -3138,6 +3188,7 @@ function showSettings(data) {
   }
   selectionReasonCodes = data.selection_reason_codes;
   profile = data.profile;
+  savedLLMOverrides = data.llm_settings || {};
   savedLevels = data.effort_levels || {};
   defaultLevels = data.default_effort_levels || defaultLevels;
   savedRouters = data.router_models || {};
@@ -3167,10 +3218,15 @@ function showSettings(data) {
   byId("query-format").value = profile.query_format;
   showIndexingFields();
   const keepAnswers = ready || answerSettingsEdited;
-  for (const key of ["temperature", "max_new_tokens"]) {
-    if (!keepAnswers) byId(key.replaceAll("_", "-")).value = profile[key] ?? "";
+  if (!keepAnswers) {
+    resetAnswerSettings({
+      temperature: profile.thinking ? profile.thinking_temperature : profile.temperature,
+      nonthinking_temperature: profile.temperature,
+      thinking_temperature: profile.thinking_temperature,
+      thinking: profile.thinking,
+      max_new_tokens: profile.max_new_tokens,
+    });
   }
-  if (!keepAnswers) byId("thinking").checked = profile.thinking;
   showModelFields();
   if (data.source_cards) showSourceCardSettings(data.source_cards);
   if (data.workspace) {
@@ -3207,6 +3263,8 @@ function collectSettings() {
     _gui_search_depth: [...currentDepth()],
     _gui_router_models: { [activeBackend]: currentRouter() },
     _gui_source_cards: sourceCardValues(),
+    ...(globalThis.kilinModelGenerationPanel?.creationDraft !== undefined
+        ? { _gui_llm_settings: globalThis.kilinModelGenerationPanel.creationDraft } : {}),
     chat_mlx: profile.chat_mlx, chat_torch: profile.chat_torch,
     embedding_mlx: profile.embedding_mlx, embedding_torch: profile.embedding_torch,
     query_format: byId("query-format").value,
@@ -3354,6 +3412,8 @@ function confirmedAnswerSettings() {
  */
 function sameAnswerSettings(left, right) {
   return left.temperature === right.temperature
+    && left.nonthinking_temperature === right.nonthinking_temperature
+    && left.thinking_temperature === right.thinking_temperature
     && left.thinking === right.thinking
     && left.max_new_tokens === right.max_new_tokens;
 }
@@ -3365,6 +3425,7 @@ function sameAnswerSettings(left, right) {
 function displayAnswerSettings(settings) {
   byId("temperature").value = settings.temperature;
   byId("max-new-tokens").value = settings.max_new_tokens ?? "";
+  if (byId("effort-max-new-tokens")) byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
   byId("thinking").checked = settings.thinking;
   renderEffortPicker();
 }
@@ -3376,6 +3437,8 @@ function displayAnswerSettings(settings) {
 function resetAnswerSettings(settings) {
   savedAnswerNumbers = {
     temperature: settings.temperature,
+    nonthinking_temperature: settings.nonthinking_temperature,
+    thinking_temperature: settings.thinking_temperature,
     max_new_tokens: settings.max_new_tokens ?? null,
   };
   savedAnswerThinking = settings.thinking;
@@ -3444,6 +3507,8 @@ function answerSettingsSaved(data) {
   if (!matchesAnswerSettingsSave(data)) return;
   savedAnswerNumbers = {
     temperature: data.temperature,
+    nonthinking_temperature: data.nonthinking_temperature,
+    thinking_temperature: data.thinking_temperature,
     max_new_tokens: data.max_new_tokens ?? null,
   };
   savedAnswerThinking = data.thinking;
@@ -3454,6 +3519,7 @@ function answerSettingsSaved(data) {
     queueAnswerSettings(queued);
     return;
   }
+  displayAnswerSettings(confirmedAnswerSettings());
   byId("model-download-status").textContent =
     "Saved in profile.ini. The next answer uses it.";
   updateSendButton();
@@ -3475,6 +3541,8 @@ function answerSettingsFailed(data) {
   if (!answerSettingsSave.uncertain) {
     savedAnswerNumbers = {
       temperature: data.temperature,
+      nonthinking_temperature: data.nonthinking_temperature,
+      thinking_temperature: data.thinking_temperature,
       max_new_tokens: data.max_new_tokens ?? null,
     };
     savedAnswerThinking = data.thinking;
@@ -3502,28 +3570,39 @@ function saveAnswerNumbers(event) {
   const temperature = Number(byId("temperature").value);
   const tokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = tokens ? Number(tokens) : null;
-  const invalid = !byId("temperature").value.trim() || !Number.isFinite(temperature) || temperature < 0
-    ? "Choose a temperature of zero or higher."
+  const invalid = !byId("temperature").value.trim() || !Number.isFinite(temperature) || (temperature < 0 || temperature > 2)
+    ? "Choose a temperature between zero and two."
     : tokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)
       ? "Choose a positive answer-token limit or leave it blank."
       : "";
-  if (!ready) return keepNewProjectValue(event?.target, invalid);
+  const last = answerSettingsSave.queued
+    || answerSettingsSave.pending?.settings
+    || confirmedAnswerSettings();
+  const thinking = byId("thinking").checked;
+  const snapshot = {
+    ...last, temperature, max_new_tokens: maxNewTokens, thinking,
+    [thinking ? "thinking_temperature" : "nonthinking_temperature"]: temperature,
+  };
+  if (!ready) {
+    keepNewProjectValue(event?.target, invalid);
+    if (!invalid) {
+      savedAnswerNumbers = { ...snapshot };
+      delete savedAnswerNumbers.thinking;
+      savedAnswerThinking = thinking;
+    }
+    return;
+  }
   const problem = invalid || (busy ? "KíLín is busy. Change this again when it finishes." : "");
   if (problem) {
     byId("model-download-status").textContent = problem;
-    const last = answerSettingsSave.queued
-      || answerSettingsSave.pending?.settings
-      || confirmedAnswerSettings();
     byId("temperature").value = last.temperature;
     byId("effort-temperature").value = last.temperature;
     byId("max-new-tokens").value = last.max_new_tokens ?? "";
     return;
   }
-  queueAnswerSettings({
-    temperature, max_new_tokens: maxNewTokens,
-    thinking: byId("thinking").checked,
-  });
+  queueAnswerSettings({ ...snapshot });
   byId("effort-temperature").value = byId("temperature").value;
+  if (byId("effort-max-new-tokens")) byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
 }
 
 /**
@@ -3535,10 +3614,15 @@ function saveAnswerNumbers(event) {
  *   the project keeps its defaults.
  */
 function newProjectAnswerSettings() {
-  const settings = { thinking: byId("thinking").checked };
+  const settings = {
+    thinking: byId("thinking").checked,
+    temperature: savedAnswerNumbers.nonthinking_temperature,
+    thinking_temperature: savedAnswerNumbers.thinking_temperature,
+  };
   const temperature = Number(byId("temperature").value);
-  if (byId("temperature").value.trim() && Number.isFinite(temperature) && temperature >= 0) {
-    settings.temperature = temperature;
+  if (byId("temperature").value.trim() && Number.isFinite(temperature)
+      && temperature >= 0 && temperature <= 2) {
+    settings[settings.thinking ? "thinking_temperature" : "temperature"] = temperature;
   }
   const tokens = byId("max-new-tokens").value.trim();
   if (!tokens) settings.max_new_tokens = "none";
@@ -4485,9 +4569,12 @@ function setBusy(value, message = "") {
   const answering = value && ready && activity.classList.contains("answer-progress");
   byId("question-form").classList.toggle("composer-disabled", value && !answering);
   byId("question-form").setAttribute("aria-busy", String(value));
-  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature"]) {
-    byId(id).disabled = value || !ready;
+  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature", "effort-max-new-tokens"]) {
+    byId(id).disabled = value || !ready
+      || (id === "effort-temperature" && byId(id).dataset.nativeOverride === "true");
   }
+  byId("temperature").disabled = value
+    || byId("temperature").dataset.nativeOverride === "true";
   // The next question can be typed while an answer is generated; sending
   // waits until it is done (the submit handler checks busy).
   byId("question").disabled = !ready || (value && !answering);
@@ -4520,6 +4607,7 @@ function setBusy(value, message = "") {
   globalThis.kilinPluginPanel?.refreshIfOpen();
   globalThis.kilinVersionPanel?.refreshIfOpen();
   globalThis.kilinSourceOrganizationPanel?.updateControls();
+  globalThis.kilinModelGenerationPanel?.refreshIfOpen();
 }
 
 /**
@@ -4869,6 +4957,20 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
   if (parts.thinking) {
     answer.append(thoughtsBlock(parts.thinking,
       thinkingMs == null ? "Show thinking" : `Thought for ${formatDuration(thinkingMs)}`));
+  }
+  // Rejected reasoning is saved separately from the answer so neither
+  // history nor copied answers treat it as successful model output.
+  const incompleteThinking = turn.parameters?.incomplete_thinking;
+  if (typeof incompleteThinking === "string" && incompleteThinking.trim()) {
+    answer.append(thoughtsBlock(incompleteThinking,
+      "Thinking from incomplete generation"));
+  }
+  // Truncated final text is diagnostic only, like rejected reasoning.
+  // Render it literally: unfinished Markdown and citations are unverified.
+  const incompleteAnswer = turn.parameters?.incomplete_answer;
+  if (typeof incompleteAnswer === "string" && incompleteAnswer.trim()) {
+    answer.append(thoughtsBlock(incompleteAnswer,
+      "Partial answer from incomplete generation"));
   }
   // Markdown and citations are both recognized; only evidence numbers that
   // belong to this answer become links.
@@ -6573,9 +6675,27 @@ function renderEffortPicker() {
   if (levels.length !== 5 || depth.length !== 5) return;
   // The effort is named by the model level; search depth is a count.
   byId("effort-level-name").textContent = levels[selectedModelLevel].name;
-  showThinkingSwitch(levels[selectedModelLevel].model);
+  const model = activeBackend === "mlx" ? levels[selectedModelLevel].model
+    : byId("chat-model").value;
+  showThinkingSwitch(model);
   byId("effort-temperature").value = byId("temperature").value;
-  byId("effort-temperature").disabled = busy;
+  if (byId("effort-max-new-tokens")) {
+    byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
+    byId("effort-max-new-tokens").disabled = busy || !ready;
+  }
+  const mode = byId("thinking").checked ? "thinking" : "nonthinking";
+  const record = savedLLMOverrides[model]?.[activeBackend]?.[mode] || {};
+  const override = record.native_temperature;
+  const overridden = Object.prototype.hasOwnProperty.call(record, "native_temperature");
+  const validOverride = typeof override === "number" && Number.isFinite(override) && override >= 0;
+  byId("effort-temperature").dataset.nativeOverride = String(overridden);
+  byId("temperature").dataset.nativeOverride = String(overridden);
+  byId("effort-temperature").disabled = busy || !ready || overridden;
+  byId("temperature").disabled = busy || overridden;
+  const label = overridden ? validOverride ? `Native temperature override: ${override}`
+    : "Invalid native temperature override. Correct or reset it in Models settings." : "";
+  byId("effort-native-temperature-note").textContent = label;
+  byId("native-temperature-note").textContent = label;
   for (const [kind, index] of [["model", selectedModelLevel], ["depth", selectedDepthStep]]) {
     byId(`effort-${kind}-detail`).textContent = kind === "model"
       ? levels[index].model.split("/").pop()
@@ -6598,15 +6718,32 @@ function renderEffortPicker() {
  *
  * Both are one setting: the switch only sets the Answers checkbox, which
  * saves it to the open project. Without a detected template prompt
- * difference, the switch remains disabled; capability is not inferred.
+ * difference, show the probe status instead of a selected On/Off value.
+ * The project-wide request remains unchanged when switching models.
  *
  * @param model Model of the chosen effort level.
  */
 function showThinkingSwitch(model) {
   const detected = modelHasThinkingSwitch(model);
   const on = byId("thinking").checked;
+  const status = byId("effort-thinking-status");
+  const note = byId("effort-thinking-note");
+  byId("effort-thinking-switch").classList.toggle("hidden", !detected);
+  status.classList.toggle("hidden", detected);
+  note.classList.toggle("hidden", detected);
+  if (detected) {
+    status.textContent = "";
+    note.textContent = "";
+  } else {
+    const unchanged = thinkingSwitches[model] === false;
+    status.textContent = unchanged ? "No switch detected" : "Unknown";
+    const reason = unchanged
+      ? "The template did not respond to the switch."
+      : "The cached template could not be checked.";
+    note.textContent = `${reason} Saved request: ${on ? "On" : "Off"}. Actual model output may differ.`;
+  }
   for (const input of document.querySelectorAll('input[name="effort-thinking"]')) {
-    input.checked = (input.value === "on") === on;
+    input.checked = detected && (input.value === "on") === on;
     input.disabled = busy || !detected;
   }
 }
@@ -6737,14 +6874,16 @@ function appendTimelineRows(list, steps, running = false) {
 function renderTimeline(record, turn) {
   const usage = turn.parameters?.usage;
   const tokens = usageSum(usage);
-  if (!record && !tokens) return null;
+  const applied = turn.parameters?.generation_applied;
+  const hasApplied = applied && typeof applied === "object" && !Array.isArray(applied);
+  if (!record && !tokens && !hasApplied) return null;
   const details = document.createElement("details");
   details.className = "answer-duration";
   const summary = document.createElement("summary");
   summary.textContent = [
     record ? `Took ${formatDuration(record.elapsed_ms)}` : "",
     tokens ? `${formatTokens(tokens)} tokens` : "",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(" · ") || "Recorded generation settings";
   if (tokens) {
     summary.title = `${usage.input_tokens.toLocaleString()} tokens read, ${usage.output_tokens.toLocaleString()} written`;
   }
@@ -6764,7 +6903,10 @@ function renderTimeline(record, turn) {
     const thinking = typeof parameters.thinking_effective === "boolean"
       ? parameters.thinking_effective : parameters.thinking;
     if (typeof thinking === "boolean") {
-      settings.push(thinking ? "thinking on" : "thinking off");
+      settings.push(`thinking requested: ${thinking ? "on" : "off"}`);
+    }
+    if (typeof parameters.thinking_observed === "boolean") {
+      settings.push(`thinking text: ${parameters.thinking_observed ? "present" : "absent"}`);
     }
     // Previous conversations have no core-formatted model summary.
     if (!modelSummary && typeof parameters.temperature === "number"
@@ -6790,6 +6932,42 @@ function renderTimeline(record, turn) {
       modelRow.append(modelLabel);
       list.append(modelRow);
     }
+  }
+  if (hasApplied) {
+    const row = document.createElement("li");
+    row.className = "timeline-model";
+    const generation = document.createElement("details");
+    const heading = document.createElement("summary");
+    heading.textContent = "Recorded generation settings";
+    generation.append(heading);
+    const project = turn.parameters.generation_project || {};
+    const origins = turn.parameters.generation_provenance || {};
+    for (const [key, value] of Object.entries({ ...applied })) {
+      const setting = document.createElement("div");
+      const display = typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)
+        ? "Exact integer in trace file" : value == null ? "Unset" : String(value);
+      setting.textContent = `${key.replaceAll("_", " ")}: ${display}${origins[key] ? ` (${origins[key]})` : ""}`;
+      generation.append(setting);
+    }
+    if (typeof project.standard_temperature === "number") {
+      const standard = document.createElement("div");
+      standard.textContent = `Standard temperature: ${project.standard_temperature}${project.standard_temperature_source ? ` (${project.standard_temperature_source})` : ""}`;
+      generation.append(standard);
+    }
+    const repetition = turn.parameters.generation_repetition;
+    if (repetition && typeof repetition === "object") {
+      const detector = document.createElement("div");
+      detector.textContent = repetition.unavailable
+        ? `Repetition detection unavailable: ${repetition.unavailable}`
+        : `Repetition: ${repetition.detected ? "detected" : "not detected"}; phase ${repetition.phase}; ${repetition.windows_checked} windows checked; peak density ${Number(repetition.peak_density).toFixed(2)}`;
+      generation.append(detector);
+    }
+    const note = document.createElement("div");
+    note.className = "hint";
+    note.textContent = "Saved answer call. Full requested, resolved and applied records for all calls are in the conversation trace.";
+    generation.append(note);
+    row.append(generation);
+    list.append(row);
   }
   details.append(summary, list);
   return details;
@@ -7644,10 +7822,14 @@ function onEvent(raw) {
     renderModelsPanel();
     if (closeAfterModelsApply) hideModels();
     closeAfterModelsApply = false;
+  } else if (data.event === "model_generation_settings") {
+    globalThis.kilinModelGenerationPanel?.accept(data);
   } else if (data.event === "answer_settings_saved") {
     answerSettingsSaved(data);
+    globalThis.kilinModelGenerationPanel?.refreshIfOpen();
   } else if (data.event === "answer_settings_failed") {
     answerSettingsFailed(data);
+    globalThis.kilinModelGenerationPanel?.refreshIfOpen();
   } else if (data.event === "source_cards_applied"
       || data.event === "source_cards_regenerated") {
     applyingSourceCards = false;
@@ -7760,6 +7942,7 @@ function onEvent(raw) {
     renderWorkspace(data.workspace_files);
     // Open by default, unless the user closed the panel.
     showWorkspace(sidePanelChoice ?? true);
+    savedLLMOverrides = data.llm_settings || {};
     if (!keepPendingAnswers) resetAnswerSettings(data);
     // The open project now owns its Answers settings.
     answerSettingsEdited = false;
@@ -7913,6 +8096,7 @@ function onEvent(raw) {
     updateFloatingHeader();
     setBusy(false);
   } else if (data.event === "stopped") {
+    globalThis.kilinModelGenerationPanel?.interrupted();
     if (answerSettingsSave.pending) answerSettingsSave.uncertain = true;
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
@@ -7970,6 +8154,7 @@ function onEvent(raw) {
       bridge.listSavedProjects("");
     }
   } else if (data.event === "backend_failed") {
+    globalThis.kilinModelGenerationPanel?.interrupted();
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
     answerSettingsSave.uncertain = true;
@@ -7984,6 +8169,7 @@ function onEvent(raw) {
     clearReferences();
     showError(data.message, data.trace_path || activeTracePath);
   } else if (data.event === "backend_restarted") {
+    globalThis.kilinModelGenerationPanel?.interrupted();
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
     answerSettingsSave.uncertain = true;
@@ -8297,17 +8483,19 @@ byId("question-form").addEventListener("submit", (event) => {
   }
   error.classList.add("hidden");
   const temperature = Number(byId("temperature").value);
-  if (!byId("temperature").value.trim() || !Number.isFinite(temperature) || temperature < 0) {
-    return showError("Choose a temperature of zero or higher.");
+  if (!byId("temperature").value.trim() || !Number.isFinite(temperature)
+      || temperature < 0 || temperature > 2) {
+    return showError("Choose a temperature between zero and two.");
   }
   const answerTokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = answerTokens ? Number(answerTokens) : null;
   if (answerTokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)) {
     return showError("Choose a positive answer-token limit or leave it blank.");
   }
+  const thinking = byId("thinking").checked;
   const answerSettings = {
-    temperature, max_new_tokens: maxNewTokens,
-    thinking: byId("thinking").checked,
+    ...confirmedAnswerSettings(), temperature, max_new_tokens: maxNewTokens, thinking,
+    [thinking ? "thinking_temperature" : "nonthinking_temperature"]: temperature,
   };
   // An input can still contain a draft when Submit fires before Change.
   // Never let ask() persist that draft as a side effect of answering.
@@ -8587,6 +8775,7 @@ function returnToLaunch() {
   bridge.closeProject();
   openProjectPath = "";
   globalThis.kilinSourceOrganizationPanel?.interrupted();
+  globalThis.kilinModelGenerationPanel?.interrupted();
   projectPresentation = null;
   sourceQuestions = [];
   sourceWelcome = [];
@@ -8712,6 +8901,19 @@ byId("effort-temperature").addEventListener("change", () => {
   byId("temperature").dispatchEvent(new Event("change"));
   byId("effort-temperature").value = byId("temperature").value;
 });
+byId("effort-max-new-tokens").addEventListener("change", () => {
+  byId("max-new-tokens").value = byId("effort-max-new-tokens").value;
+  byId("max-new-tokens").dispatchEvent(new Event("change"));
+  byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
+});
+byId("effort-model-settings").addEventListener("click", () => {
+  byId("effort-menu").classList.add("hidden");
+  byId("effort-button").setAttribute("aria-expanded", "false");
+  showSettingsTab("models");
+  openModels();
+  byId("model-generation-editor").open = true;
+  byId("model-generation-model").focus();
+});
 byId("thinking").addEventListener("change", () => {
   // Both Thinking controls share the Answers setting and its save queue.
   // On the start screen the selected value belongs to the next project.
@@ -8719,7 +8921,11 @@ byId("thinking").addEventListener("change", () => {
     byId("thinking").checked = answerSettingsSave.queued?.thinking
       ?? answerSettingsSave.pending?.settings.thinking
       ?? savedAnswerThinking;
-  } else if (ready) {
+  } else {
+    const latest = answerSettingsSave.queued || answerSettingsSave.pending?.settings
+      || confirmedAnswerSettings();
+    byId("temperature").value = byId("thinking").checked
+      ? latest.thinking_temperature : latest.nonthinking_temperature;
     saveAnswerNumbers();
   }
   renderEffortPicker();
@@ -8800,6 +9006,15 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
   bridge = channel.objects.kilin;
   bridge.setAppearance(document.documentElement.dataset.appearance || "system");
   bridge.event.connect(onEvent);
+  if (globalThis.ModelGenerationPanel) {
+    globalThis.kilinModelGenerationPanel = new globalThis.ModelGenerationPanel(
+      bridge, modelGenerationContext,
+      () => busy || Boolean(answerSettingsSave.pending),
+      () => settingsTab === "models" && !byId("models-panel").classList.contains("hidden"),
+      askKilin,
+      (snapshot) => { savedLLMOverrides = snapshot; renderEffortPicker(); },
+    );
+  }
   if (globalThis.PluginPanel) {
     globalThis.kilinPluginPanel = new globalThis.PluginPanel(
       bridge, () => busy, setBusy, askKilin,

@@ -31,7 +31,7 @@ Module Structure
 
     The user stopped the answer before the model finished.
 
-- ``strip_thinking`` and ``thinking_is_open``
+- ``extract_thinking``, ``strip_thinking`` and ``thinking_is_open``
 
     Separate final text from model-specific thinking delimiters.
 
@@ -54,6 +54,7 @@ import re
 __all__ = [
     "GenerationCancelled",
     "IncompleteModelResponse",
+    "extract_thinking",
     "require_complete_reply",
     "strip_thinking",
     "thinking_is_open",
@@ -92,8 +93,9 @@ class IncompleteModelResponse(RuntimeError):
     finish_reason: str | None
         Backend termination reason, when available.
     raw_text: str
-        Original reply for diagnostics and streaming cleanup. Never use it
-        as a successful answer or as evidence of a negative result.
+        Reply for diagnostics and streaming cleanup, possibly prefixed
+        with a reconstructed thinking opener. Never use it as a successful
+        answer or as evidence of a negative result.
 
     """
 
@@ -120,7 +122,8 @@ class IncompleteModelResponse(RuntimeError):
         finish_reason: str | None, optional
             Backend termination reason. Defaults to ``None``.
         raw_text: str, optional
-            Unmodified model reply. Defaults to ``""``.
+            Rejected text, possibly with a reconstructed thinking opener.
+            Defaults to ``""``.
 
         """
 
@@ -147,6 +150,41 @@ class IncompleteModelResponse(RuntimeError):
             "finish_reason": self.finish_reason,
             "message": str(self),
         }
+
+
+def extract_thinking(text: str) -> str:
+    """Extract model thinking while leaving the original reply untouched.
+
+    Parameters
+    ----------
+    text: str
+        Model output, including possible thinking delimiters.
+
+    Returns
+    -------
+    str
+        Thinking text, or an empty string when there is none. Supports
+        multiple blocks and a closing tag opened by the chat template.
+
+    """
+
+    raw = str(text)
+    parts: list[str] = []
+    first_close = raw.find("</think>")
+    first_open = raw.find("<think>")
+    if first_close != -1 and (first_open == -1 or first_close < first_open):
+        parts.append(raw[:first_close])
+        raw = raw[first_close + len("</think>"):]
+
+    for match in re.finditer(r"<think>(.*?)</think>", raw, flags=re.S):
+        parts.append(match.group(1))
+
+    last_open = raw.rfind("<think>")
+    last_close = raw.rfind("</think>")
+    if last_open > last_close:
+        parts.append(raw[last_open + len("<think>"):])
+
+    return "\n\n".join(part.strip() for part in parts if part.strip())
 
 
 def strip_thinking(text: str) -> str:
@@ -193,7 +231,9 @@ def thinking_is_open(text: str) -> bool:
 
 
 def require_complete_reply(
-    text: str, finish_reason: str | None = None
+    text: str, finish_reason: str | None = None,
+    *, prompt_opens_thinking: bool = False,
+    repetition_phase: str | None = None,
 ) -> None:
     """Require a complete final response before parsing or publishing it.
 
@@ -205,6 +245,13 @@ def require_complete_reply(
         Backend reason. ``length`` means the output budget was exhausted.
         ``None`` supports adapters without termination metadata, but still
         checks the text. Defaults to ``None``.
+    prompt_opens_thinking: bool, optional
+        Whether the rendered generation prompt ends in a thinking opener.
+        Untagged output then belongs to an unfinished thinking block.
+        Defaults to ``False``.
+    repetition_phase: str | None, optional
+        Observed phase when repetition stopped decoding, even if the native
+        decoder removed the thinking delimiter from the returned text.
 
     Raises
     ------
@@ -217,11 +264,27 @@ def require_complete_reply(
     -----
     This verifies completion, not factual correctness or a tool's output
     schema. Tool-specific validators must still check the returned text.
-    An implicit, unclosed template thinking block cannot be identified from
-    untagged text alone; the backend's finish reason remains authoritative.
+    An implicit, unclosed template thinking block requires information
+    from the rendered prompt. Reconstruct its opener for diagnostics and
+    streaming cleanup, without modifying the actual model-output trace.
+    A backend stop alone is not proof of completion.
 
     """
 
+    if (
+        (prompt_opens_thinking or (finish_reason == "repetition"
+                                   and repetition_phase == "thinking"))
+        and "<think>" not in text and "</think>" not in text
+    ):
+        text = "<think>" + text
+    if finish_reason == "repetition":
+        phase = ("thinking" if repetition_phase == "thinking" or
+                 thinking_is_open(text) else "output")
+        raise IncompleteModelResponse(
+            f"Generation stopped because repetitive {phase} was detected. "
+            "The partial output has been preserved.",
+            reason="repetition", finish_reason=finish_reason, raw_text=text,
+        )
     if finish_reason == "length":
         raise IncompleteModelResponse(
             "The model reached its output-token limit before finishing.",

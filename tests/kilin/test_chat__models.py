@@ -27,7 +27,7 @@ from unittest.mock import patch
 
 from huggingface_hub.errors import LocalEntryNotFoundError
 
-from kilin import chat, model_defaults
+from kilin import create_llm, chat, model_defaults
 from kilin import huggingface
 
 
@@ -94,8 +94,12 @@ class TestCachedModelRequirements(unittest.TestCase):
             (snapshot / "tokenizer.json").write_text("{}", encoding="utf-8")
             (snapshot / "model.safetensors.index.json").write_text(
                 json.dumps(
-                    {"weight_map": {"a": "first.safetensors",
-                                    "b": "second.safetensors"}}
+                    {
+                        "weight_map": {
+                            "a": "first.safetensors",
+                            "b": "second.safetensors",
+                        }
+                    }
                 ),
                 encoding="utf-8",
             )
@@ -132,12 +136,14 @@ class TestDefaultPretrainedChatModels(unittest.TestCase):
         ):
             snapshot = self._cached_snapshot(model_id)
             session = chat.ChatSession(
-                model_id,
-                backend=backend,
-                thinking=False,
-                temperature=0.0,
-                max_new_tokens=12,
-                allow_download=False,
+                create_llm(
+                    model_id,
+                    backend=backend,
+                    thinking=False,
+                    temperature=0.0,
+                    max_new_tokens=12,
+                    allow_download=False,
+                )
             )
             try:
                 self.assertEqual(session.model_id, model_id)
@@ -150,23 +156,23 @@ class TestDefaultPretrainedChatModels(unittest.TestCase):
                     [message["role"] for message in session.messages],
                     [chat.USER_ROLE, chat.ASSISTANT_ROLE],
                 )
-                self.assertEqual(session.messages[0]["content"],
-                                 "Say hello briefly.")
+                self.assertEqual(
+                    session.messages[0]["content"], "Say hello briefly."
+                )
                 self.assertEqual(session.messages[1]["content"], answer)
                 self.assertGreater(session.input_token_total, 0)
                 self.assertGreater(session.output_token_total, 0)
                 self.assertLessEqual(session.output_token_total, 12)
             finally:
                 session.close()
-            self.assertIsNone(session._model)
-            self.assertIsNone(session._tokenizer)
+                session.llm.close()
+            self.assertIsNone(session.llm._runtime.model)
+            self.assertIsNone(session.llm._runtime.tokenizer)
 
     def test_default_torch_model(self) -> None:
         """Generate with the cached default PyTorch chat model."""
 
-        if not all(
-            _has_package(name) for name in ("torch", "transformers")
-        ):
+        if not all(_has_package(name) for name in ("torch", "transformers")):
             self.skipTest("PyTorch chat dependencies are not installed.")
         self._check_model(model_defaults.DEFAULT_CHAT_MODEL_TORCH, "torch")
 

@@ -123,6 +123,8 @@ class TestGUIProtocolCommands(unittest.TestCase):
                 {"action": "apply_models", "settings": {"x": 1}},
                 "apply_model_settings",
             ),
+            ({"action": "model_generation_settings", "request": {}},
+             "model_generation_settings"),
             (
                 {"action": "download_model", "model_id": "a/model"},
                 "download",
@@ -779,7 +781,8 @@ class TestGUIProtocolEvents(unittest.TestCase):
             "installation_model_complete", "installation_progress",
             "installation_started", "installed_models_used",
             "model_download_progress", "model_download_started",
-            "model_downloaded", "models_applied", "opened", "preview",
+            "model_downloaded", "model_generation_settings",
+            "models_applied", "opened", "preview",
             "memory_status", "memory_sync_started", "memory_synced",
             "memory_sync_failed", "memory_messages", "memory_exclusion",
             "memory_summaries",
@@ -1335,6 +1338,20 @@ class TestGUIProtocolBridge(unittest.TestCase):
             "settings": {"thinking": False, "temperature": 0.4},
             "request_id": 17,
             "project": "/saved/project",
+        }])
+
+    def test_model_generation_bridge_preserves_sparse_request(self):
+        """Keep exact integer text and the selected record identity."""
+
+        request = {"operation": "save", "request_id": 4,
+                   "project": "/project", "model_id": "group/model",
+                   "backend": "mlx", "thinking": True,
+                   "revision": "record-revision",
+                   "changes": {"seed": "9223372036854775807"},
+                   "remove": ["top_k"]}
+        self.bridge.modelGenerationSettings(json.dumps(request))
+        self.assertEqual(self.commands, [{
+            "action": "model_generation_settings", "request": request,
         }])
 
     def test_copy_text_goes_to_the_system_clipboard(self) -> None:

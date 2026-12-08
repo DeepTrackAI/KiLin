@@ -10,6 +10,7 @@
     <script src="plugin_panel.js" defer></script>
     <script src="version_panel.js" defer></script>
     <script src="source_organization_panel.js" defer></script>
+    <script src="model_generation_panel.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -98,8 +99,12 @@
                 <div id="effort-menu" class="effort-menu hidden">
                   <button id="effort-name" class="effort-title" type="button" aria-expanded="false" aria-controls="effort-thinking"><span id="effort-level-name">Lagom</span><span class="effort-chevron" aria-hidden="true">›</span></button>
                   <div id="effort-thinking" class="effort-section effort-thinking hidden">
-                    <div class="effort-heading"><span>Thinking</span><div class="segmented" role="radiogroup" aria-label="Thinking"><label><input type="radio" name="effort-thinking" value="on"><span>On</span></label><label><input type="radio" name="effort-thinking" value="off"><span>Off</span></label></div></div>
-                    <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
+                    <div class="effort-heading"><span>Thinking</span><div id="effort-thinking-switch" class="segmented" role="radiogroup" aria-label="Thinking"><label><input type="radio" name="effort-thinking" value="on"><span>On</span></label><label><input type="radio" name="effort-thinking" value="off"><span>Off</span></label></div><span id="effort-thinking-status" class="hidden" role="status"></span></div>
+                    <div id="effort-thinking-note" class="effort-thinking-note hidden"></div>
+                    <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" max="2" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
+                    <small id="effort-native-temperature-note"></small>
+                    <div class="effort-heading effort-temperature-row"><label for="effort-max-new-tokens">Max answer tokens</label><input id="effort-max-new-tokens" type="number" min="1" step="1" placeholder="Auto" form="effort-settings" aria-label="Maximum answer tokens"></div>
+                    <button id="effort-model-settings" type="button" class="secondary effort-model-settings">Model settings…</button>
                   </div>
                   <div class="effort-section">
                     <div class="effort-heading"><span>Model</span></div>
@@ -269,6 +274,26 @@
                 <select id="query-format"><option value="qwen3">Qwen3</option><option value="plain">Plain text</option></select>
               </div>
 
+          <details class="source-card-settings" id="model-generation-editor" open>
+            <summary id="model-generation-title">Answer generation settings</summary>
+            <p class="hint">Configure a model and thinking mode without selecting it for answers, loading weights, or downloading files. Overrides belong to this project (or the next new project).</p>
+            <div class="settings-grid">
+              <label for="model-generation-backend">Backend<select id="model-generation-backend"><option value="mlx">MLX</option><option value="torch">PyTorch</option></select></label>
+              <label for="model-generation-mode">Thinking mode<select id="model-generation-mode"><option value="nonthinking">Nonthinking</option><option value="thinking">Thinking</option></select></label>
+            </div>
+            <label for="model-generation-model">Language model</label>
+            <select id="model-generation-model"></select>
+            <div id="model-generation-metadata"></div>
+            <p id="model-generation-draft-note" class="hint"></p>
+            <div id="model-generation-parameters"></div>
+            <div class="source-card-actions">
+              <button id="model-generation-reload" type="button" class="secondary">Reload settings</button>
+              <button id="model-generation-reset" type="button" class="secondary">Reset all</button>
+              <button id="model-generation-cancel" type="button" class="secondary">Cancel edits</button>
+              <button id="model-generation-save" type="button" class="primary">Save model settings</button>
+            </div>
+            <p id="model-generation-status" class="hint" role="status" aria-live="polite"></p>
+          </details>
           <section class="source-card-settings" aria-labelledby="card-model-title">
             <h4 id="card-model-title">Source-card generation</h4>
             <p class="hint">Independent Qwen3-8B models create scientific-paper cards during indexing. Models are loaded only when cards need generation.</p>
@@ -295,12 +320,14 @@
           </section>
           <section id="settings-answers" class="settings-section" data-settings-tab="answers">
             <div class="conversation-fields">
-              <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" step="0.1"></label>
+              <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" max="2" step="0.1"></label>
+              <small id="native-temperature-note"></small>
               <label class="chat-setting" for="max-new-tokens" data-settings-key="project.profile.max_new_tokens">Maximum answer tokens <input id="max-new-tokens" type="number" min="1" placeholder="Automatic (remaining context)"></label>
             </div>
             <!-- Filled with the Models tab's drafts, so it applies with them. -->
             <div id="search-depth"></div>
             <label class="check-row thinking-row" for="thinking" data-settings-key="project.profile.thinking"><input id="thinking" type="checkbox"> Request thinking via chat template</label>
+            <p class="hint">This is a saved request, not a guarantee that the selected model can switch thinking on or off.</p>
           </section>
           <section id="settings-intents" class="settings-section" data-settings-tab="intents">
             <p class="hint">Customize instructions, routing, and retrieval for this project. Packaged project types remain unchanged. Save each section explicitly.</p>

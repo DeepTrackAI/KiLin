@@ -15,8 +15,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from kilin import rag
+from kilin.llm._backends import BackendResult
 from kilin.project_type import RETRIEVAL_MODE_NONE
 from kilin.tools import ToolResult, ToolUse, registered_tools
+from tests.kilin._llm_fakes import fake_chat
 from tests.kilin._rag_support import _answer_patches, _intent, _session
 from tests.kilin.test_rag__tool_thinking import _run
 from tests.kilin.test_answering import _FakeChat
@@ -58,16 +60,17 @@ class TestToolUserBudgets(unittest.TestCase):
         """
 
         session = _session()
-        with patch.object(rag.ChatSession, "_load"):
-            chat = rag.ChatSession(
-                "test-model", backend="torch", thinking=True,
-                max_new_tokens=16, block_unrequested_cjk=False,
-            )
+        chat = fake_chat(
+            model_id="test-model", backend="torch", thinking=True,
+            max_new_tokens=16, block_unrequested_cjk=False,
+        )
         self.addCleanup(chat.close)
-        chat._model = object()
-        chat._tokenizer = Mock()
-        chat._tokenizer.apply_chat_template.return_value = [1, 2, 3]
-        chat._tokenizer.encode.return_value = [4]
+        chat.llm._runtime.model = object()
+        chat.llm._runtime.tokenizer = Mock()
+        chat.llm._runtime.tokenizer.apply_chat_template.return_value = (
+            [1, 2, 3]
+        )
+        chat.llm._runtime.tokenizer.encode.return_value = [4]
         session.chat_session = chat
         use = ToolUse("generate_paper_summary", object())
         intent = _intent(RETRIEVAL_MODE_NONE, tool=use)
@@ -86,8 +89,10 @@ class TestToolUserBudgets(unittest.TestCase):
                 with (
                     _answer_patches(session, intent) as mocks,
                     patch.object(rag, "run_tool", side_effect=run),
-                    patch.object(chat, "_torch_reply",
-                                 return_value="Complete answer") as generate,
+                    patch.object(
+                        chat.llm._runtime, "generate",
+                        return_value=BackendResult("Complete answer"),
+                    ) as generate,
                 ):
                     mocks.run.side_effect = lambda *args, **kwargs: (
                         rag.RAGSession._run_tool(session, *args, **kwargs)
@@ -101,7 +106,8 @@ class TestToolUserBudgets(unittest.TestCase):
                     )
                 expected = min(128, ceiling)
                 self.assertEqual(
-                    [call.args[1] for call in generate.call_args_list],
+                    [call.args[1].max_new_tokens
+                     for call in generate.call_args_list],
                     [expected, ceiling, ceiling],
                 )
                 self.assertEqual(answer, "Complete answer")

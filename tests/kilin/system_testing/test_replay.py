@@ -92,6 +92,14 @@ class TestReplay(unittest.TestCase):
                     mocks.run.side_effect = lambda *args, **kw: (
                         rag.RAGSession._run_tool(session, *args, **kw)
                     )
+                if mode == "incomplete":
+                    truncated = question == "Truncated"
+                    session.chat_session.last_finish_reason = (
+                        "length" if truncated else None
+                    )
+                    session.chat_session.reply.return_value = (
+                        "Partial draft" if truncated else "model answer"
+                    )
                 with patch.object(rag, "run_tool", side_effect=run), (
                     patch.object(rag, "summarize_answer", return_value="New")
                 ):
@@ -512,6 +520,111 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(self.seen, [("Before", ["source.txt"]),
                                     ("After", names), ("Branch", names)])
         self.assertEqual(len(result.turn_uuids), 3)
+
+    def test_initial_llm_overrides_are_replayed_and_validated(self):
+        from kilin.llm import read_llm_settings, write_llm_overrides
+
+        self.engine.close()
+        root = self.fixture.root / "sampling_original"
+        overrides = {"example/model": {"torch": {
+            "thinking": {"native_temperature": 0.7, "seed": 42},
+        }}}
+        self.engine.open_project([], "writing", str(root), settings={
+            "_gui_llm_settings": overrides,
+            "thinking_temperature": 1.4,
+        })
+        self.assertEqual(self.fixture.events[-1]["event"], "opened")
+        self.engine.close()
+        original = Experiment(root)
+        self.assertTrue(original.validate().valid)
+        replayed = original.replay()
+        self.assertEqual(read_llm_settings(replayed.workspace), overrides)
+        self.assertEqual(project.open_project(replayed.workspace)
+                         .profile.thinking_temperature, 1.4)
+        write_llm_overrides(root, "example/model", "torch", True, {})
+        self.assertFalse(original.validate().valid)
+
+    def test_llm_override_changes_replay_in_order(self):
+        from kilin.llm import read_llm_settings, write_llm_overrides
+
+        root = self.experiment.workspace
+        model = "example/unloaded"
+        identity = self.engine.active_conversation.conversation_id
+
+        def save(thinking, values):
+            write_llm_overrides(
+                root, model, "mlx", thinking, values,
+                trace=self.engine.project_trace,
+            )
+
+        save(False, {"top_p": 0.8, "seed": 42})
+        save(False, {"top_p": 0.8, "seed": 42})  # No-op.
+        self.fixture._ask("Before reset")
+        save(True, {"seed": 2 ** 63 - 1, "native_temperature": 0.9})
+        self.engine.close()
+        self.engine.resume_project(str(root), identity)
+        self.assertEqual(self.fixture.events[-1]["event"], "opened")
+        save(False, {})
+        self.fixture._ask("After reset")
+        self.engine.close()
+        expected = {model: {"mlx": {"thinking": {
+            "seed": 2 ** 63 - 1, "native_temperature": 0.9,
+        }}}}
+        report = self.experiment.validate()
+        self.assertTrue(report.valid, report.issues)
+        edits = [op for op in report.operations
+                 if op.kind == "save_llm_settings"]
+        self.assertEqual(len(edits), 3)
+        self.assertEqual(edits[-1].request["before"],
+                         {"top_p": 0.8, "seed": 42})
+        self.assertEqual(edits[-1].request["after"], {})
+        snapshot = experiment_tests._snapshot(root)
+        with self._model():
+            replayed = self.experiment.replay()
+        self.assertEqual(read_llm_settings(replayed.workspace), expected)
+        self.assertEqual(snapshot, experiment_tests._snapshot(root))
+        comparison = self.experiment.compare(replayed.workspace)
+        self.assertTrue(comparison.complete, comparison.data["alignment"])
+        self.assertEqual([row["kind"] for row in
+                          comparison.data["operations"]].count(
+                              "save_llm_settings"), 3)
+
+    def test_incomplete_turn_replay_compares_changed_outcome(self):
+        chat = self.engine.session.chat_session
+        chat.last_finish_reason = "repetition"
+        chat.reply.return_value = "<think>Repeated draft"
+        turn = self.fixture._ask("Truncated")
+        self.assertEqual(turn.parameters["completion"]["reason"],
+                         "repetition")
+        self.assertEqual(turn.parameters["incomplete_thinking"],
+                         "Repeated draft")
+        chat.last_finish_reason = None
+        chat.reply.return_value = "Completed later"
+        self.fixture._ask("Follow-up")
+        identity = self.engine.active_conversation.conversation_id
+        self.engine.close()
+        self.engine.resume_project(str(self.experiment.workspace), identity)
+        self.assertEqual(rag.history_messages(self.engine.session.turns,
+                                              [1, 2]), [
+            {"role": "user", "content": "Follow-up"},
+            {"role": "assistant", "content": "Completed later"},
+        ])
+        self.engine.close()
+        report = self.experiment.validate()
+        self.assertTrue(report.valid, report.issues)
+        asks = [op for op in report.operations if op.kind == "ask"]
+        self.assertEqual([op.status for op in asks], ["completed"] * 2)
+        self.assertEqual(len(asks[0].matching("generation.incomplete")), 1)
+        with self._model():
+            result = self.experiment.replay()
+        self.assertEqual(len(result.turn_uuids), 2)
+        comparison = self.experiment.compare(result.workspace)
+        self.assertTrue(comparison.complete, comparison.data["alignment"])
+        question = next(row["question"] for row in
+                        comparison.data["operations"] if row["kind"] == "ask")
+        self.assertEqual(question["completion"]["original"]["reason"],
+                         "repetition")
+        self.assertIsNone(question["completion"]["replayed"])
 
     def test_empty_creation_and_sync_noop(self):
         self.engine.close()

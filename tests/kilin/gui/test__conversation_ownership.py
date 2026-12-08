@@ -23,6 +23,8 @@ from kilin.conversation_ownership import (
 )
 from kilin.conversations import ConversationStore
 from kilin.gui.engine import ChatEngine
+from kilin.project import open_project
+from kilin.workspace import prepare_sources_workspace
 from kilin.trace_logging import TraceLogger
 
 
@@ -47,8 +49,11 @@ class TestGUIConversationOwnership(unittest.TestCase):
         self.engine._start_conversation_trace(self.root, self.previous)
         self.previous_trace = self.engine.conversation_trace
         self.session = MagicMock()
+        project = prepare_sources_workspace(
+            [], "writing", self.root / "profile-fixture",
+        )
         self.session.project = SimpleNamespace(
-            root=self.root, profile=SimpleNamespace(retrieval_count=5)
+            root=self.root, profile=open_project(project.root).profile,
         )
         self.session.switch_conversation.return_value = []
         self.engine.session = self.session

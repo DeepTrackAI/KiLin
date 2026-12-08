@@ -52,7 +52,7 @@ class TestTutorials(unittest.TestCase):
         items = notebooks()
         self.assertEqual(
             [int(item.name.split("_", 1)[0]) for item in items],
-            list(range(10, 220, 10)),
+            list(range(10, 240, 10)),
         )
         self.assertTrue((TUTORIALS / "README.md").is_file())
         for file in items:
@@ -90,14 +90,20 @@ class TestTutorials(unittest.TestCase):
                 last = "".join(notebook["cells"][-1]["source"])
                 self.assertTrue(first.startswith(f"# Tutorial {number} "))
                 self.assertIn(f"./{path.name}", guide)
+                self.assertRegex(
+                    guide,
+                    rf"\[{number} · [^\]]+\]\(\./{re.escape(path.name)}\)",
+                )
                 if index:
                     self.assertIn(f"./{items[index - 1].name}", last)
-                    self.assertIn("**Previous:**", last)
+                    previous = int(items[index - 1].name.split("_", 1)[0])
+                    self.assertIn(f"**Previous:** [Tutorial {previous} ", last)
                 else:
                     self.assertNotIn("**Previous:**", last)
                 if index < len(items) - 1:
                     self.assertIn(f"./{items[index + 1].name}", last)
-                    self.assertIn("**Next:**", last)
+                    following = int(items[index + 1].name.split("_", 1)[0])
+                    self.assertIn(f"**Next:** [Tutorial {following} ", last)
                 else:
                     self.assertNotIn("**Next:**", last)
 
@@ -138,7 +144,7 @@ class TestTutorials(unittest.TestCase):
     ) -> None:
         """Keep card examples independent of downloaded inference models."""
 
-        path = TUTORIALS / "130_source_cards.ipynb"
+        path = TUTORIALS / "140_source_cards.ipynb"
         document = json.loads(path.read_text(encoding="utf-8"))
         code = "\n".join(
             "".join(cell["source"])
@@ -154,13 +160,61 @@ class TestTutorials(unittest.TestCase):
         self.assertNotIn("SourceCardGenerator(", code)
         self.assertNotIn("download_model(", code)
 
+    def test_llm_tutorial_explores_parameters_without_loading_by_default(
+        self,
+    ) -> None:
+        """Execute settings exercises while rejecting real model creation."""
+
+        import kilin
+
+        notebook = json.loads((
+            TUTORIALS / "30_llm_generation.ipynb"
+        ).read_text(encoding="utf-8"))
+        code = "\n".join(
+            "".join(cell["source"])
+            for cell in notebook["cells"]
+            if cell["cell_type"] == "code"
+        )
+        for api in (
+            "GenerationSettings", "parameter_schema", "describe_llm",
+            "create_llm", "resolved_settings", "requested_settings",
+            "configure_generation", "ChatSession",
+        ):
+            with self.subTest(api=api):
+                self.assertIn(api, code)
+        self.assertIn("RUN_REAL_MODEL = False", code)
+        self.assertIn("ALLOW_DOWNLOAD = False", code)
+        self.assertNotIn("download_model(", code)
+
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            namespace = {"root": Path(directory), "Path": Path}
+            with (
+                patch.object(kilin, "create_llm", side_effect=AssertionError(
+                    "The tutorial must not load a real model by default."
+                )),
+                patch.object(kilin, "ChatSession", side_effect=AssertionError(
+                    "Model-free exercises must not construct a conversation."
+                )),
+            ):
+                for cell in notebook["cells"]:
+                    if (cell["cell_type"] != "code" or cell["id"] in {
+                        "llm-root", "llm-import-path", "llm-environment",
+                    }):
+                        continue
+                    exec(compile("".join(cell["source"]), cell["id"],
+                                 "exec"), namespace)
+            self.assertEqual(namespace["defaults"].temperature, 0.0)
+            self.assertEqual(namespace["configured"].max_new_tokens, 128)
+            self.assertIsNone(namespace["automatic"].max_new_tokens)
+            self.assertIsNone(namespace["llm"])
+
     def test_source_organization_tutorial_runs_without_models(self) -> None:
         """Execute the actual source-organization exercise in isolation."""
 
         import kilin
 
         notebook = json.loads((
-            TUTORIALS / "160_project_types.ipynb"
+            TUTORIALS / "170_project_types.ipynb"
         ).read_text(encoding="utf-8"))
         cells = [cell for cell in notebook["cells"]
                  if cell["id"].startswith("organization-")
@@ -194,10 +248,41 @@ class TestTutorials(unittest.TestCase):
                         content.encode("utf-8"),
                     )
 
+    def test_project_type_tutorial_uses_isolated_router_calls(self) -> None:
+        """Run the real routing exercise against its model-free stand-in."""
+
+        from kilin.project_type import project_type
+
+        notebook = json.loads((
+            TUTORIALS / "170_project_types.ipynb"
+        ).read_text(encoding="utf-8"))
+        cells = {cell["id"]: cell for cell in notebook["cells"]}
+        namespace = {"project_type_literature": project_type("literature")}
+        with redirect_stdout(StringIO()):
+            for identifier in (
+                "t150-routing-2", "t150-routing-4", "t150-routing-6",
+            ):
+                exec(compile("".join(cells[identifier]["source"]),
+                             identifier, "exec"), namespace)
+            decision = namespace["decision"]
+            self.assertEqual(decision.intent, "document_reading")
+            self.assertTrue(decision.standalone)
+            router = namespace["router"]
+            self.assertFalse(router.thinking)
+            self.assertEqual(router.temperature, 0.0)
+            self.assertIsNone(router.max_new_tokens)
+            with patch.object(router, "generate", side_effect=AssertionError(
+                "A shortcut must bypass the router's model call."
+            )):
+                cell = cells["t150-routing-10"]
+                exec(compile("".join(cell["source"]), cell["id"],
+                             "exec"), namespace)
+            self.assertTrue(namespace["decision"].shortcut)
+
     def test_capstone_bundled_corpus_and_model_gate(self) -> None:
         """Keep the capstone offline-first and its data complete."""
 
-        path = TUTORIALS / "190_end_to_end_research_assistant.ipynb"
+        path = TUTORIALS / "200_end_to_end_research_assistant.ipynb"
         notebook = json.loads(path.read_text(encoding="utf-8"))
         code = "\n".join(
             "".join(cell["source"])
@@ -215,7 +300,7 @@ class TestTutorials(unittest.TestCase):
         self.assertIn("allow_download", code)
         self.assertNotIn("download_model(", code)
 
-        source_dir = TUTORIALS / "data" / "190_research_pilot"
+        source_dir = TUTORIALS / "data" / "200_research_pilot"
         expected = {
             "study_plan.md", "automated_tracking.md",
             "manual_tracking.md", "interpretation.md",
@@ -231,7 +316,7 @@ class TestTutorials(unittest.TestCase):
                 )
 
     def test_optional_article_corpus_paths(self) -> None:
-        for number in (150, 180):
+        for number in (160, 190):
             file = next(TUTORIALS.glob(f"{number}_*.ipynb"))
             document = json.loads(file.read_text(encoding="utf-8"))
             code = "\n".join(
@@ -252,7 +337,7 @@ class TestTutorials(unittest.TestCase):
         """Keep the memory tutorial complete without model downloads."""
 
         notebook = json.loads((
-            TUTORIALS / "170_conversation_memory.ipynb"
+            TUTORIALS / "180_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
         code = "\n".join(
             "".join(cell["source"])
@@ -270,12 +355,18 @@ class TestTutorials(unittest.TestCase):
         self.assertNotIn("download_model(", code)
         self.assertNotIn("ChatSession(", code)
         self.assertNotIn("RAGSession(", code)
-        self.assertTrue((TUTORIALS / "180_tool_execution_flow.svg").is_file())
+        self.assertTrue((TUTORIALS / "190_tool_execution_flow.svg").is_file())
         self.assertFalse(
             (TUTORIALS / "170_tool_execution_flow.svg").exists()
         )
         self.assertFalse(
             (TUTORIALS / "data" / "180_research_pilot").exists()
+        )
+        self.assertFalse(
+            (TUTORIALS / "180_tool_execution_flow.svg").exists()
+        )
+        self.assertFalse(
+            (TUTORIALS / "data" / "190_research_pilot").exists()
         )
 
     def test_conversation_memory_tutorial_runs_without_models(self) -> None:
@@ -284,7 +375,7 @@ class TestTutorials(unittest.TestCase):
         from kilin.conversation_format import validate_conversation_payload
 
         notebook = json.loads((
-            TUTORIALS / "170_conversation_memory.ipynb"
+            TUTORIALS / "180_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             namespace = {"root": Path(directory), "Path": Path,
@@ -322,7 +413,7 @@ class TestTutorials(unittest.TestCase):
         """Save checkpoints through an aliased workspace parent."""
 
         notebook = json.loads((
-            TUTORIALS / "170_conversation_memory.ipynb"
+            TUTORIALS / "180_conversation_memory.ipynb"
         ).read_text(encoding="utf-8"))
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             parent = Path(directory).resolve()
@@ -356,7 +447,7 @@ class TestTutorials(unittest.TestCase):
         import kilin
 
         notebook = json.loads((
-            TUTORIALS / "180_create_custom_tool.ipynb"
+            TUTORIALS / "190_create_custom_tool.ipynb"
         ).read_text(encoding="utf-8"))
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             root = Path(directory)
@@ -372,9 +463,14 @@ class TestTutorials(unittest.TestCase):
             namespace = {"root": root, "Path": Path, "__name__": __name__}
             # Skip environment setup and the display-only IPython cell.
             # Guard the default-off real-model exercise against model loading.
-            with patch.object(kilin, "ChatSession", side_effect=AssertionError(
-                "The tutorial must not load a real model by default."
-            )):
+            with (
+                patch.object(kilin, "ChatSession", side_effect=AssertionError(
+                    "The tutorial must not create a real chat by default."
+                )),
+                patch.object(kilin, "create_llm", side_effect=AssertionError(
+                    "The tutorial must not load a real model by default."
+                )),
+            ):
                 for cell in notebook["cells"]:
                     if (cell["cell_type"] != "code" or cell["id"] in {
                         "cell-02", "cell-03", "cell-04", "t160-31-10",
@@ -429,3 +525,30 @@ class TestTutorials(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGenerationSweepTutorial(unittest.TestCase):
+    def test_planning_and_assessment_do_not_load_or_write_by_default(self):
+        notebook = json.loads((
+            TUTORIALS / "230_evaluate_llm_generation.ipynb"
+        ).read_text(encoding="utf-8"))
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            namespace = {"root": Path(directory), "Path": Path}
+            with (
+                patch("kilin.system_testing.sweep.create_llm",
+                      side_effect=AssertionError("Unexpected model load")),
+                patch.object(Path, "cwd", return_value=Path(directory)),
+            ):
+                for cell in notebook["cells"]:
+                    if (cell["cell_type"] != "code" or cell["id"] in {
+                        "llm-root", "llm-import-path", "llm-environment",
+                    }):
+                        continue
+                    exec(compile("".join(cell["source"]), cell["id"],
+                                 "exec"), namespace)
+            self.assertEqual(namespace["planned"], 8)
+            self.assertFalse(namespace["RUN_SWEEP"])
+            self.assertFalse(namespace["ALLOW_DOWNLOAD"])
+            self.assertEqual(namespace["OUTPUT"].name,
+                             "generation-sweep-230")
+            self.assertFalse(namespace["OUTPUT"].exists())

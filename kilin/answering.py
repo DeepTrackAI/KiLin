@@ -34,16 +34,17 @@ Key Features
 - **Router decision**
 
     ``route_question`` asks the router model for one line of JSON and
-    validates it. Intents requiring an earlier turn are unavailable when
-    no eligible turn exists. Unusable replies fall back to an allowed
-    intent.
+    validates the intent independently of its history fields. Intents
+    requiring an earlier turn are unavailable when no eligible turn
+    exists. Unusable intent selections fall back to an allowed intent.
 
 - **Related-turn checks**
 
     ``route_question`` drops related turns the question gives no sign of
     referring to, and ``search_text`` builds the search from the user's
-    own words. Malformed router fields fall back safely instead of
-    interrupting answering.
+    own words. Unambiguous comma-separated numeric turn IDs are recovered
+    as an integer list. Other malformed history fields fall back safely
+    without replacing a valid intent or interrupting answering.
 
 - **History selection**
 
@@ -165,10 +166,12 @@ import unicodedata
 from typing import Final, Literal, Protocol, TypeAlias
 
 from kilin._model_completion import (
+    extract_thinking,
     require_complete_reply,
     strip_thinking,
 )
 from kilin.chat import ASSISTANT_ROLE, SYSTEM_ROLE, USER_ROLE
+from kilin.llm import GenerationResult
 from kilin.defaults import (
     load_defaults_section,
     require_default_int,
@@ -284,64 +287,57 @@ _COMMON_WORDS: Final[frozenset[str]] = require_default_lowercase_words(
 
 
 class _Chat(Protocol):
-    """The part of ``ChatSession`` that side questions use.
+    """The stateless generation interface used for side questions.
 
     Attributes
     ----------
-    messages: list[dict[str, str]]
-        The chat session's in-memory message history.
     thinking: bool
-        Whether the session is configured for a thinking-capable response.
+        Configured thinking preference for inherited calls.
     temperature: float
-        The generation temperature used by the session.
+        Configured sampling temperature for inherited calls.
+    max_new_tokens: int | None
+        User allowance; None selects the remaining model context.
 
     """
 
-    messages: list[dict[str, str]]
     thinking: bool
     temperature: float
+    max_new_tokens: int | None
 
-    def restore_history(self, messages: list[dict[str, str]]) -> None:
-        """Replace the in-memory conversation with ``messages``.
-
-        Parameters
-        ----------
-        messages: list[dict[str, str]]
-            Conversation messages replacing the current history.
-
-        """
-
-    def configure_generation(self, settings: dict[str, object]) -> None:
-        """Update generation settings such as thinking and temperature.
-
-        Parameters
-        ----------
-        settings: dict[str, object]
-            Settings used to configure the operation.
-
-        """
-
-    def reply(
-        self, message: str, *, max_new_tokens: int | None = None,
-        language_context: Sequence[str] | None = None,
-    ) -> str:
-        """Generate, return, and retain one assistant reply.
+    def generate(
+        self,
+        messages: Sequence[Mapping[str, str]],
+        *,
+        max_new_tokens: int | None,
+        thinking: bool | None,
+        temperature: float | None,
+        inherit_sampling: bool = True,
+        token_callback: Callable[[str], None] | None = None,
+        language_context: Sequence[str] = (),
+    ) -> GenerationResult:
+        """Generate from explicit messages without changing history.
 
         Parameters
         ----------
-        message: str
-            Message passed to the current session.
-        max_new_tokens: int | None, optional
-            Maximum generated tokens, or None for the default. Defaults to
-            ``None``.
-        language_context: Sequence[str] | None, optional
-            Original user messages for script permission, or ``None`` for
-            direct-chat history. Defaults to ``None``.
+        messages: Sequence[Mapping[str, str]]
+            The side call's own system and user messages.
+        max_new_tokens: int | None
+            Explicit allowance, or None for Auto.
+        thinking: bool | None
+            Thinking preference for this call; None inherits.
+        temperature: float | None
+            Sampling temperature for this call; None inherits.
+        inherit_sampling: bool, optional
+            Whether to inherit advanced user sampling overrides.
+        token_callback: Callable[[str], None] | None, optional
+            Optional text callback. Defaults to None.
+        language_context: Sequence[str], optional
+            Original user text for script permission. Defaults to ().
 
         Returns
         -------
-        str
-            Assistant reply generated for the supplied user message.
+        GenerationResult
+            This call's immutable output and completion observations.
 
         """
 
@@ -362,7 +358,7 @@ class RouteDecision:
     raw: str
         The router's reply, for tracing.
     fallback: str | None
-        Why defaults replaced part of the reply, if they did.
+        Why fields were recovered or replaced, if any.
     shortcut: str | None
         The intent shortcut pattern that matched, when the router model
         was skipped.
@@ -391,41 +387,6 @@ class RouteDecision:
     dropped_turns: tuple[tuple[int, str], ...] = ()
     repeated_turn: int | None = None
     another_way: bool = False
-
-
-def extract_thinking(text: str) -> str:
-    """Extract model thinking while leaving the original reply untouched.
-
-    Parameters
-    ----------
-    text: str
-        Model output, including possible thinking delimiters.
-
-    Returns
-    -------
-    str
-        Thinking text, or an empty string when there is none. Supports
-        multiple blocks and a closing tag opened by the chat template.
-
-    """
-
-    raw = str(text)
-    parts: list[str] = []
-    first_close = raw.find("</think>")
-    first_open = raw.find("<think>")
-    if first_close != -1 and (first_open == -1 or first_close < first_open):
-        parts.append(raw[:first_close])
-        raw = raw[first_close + len("</think>"):]
-
-    for match in re.finditer(r"<think>(.*?)</think>", raw, flags=re.S):
-        parts.append(match.group(1))
-
-    last_open = raw.rfind("<think>")
-    last_close = raw.rfind("</think>")
-    if last_open > last_close:
-        parts.append(raw[last_open + len("<think>"):])
-
-    return "\n\n".join(part.strip() for part in parts if part.strip())
 
 
 def _without_citations(text: str) -> str:
@@ -626,16 +587,18 @@ def side_reply(
     require_complete: bool = False,
     thinking: bool | None = None,
 ) -> str:
-    """Ask a chat model a side question, then restore its conversation.
+    """Ask an independent side question without changing the conversation.
 
     Parameters
     ----------
     chat: ChatSession
-        Model session to ask; its history and settings are restored.
+        Model session whose settings and usage the side call uses. Its
+        conversation history and configured settings are unchanged.
     system: str
-        System instruction for the side question only.
+        System instruction for the side question only. Surrounding whitespace
+        is removed before generation.
     prompt: str
-        The side question.
+        The side question, with surrounding whitespace removed.
     max_new_tokens: int | None
         Optional cap for a nonthinking request. Inherited thinking requests
         always use the active session maximum, including their thinking.
@@ -648,7 +611,7 @@ def side_reply(
         Original user messages authorizing CJK output, oldest first. The
         generated side prompt cannot authorize scripts. Defaults to ``()``.
     inherit_settings: bool, optional
-        Keep session thinking and temperature unless explicitly overridden.
+        Keep session thinking, temperature, and advanced sampling settings.
         Only nonthinking calls may use a smaller local cap; it never exceeds
         the user's maximum. False retains deterministic router behavior.
     preserve_thinking: bool, optional
@@ -672,9 +635,9 @@ def side_reply(
     Raises
     ------
     ValueError
-        If the cap is not a positive integer, an override is not a boolean,
-        or a caller attempts to change router thinking without inheriting
-        tool settings.
+        If a prompt is empty, the cap is not a positive integer, an override
+        is not a boolean, or a caller attempts to change router thinking
+        without inheriting tool settings.
     IncompleteModelResponse
         If completion is required and the reply is truncated, unfinished
         or has no usable final content.
@@ -695,53 +658,55 @@ def side_reply(
             raise ValueError(
                 "thinking requires a boolean and inherit_settings=True."
             )
+    if not isinstance(system, str) or not system.strip():
+        raise ValueError("Side-reply system prompt must be nonempty.")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("Side-reply input prompt must be nonempty.")
 
-    history = [dict(message) for message in chat.messages]
-    previous = {"thinking": chat.thinking, "temperature": chat.temperature}
+    effective_thinking = (
+        (chat.thinking if thinking is None else thinking)
+        if inherit_settings else False
+    )
+    session_limit = getattr(chat, "max_new_tokens", None)
+    token_limit = session_limit if max_new_tokens is None else max_new_tokens
+    if inherit_settings:
+        if effective_thinking or token_limit is None:
+            token_limit = session_limit
+        elif session_limit is not None:
+            token_limit = min(token_limit, session_limit)
 
-    # Restore the conversation and settings even when the reply fails.
-    try:
-        chat.restore_history([{"role": SYSTEM_ROLE, "content": system}])
-        if not inherit_settings:
-            chat.configure_generation({
-                "thinking": False, "temperature": 0.0,
-            })
-        elif thinking is not None:
-            chat.configure_generation({
-                "thinking": thinking, "temperature": chat.temperature,
-            })
-        session_limit = getattr(chat, "max_new_tokens", None)
-        token_limit = max_new_tokens
-        if inherit_settings:
-            if chat.thinking or token_limit is None:
-                token_limit = session_limit
-            elif session_limit is not None:
-                token_limit = min(token_limit, session_limit)
-        options: dict[str, object] = {
-            "max_new_tokens": token_limit,
-            "language_context": language_context,
-        }
-        if token_callback is not None:
-            options["token_callback"] = token_callback
-        reply = chat.reply(prompt, **options)
-        if require_complete:
-            # Some templates put <think> in the prompt. Reconstruct that
-            # opening for validation, without changing the generated text.
-            check_text = reply
-            if (
-                getattr(chat, "_last_prompt_opens_thinking", False)
-                and "<think>" not in reply and "</think>" not in reply
-            ):
-                check_text = "<think>" + reply
-            require_complete_reply(
-                check_text, getattr(chat, "last_finish_reason", None)
-            )
-    finally:
-        chat.restore_history(history)
-        if not inherit_settings or thinking is not None:
-            chat.configure_generation(previous)
+    result = chat.generate(
+        [
+            {"role": SYSTEM_ROLE, "content": system.strip()},
+            {"role": USER_ROLE, "content": prompt.strip()},
+        ],
+        thinking=thinking if inherit_settings else False,
+        temperature=None if inherit_settings else 0.0,
+        inherit_sampling=inherit_settings,
+        max_new_tokens=token_limit,
+        token_callback=token_callback,
+        language_context=language_context,
+    )
+    reply = result.text
+    prompt_opens_thinking = result.prompt_opens_thinking
+    if require_complete or result.finish_reason == "repetition":
+        require_complete_reply(
+            reply, result.finish_reason,
+            prompt_opens_thinking=prompt_opens_thinking,
+            **({"repetition_phase": dict(result.repetition).get("phase")}
+               if result.finish_reason == "repetition" else {}),
+        )
 
-    return reply if preserve_thinking else strip_thinking(reply)
+    if preserve_thinking:
+        return reply
+    # Preserve the router's fallback contract for unfinished reasoning,
+    # including when the model did not generate the opening delimiter.
+    if (
+        prompt_opens_thinking
+        and "<think>" not in reply and "</think>" not in reply
+    ):
+        return ""
+    return strip_thinking(reply)
 
 
 def _router_prompt(
@@ -848,8 +813,8 @@ Example for intent "{reuse}" referring to turn {last}: {{"intent": \
 
 def _parse_route(
     raw: str, project: ProjectType, turn_count: int
-) -> RouteDecision:
-    """Validate the router's reply.
+) -> tuple[RouteDecision, bool]:
+    """Validate the intent independently of the router's history fields.
 
     Parameters
     ----------
@@ -862,12 +827,15 @@ def _parse_route(
 
     Returns
     -------
-    RouteDecision
-        The decision. An unknown intent becomes the default intent, a
-        missing ``standalone`` is true only for a first question, related
-        turn numbers outside the conversation are dropped, and at most the
-        newest ``MAX_RELATED_TURNS`` are kept. Malformed field types do not
-        raise exceptions. ``fallback`` says what was replaced.
+    tuple[RouteDecision, bool]
+        The decision and whether the router named a known intent, rather
+        than defaulting to one. A missing or invalid ``standalone`` is true
+        only for a first question. A comma-separated string of unsigned
+        integers is normalized to a list; other non-list history values
+        are discarded. Related IDs outside the conversation are dropped,
+        and at most the newest ``MAX_RELATED_TURNS`` are kept. ``fallback``
+        records repairs without implying that the intent was invalid.
+        Eligibility and relevance are checked by the callers.
 
     """
 
@@ -884,32 +852,45 @@ def _parse_route(
     if not isinstance(value, dict):
         return RouteDecision(
             **{**_fields(default), "fallback": "reply was not JSON"}
-        )
+        ), False
 
-    fallback = None
+    issues: list[str] = []
     intent = value.get("intent")
+    valid_intent = isinstance(intent, str) and intent in project.intents
     if not isinstance(intent, str):
-        fallback = "intent was not a string"
+        issues.append("intent was not a string")
         intent = project.default_intent
-    elif intent not in project.intents:
-        fallback = f"unknown intent {intent!r}"
+    elif not valid_intent:
+        issues.append(f"unknown intent {intent!r}")
         intent = project.default_intent
     standalone = value.get("standalone")
     if not isinstance(standalone, bool):
-        if "standalone" in value and fallback is None:
-            fallback = "standalone was not a boolean"
+        if "standalone" in value:
+            issues.append("standalone was not a boolean")
         standalone = turn_count == 0
 
     related_values = value.get("related_turns", [])
     if related_values is None:
         related_values = []
+    if isinstance(related_values, str) and re.fullmatch(
+        r"[0-9]+(?:\s*,\s*[0-9]+)*", related_values.strip()
+    ):
+        # Repair the structural encoding only. Never extract numbers
+        # from arbitrary prose or infer ranges or missing IDs.
+        # Discard numbers with more significant digits than the largest
+        # possible turn ID before converting them to integers.
+        digits = len(str(turn_count))
+        numbers = [
+            item.strip().lstrip("0") or "0"
+            for item in related_values.split(",")
+        ]
+        related_values = [
+            int(number) for number in numbers if len(number) <= digits
+        ]
+        issues.append("related_turns string normalized to a list")
     if not isinstance(related_values, list):
-        return RouteDecision(
-            **{
-                **_fields(default),
-                "fallback": "related_turns was not a list",
-            }
-        )
+        issues.append("related_turns was not a list")
+        related_values = []
 
     related: list[int] = []
     for item in related_values:
@@ -922,8 +903,8 @@ def _parse_route(
         standalone=standalone and not related,
         related_turn_ids=tuple(sorted(related)[-MAX_RELATED_TURNS:]),
         raw=raw,
-        fallback=fallback,
-    )
+        fallback="; ".join(issues) if issues else None,
+    ), valid_intent
 
 
 def _fields(decision: RouteDecision) -> dict[str, object]:
@@ -982,9 +963,10 @@ def route_question(
     Returns
     -------
     RouteDecision
-        Validated decision. Errors and unusable replies fall back to the
-        project type's default intent with no related turns when allowed,
-        otherwise to an eligible ordinary alternative.
+        Validated decision. Invalid intent selections fall back to the
+        project type's default intent when allowed, otherwise to an
+        eligible ordinary alternative. Malformed history fields alone do
+        not invalidate an eligible intent.
 
     Raises
     ------
@@ -1092,7 +1074,7 @@ def route_question(
             refers_back=pointing,
             repeated_turn=repeated,
         )
-    decision = _parse_route(raw, project, len(turns))
+    decision, _ = _parse_route(raw, project, len(turns))
 
     # Keep a related turn only when the question gives a sign of it.
     terms = _content_terms(question)
@@ -1115,10 +1097,11 @@ def route_question(
     cued = _cued_intent(project, question, frozenset(unavailable))
     if cued is not None and cued != decision.intent:
         # Clear wording decides the intent; the router judged the history.
-        fallback = (
+        reason = (
             f"intent {cued} set by the question's wording (router chose "
             f"{decision.intent})"
         )
+        fallback = f"{fallback}; {reason}" if fallback else reason
         decision = RouteDecision(**{**_fields(decision), "intent": cued})
         intent = project.intents[cued]
     elif intent is not None and cued is None:
@@ -1135,10 +1118,11 @@ def route_question(
                 **{**_fields(decision), "intent": retry}
             )
             intent = project.intents[retry]
-            fallback = (
+            reason = (
                 f"intent {replaced} replaced by {retry}: "
                 + excluded[replaced]
             )
+            fallback = f"{fallback}; {reason}" if fallback else reason
     if (
         not kept
         and intent is not None
@@ -1637,14 +1621,16 @@ def _reroute(
         raw = side_reply(
             chat, system, prompt, max_new_tokens=_ROUTER_MAX_TOKENS
         )
-        decision = _parse_route(raw, project, turn_count)
+        decision, valid_intent = _parse_route(raw, project, turn_count)
     except Exception:
         return RouteDecision(
             intent=_alternative_intent(project, question, excluded),
             standalone=not refers_back(question),
             fallback="router failed; used an allowed alternative",
         )
-    if decision.fallback is not None or decision.intent in excluded:
+    # History repairs are diagnostic, not grounds for rejecting a valid
+    # choice. Unknown and excluded intents still require a safe fallback.
+    if not valid_intent or decision.intent in excluded:
         return RouteDecision(
             intent=_alternative_intent(project, question, excluded),
             standalone=not refers_back(question),

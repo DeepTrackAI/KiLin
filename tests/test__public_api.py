@@ -123,6 +123,60 @@ print("KILIN_API_RESULTS=" + json.dumps(results))
             with self.subTest(name=name):
                 self.assertIs(getattr(kilin, name), getattr(module, name))
 
+    def test_llm_reexports(self) -> None:
+        """Expose the standalone LLM contract through the public facade."""
+
+        module = importlib.import_module("kilin.llm")
+        for name in (
+            "LLM", "GenericLLM", "create_llm", "describe_llm",
+            "LLMRegistry", "ModelSignature", "ModelDescriptor",
+            "GenerationParameter", "GenerationSettings", "GenerationResult",
+        ):
+            with self.subTest(name=name):
+                self.assertIn(name, kilin.__all__)
+                self.assertIs(getattr(kilin, name), getattr(module, name))
+
+    def test_llm_inspection_avoids_optional_runtime_imports(self) -> None:
+        """Inspect settings and local metadata without Qt or model runtimes."""
+
+        script = """
+import importlib.abc
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+class RejectModelImports(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {
+            'torch', 'transformers', 'mlx', 'mlx_lm', 'PySide6',
+        }:
+            raise AssertionError('Unexpected runtime import: ' + fullname)
+        return None
+
+sys.meta_path.insert(0, RejectModelImports())
+import kilin
+
+settings = kilin.GenerationSettings().updated({'max_new_tokens': 128})
+assert settings.max_new_tokens == 128
+parameters = kilin.GenericLLM.parameter_schema()
+assert parameters
+with TemporaryDirectory() as directory:
+    (Path(directory) / 'config.json').write_text('{}', encoding='utf-8')
+    descriptor = kilin.describe_llm(directory, backend='torch')
+    assert descriptor.parameters
+    assert descriptor.implementation.endswith('GenericLLM')
+print('LLM inspection completed without optional runtimes.')
+"""
+        process = subprocess.run(
+            [sys.executable, "-c", script],
+            text=True,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("LLM inspection completed", process.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

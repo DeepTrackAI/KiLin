@@ -18,7 +18,7 @@ Module Structure
 - ``Comparison``: structured observations and saved reports.
 - ``ManagedReplay``: retained or fresh replay outcome and provenance.
 - Reference receipt publication and inspection functions.
-- ``generation``, ``batch``, ``analysis``: optional system-testing
+- ``generation``, ``batch``, ``analysis``, ``sweep``: optional system-testing
   workflows, imported explicitly when needed.
 
 Examples

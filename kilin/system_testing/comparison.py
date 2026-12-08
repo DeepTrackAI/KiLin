@@ -457,6 +457,7 @@ def _observations(op: TimelineOperation) -> dict:
         "retrieval.document.selected", "retrieval.sources.ranked",
         "retrieval.context_expansion.planned", "memory.sync.result",
         "generation.input.prepared", "generation.incomplete",
+        "project.llm_settings.changed",
         "conversation_memory.retrieved", "project.memory.sync.result",
         "index.rebuilt", "index.reused", "index.empty", "tool.run.started",
         "source_cards.prepared", "project.source_cards.regenerate.completed",

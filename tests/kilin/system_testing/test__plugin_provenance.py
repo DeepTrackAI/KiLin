@@ -23,6 +23,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+from tests.kilin._llm_fakes import fake_llm
+
 from kilin.system_testing._plugin_provenance import (
     compare_plugins, plugin_observations, preflight_plugins,
 )
@@ -74,15 +76,16 @@ def _type_data():
     }
 
 
-def _chat_model(model_id, **kwargs):
+def _chat_model(llm, **kwargs):
     """Stand in for loaded model weights while keeping real core execution."""
     model = Mock()
-    model.model_id = model_id
-    model.backend = kwargs["backend"]
-    model.model_source = model_id
-    model.temperature = kwargs.get("temperature", 0.0)
-    model.thinking = kwargs.get("thinking", False)
-    model.max_new_tokens = kwargs.get("max_new_tokens", 1024)
+    model.llm = llm
+    model.model_id = llm.model_id
+    model.backend = llm.backend
+    model.model_source = llm.model_source
+    model.temperature = llm.settings.temperature
+    model.thinking = llm.settings.thinking
+    model.max_new_tokens = llm.settings.max_new_tokens
     model.messages = [{"role": "system",
                        "content": kwargs.get("system_prompt", "")}]
     model.input_token_total = 0
@@ -97,6 +100,15 @@ def _chat_model(model_id, **kwargs):
         model.messages = deepcopy(messages)
 
     model.configure_generation.side_effect = configure
+
+    def bind(root, settings):
+        values = dict(settings)
+        model.project_generation_settings = dict(settings)
+        if values["thinking"]:
+            values["temperature"] = values["thinking_temperature"]
+        configure(values)
+
+    model.bind_project_generation.side_effect = bind
     model.restore_history.side_effect = restore
     return model
 
@@ -140,6 +152,7 @@ def _models():
     stack = ExitStack()
     for patcher in (
         patch.object(rag, "choose_backend", return_value="mlx"),
+        patch.object(rag, "create_llm", side_effect=fake_llm),
         patch.object(rag, "ChatSession", side_effect=_chat_model),
         patch.object(rag, "EmbeddingSession", side_effect=_embedding_model),
         patch.object(rag.RAGSession, "_route",

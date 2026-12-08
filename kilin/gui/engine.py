@@ -88,6 +88,14 @@ from uuid import uuid4
 
 from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
+from kilin.llm import (
+    GenerationSettings, inspect_llm_settings, read_llm_settings,
+    read_llm_overrides, write_llm_overrides,
+)
+from kilin.llm._inspection import apply_editor_edits
+from kilin.llm._preferences import (
+    initialize_llm_settings, resolve_overrides, validate_initial_overrides,
+)
 from kilin.model_settings import (
     SourceCardGenerationSettings,
     read_source_card_generation_settings,
@@ -201,6 +209,7 @@ from kilin.project import (
     ProjectAlreadyExistsError,
     WorkspaceOccupiedError,
     QAProject,
+    ProjectProfile,
     configure_project,
     default_project_profile,
     delete_project,
@@ -309,6 +318,30 @@ class _AnswerStream:
         self._last = perf_counter()
 
 
+def _answer_settings_payload(profile: ProjectProfile) -> dict[str, object]:
+    """Return the active quick control and both project temperatures.
+
+    Parameters
+    ----------
+    profile: ProjectProfile
+        Authoritative saved project profile.
+
+    Returns
+    -------
+    dict[str, object]
+        GUI snapshot, including the inactive mode for correlated saves.
+
+    """
+
+    return {
+        "temperature": profile.temperature_for(profile.thinking),
+        "nonthinking_temperature": profile.temperature,
+        "thinking_temperature": profile.thinking_temperature,
+        "thinking": profile.thinking,
+        "max_new_tokens": profile.max_new_tokens,
+    }
+
+
 class ChatEngine:
     """Coordinate synchronous backend operations for the desktop frontend.
 
@@ -357,6 +390,8 @@ class ChatEngine:
         Emit saved or default settings and cached model IDs.
     download(model_id)
         Download only a model explicitly chosen from the GUI catalog.
+    model_generation_settings(request)
+        Inspect or save one mode of model-specific generation settings.
     apply_model_settings(request)
         Apply confirmed model edits and retain the active chat.
     save_answer_settings(settings)
@@ -1534,6 +1569,7 @@ class ChatEngine:
                     "_gui_search_depth": depth,
                     "_gui_router_models": routers,
                     "_gui_source_cards": cards,
+                    "_gui_llm_settings": {},
                 }
                 self._creation_defaults = (
                     type_id, json.loads(json.dumps(defaults))
@@ -1541,6 +1577,7 @@ class ChatEngine:
             self._send(
                 "settings",
                 profile=asdict(profile),
+                llm_settings=read_llm_settings(root),
                 effort_levels=levels,
                 default_effort_levels={
                     backend: default_effort_levels(backend)
@@ -2028,6 +2065,11 @@ class ChatEngine:
             if type_id not in project_type_ids():
                 project_type(type_id)
             settings = dict(settings or {})
+            # GUI drafts travel as JSON text so integer seeds survive JS.
+            if isinstance(settings.get("_gui_llm_settings"), str):
+                settings["_gui_llm_settings"] = validate_initial_overrides(
+                    json.loads(settings["_gui_llm_settings"])
+                )
             full_snapshot = settings.pop("_gui_full_snapshot", False)
             if type(full_snapshot) is not bool:
                 raise ValueError("Invalid creation-settings provenance.")
@@ -2050,6 +2092,9 @@ class ChatEngine:
             created_depth = settings.pop("_gui_search_depth", None)
             created_routers = settings.pop("_gui_router_models", None)
             created_cards = settings.pop("_gui_source_cards", None)
+            created_llm = validate_initial_overrides(
+                settings.pop("_gui_llm_settings", {})
+            )
             if created_cards is not None:
                 card_policy, card_models = (
                     self._validate_source_card_settings(created_cards)
@@ -2112,6 +2157,7 @@ class ChatEngine:
             # The profile is now published. Stop must preserve it, even
             # if Qt has not yet processed the later opened event.
             self._send("project_created", workspace=str(project.root))
+            initialize_llm_settings(project.root, created_llm)
             if created_depth is not None:
                 write_search_depth(project.root, created_depth)
             if created_levels:
@@ -2266,6 +2312,7 @@ class ChatEngine:
             try:
                 effective = {
                     "profile": asdict(open_project(project.root).profile),
+                    "llm_settings": read_llm_settings(project.root),
                     "effort_levels": _effort_levels_by_backend(
                         project.root, project.profile
                     ),
@@ -2345,6 +2392,7 @@ class ChatEngine:
                 "suggestions": list(behavior.suggestions),
             },
             profile=asdict(project.profile),
+            llm_settings=read_llm_settings(project.root),
             effort_levels=_effort_levels_by_backend(
                 project.root, project.profile
             ),
@@ -2366,9 +2414,7 @@ class ChatEngine:
                 if session.turns
                 else project.profile.retrieval_count
             ),
-            temperature=session.chat_session.temperature,
-            thinking=session.chat_session.thinking,
-            max_new_tokens=session.chat_session.max_new_tokens,
+            **_answer_settings_payload(project.profile),
             active_conversation_id=conversation.conversation_id,
             conversations=[
                 {
@@ -2434,12 +2480,8 @@ class ChatEngine:
         """
 
         profile = self.session.project.profile
-        self.session.chat_session.configure_generation(
-            {
-                "temperature": profile.temperature,
-                "thinking": profile.thinking,
-                "max_new_tokens": profile.max_new_tokens,
-            }
+        self.session.chat_session.bind_project_generation(
+            self.session.project.root, profile.answer_settings(),
         )
 
     def _save_answer_settings(self, settings: dict[str, object]) -> None:
@@ -2453,10 +2495,33 @@ class ChatEngine:
         """
 
         profile = self.session.project.profile
+        mode = settings.get("thinking", profile.thinking)
+        if type(mode) is not bool:
+            raise ValueError("Thinking must be a boolean.")
+        values = {key: settings[key] for key in (
+            "thinking", "max_new_tokens", "thinking_temperature",
+        ) if key in settings}
+        if "nonthinking_temperature" in settings:
+            values["temperature"] = settings["nonthinking_temperature"]
+        if "temperature" in settings:
+            if type(settings["temperature"]) not in (int, float):
+                raise ValueError("Temperature must be numeric.")
+            key = "thinking_temperature" if mode else "temperature"
+            if key in values and values[key] != settings["temperature"]:
+                raise ValueError("Inconsistent answer temperature snapshot.")
+            values[key] = settings["temperature"]
+        for key in ("temperature", "thinking_temperature"):
+            if key in values and (
+                type(values[key]) not in (int, float)
+                or not 0 <= values[key] <= 2
+            ):
+                raise ValueError("Temperature must be between zero and two.")
+        limit = values.get("max_new_tokens")
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError("Output limit must be positive or Auto.")
         changes = {
-            key: settings[key]
-            for key in ("temperature", "thinking", "max_new_tokens")
-            if key in settings and settings[key] != getattr(profile, key)
+            key: value for key, value in values.items()
+            if value != getattr(profile, key)
         }
         if not changes:
             return
@@ -2513,11 +2578,7 @@ class ChatEngine:
             self._save_answer_settings(settings)
             self._use_project_answer_settings()
             profile = self.session.project.profile
-            response = {
-                "temperature": profile.temperature,
-                "thinking": profile.thinking,
-                "max_new_tokens": profile.max_new_tokens,
-            }
+            response = _answer_settings_payload(profile)
             if request_id is not None:
                 response.update(
                     request_id=request_id, project=event_project
@@ -2549,11 +2610,7 @@ class ChatEngine:
                     )
                     self._use_project_answer_settings()
                     profile = self.session.project.profile
-                    response = {
-                        "temperature": profile.temperature,
-                        "thinking": profile.thinking,
-                        "max_new_tokens": profile.max_new_tokens,
-                    }
+                    response = _answer_settings_payload(profile)
                     verified = True
                 except Exception as recovery_error:
                     self.project_trace.exception(
@@ -2574,6 +2631,138 @@ class ChatEngine:
                 message=f"Could not save the answer settings: {error}",
                 **response,
             )
+
+    def model_generation_settings(self, request: object) -> None:
+        """Inspect or save one mode's schema-driven sampling configuration.
+
+        Parameters
+        ----------
+        request: object
+            Correlated project/model/backend/mode identity, operation and
+            optional sparse edits with an expected record revision. Before
+            project creation, draft records are transported as JSON text to
+            preserve exact integer values through JavaScript.
+
+        Notes
+        -----
+        Inspection uses an existing runtime only when its identity matches;
+        otherwise it reads cached metadata. Neither operation loads models,
+        downloads files, changes the selected model, or performs inference.
+        An existing project's record is replaced under its core write lock.
+        Creation drafts do not write files until normal project creation.
+
+        """
+
+        data = request if isinstance(request, dict) else {}
+        identity = {key: data.get(key) for key in (
+            "project", "request_id", "model_id", "backend", "thinking",
+            "operation",
+        )}
+        saved = False
+        root = draft = None
+        try:
+            project = identity["project"]
+            model_id = identity["model_id"]
+            backend = identity["backend"]
+            thinking = identity["thinking"]
+            request_id = identity["request_id"]
+            operation = identity["operation"]
+            if (not isinstance(project, str)
+                    or not isinstance(model_id, str) or not model_id.strip()
+                    or backend not in ("mlx", "torch")
+                    or type(thinking) is not bool
+                    or type(request_id) is not int or request_id < 1
+                    or operation not in ("inspect", "save")):
+                raise ValueError("Invalid model settings request.")
+            llm = instance = None
+            mode = "thinking" if thinking else "nonthinking"
+            if project:
+                if (self.session is None or
+                        str(self.session.project.root) != project):
+                    raise ValueError("A different project is now open.")
+                root = self.session.project.root
+                profile = self.session.project.profile
+                instance = GenerationSettings(
+                    block_unrequested_cjk=profile.block_unrequested_cjk,
+                )
+                standard = (profile.thinking_temperature if thinking
+                            else profile.temperature)
+                values = read_llm_overrides(root, model_id, backend, thinking)
+                chat = self.session.chat_session
+                if (chat.model_id, chat.backend) == (model_id, backend):
+                    llm, instance = chat.llm, chat.settings
+            else:
+                if self.session is not None:
+                    raise ValueError(
+                        "Close the project before editing a draft."
+                    )
+                draft = validate_initial_overrides(json.loads(
+                    data.get("draft", "{}")
+                ))
+                standard = data.get("standard_temperature")
+                instance = GenerationSettings(
+                    block_unrequested_cjk=data.get(
+                        "block_unrequested_cjk", True,
+                    ),
+                )
+                values = draft.get(model_id, {}).get(backend, {}).get(mode, {})
+            preview = inspect_llm_settings(
+                model_id, backend, thinking, standard, values,
+                llm=llm, instance_settings=instance,
+            )
+            if operation == "save":
+                revision = data.get("revision")
+                if revision != preview["record_revision"]:
+                    raise ValueError("Model settings changed. Refresh first.")
+                values = apply_editor_edits(
+                    values, preview["parameters"],
+                    data.get("changes"), data.get("remove"),
+                )
+                if root is not None:
+                    write_llm_overrides(
+                        root, model_id, backend, thinking, values,
+                        expected_revision=revision, trace=self.project_trace,
+                        vocabulary_size=preview["vocabulary_size"],
+                    )
+                    saved = True
+                    values = read_llm_overrides(
+                        root, model_id, backend, thinking
+                    )
+                else:
+                    checked, diagnostics = resolve_overrides(
+                        values, backend,
+                        vocabulary_size=preview["vocabulary_size"],
+                    )
+                    if diagnostics:
+                        raise ValueError(diagnostics[0])
+                    draft.setdefault(model_id, {}).setdefault(
+                        backend, {}
+                    )[mode] = checked
+                    draft = validate_initial_overrides(draft)
+                    values = checked
+                    saved = True
+                preview = inspect_llm_settings(
+                    model_id, backend, thinking, standard, values,
+                    llm=llm, instance_settings=instance,
+                )
+            response = {"preview": preview, "saved": saved}
+            if root is not None:
+                response["llm_settings"] = read_llm_settings(root)
+            else:
+                response["draft"] = json.dumps(draft, allow_nan=False)
+            self._send("model_generation_settings", **identity, **response)
+        except Exception as error:
+            response = {"saved": saved, "error": str(error)}
+            # Reconcile a completed save even when the subsequent preview
+            # fails. Never present an unverified write as a success.
+            if root is not None:
+                try:
+                    response["llm_settings"] = read_llm_settings(root)
+                except (OSError, ValueError):
+                    pass
+            elif saved and draft is not None:
+                response["draft"] = json.dumps(draft, allow_nan=False)
+            self._send("model_generation_settings", **identity, **response)
 
     def settings_info(self) -> None:
         """Send core- and tool-owned setting explanations to clients.
@@ -3977,16 +4166,18 @@ class ChatEngine:
                 "title_question": title_question,
                 "retrieval_count": retrieval_count,
                 "generation_settings": generation_settings,
-                "profile_generation_settings": {
-                    key: getattr(profile, key)
-                    for key in ("temperature", "thinking", "max_new_tokens")
-                },
+                "profile_generation_settings": _answer_settings_payload(
+                    profile
+                ),
                 "generation_provenance": (
                     "profile_difference" if full_form else "explicit_request"
                 ),
                 "explicit_generation_settings": {
-                    key: value for key, value in generation_settings.items()
-                    if not full_form or value != getattr(profile, key, None)
+                    key: value
+                    for key, value in generation_settings.items()
+                    if not full_form or value != _answer_settings_payload(
+                        profile
+                    ).get(key)
                 },
                 "effort": effort,
                 "conversation_id": (
@@ -4010,6 +4201,7 @@ class ChatEngine:
             ):
                 # Answer settings belong to the project; every chat uses them.
                 self._save_answer_settings(generation_settings)
+                self._use_project_answer_settings()
                 backend = self.session.backend
                 levels = read_effort_levels(self.session.project.root, backend)
                 indexes = _effort_indexes(effort)
@@ -4063,7 +4255,11 @@ class ChatEngine:
                 if retrieval_count is not None:
                     options["retrieval_count"] = retrieval_count
                 if generation_settings:
-                    options["generation_settings"] = generation_settings
+                    options["generation_settings"] = {
+                        key: value
+                        for key, value in generation_settings.items()
+                        if key in ("temperature", "thinking", "max_new_tokens")
+                    }
                 # The RAG core resolves project-type and intent guidance.
                 stream = _AnswerStream(self._send)
                 options["token_callback"] = stream.add
@@ -5194,9 +5390,7 @@ class ChatEngine:
                 if turns
                 else self.session.project.profile.retrieval_count
             ),
-            temperature=self.session.chat_session.temperature,
-            thinking=self.session.chat_session.thinking,
-            max_new_tokens=self.session.chat_session.max_new_tokens,
+            **_answer_settings_payload(self.session.project.profile),
             usage=self._usage_totals(),
         )
 
@@ -5993,6 +6187,10 @@ def main() -> None:
                     elif action == "settings":
                         engine.settings(
                             command["type_id"], command["workspace"]
+                        )
+                    elif action == "model_generation_settings":
+                        engine.model_generation_settings(
+                            command.get("request")
                         )
                     elif action == "apply_models":
                         engine.apply_model_settings(command["settings"])

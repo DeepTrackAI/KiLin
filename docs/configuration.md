@@ -271,7 +271,7 @@ reader.
 | `models` | `backend`, `allow_download`, `chat_mlx`, `chat_torch`, `embedding_mlx`, `embedding_torch`, `query_format` |
 | `chunking` | `target_tokens`, `max_tokens`, `overlap_tokens` |
 | `retrieval` | `count` |
-| `generation` | `thinking`, `temperature`, `max_new_tokens`, `block_unrequested_cjk` |
+| `generation` | `thinking`, `temperature`, `thinking_temperature`, `max_new_tokens`, `block_unrequested_cjk` |
 | `metadata` | All five [creation-provenance fields](versioning.md#project-creation-provenance) |
 
 `max_new_tokens = none` is a valid explicit value; a missing option is an
@@ -467,15 +467,18 @@ it in JSON; only registered tool IDs are accepted. See
 
 ### New-project generation defaults
 
-A project type can optionally set `generation.temperature` (a finite,
-nonnegative number) and `generation.thinking` (a boolean). Each field is
-independent. When omitted, the corresponding value comes from the
+A project type can optionally set `generation.temperature` (nonthinking)
+and `generation.thinking_temperature` (thinking), both finite numbers from
+zero to two, `generation.thinking` (boolean), and `generation.max_new_tokens`
+(a positive integer or null for Auto). Each field is independent. When omitted, the corresponding value comes from the
 packaged `PROJECT_PROFILE` defaults. For example:
 
 ```json
 {
   "generation": {
     "temperature": 0.9,
+    "thinking_temperature": 1.0,
+    "max_new_tokens": null,
     "thinking": false
   }
 }
@@ -484,14 +487,14 @@ packaged `PROJECT_PROFILE` defaults. For example:
 The six bundled project types explicitly set the following new-project
 answer-generation defaults:
 
-| Project type | Temperature | Thinking |
-| --- | ---: | --- |
-| Code Repository (`code`) | `0.2` | Off |
-| Literature (`literature`) | `0.3` | Off |
-| Reviewing (`reviewing`) | `0.2` | Off |
-| Writing Assistant (`writing`) | `0.6` | Off |
-| Brainstorming (Grounded) (`grounded_brainstorming`) | `0.6` | Off |
-| Brainstorming (Creative) (`creative_brainstorming`) | `0.9` | Off |
+| Project type | Nonthinking temperature | Thinking temperature | Thinking | Output allowance |
+| --- | ---: | ---: | --- | --- |
+| Code Repository (`code`) | `0.2` | `1.0` | Off | Auto |
+| Literature (`literature`) | `0.3` | `1.0` | Off | Auto |
+| Reviewing (`reviewing`) | `0.2` | `1.0` | Off | Auto |
+| Writing Assistant (`writing`) | `0.6` | `1.0` | Off | Auto |
+| Brainstorming (Grounded) (`grounded_brainstorming`) | `0.6` | `1.0` | Off | Auto |
+| Brainstorming (Creative) (`creative_brainstorming`) | `0.9` | `1.0` | Off | Auto |
 
 Lower temperatures favor controlled code, factual, and review support;
 higher temperatures allow more variety in writing and ideation. The global
@@ -502,8 +505,9 @@ These settings initialize `profile.ini` only when creating a project.
 Explicit creation settings override them. Once saved, a project's own
 profile is authoritative; reopening it never re-applies project-type
 or packaged creation defaults. An ordinary intent may separately
-override thinking for a single direct reply, while tool-internal model
-settings remain tool-owned.
+override thinking for a single direct reply, selecting that mode's saved
+temperature without changing the project's preferences. Independent internal
+model calls retain their own policies. See [model profiles and overrides](model_management.md#model-profiles-and-project-overrides).
 
 ### Source-first evidence limits per intent
 
@@ -578,8 +582,9 @@ rewritten and no profile update or reindexing is needed.
 
 Saved turn parameters keep `thinking` as the configured value used to restore
 a conversation. Direct model answers additionally record `thinking_effective`
-as the resolved value requested for that answer; tool answers do not claim a
-single effective thinking policy. See [Model management](model_management.md)
+as the resolved value requested for that answer, and `thinking_observed`
+when recognized thinking text can be assessed. Tool answers do not claim a
+single effective thinking policy or observed mode. See [Model management](model_management.md)
 and [Trace recording](trace_recording.md).
 
 ### Canonical identifiers and schemas

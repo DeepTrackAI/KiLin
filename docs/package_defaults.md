@@ -168,13 +168,15 @@ intentionally different from the new-project profile settings.
 | `MAX_TOKENS` | `400` | Maximum tokens allowed per chunk for a new project. |
 | `OVERLAP_TOKENS` | `40` | Maximum overlap of neighboring chunks in the new profile; can be zero. |
 | `RETRIEVAL_COUNT` | `5` | Number of search results requested by default in newly created project profiles. |
-| `THINKING` | `true` | Fallback thinking-mode flag when a project type does not define `generation.thinking`. Must be a JSON boolean. |
-| `TEMPERATURE` | `0.0` | Fallback model temperature when a project type does not define `generation.temperature`; must be finite and nonnegative. |
-| `MAX_NEW_TOKENS` | `8192` | Initial cap for generated answer tokens, not for router decisions. |
+| `THINKING` | `false` | Fallback thinking-mode flag when a project type does not define `generation.thinking`. Must be a JSON boolean. |
+| `TEMPERATURE` | `0.0` | Fallback standard nonthinking temperature; finite, between zero and two. |
+| `THINKING_TEMPERATURE` | `1.0` | Fallback standard thinking temperature, on the same scale. |
+| `MAX_NEW_TOKENS` | `null` | Auto: use the remaining context budget for generated answers, independently of router limits. |
 | `BLOCK_UNREQUESTED_CJK` | `true` | Initial `generation.block_unrequested_cjk` flag: best-effort suppression of unsolicited CJK script tokens. Original user script use or a positive request can authorize output; evidence and generated instructions cannot. This value initializes new profiles; existing profiles must declare the flag explicitly. Must be a JSON boolean. See the language policy in `model_management.md`. |
 
-When a new project type defines `generation.thinking` or
-`generation.temperature`, that value takes precedence over the matching
+When a new project type defines `generation.thinking`,
+`generation.temperature`, `generation.thinking_temperature`, or
+`generation.max_new_tokens`, its value takes precedence over the matching
 `PROJECT_PROFILE` default for **new project creation only**. Caller-supplied
 creation settings take precedence over both. Values persisted in an
 existing `profile.ini` are never overwritten by default changes. These
@@ -183,8 +185,8 @@ independent `SOURCE_CARD_GENERATION` settings. All six bundled project
 types explicitly set positive temperatures and disable thinking; see
 [New-project generation defaults](configuration.md#new-project-generation-defaults).
 
-The token targets, maximum, retrieval count, and new-token limit are
-positive exact integers. Overlap is a nonnegative exact integer and must be
+The token targets, maximum and retrieval count are positive exact integers.
+The new-token limit is either null (Auto) or a positive exact integer. Overlap is a nonnegative exact integer and must be
 strictly smaller than `TARGET_TOKENS`; `MAX_TOKENS` must be at least
 `TARGET_TOKENS`. The current `models.query_format` and model backend still
 come from their existing canonical owners. There is no packaged default

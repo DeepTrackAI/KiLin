@@ -79,12 +79,17 @@
     "project.profile.thinking": {
       "title": "Request thinking",
       "summary": "Requests thinking when supported by the selected chat template.",
-      "description": "Controls the default thinking request for generated answers. An individual intent may explicitly inherit, enable, or disable it."
+      "description": "Controls the default thinking request for generated answers. An individual intent may explicitly inherit, enable, or disable it. A template probe is advisory; the selected model may generate thinking even when the request is off."
     },
     "project.profile.temperature": {
       "title": "Temperature",
-      "summary": "Controls randomness in generated answers.",
-      "description": "Lower values favor more deterministic text; higher values allow more variation. The effect depends on the selected model and backend."
+      "summary": "Controls randomness in nonthinking answers on the standard 0–2 scale.",
+      "description": "The main control edits the selected thinking mode. Lower values favor deterministic text; zero selects nonsampling generation. A model-specific native override takes precedence."
+    },
+    "project.profile.thinking_temperature": {
+      "title": "Thinking temperature",
+      "summary": "Independent standard temperature for thinking answers.",
+      "description": "Defaults to 1.0, on the same 0–2 scale as nonthinking answers. Selecting a mode does not overwrite the other mode's preference."
     },
     "project.profile.max_new_tokens": {
       "title": "Maximum answer tokens",

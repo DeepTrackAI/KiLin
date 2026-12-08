@@ -127,7 +127,7 @@ creation and explicit imports through pending roles, preview/apply, scoped
 retrieval and physical citations, trace validation and replay. Exercise a
 shared dependent without merging its independent parents, bibliography
 lookup without documentary promotion, no-op and stale previews, and
-reopening without implicit adoption. The model-free [Tutorial 160](../tutorials/160_project_types.ipynb)
+reopening without implicit adoption. The model-free [Tutorial 170](../tutorials/170_project_types.ipynb)
 exercise is executed by the tutorial regression suite. The engine and
 system-testing suites cover chronological command replay; native Qt smoke
 tests should additionally check the Workspace editor, Settings entry,

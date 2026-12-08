@@ -169,6 +169,28 @@ class TestLocalTraceInspection(unittest.TestCase):
         self.assertEqual(first["events"][config_event.sequence][0]["details"],
                          self.config)
 
+    def test_model_output_hash_verifies_raw_text_not_normalized_reply(self):
+        logger = self.fixture._logger(scope="conversation",
+                                      name="conversation_a.json")
+        raw = "  Answer\n"
+        logger.emit("llm.call.output", component="fixture", data={
+            "answer_artifact": logger.artifact("answer", raw.strip(),
+                                               text=True),
+            "raw_text_artifact": logger.artifact("raw", raw, text=True),
+        })
+        logger.close()
+        relative = logger.readable_path.relative_to(self.root).as_posix()
+        event = next(event for event in read_recording(self.root).events
+                     if event.path == relative
+                     and event.event_type == "llm.call.output")
+        index = analysis._trace_index(self.root, relative, {})
+        row = {"output_sequence": event.sequence,
+               "answer_sha256": sha256(raw.encode("utf-8")).hexdigest()}
+        self.assertEqual(analysis._exact_model_text(row, "answer", index),
+                         (raw, "Verified against report SHA-256."))
+        row["answer_sha256"] = sha256(raw.strip().encode("utf-8")).hexdigest()
+        self.assertIsNone(analysis._exact_model_text(row, "answer", index)[0])
+
     def test_sequence_ambiguity_in_another_conversation_is_not_hidden(self):
         relative, row, _ = self._model()
         other, _, _ = self._model("conversation_b.json")
