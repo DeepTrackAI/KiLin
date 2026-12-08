@@ -39,7 +39,7 @@ Scoring uses the hand annotations in ``reference_annotations.json``:
 - citation detection: detected (sentence, reference) pairs against the
   pairs identified by hand (precision and recall);
 - claim checking: the verdict of each planted miscitation (flagged when
-  "not supported" or "contradicted") and of every unmodified citation of
+  "not supported", "contradicted" or "no matching passage") and of every unmodified citation of
   the original article (flagged ones are possible false alarms, listed for
   reading);
 - suggestion: for sentences that one work states (tools, uses, results),
@@ -111,8 +111,9 @@ TEMPERATURE = default_temperature("literature")
 # keep the literature type's default role.
 SUGGESTION_ROLE = "paper"
 
-# Verdicts that flag a citation as a problem.
-FLAGGED = ("not supported", "contradicted")
+# Verdicts that flag a citation as a problem, as in the paper: not
+# supported, contradicted, or no matching passage (verdict "not found").
+FLAGGED = ("not supported", "contradicted", "not found")
 
 RUNS = ("check", "planted", "suggest")
 
