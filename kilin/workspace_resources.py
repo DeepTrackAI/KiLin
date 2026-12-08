@@ -31,25 +31,25 @@ Module Structure
     Name of the source directory every new project creates, whatever its
     project type.
 
-- ``templates_folder``
+- ``templates_folder`` and ``template_resource``
 
-    Return the project-owned templates path without creating files.
+    Resolve a project template namespace and declare a packaged template.
 
 Examples
 --------
 >>> from pathlib import Path
-from typing import Final
->>> from kilin.workspace_resources import WorkspaceResource
->>> resource = WorkspaceResource(Path("format.md"), "templates/format.md")
+>>> from kilin.tools import template_resource
+>>> resource = template_resource(Path("format.md"), "example")
 >>> resource.destination
-'templates/format.md'
+'templates/example/format.md'
 
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 from typing import Final
 
 __all__ = [
@@ -57,6 +57,7 @@ __all__ = [
     "PROJECT_SOURCES_DIRECTORY",
     "TEMPLATES_FOLDER",
     "WorkspaceResource",
+    "template_resource",
     "templates_folder",
 ]
 
@@ -67,22 +68,105 @@ TEMPLATES_FOLDER: Final[str] = "templates"
 PROJECT_SOURCES_DIRECTORY: Final[str] = "sources"
 
 
-def templates_folder(project_root: Path) -> Path:
-    """Return the user-editable template folder without creating it.
+def _template_owner(tool_name: str) -> str:
+    """Validate a canonical tool identifier before using it as a path.
+
+    Parameters
+    ----------
+    tool_name: str
+        Identifier of the registered tool.
+
+    Returns
+    -------
+    str
+        Validated namespace name.
+
+    Raises
+    ------
+    ValueError
+        If the identifier is invalid.
+
+    """
+
+    if (
+        not isinstance(tool_name, str)
+        or re.fullmatch(r"[a-z][a-z0-9_]*", tool_name) is None
+    ):
+        raise ValueError(f"Invalid template tool identifier: {tool_name!r}")
+    return tool_name
+
+
+def templates_folder(
+    project_root: Path, tool_name: str | None = None,
+) -> Path:
+    """Return the project-owned template directory without creating it.
 
     Parameters
     ----------
     project_root: pathlib.Path
         Root of the initialized project workspace.
+    tool_name: str or None, optional
+        Registered tool identifier; None returns the common parent.
 
     Returns
     -------
     pathlib.Path
-        Project-owned template directory.
+        The common parent or the tool's template namespace.
+
+    Raises
+    ------
+    ValueError
+        If the tool identifier is invalid or a managed component is a
+        symbolic link or a non-directory entry.
 
     """
 
-    return Path(project_root) / TEMPLATES_FOLDER
+    parent = Path(project_root) / TEMPLATES_FOLDER
+    folder = parent if tool_name is None else parent / _template_owner(
+        tool_name
+    )
+    # Do not traverse a linked parent just because the leaf is ordinary.
+    for path in (parent, folder):
+        if path.is_symlink():
+            raise ValueError(f"Template folder cannot be a link: {path}")
+        if path.exists() and not path.is_dir():
+            raise ValueError(f"Template path is not a folder: {path}")
+    return folder
+
+
+def template_resource(source: Path, tool_name: str) -> WorkspaceResource:
+    """Declare a packaged template under its tool's workspace namespace.
+
+    Parameters
+    ----------
+    source: pathlib.Path
+        Package-owned source file; its basename is retained.
+    tool_name: str
+        Identifier of the declaring tool.
+
+    Returns
+    -------
+    WorkspaceResource
+        Declaration for templates/<tool_name>/<filename>.
+
+    Raises
+    ------
+    ValueError
+        If the identifier or basename is invalid.
+
+    """
+
+    path = Path(source)
+    if (
+        not path.name or path.name in (".", "..")
+        or path.name.endswith((".", " "))
+        or any(char in path.name for char in ("\\", ":", "\x00"))
+    ):
+        raise ValueError(f"Invalid template filename: {path.name!r}")
+    destination = PurePosixPath(
+        TEMPLATES_FOLDER, _template_owner(tool_name), path.name
+    )
+    return WorkspaceResource(path, destination.as_posix())
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +179,7 @@ class WorkspaceResource:
         File supplied by the installed tool package.
     destination: str
         Relative POSIX path in the workspace; the core validates it.
+        Template files belong under templates/<declaring tool>/.
 
     """
 

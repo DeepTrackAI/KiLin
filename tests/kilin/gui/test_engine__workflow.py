@@ -19,14 +19,14 @@ import unittest
 
 from kilin._model_completion import GenerationCancelled
 from kilin.conversation_format import conversation_state
-from kilin.conversation_memory.models import new_turn_uuid
-from kilin.gui.engine import ChatEngine
+from kilin.gui.engine import ChatEngine, _answer_settings_payload
 from kilin.project_behavior import (
     effective_project_type,
     project_behavior_settings,
 )
 from kilin.gui.model_catalog import MODEL_CHOICES
 from kilin.workspace import prepare_sources_workspace
+from tests.kilin._conversation_support import saved_turn
 
 
 @dataclass
@@ -134,8 +134,10 @@ class TestEngineWorkflow(unittest.TestCase):
         engine.close()
 
         prepare.assert_called_once_with(
-            ["/original"], "code", str(session.project.root)
+            ["/original"], "code", str(session.project.root),
+            on_organization=ANY,
         )
+        self.assertTrue(callable(prepare.call_args.kwargs["on_organization"]))
         self.assert_question_forwarded(session, "New question")
         session.reset.assert_not_called()
         session.switch_conversation.assert_called_once()
@@ -171,8 +173,9 @@ class TestEngineWorkflow(unittest.TestCase):
 
         prepare.assert_called_once_with(
             [], "literature", None, selected_files={},
-            workspace_root=self.root,
+            workspace_root=self.root, on_organization=ANY,
         )
+        self.assertTrue(callable(prepare.call_args.kwargs["on_organization"]))
         rag_session.assert_not_called()
         self.assertEqual(events[-1]["event"], "error")
         self.assertIn("allocation unavailable", events[-1]["message"])
@@ -427,18 +430,14 @@ class TestEngineWorkflow(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn(f"thinking = {not thinking}", saved)
-        session.chat_session.configure_generation.assert_called_with({
-            "temperature": session.project.profile.temperature,
-            "thinking": not thinking,
-            "max_new_tokens": session.project.profile.max_new_tokens,
-        })
+        session.chat_session.bind_project_generation.assert_called_with(
+            session.project.root, session.project.profile.answer_settings(),
+        )
         session.ask.assert_not_called()
         # The page is told the saved values are now in effect.
         self.assertEqual(events, [{
             "event": "answer_settings_saved",
-            "temperature": session.project.profile.temperature,
-            "thinking": not thinking,
-            "max_new_tokens": session.project.profile.max_new_tokens,
+            **_answer_settings_payload(session.project.profile),
         }])
 
         engine.session = None
@@ -461,9 +460,7 @@ class TestEngineWorkflow(unittest.TestCase):
             "event": "answer_settings_saved",
             "request_id": 7,
             "project": project,
-            "temperature": 0.6,
-            "thinking": session.project.profile.thinking,
-            "max_new_tokens": 512,
+            **_answer_settings_payload(session.project.profile),
         })
         self.assertEqual(session.project.profile.temperature, 0.6)
         self.assertEqual(session.project.profile.max_new_tokens, 512)
@@ -502,11 +499,9 @@ class TestEngineWorkflow(unittest.TestCase):
         self.assertTrue(failure["verified"])
         self.assertEqual(failure["temperature"], original.temperature)
         self.assertEqual(failure["thinking"], original.thinking)
-        session.chat_session.configure_generation.assert_called_with({
-            "temperature": original.temperature,
-            "thinking": original.thinking,
-            "max_new_tokens": original.max_new_tokens,
-        })
+        session.chat_session.bind_project_generation.assert_called_with(
+            session.project.root, original.answer_settings(),
+        )
 
     def test_answer_settings_reconcile_after_post_write_error(self) -> None:
         """Reread disk after a save succeeds but its trace step fails."""
@@ -534,11 +529,9 @@ class TestEngineWorkflow(unittest.TestCase):
         self.assertTrue(failure["verified"])
         self.assertEqual(failure["temperature"], 0.5)
         self.assertEqual(session.project.profile.temperature, 0.5)
-        session.chat_session.configure_generation.assert_called_with({
-            "temperature": 0.5,
-            "thinking": session.project.profile.thinking,
-            "max_new_tokens": session.project.profile.max_new_tokens,
-        })
+        session.chat_session.bind_project_generation.assert_called_with(
+            session.project.root, session.project.profile.answer_settings(),
+        )
 
     def test_answer_settings_unverifiable_failure_requires_reopen(
         self,
@@ -629,10 +622,8 @@ class TestEngineWorkflow(unittest.TestCase):
         first = engine.active_conversation
         path = store.state_path(first)
         payload = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(payload)["turns"] = [{
-            "conversation_turn_uuid": new_turn_uuid(),
-            "question": "Asked",
-        }]
+        conversation_state(payload)["system_prompt"] = "Use project sources."
+        conversation_state(payload)["turns"] = [saved_turn("Asked")]
         path.write_text(json.dumps(payload), encoding="utf-8")
 
         engine.create_conversation()
@@ -660,11 +651,9 @@ class TestEngineWorkflow(unittest.TestCase):
         path = engine.conversation_store.state_path(parent)
         payload = json.loads(path.read_text(encoding="utf-8"))
         turns = [
-            {"conversation_turn_uuid": new_turn_uuid(),
-             "question": "First"},
-            {"conversation_turn_uuid": new_turn_uuid(),
-             "question": "Second"},
+            saved_turn("First"), saved_turn("Second"),
         ]
+        conversation_state(payload)["system_prompt"] = "Use project sources."
         conversation_state(payload)["turns"] = turns
         path.write_text(json.dumps(payload), encoding="utf-8")
 

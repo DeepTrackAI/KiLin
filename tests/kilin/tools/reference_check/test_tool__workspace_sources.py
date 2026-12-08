@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 
 from kilin.tools._contract import ToolRequest
 from kilin.tools.reference_check import tool
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
 class TestSelectedBibliographies(unittest.TestCase):
@@ -47,6 +47,7 @@ class TestSelectedBibliographies(unittest.TestCase):
         declaration: str = r"\bibliography{refs}",
         extra_chunks: list[object] | None = None,
         select_paper: bool = True,
+        linked: tuple[str, ...] | None = None,
     ) -> object:
         source = (
             r"\begin{document}" + "\n"
@@ -70,6 +71,20 @@ class TestSelectedBibliographies(unittest.TestCase):
             trace=SimpleNamespace(emit=Mock()), trace_turn_id=None,
             choose=None,
         )
+        from kilin._latex_sources import bibliography_names, resolve_companion
+        from kilin._source_access import selected_source_file
+
+        paths = tuple(context.source_files())
+        companions = [resolve_companion(name, Path(paper), paths)[0]
+                      for name in (*bibliography_names(source),
+                                   Path(paper).stem + ".bbl")]
+        links = [(p.as_posix(), paper, "bibliography_for")
+                 for p in dict.fromkeys(companions) if p is not None
+                 and selected_source_file(self.root, self.sources, p, paths)
+                 is not None and select_paper]
+        if linked is not None:
+            links = [(name, paper, "bibliography_for") for name in linked]
+        bind_sources(context, selected=paths, links=links)
         request = ToolRequest(
             f"check the references of {paper}",
             f"check the references of {paper}",
@@ -79,7 +94,9 @@ class TestSelectedBibliographies(unittest.TestCase):
             return_value=(Path(paper), "named", False),
         ):
             return tool.run(
-                tool.ReferenceCheckSettings(verify=False),
+                tool.ReferenceCheckSettings(
+                    verify=False, related_lookup=("bibliography_for",),
+                ),
                 request, context,
             )
 
@@ -192,6 +209,19 @@ class TestSelectedBibliographies(unittest.TestCase):
         self.assertEqual(result.summary["references"], 1)
         self.assertEqual(result.summary["found"], 0)
         self.assertEqual(result.summary["probable"], 0)
+
+    def test_only_accepted_bibliography_links_supply_lookup(self) -> None:
+        self._file("refs.bib", "@article{smith, title={Declared}}")
+        self._file("manual.bib", "@article{smith, title={Manual}}")
+        selected = {"refs.bib", "manual.bib"}
+        result = self._check("paper.tex", selected, linked=())
+        self.assertEqual(result.summary["references"], 0)
+        result = self._check(
+            "paper.tex", selected, linked=("manual.bib",),
+        )
+        self.assertEqual(result.summary["references"], 1)
+        self.assertIn("manual.bib", result.summary["source_note"])
+        self.assertNotIn("refs.bib", result.summary["source_note"])
 
     def test_compiled_bibliography_requires_selection(self) -> None:
         self._file(

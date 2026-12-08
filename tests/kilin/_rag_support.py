@@ -11,12 +11,15 @@ These helpers intentionally avoid model downloads and disk writes.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import DEFAULT, MagicMock, patch, sentinel
+from unittest.mock import DEFAULT, MagicMock, PropertyMock, patch, sentinel
 from kilin import rag
 from kilin.answering import RouteDecision
+from kilin.project import (
+    QAProject, ProjectProfile, _creation_provenance, default_project_profile,
+)
 from kilin.project_type import (
     HISTORY_POLICY_RECENT,
     Intent,
@@ -30,9 +33,16 @@ from kilin.tools import ToolResult
 from kilin.trace_logging import NullTraceLogger
 
 
+class _Profile(SimpleNamespace):
+    """Mutable stand-in for tests that edit project fields in place."""
+
+    answer_settings = ProjectProfile.answer_settings
+    temperature_for = ProjectProfile.temperature_for
+
+
 def _profile() -> SimpleNamespace:
     """Return a profile exposing the fields used by the RAG coordinator."""
-    return SimpleNamespace(
+    return _Profile(
         type_id="code",
         backend="mlx",
         allow_download=False,
@@ -40,6 +50,7 @@ def _profile() -> SimpleNamespace:
         retrieval_count=5,
         thinking=False,
         temperature=0.2,
+        thinking_temperature=1.0,
         max_new_tokens=128,
         block_unrequested_cjk=True,
         extensions=(".py",),
@@ -49,6 +60,43 @@ def _profile() -> SimpleNamespace:
         overlap_tokens=20,
         embedding_model=lambda backend: "embedding-model",
         chat_model=lambda backend: "chat-model",
+    )
+
+
+def _source_project(root: Path) -> QAProject:
+    """Build a canonical project for tests that access real source files.
+
+    Parameters
+    ----------
+    root: Path
+        Temporary project directory whose subdirectories the caller creates.
+
+    Returns
+    -------
+    QAProject
+        Current project and profile types with the isolated RAG settings.
+
+    """
+
+    settings = vars(_profile()).copy()
+    embedding_model = settings.pop("embedding_model")
+    chat_model = settings.pop("chat_model")
+    profile = replace(
+        default_project_profile("code"),
+        **settings,
+        embedding_mlx=embedding_model("mlx"),
+        embedding_torch=embedding_model("torch"),
+        chat_mlx=chat_model("mlx"),
+        chat_torch=chat_model("torch"),
+    )
+    directory = root.resolve()
+    return QAProject(
+        root=directory,
+        source=directory / "sources",
+        indexes=directory / "indexes",
+        logs=directory / "logs",
+        profile=profile,
+        creation_provenance=_creation_provenance("code"),
     )
 
 
@@ -82,9 +130,36 @@ def _session(root: Path | None = None) -> rag.RAGSession:
         {"role": "system", "content": "system"}
     ]
     session.chat_session.reply.return_value = "model answer"
+
+    def generate(messages, **options):
+        """Use the same fake output for independent generation requests."""
+
+        chat = session.chat_session
+        text = chat.reply.return_value
+        callback = options.get("token_callback")
+        if callback is not None:
+            callback(text)
+        return SimpleNamespace(
+            text=text, finish_reason=chat.last_finish_reason,
+            prompt_opens_thinking=(
+                getattr(chat, "_last_prompt_opens_thinking", False) is True
+            ),
+        )
+
+    session.chat_session.generate.side_effect = generate
     session.chat_session.temperature = 0.2
     session.chat_session.thinking = False
     session.chat_session.max_new_tokens = 128
+    type(session.chat_session).project_generation_settings = PropertyMock(
+        side_effect=lambda: {
+            "temperature": session.chat_session.temperature,
+            "thinking_temperature": (
+                session.project.profile.thinking_temperature
+            ),
+            "thinking": session.chat_session.thinking,
+            "max_new_tokens": session.chat_session.max_new_tokens,
+        }
+    )
     session.chat_session.input_token_total = 10
     session.chat_session.output_token_total = 5
     session.chat_session.last_finish_reason = None

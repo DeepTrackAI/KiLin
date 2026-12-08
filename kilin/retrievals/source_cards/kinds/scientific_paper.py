@@ -1,22 +1,21 @@
 """Generate provenance-linked source cards for scientific papers.
 
-The first registered card kind follows the original paper-card approach:
-read opening passages, add lexical matches for methods, data, findings and
-limitations, then request a compact JSON card in one model call. Unlike the
-old ``PaperCard`` representation, substantive fields cite original chunk IDs
-and the model's eligibility decision is recorded as a distinct result.
+The scientific-paper kind reads opening passages, adds lexical matches for
+methods, data, findings and limitations, then requests a compact JSON card
+in one model call. Substantive fields cite original chunk identifiers, and
+the model's eligibility decision is recorded as a distinct result.
 
 Scientific papers include original studies, reviews, preprints, conference
 papers, methods papers and scientific-software papers. File suffixes do not
-establish eligibility. Other document kinds may be registered later without
-changing the generic source-card records or their independent indexes.
+establish eligibility. The generic source-card records and independent
+indexes are not specific to scientific papers.
 
 Key Features
 ------------
 
-- **Original field coverage**
+- **Structured field coverage**
 
-    Preserve the abstract, aim, methods, data, findings and limitations.
+    Record the abstract, aim, methods, data, findings and limitations.
 
 - **Bounded reading**
 
@@ -80,6 +79,7 @@ from kilin.retrievals.source_cards.models import (
     _check_path,
     validate_source_card,
 )
+from kilin.source_eligibility import document_candidate
 from kilin.retrievals.strategies.retrieval_lexical import (
     build_lexical_index,
     lexical_search,
@@ -161,7 +161,7 @@ class ScientificPaperKind:
     validation_version: Final[int] = 1
 
     def precheck(self, source: SourceDescriptor) -> bool:
-        """Admit sources with extracted chunks, regardless of file format.
+        """Admit extracted text except intrinsic bibliography containers.
 
         Parameters
         ----------
@@ -175,7 +175,7 @@ class ScientificPaperKind:
 
         """
 
-        return bool(source.chunk_ids)
+        return bool(source.chunk_ids) and document_candidate(source.path)
 
     def validate(self, card: SourceCard) -> None:
         """Check scientific-paper fields after generic provenance checks.
@@ -232,8 +232,7 @@ def card_texts(card: SourceCard) -> tuple[str, ...]:
     -------
     tuple[str, ...]
         Title-led abstract/aim, methods/data, and findings/limitations.
-        Empty groups are omitted except for the first, matching the
-        original paper-card search projection.
+        Empty groups are omitted except for the first.
 
     Raises
     ------
@@ -285,10 +284,10 @@ def card_passages(
 
     Notes
     -----
-    Selection follows the original paper-card ordering: three opening
-    chunks, then the two best lexical matches for each field query. The
-    budget includes instructions, JSON keys, labels and passage text. A
-    clipped excerpt still cites the original full chunk via its ID.
+    Selection prioritizes three opening chunks, then the two best lexical
+    matches for each field query. The budget includes instructions, JSON
+    keys, labels and passage text. A clipped excerpt still cites the
+    original full chunk via its ID.
 
     """
 
@@ -450,9 +449,9 @@ def parse_card(
 
     Notes
     -----
-    Unsupported fields are discarded as in the original paper-card
-    parser. Every retained substantive statement must cite an excerpt the
-    model actually received, mapped to an original chunk identifier.
+    Unsupported fields are discarded. Every retained substantive statement
+    must cite an excerpt the model actually received, mapped to an original
+    chunk identifier.
 
     """
 
@@ -550,7 +549,8 @@ def generate_card(
     if not ScientificPaperKind().precheck(source):
         return SourceCardResult(
             source.path, "scientific_paper", CARD_STATUS_NOT_APPLICABLE,
-            reason="No extracted text chunks.",
+            reason=("No extracted text chunks." if not source.chunk_ids
+                    else "Bibliography container, not a scientific paper."),
         )
     permitted = set(source.chunk_ids)
     if any(
@@ -771,7 +771,7 @@ def _failed(source: SourceDescriptor, reason: str) -> SourceCardResult:
 
 
 def _reading_position(chunk: Chunk) -> tuple[int, int]:
-    """Return the paper-card patch's page and line reading order.
+    """Return a chunk's page and source-line reading order.
 
     Parameters
     ----------

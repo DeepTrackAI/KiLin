@@ -1,13 +1,16 @@
 # Diagnostic trace recording
 
-KíLín uses **one diagnostic tracing behavior**. Enabled traces record all
-available structured diagnostic events, including complete prompts, model
-responses, retrieved content and token IDs. There is no standard/forensic
-mode switch and no automatic redaction or sanitization.
+The authoritative [versioning policy](versioning.md) defines version
+ownership, compatibility, and contributor obligations.
+
+Enabled tracing records all available structured diagnostic events, including
+complete prompts, model responses, retrieved content and token IDs. Trace
+content is not automatically redacted or sanitized.
 
 ## Enabling or disabling tracing
 
-A `RAGSession` creates an enabled trace when `trace=None` (the default):
+A `RAGSession` creates enabled project and conversation traces when
+`trace=None` (the default):
 
 ```python
 session = kilin.RAGSession(project_directory)
@@ -34,20 +37,42 @@ events. This **does not disable conversation persistence**. The session still
 holds exclusive ownership of its conversation path and saves checkpoints
 there; see [conversation-file ownership](conversation_ownership.md).
 
-`TraceConfig.include_embedding_vectors=True` is an independent opt-in for
-full numerical embedding vectors, which can be large. `failure_policy` stays
-independent and controls optional event-write errors (`"warn"` or `"raise"`);
-checkpoint write failures always propagate. Output location and tracing
-activation also remain configurable.
+Tracing activation is fixed for a RAG session. `switch_conversation()` requires
+the new conversation sink to agree with the shared project sink's `enabled`
+value and rejects a mismatch before changing the active session. Close and
+reopen the RAG session to change tracing activation.
+
+`TraceConfig` has four fields:
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `enabled` | `False` | Enable or disable optional diagnostic recording. |
+| `output_path` | `None` | Exact JSON path or output folder; `None` uses the caller's default folder. |
+| `include_embedding_vectors` | `False` | Allow complete numerical embedding vectors, which can be large. |
+| `failure_policy` | `"warn"` | Handle optional event-write I/O failures with `"warn"` or `"raise"`. |
+
+An enabled RAG trace must use the session's authoritative conversation path.
+RAG binds an unspecified output path to that file and rejects a different
+path. Required conversation writes always propagate failures, independently
+of the diagnostic policy.
 
 ### Project-creation ordering
 
-The engine creates a project before opening its trace/conversation files;
-precreating a trace inside a fresh destination would make that destination
-occupied. Core preparation can use a caller-owned external sink and emits
-preparation events only after reservation. For a later import, create/open
-the project first, start the trace, then call
-`add_project_sources(..., trace=trace)`.
+The core reserves the creation destination before opening its project trace;
+precreating a trace inside a fresh destination would make it occupied. The GUI
+requests this ordinary tracing behavior. Core callers can request it with
+`prepare_sources_workspace(..., trace=kilin.TraceConfig(enabled=True))`.
+The configuration must not specify a path because automatic allocation may
+choose a different destination. The preparation owns and closes this sink.
+Its final completion and closing writes occur before profile publication, so
+strict failures at either point still roll back the new workspace. Warning
+policy allows successful creation while marking the recording incomplete.
+Caller-owned sinks are also supported; omitting the argument preserves
+untraced low-level preparation. A caller-owned sink remains open and receives
+completion after publication; an exception from that diagnostic write cannot
+undo the published workspace. For a later import or synchronization, pass
+the opened project sink to `add_project_sources(..., trace=trace)` or
+`sync_project_sources(..., trace=trace)` respectively.
 
 GUI creation conflicts and preparation failures before session switching
 do not append errors to the previous project's trace. The
@@ -60,40 +85,149 @@ owns filesystem recovery.
 
 An enabled logger always makes its `include_content` and `include_token_ids`
 properties true. A disabled `NullTraceLogger` makes them false, allowing
-callers to avoid constructing expensive diagnostic artifacts. These are sink capability
-properties, not configurable tracing modes. Both built-in and custom events
-are recorded without mode-based filtering.
+callers to avoid constructing expensive diagnostic artifacts. These sink
+capabilities apply to both built-in and custom events; content and token
+recording have no separate configuration fields.
 
 A grouped `conversation_*.json` file holds diagnostic events and resumable
 conversation state. The latter stores the question, answer, evidence, history,
 and checkpoint identity needed to reopen the conversation. Disabling tracing
-does not remove this state. A legacy `"mode": "forensic"` string is still
-emitted in the `trace.started` event for readers of older files; this is a
-fixed historical metadata value, not a configuration option. Existing JSON
-files with a `"standard"` or `"forensic"` marker remain readable. Previously
-stored events are preserved when reopening, without retroactive filtering.
+does not remove this state. `trace.started` records the scope, output path,
+embedding-vector policy and runtime environment. Exact diagnostic artifacts
+are stored inline, not loaded from separate files. Reopening retains existing
+event values. A declared unsupported trace version is rejected without
+modifying the original file. System-test recordings must satisfy the current
+recording format and its validation requirements.
+
+The [current conversation schema](conversation_ownership.md#current-persisted-schema)
+is validated before a logger appends `trace.started` to an existing record.
+Required checkpoint writes validate the complete merged candidate, including
+turns, evidence, explicit nullable timing, and checkpoint content hashes.
+Optional diagnostic failure policy cannot suppress a schema error or convert
+invalid persisted history into a new empty conversation. State-only records
+and valid incomplete diagnostic attempts remain supported.
+
+Managed workspaces use shared event numbering across conversation and project
+traces. Initialization, source operations, indexing and configuration are
+recorded in `project.json`. An enabled RAG session creates its own project
+sink unless the caller supplies a shared `project_trace`; the owner closes
+the sink. The GUI shares one project sink through conversation switches.
+See [Trace architecture](trace_architecture.md) for event contracts, settings
+provenance, sequence scope, ownership, and completeness limitations.
 
 Tracing only captures information that the execution components expose:
 external backends and custom tools may not offer every diagnostic detail.
 Token IDs are included when available; embeddings are included only when
 explicitly enabled. Diagnostic coverage follows the producing component;
-the logger does not synthesize missing backend details.
+the logger does not synthesize missing backend details or run model inference
+to obtain them.
+
+### Model-call observations and outcomes
+
+For each generation attempt whose `llm.call.input` was recorded, the LLM
+writes one terminal `llm.call.output` event on normal return or exception,
+subject to trace-storage health. The `call_id` links input, native generation
+span, token observations and terminal outcome, even when several calls share
+a conversation turn. `generation_span_id` links the outcome to its native
+span when one started. A native span can complete while the LLM rejects its
+result. Validation failures before input recording do not constitute recorded
+native calls.
+
+| Outcome | Meaning at the LLM boundary |
+| --- | --- |
+| `returned` | A `GenerationResult` was returned; application-level validation may still reject it. |
+| `incomplete` | Output was rejected with `IncompleteModelResponse`, including empty decoded text. |
+| `cancelled` | Cooperative Stop propagated; no successful result was returned. |
+| `failed` | Native execution or another call-stage operation raised. |
+
+The terminal event records available output usage, finish reason, repetition
+observations, durations, and, on an exception, its type, message and applicable
+reason. Diagnostic errors encountered while recovering partial output are
+reported separately in `observation_errors`. An unknown count or finish
+reason remains null. A known zero count is not replaced by an unknown value.
+`finish_reason` describes backend termination (inferred from Torch's returned
+sequence when necessary); `outcome` describes the LLM call, not the same
+thing. A nonempty repetition- or length-limited result can be returned by the
+LLM and subsequently rejected by the conversation or tool. RAG's completion
+validation and history rollback remain independent. Cancelled/rejected
+observations are diagnostic evidence, not successful conversation messages.
+
+The terminal event stores two inline text sections when decoded text is
+available: `02_raw_generated_text` preserves the adapter's decoded string
+exactly (including whitespace); `01_generated_answer` is the normalized
+reply with surrounding whitespace removed. Raw text means the available
+**decoded** output, not undecoded bytes or special tokens excluded by the
+native decoder. An empty decoded string is recorded as such, whereas absent
+decoded text produces no text artifact. Older traces containing only the
+normalized section do not establish the exact raw string.
+
+Both native adapters emit `llm.call.output.tokens` when a generated-token
+count is available. `01_output_token_ids` in its exact content preserves
+native IDs in sequence order, including MLX's terminal EOS or length response,
+with null entries for unavailable IDs. `output_token_ids_observed_count`
+counts the known integer entries; `output_token_ids_complete` describes
+coverage relative to the recorded count. These fields do not establish that
+a failing backend exposed its entire generation.
+
+`output_token_count_complete` distinguishes a returned sequence or a normally
+ended/cooperatively stopped MLX stream from a partial observation after an
+exception. For MLX the count is the number of yielded responses; any pending
+detokenizer bytes that were not yielded on cancellation are unavailable.
+For Torch, returned sequence IDs and their count are retained even on Stop.
+If native generation raises after an existing stopping criterion exposed a
+sequence, the last available prefix is recorded with source
+`stopping_criteria_token_ids` and incomplete count coverage. No additional
+stopping criterion, inference, or tokenization is required to reconstruct
+missing observations. The existing `retokenized_decoded_text` fallback for
+returned custom-backend results is an estimate, not a native count.
+
+These guarantees apply to ordinary Python execution, including cooperative
+cancellation and handled exceptions. A process kill, power loss, backend
+failure before exposing output, or failed trace write can leave observations
+unavailable. `trace_incomplete: false` describes storage/recording health,
+not proof that every backend exposed every requested diagnostic.
 
 For a direct model answer, `llm.call.input` records the resolved request
 in both `thinking` and `chat_template.enable_thinking`, matching prompt
 rendering and tokenization. Turn parameters instead retain `thinking` as
-the configured session value used on reopening and record
+the configured session value at the time of the turn and record
 `thinking_effective` separately. The latter is absent on tool-written
-answers and older turns. These values describe the requested template
-policy, not proof that a particular model complied. No extra event or
-checkpoint is introduced for an intent override.
+answers and may be absent from saved turns. These values describe the
+requested template policy, not proof that a particular model complied.
+`llm.call.output` additionally records the boolean `thinking_observed` for
+returned text (null when no result was prepared): recognized thinking content is nonempty (including
+unfinished template-opened thinking), or is absent. This is not a test of
+internal reasoning. Direct model turns record that observation when
+available; tool-written turns do not claim a single observation, and
+legacy turns may lack it. An intent override is recorded within these
+existing events and the turn's checkpoint.
+
+Native sampling observations distinguish `requested_generation` (core values
+and sparse advanced overrides), `resolved_generation` (including model and
+backend defaults and the actual numeric token allowance), and `generation`
+(active managed controls and the existing language-suppression fields).
+`generation_provenance.sources` identifies the origin of each resolved value;
+`inherit_sampling` records the independent-call policy and
+`sampling_diagnostics` describes ignored or unavailable recommendations.
+Project-bound calls additionally include in `generation_provenance`: standard
+temperature, its origin, resolved sampling mode, native temperature, any
+active native override, saved override keys and diagnostics.
+`project.llm_settings.changed` records a sparse before/after record and its
+model/backend/mode identity. Reopening historical turns retains current
+project preferences rather than restoring these recorded observations.
+Neutral or inactive sampling fields do not appear in the active dictionary.
+The `generation.settings.overrides.changed` event distinguishes newly explicit
+values or conversation origins even when the effective value has not changed.
+These observations describe KíLín's managed native controls, not every internal
+backend option or numerical operation.
 
 Completed-turn parameters also include a core-formatted `model_summary`
-with the active chat model ID, recorded temperature, thinking setting
-(effective per-intent value for direct answers) and maximum output tokens.
+with the active chat model ID, recorded temperature, thinking request
+(resolved per-intent value for direct answers), observed thinking-text
+status when available, and maximum output tokens.
 This describes the chat session's settings; tool-owned internal model
 calls may use different generation parameters. The GUI shows the stored
-summary, with a field-based fallback for older turns.
+summary, with a field-based fallback when the summary is absent.
 
 Every tool run is recorded as a `tool.run` span in the turn: its `name`, the
 `settings` it ran with (including any the project changed in Settings →
@@ -107,7 +241,7 @@ values.
 
 The [identifier schema](configuration.md#canonical-identifiers-and-schemas)
 distinguishes profile `type_id` from qualified `project_type_id` in turn and
-intent metadata; former project-kind keys are not emitted. An empty source collection reports
+intent metadata. An empty source collection reports
 `index.empty` and index status `empty` without fabricating passages or
 saving a retrieval bundle. Source-entity `kind` metadata is unchanged.
 
@@ -117,13 +251,23 @@ Trace updates use the [atomic-write and ownership contract](conversation_ownersh
 not an independent persistence mechanism. The distinction here is between
 optional diagnostic events and mandatory resumable-state checkpoints.
 
-Optional diagnostic event writes use the configured `failure_policy`. Required
-conversation checkpoint writes propagate failures and restore the logger's
-previous in-memory resume state. When the GUI updates active conversation
-metadata, it delegates the write to the active trace so later diagnostic
-events cannot undo a rename or timestamp change from an obsolete snapshot.
-These are single-file guarantees, not transactions across metadata, model
-state, or multiple files; no power-loss durability is claimed.
+An optional event-write I/O failure marks the logger failed. With `"warn"`,
+it emits a `RuntimeWarning` and stops recording later optional events on that
+logger. With `"raise"`, it raises a `RuntimeError` for the write failure.
+Managed traces also try to mark the shared recording incomplete, but that
+best-effort write can fail independently.
+
+Required conversation-state writes still call `update_conversation()` after
+an optional diagnostic failure. They validate and atomically write the merged
+state, propagate failures, and restore the logger's previous in-memory resume
+state if serialization or writing fails. A successful checkpoint can therefore
+save an answer even when its diagnostic recording is incomplete.
+
+When the GUI updates active conversation metadata, it delegates the write to
+the active trace so later diagnostic events cannot undo a rename or timestamp
+change from an obsolete snapshot. These are single-file guarantees, not
+transactions across metadata, model state, or multiple files; no power-loss
+durability is claimed.
 
 ## Stopped and failed answers
 
@@ -133,9 +277,9 @@ partial text and show "Stopped at your request" without that text becoming
 resumable history. The [Stop protocol](gui_protocol.md#errors-stop-and-restart)
 owns the request, token-boundary checks, completion race and forced fallback.
 
-A Stop is easy to find in the trace file. Under
-`sessions["05_conversations"]["turns"]`, the turn's operation has `"status":
-"failed"`, and its `result` has `"error_type": "GenerationCancelled"` and
+When diagnostic recording succeeds, the stopped turn's operation under
+`sessions["05_conversations"]["turns"]` has `"status": "failed"`, and its
+`result` has `"error_type": "GenerationCancelled"` and
 `"message": "Stopped by the user."`. `sessions["06_runtime"]` also gets a
 `gui_answer_cancelled` operation with `"reason": "Stopped by the user."`,
 timed when the answer ended. Any other failure has a different
@@ -149,31 +293,33 @@ The activity list remains saved with the turn when optional tracing is off.
 Activity event writes are throttled like progress updates; normal checkpoint
 writes flush all pending events.
 
-If the window must terminate the engine, the trace retains events already
-written before termination. A mid-turn exit can leave an operation without
+Normal GUI closure requests engine cleanup by ending command input. For a
+completed, idle project, this writes `gui.project.closed` and the closing
+`trace.closed` events for the conversation and project loggers. If cleanup
+fails or the window must forcibly terminate an unresponsive engine, these
+closing events may be absent. The trace retains events already written
+before termination. A mid-turn exit can leave an operation without
 a completion/failure event; reopening numbers later turns above it. Events
 other than throttled progress and answer-activity updates rewrite the file
 as they are emitted,
 but unwritten events cannot be recovered. Do not infer a successful answer
 from the mere presence of a traced turn operation.
 
-An answer that **fails** with an error records the failure in the trace and
-adds no turn; the GUI shows the error and puts the question back. An answer
-the model could not finish (for example, it reached its token limit) is
-different: the trace records `generation.incomplete`, and the turn **is**
-saved, with an answer explaining that no reliable result was produced and
-the details under its `completion` parameter. The
+An answer that **fails before its checkpoint** adds no turn; the GUI shows
+the error and puts the question back. Its failure is recorded when diagnostic
+writes succeed. A final GUI notification can fail after the turn is saved:
+the outer `gui.question.request` span may then fail while the checkpoint and
+successful core turn remain authoritative. An answer the model could not
+finish (for example, it reached its token limit) is
+different: it emits `generation.incomplete` and, if its checkpoint succeeds,
+saves a turn with an answer explaining that no reliable result was produced
+and the details under its `completion` parameter. Rejected thinking, when
+present, is retained in the separate `incomplete_thinking` turn parameter;
+rejected final answer text is retained in `incomplete_answer`. Both are
+available in the GUI's collapsible diagnostic views, not as part of the
+answer. The
 [completion contract](answering_pipeline.md#model-output-completion-and-bounded-recovery)
 owns incomplete versus partial outcomes and their use in later history.
-
-## Migration from earlier trace configurations
-
-Remove any `mode=...` argument from `TraceConfig` construction and any imports
-of `TraceMode`, `TRACE_MODE_STANDARD`, `TRACE_MODE_FORENSIC`,
-`TRACE_MODE_CHOICES`, or `DEFAULT_TRACE_MODE`. These options are no longer
-part of KíLín's Python API. The `TRACE.DEFAULT_MODE` entry is also removed
-from `kilin_defaults.json`; no replacement setting is needed. The change
-does not migrate, rewrite, or delete older conversation files.
 
 ## Privacy, storage, and deletion
 
@@ -194,8 +340,24 @@ physical erasure. For the GUI's archival and lock rules, see
 
 For read-only timing analysis of existing conversation traces, and an optional
 standardized-question notebook, see [Performance analysis](performance.md).
-The analysis does not require a new trace mode or change the persistence
-behavior described above. Raw traces remain sensitive project data.
+The analysis uses the recorded timing data. Raw traces remain sensitive
+project data.
+
+## Operation recording
+
+The shared project trace preserves explicit conversation lifecycle, feedback,
+and manual memory commands independently of conversation selection. The
+conversation trace records each question request and the core turn, including
+persistent checkpoint and turn identifiers and correlated interactive choices.
+Generated titles and automatic memory synchronization are diagnostics rather
+than independent user commands. A proposal and its outcome share an
+interaction ID; option labels are retained alongside numeric indices.
+
+See [Trace architecture](trace_architecture.md#conversation-operations) for
+the command boundaries and the creation-time recording version. Reopening a
+workspace does not reconstruct missing operations or add a creation-time
+recording marker. Complete reference experiments require a recorded lifecycle
+that satisfies independent validation.
 
 ## Tests
 
@@ -212,6 +374,25 @@ The project targets Python 3.12; run these tests under that interpreter and
 verify the OS-specific file-lock behavior on supported platforms.
 
 
+### Project renaming
+
+A successful GUI project rename records `gui.project.rename.requested` in
+its original directory before closing the session and releasing all trace
+leases. After the folder move and successful internal reopening, the same
+project trace records `gui.project.rename.completed`. Both point events
+include the same `rename_id`, `source_directory`, `destination_directory`,
+and `conversation_id`. Paths are historical provenance. Neither a span nor
+an owned trace file is held across the filesystem move. Failed renames do not
+emit a successful completion, even if the old workspace is reopened during
+recovery. A no-op rename emits neither marker. System-test validation requires
+both matching markers for every successful internal reopening; independent
+path observations alone cannot substitute for a recorded rename command.
+
+Shared trace publication uses atomic UTF-8 replacement. Transient Windows
+access-denied or sharing/lock violations during replacement receive a bounded
+one-second retry using the same closed temporary file under the existing
+lease. Persistent failures retain the ordinary diagnostic failure policy.
+
 ### Change impact and verification
 
 Diagnostic writes can fail without the same policy as a required checkpoint.
@@ -227,6 +408,16 @@ or lock ownership changes, also follow
 [conversation verification](conversation_ownership.md#regression-testing).
 Timing optimization must not silently weaken checkpoint or diagnostic
 visibility guarantees.
+
+## Repetition observations
+
+The model output event may carry a `repetition` record with detector policy,
+phase, availability, generated-token observations, window counts and density.
+A finish reason of `repetition` denotes an incomplete generation. Saved
+ordinary answers retain the corresponding `generation_repetition` metadata;
+individual tool-call observations remain in the full execution trace.
+Resolved detection flags are distinct from native sampling penalties. The
+observations refer to the recorded call, not the current model preferences.
 
 ## Related
 

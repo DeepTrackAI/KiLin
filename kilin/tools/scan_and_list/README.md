@@ -1,6 +1,13 @@
 # scan_and_list
 
-This package owns the `scan_and_list` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type tool settings override the keys in `SETTINGS`. Other sections are internal execution parameters. All values are read and validated on import.
+This package owns the `scan_and_list` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+
+Literal scans count occurrences in selected physical files, including
+dependents, retained versions and bibliographies. Paper-oriented wording
+limits the scan to independent current document anchors without automatic
+relationship expansion. Exact named restrictions do not widen when a file
+has no indexed text. Unsearchable members are reported separately. Exports
+validate the accepted view after confirmation.
 
 ## Defaults
 
@@ -33,4 +40,4 @@ may use an explicit smaller cap, never exceeding the user's maximum.
 Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
 forces thinking and bypasses local short-response caps. Restart after editing
 cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, the retained exceptions, and migration of obsolete keys.
+for precedence, output-limit exceptions, and configuration validation.

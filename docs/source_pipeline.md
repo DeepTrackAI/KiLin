@@ -13,7 +13,7 @@ operations should not be mistaken for one transaction:
 | Step | Owner / main API | Output |
 | --- | --- | --- |
 | Preview policy | `repository.scan_repository()` | Scan report with entries, selected files, skip codes |
-| Snapshot / source management | Create through preparation APIs; update through explicit import/synchronization APIs | Managed copies and source manifest |
+| Snapshot / source management | Create through preparation APIs; update through explicit import/synchronization APIs | Managed copies and import inventory |
 | File content | `sources.read_repository_files()` | `SourceFile` records |
 | Natural units | `sources.extract_source_units()` | `SourceUnit` records |
 | Chunking | `chunking.chunk_source_units()` | `Chunk` records with stable identifiers |
@@ -50,7 +50,7 @@ The directory scanner's exclusions are project/source-selection defaults,
 not a guarantee that every secret has been identified. Especially important:
 **direct file selection has a separate rule from automatic directory scans**.
 An explicitly imported regular file may have an excluded-looking name or
-extension. The managed source manifest records the selection, and
+extension. The managed import inventory (`sources.json`) records the selection, and
 `workspace.include_explicit_imports()` keeps eligible snapshots in the RAG
 index scope; unsupported content can still fail extraction. Do not add a
 security prohibition to the GUI by reinterpreting a scanner explanation.
@@ -79,13 +79,15 @@ An empty newly created managed workspace is valid. It uses the same
 as a populated project; no example corpus is invented. Creation eligibility
 and later import APIs are documented with
 [workspace creation](project_workspaces.md#creation-opening-and-explicit-updates).
-Opening a saved profile retains its source path. Outputs/templates are
-separately managed user files, not automatically added to source indexing.
+Opening a saved profile requires the canonical real `sources/` directory.
+Alternative roots and source-root rebinding are rejected without changing
+user files. Outputs/templates are separately managed user files and remain
+outside source indexing.
 
 After explicit source changes, the GUI asks the core to refresh indexes.
 Imports and indexing are not a single multi-file transaction: successful
 copies can remain when a later import or index refresh fails. Do not infer
-that a valid source manifest proves a completed retrieval rebuild.
+that a valid managed import inventory proves a completed retrieval rebuild.
 
 The optional source-card channel runs *after* ordinary chunk, semantic,
 lexical and graph indexing. It selects eligible documents, reuses cached
@@ -98,17 +100,25 @@ evidence. See [Automatic source-card indexing](retrieval_pipeline.md#automatic-s
 order. It resolves each selected path again, rejects traversal, links,
 non-files and paths escaping the selected root, then uses a suffix-specific
 reader if one exists. Other inputs are decoded as UTF-8. Binary content is
-not automatically made readable by giving it a textual suffix. A PDF uses
-its dedicated selectable-text reader and may require installed PDF
-extraction dependencies. A Word `.docx` file is read with `python-docx`
-into Markdown-style text: headings become `#` lines, numbered or bulleted
-items become indented `-` lines, and each table row becomes one line of
-cells separated by ` | `. Indented paragraphs without numbering are not
-turned into list items. An old binary
-Word `.doc` file is read with `olefile`: the body text, paragraphs and
+not automatically made readable by giving it a textual suffix. The PDF
+reader uses two required package dependencies: `pypdf` opens the PDF,
+checks encryption, counts pages and supplies fallback text; `pdfminer-six`
+provides the primary layout-aware extraction. Invalid, encrypted or entirely
+textless PDFs are rejected. Image-only pages are not subjected to OCR.
+A Word `.docx` file is read with `python-docx` into Markdown-style text:
+headings become `#` lines, numbered or bulleted items become indented `-`
+lines, and each table row becomes one line of cells separated by ` | `.
+Indented paragraphs without numbering are not turned into list items. A
+binary Word `.doc` file is read with `olefile`: the body text, paragraphs and
 table rows are kept the same way, but headings are not recognized. Word
 files are recognized by their first bytes, so a `.doc` renamed to `.docx`
 (or the reverse) is still read by the right reader.
+
+The reader can consume selected files from an incomplete scan report, subject
+to the same path and content checks. `build_repository_manifest()` instead
+requires a complete, trusted scan report. A partial selection can yield
+readable files but cannot establish authoritative repository state for source
+removal or index validation.
 
 `SourceFile` contains a relative path and extracted text; `SourceUnit`
 contains a path, text, inclusive line range, kind, optional symbol/section,
@@ -156,18 +166,14 @@ is a structural scan, not JSON validation; malformed JSON can still
 be searched. Projects selecting `.json` record `json_source_units`
 (`top-level-keys-v2`) in index metadata. Key line coordinates follow
 Python's `splitlines` boundaries, including Unicode separators inside JSON
-strings. Existing JSON indexes with an older version (or no version) are
-rebuilt once to correct section provenance. Profiles not selecting `.json`
-retain their previous index identity.
+strings. Index reuse requires the matching extraction-format marker for
+projects selecting `.json`. Other projects do not depend on that marker.
 
-Word title and author properties are read separately for literature
+Word title and author properties are read separately for document
 search headers and the paper-summary tool. The property reader handles OLE
 (`.doc`) and OOXML (`.docx`) containers based on their signatures, returning
 missing metadata on unreadable documents. It does not invent bibliographic
-information or change the stored-file size policy. The stable
-`tests/kilin/sources/extensions/fixtures/sample.docx` fixture was converted
-from `sample.doc` with LibreOffice and has explicit title/author properties;
-it complements generated tests for specific Word list styles.
+information or change the stored-file size policy.
 
 **HTML as text or as code.** A project reads its files as code when its
 type's `code_graph` capability is `true`, as for Code projects;
@@ -179,23 +185,37 @@ file as written and `extract_source_units(..., as_code=True)` uses the
 reader's `extract_code_units`. Citation line numbers refer to the text
 that was indexed, so the reference preview reads the file the same way.
 The index records `html_as_code` for projects that select `.html`, and
-HTML cached as code has a separate identity from HTML cached as page text;
-other file types keep their existing cache identities. In a Code project,
-a page imports its local scripts and follows leading direct calls from
-inline `on...` handlers. The graph reader ignores HTML comments, inert
+HTML cached as code has a separate identity from HTML cached as page text.
+In a Code project, a page imports its local scripts and follows leading
+direct calls from inline `on...` handlers. The graph reader ignores HTML
+comments, inert
 templates, and JavaScript string contents. HTML read as page text does not
 contribute code-graph relationships, even when it contains examples of
 markup. JavaScript functions and methods link their plain calls.
 
-Literature profiles now allow `.bib` and `.bbl` alongside `.tex`.
+Literature profiles allow `.bib` and `.bbl` alongside `.tex`.
 Selected bibliography files are ordinary indexed sources, not hidden
 auxiliary resources: a BibTeX entry and a compiled `\bibitem` can each
 be searched with its original source provenance. The lightweight
 extractors do not compile LaTeX or prove that a cited paper supports a
 scientific claim. Bibliographic declarations in a `.tex` document are
-resolved by `reference_check` only against files explicitly included
-in the workspace source inventory. See the
+resolved by the reference checker and semantic discovery only against files
+explicitly included in the workspace source inventory. The accepted manifest
+can link both declared databases and same-directory compiled companions during
+[deterministic discovery](source_manifest.md#deterministic-bibliography-discovery).
+The reference checker independently retains its consumption precedence. See the
 [workspace source-access policy](security.md#workspace-source-access-policy).
+
+The intrinsic eligibility rules in `source_eligibility.py` distinguish
+bibliography containers (`.bib` and `.bbl`, case-insensitively) from
+independent document candidates. Both formats remain indexed physical files:
+file inventories, literal scans and explicit bibliography lookup retain their
+original paths and coordinates. Paper-oriented discovery, scientific-paper
+cards, reference suggestions, and project reports exclude these containers
+before applying selection limits. Eligibility of another suffix does not
+establish that its contents are a publication. These deterministic rules do
+not authorize additional reads or infer semantic relationships. Regression
+coverage is in [bibliography eligibility tests](../tests/kilin/test__bibliography_eligibility.py).
 
 The implementation uses the actual suffix-to-reader dispatch in
 `sources/sources.py` and its `extensions/` directory. An unsupported suffix
@@ -232,15 +252,26 @@ projects; the active RAG pipeline passes its project's saved values.
 
 ## 5. Refreshing sources and avoiding unnecessary embeddings
 
-A repository manifest records selected file fingerprints for change
-comparison. After a source update, `RAGSession.refresh_sources(project)`
-connects the new inventory to extraction, chunking and index reuse. Changes
+[Accepted source organization](source_manifest.md) uses the authoritative
+selected inventory for role and relationship editing and lifecycle
+reconciliation. Managed imports, synchronization and removals reconcile
+completed changes under the saved defaults, even after partial failures.
+`refresh_source_manifest()` reconciles manually arrived selected files and
+reports pending roles, retained versions and discovery proposals. Explicit
+semantic edits and `RAGSession.refresh_source_metadata()` do not update
+physical fingerprints, rebuild indexes or prepare source cards.
+
+The derived index source state (`indexes/index_source_state.json`) stores
+a repository manifest of selected file fingerprints for change comparison.
+After a source update, `RAGSession.refresh_sources(project)` first reconciles
+semantic metadata, returning its separate outcome, then connects the new
+inventory to extraction, chunking and index reuse. Changes
 to a reader's text or coordinates can change chunk identity even when the
 original file is unchanged, so reader changes need cache/evidence tests too.
 
 The [incremental-index contract](retrieval_pipeline.md#incremental-updates)
 owns reuse eligibility, model identity, full-rebuild fallback and which
-indexes are rebuilt. Source manifest equality is not index-payload integrity;
+indexes are rebuilt. Index source state equality is not index-payload integrity;
 `retrievals.persistence` validates that separate boundary. A refresh should
 not silently reuse vectors merely because a path or model ID looks familiar.
 

@@ -37,6 +37,7 @@ from tests.kilin.retrievals._support import (
 from tests.kilin._rag_support import (
     _search_patches,
     _session,
+    _source_project,
     _turn,
 )
 
@@ -52,7 +53,11 @@ class TestRAGRetrieval(unittest.TestCase):
         session.chunks = [chunk("indexed")]
         session._format_query = Mock(return_value="formatted question")
         with _search_patches() as mocks:
-            self.assertEqual(session._retrieve("question", 8), ())
+            self.assertEqual(
+                session._retrieve(
+                    "question", 8, scope_mode="project",
+                ), (),
+            )
         mocks["semantic_search"].assert_called_once_with(
             sentinel.semantic_index,
             "formatted question",
@@ -77,8 +82,12 @@ class TestRAGRetrieval(unittest.TestCase):
         session.embedding_session.embed_query.return_value = [1.0, 0.0]
         vectors = {}
         with _search_patches() as mocks:
-            session._retrieve("question", 2, _query_vectors=vectors)
-            session._retrieve("question", 4, _query_vectors=vectors)
+            session._retrieve(
+                "question", 2, _query_vectors=vectors, scope_mode="project",
+            )
+            session._retrieve(
+                "question", 4, _query_vectors=vectors, scope_mode="project",
+            )
         session.embedding_session.embed_query.assert_called_once_with(
             "question"
         )
@@ -93,7 +102,10 @@ class TestRAGRetrieval(unittest.TestCase):
         session.chunks = [chunk("indexed")]
         messages = []
         with _search_patches() as mocks:
-            session._retrieve("question", status_callback=messages.append)
+            session._retrieve(
+                "question", status_callback=messages.append,
+                scope_mode="project",
+            )
         self.assertIn("Running lexical search", messages)
         self.assertIn("Combining and ranking search results", messages)
         self.assertIn("Expanding related context", messages)
@@ -114,7 +126,9 @@ class TestRAGRetrieval(unittest.TestCase):
             mocks["code_search"].return_value = [
                 ranked(session.chunks[0])
             ]
-            session._retrieve("func", trace_turn_id="turn-1")
+            session._retrieve(
+                "func", trace_turn_id="turn-1", scope_mode="project",
+            )
         mocks["code_search"].assert_called_once_with(
             session.indexes.code_graph, session.chunks, "func", count=5
         )
@@ -131,7 +145,7 @@ class TestRAGRetrieval(unittest.TestCase):
             mocks["expand_retrieval_context"].return_value = [
                 first, second
             ]
-            evidence = session._retrieve("question")
+            evidence = session._retrieve("question", scope_mode="project")
         self.assertEqual([item.citation for item in evidence], [1, 2])
         self.assertEqual([item.path for item in evidence],
                          [Path("a.py"), Path("b.ipynb")])
@@ -161,14 +175,19 @@ class TestRAGRetrieval(unittest.TestCase):
                 mocks["hybrid_search"].return_value = [
                     tutorial, guide, test, source
                 ]
-                session._retrieve("question", 2, prefer_source_code=prefer)
+                session._retrieve(
+                    "question", 2, prefer_source_code=prefer,
+                    scope_mode="project",
+                )
                 self.assertEqual(
                     mocks["expand_retrieval_context"].call_args.args[0],
                     expected,
                 )
         with _search_patches() as mocks:
             mocks["hybrid_search"].return_value = [tutorial, test, source]
-            session._retrieve("question", 3, prefer_source_code=True)
+            session._retrieve(
+                "question", 3, prefer_source_code=True, scope_mode="project",
+            )
             self.assertEqual(
                 mocks["expand_retrieval_context"].call_args.args[0],
                 [source, tutorial, test],
@@ -186,7 +205,9 @@ class TestRAGRetrieval(unittest.TestCase):
         source = ranked(chunk("s", path="pkg/a.py"))
         with _search_patches() as mocks:
             mocks["lexical_search"].return_value = [*guides, source]
-            session._retrieve("question", 1, prefer_source_code=True)
+            session._retrieve(
+                "question", 1, prefer_source_code=True, scope_mode="project",
+            )
             depth = rag.SOURCE_SEARCH_DEPTH
             self.assertEqual(
                 mocks["lexical_search"].call_args.kwargs["count"], depth
@@ -196,53 +217,90 @@ class TestRAGRetrieval(unittest.TestCase):
             )
         with _search_patches() as mocks:
             mocks["lexical_search"].return_value = [*guides, source]
-            session._retrieve("question", 1)
+            session._retrieve("question", 1, scope_mode="project")
             self.assertEqual(
                 mocks["lexical_search"].call_args.kwargs["count"], 1
             )
 
     def test_single_document_scope_uses_full_ranking(self) -> None:
-        """Apply full ranking to evidence scoped to a single document."""
+        """Preferred operands can outrank higher-ranked general results."""
         session = _session()
-        session.chunks = [chunk("indexed")]
+        session.chunks = [chunk("indexed"), chunk("target", path="target.py")]
         first = ranked(chunk("a", path="other.py"))
-        focused = ranked(chunk("b", path="target.py"))
-        session._rank_everything = Mock(return_value=[first, focused])
+        focused = ranked(session.chunks[1])
+        session._rank_everything = Mock()
         with _search_patches() as mocks:
-            mocks["hybrid_search"].return_value = [first]
-            mocks["expand_retrieval_context"].return_value = [
-                focused.chunk
-            ]
-            session._retrieve("question", 1, scope=[Path("target.py")])
-        session._rank_everything.assert_called_once_with(
-            "question", None, semantic_results=[]
+            mocks["semantic_search"].return_value = [first, focused]
+            mocks["hybrid_search"].return_value = [first, focused]
+            mocks["expand_retrieval_context"].return_value = [focused.chunk]
+            evidence = session._retrieve(
+                "question", 1, scope=[Path("target.py")],
+                scope_mode="preferred",
+            )
+        session._rank_everything.assert_not_called()
+        self.assertEqual(
+            mocks["hybrid_search"].call_args.kwargs["semantic"],
+            [first, focused],
         )
         self.assertEqual(
             mocks["expand_retrieval_context"].call_args.args[0],
             [focused],
         )
+        self.assertEqual(evidence[0].path, Path("target.py"))
 
     def test_empty_scoped_ranking_retains_general_results(self) -> None:
-        """Fall back to general ranking when scoped results are empty."""
+        """A missing preferred operand does not restrict general results."""
         session = _session()
         session.chunks = [chunk("indexed")]
         general = ranked(chunk("a", path="other.py"))
-        session._rank_everything = Mock(return_value=[general])
+        session._rank_everything = Mock()
         with _search_patches() as mocks:
             mocks["hybrid_search"].return_value = [general]
-            session._retrieve("question", scope=[Path("missing.py")])
+            session._retrieve(
+                "question", scope=[Path("missing.py")],
+                scope_mode="preferred",
+            )
+        session._rank_everything.assert_not_called()
         self.assertEqual(
             mocks["expand_retrieval_context"].call_args.args[0],
             [general],
         )
 
     def test_multiple_scoped_paths_do_not_focus_ranking(self) -> None:
-        """Avoid special single-document handling for multiple paths."""
+        """Prioritize multiple preferred paths within a single ranking."""
         session = _session()
+        session.chunks = [chunk("a", path="a.py"), chunk("b", path="b.py")]
         session._rank_everything = Mock()
-        with _search_patches():
-            session._retrieve("question", scope=[Path("a"), Path("b")])
+        first = ranked(session.chunks[0])
+        second = ranked(session.chunks[1])
+        general = ranked(chunk("other", path="other.py"))
+        with _search_patches() as mocks:
+            mocks["hybrid_search"].return_value = [general, first, second]
+            session._retrieve(
+                "question", 2, scope=[Path("a.py"), Path("b.py")],
+                scope_mode="preferred",
+            )
         session._rank_everything.assert_not_called()
+        self.assertEqual(
+            mocks["expand_retrieval_context"].call_args.args[0],
+            [first, second],
+        )
+
+    def test_retrieval_requires_explicit_scope_mode(self) -> None:
+        """Reject omitted or invalid private modes before searching."""
+        session = _session()
+        session.chunks = [chunk("indexed")]
+        with _search_patches() as mocks:
+            with self.assertRaises(TypeError):
+                session._retrieve("question")
+            for mode in (None, "unknown"):
+                with self.subTest(mode=mode), self.assertRaisesRegex(
+                    ValueError, "Unknown source scope mode"
+                ):
+                    session._retrieve("question", scope_mode=mode)
+        mocks["semantic_search"].assert_not_called()
+        mocks["lexical_search"].assert_not_called()
+        session.embedding_session.embed_query.assert_not_called()
 
     def test_retrieval_emits_content_when_tracing_enabled(self) -> None:
         """Attach exact retrieved content when tracing is enabled."""
@@ -254,7 +312,9 @@ class TestRAGRetrieval(unittest.TestCase):
         sample = chunk("a", "private source")
         with _search_patches() as mocks:
             mocks["expand_retrieval_context"].return_value = [sample]
-            session._retrieve("question", trace_turn_id="t")
+            session._retrieve(
+                "question", trace_turn_id="t", scope_mode="project",
+            )
         event = [
             item for item in session.trace.emit.call_args_list
             if item.args[0] == "retrieval.context.expanded"
@@ -346,7 +406,10 @@ class TestRAGRetrieval(unittest.TestCase):
         messages = []
         with _search_patches() as mocks:
             self.assertEqual(
-                session._retrieve("hello", status_callback=messages.append),
+                session._retrieve(
+                    "hello", status_callback=messages.append,
+                    scope_mode="project",
+                ),
                 (),
             )
             self.assertEqual(session._rank_everything("hello"), [])
@@ -375,6 +438,7 @@ class TestRAGRetrieval(unittest.TestCase):
                     session._retrieve(
                         "How does func_name work?",
                         status_callback=messages.append,
+                        scope_mode="project",
                     )
                 if available:
                     mocks["code_search"].assert_called_once()
@@ -406,7 +470,8 @@ class TestRAGRetrieval(unittest.TestCase):
         messages = []
         with _search_patches() as mocks:
             session._retrieve(
-                "Which files are valid?", status_callback=messages.append
+                "Which files are valid?", status_callback=messages.append,
+                scope_mode="project",
             )
         mocks["code_search"].assert_not_called()
         self.assertIn(
@@ -421,8 +486,9 @@ class TestRAGSourcePreparation(unittest.TestCase):
         """Create isolated state and arrange test-specific fixtures."""
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.session = _session(self.root)
+        self.session.project = _source_project(self.root)
         self.session.project.source.mkdir()
         self.session.project.indexes.mkdir()
         self.first = self.session.project.source / "a.py"
@@ -483,7 +549,7 @@ class TestRAGSourcePreparation(unittest.TestCase):
             {item.path for item in indexes.semantic.chunks}, expected
         )
         manifest = json.loads(
-            (project.indexes / "source_manifest.json").read_text()
+            (project.indexes / "index_source_state.json").read_text()
         )
         self.assertEqual(set(manifest["files"]), {
             item.as_posix() for item in expected
@@ -542,7 +608,12 @@ class TestRAGSourcePreparation(unittest.TestCase):
             "example&lt;/button&gt;</pre>",
             encoding="utf-8",
         )
-        self.session.project.profile.extensions = (".py", ".html")
+        self.session.project = replace(
+            self.session.project,
+            profile=replace(
+                self.session.project.profile, extensions=(".py", ".html")
+            ),
+        )
         with patch.object(rag, "project_type") as lookup:
             lookup.return_value.code_graph = "auto"
             chunks, code_graph = self.session._prepare_source(
@@ -565,7 +636,12 @@ class TestRAGSourcePreparation(unittest.TestCase):
             '<html><head><script src="app.js"></script></head></html>',
             encoding="utf-8",
         )
-        self.session.project.profile.extensions = (".html",)
+        self.session.project = replace(
+            self.session.project,
+            profile=replace(
+                self.session.project.profile, extensions=(".html",)
+            ),
+        )
         with patch.object(rag, "project_type") as lookup:
             lookup.return_value.code_graph = "auto"
             chunks, code_graph = self.session._prepare_source(
@@ -581,7 +657,12 @@ class TestRAGSourcePreparation(unittest.TestCase):
 
         page = self.session.project.source / "page.html"
         page.write_text("<h1>Notes</h1>", encoding="utf-8")
-        self.session.project.profile.extensions = (".py", ".html")
+        self.session.project = replace(
+            self.session.project,
+            profile=replace(
+                self.session.project.profile, extensions=(".py", ".html")
+            ),
+        )
         report = self._report(["a.py", "page.html"])
         self.session._prepare_source(self.embedding, report=report)
         with patch.object(
@@ -706,7 +787,7 @@ class TestRAGSourceInventory(unittest.TestCase):
 
     def test_source_files_reads_manifest_sizes(self) -> None:
         """Read source inventory and file sizes from the saved manifest."""
-        manifest = self.session.project.indexes / "source_manifest.json"
+        manifest = self.session.project.indexes / "index_source_state.json"
         manifest.write_text(json.dumps({
             "files": {
                 "a.py": {"size_bytes": 123},
@@ -722,9 +803,28 @@ class TestRAGSourceInventory(unittest.TestCase):
             [Path("b.py"), Path("c.py")],
         )
 
+    def test_source_files_ignores_obsolete_cache(self) -> None:
+        """Prefer only the current cache and the latest in-memory state."""
+
+        old_path = self.session.project.indexes / "source_manifest.json"
+        old_path.write_text(json.dumps({
+            "files": {"old.py": {"size_bytes": 10}},
+        }), encoding="utf-8")
+        self.assertEqual(self.session._source_files(), {})
+
+        state_path = self.session.project.indexes / "index_source_state.json"
+        state_path.write_text(json.dumps({
+            "files": {"new.py": {"size_bytes": 20}},
+        }), encoding="utf-8")
+        self.assertEqual(self.session._source_files(), {Path("new.py"): 20})
+
+        # An explicitly empty current inventory must not use stale disk data.
+        self.session._current_index_source_state = {"files": {}}
+        self.assertEqual(self.session._source_files(), {})
+
     def test_invalid_source_manifest_yields_empty_inventory(self) -> None:
         """Return an empty inventory for malformed manifests."""
-        manifest = self.session.project.indexes / "source_manifest.json"
+        manifest = self.session.project.indexes / "index_source_state.json"
         self.assertEqual(self.session._source_files(), {})
         for value in ("bad JSON", "{}", '{"files": []}',
                       '{"files": {"a": {"size_bytes": "oops"}}}'):
@@ -740,13 +840,17 @@ class TestRAGIndexMetadataRecovery(unittest.TestCase):
         """Create isolated state and arrange test-specific fixtures."""
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.session = _session(Path(temporary.name))
+        root = Path(temporary.name).resolve()
+        self.session = _session(root)
+        self.session.project = _source_project(root)
         self.session.project.indexes.mkdir()
         self.session.project.source.mkdir()
         self.embedding = FakeEmbeddings()
         self.embedding.model_id = "embedding"
         self.embedding.model_source = "resolved-source"
-        self.manifest = self.session.project.indexes / "source_manifest.json"
+        self.manifest = (
+            self.session.project.indexes / "index_source_state.json"
+        )
         self.settings = self.session.project.indexes / "settings.json"
         self.report = {
             "repository": str(self.session.project.source),

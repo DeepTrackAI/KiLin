@@ -25,14 +25,14 @@ set up even when ``kilin/gui/defaults.json`` changes later:
     mlx = Qwen/Qwen3-4B-MLX-4bit
     torch = Qwen/Qwen3-4B
 
-``save_project_settings`` writes them when a project is created or first
-opened, from the defaults, or from the ``effort_levels.json`` and
-``model_choices.json`` files earlier versions kept, which it then removes.
+``save_project_settings`` initializes genuinely missing settings when a
+project is created or first activated in the GUI, from the effective
+application preferences. Historical sidecars are ignored and retained.
 
 GUI effort and search defaults live in ``kilin.gui.preferences``. Router
 model validation, persistence, and packaged defaults live in KíLín core.
 The GUI supplies its application preference only when a project has no
-saved or legacy router choice.
+saved router choice.
 
 Key Features
 ------------
@@ -42,9 +42,10 @@ Key Features
     Read and update effort levels and search-depth steps in the project's
     ``profile.ini``. Router read/write functions are imported from core.
 
-- **Legacy migration**
+- **Current initialization**
 
-    Import compatible settings from earlier project files when they exist.
+    Fill absent settings from current defaults without replacing saved
+    values or reading historical sidecars.
 
 Module Structure
 ----------------
@@ -63,7 +64,7 @@ Module Structure
 
 - ``save_project_settings``
 
-    Write missing settings or migrate compatible legacy values.
+    Initialize missing settings without overriding saved values.
 
 Examples
 --------
@@ -75,7 +76,6 @@ Examples
 
 from configparser import ConfigParser
 from io import StringIO
-import json
 from pathlib import Path
 
 from kilin.atomic_writes import atomic_write_text
@@ -87,7 +87,6 @@ from kilin.gui.preferences import (
     default_router_model,
     default_search_depth,
     validate_effort_levels,
-    validate_model_id,
     validate_search_depth,
 )
 from kilin.model_settings import read_router_model, write_router_model
@@ -117,11 +116,6 @@ _EFFORT_SECTION = "effort.{backend}"
 _SEARCH_SECTION = "search"
 _ROUTER_SECTION = "router"
 _SEPARATOR = " | "
-# Files of earlier versions, migrated into profile.ini and removed.
-_LEGACY_EFFORT_FILE = "effort_levels.json"
-_LEGACY_CHOICES_FILE = "model_choices.json"
-# Per-level reference counts of earlier versions, before search depth.
-_LEGACY_RETRIEVAL = (5, 20, 20, 50, 50)
 
 
 def read_effort_levels(
@@ -140,8 +134,8 @@ def read_effort_levels(
     -------
     list[dict[str, object]]
         Five ``{"name", "model"}`` levels from ``profile.ini``; for a
-        project that has not saved them yet, from an earlier version's
-        files, otherwise the defaults.
+        project that has not saved them yet, from current application
+        preferences.
 
     """
 
@@ -157,22 +151,7 @@ def read_effort_levels(
             ).partition(_SEPARATOR.strip())
             levels.append({"name": name.strip(), "model": model.strip()})
         return validate_effort_levels(levels)
-    legacy = _legacy(root)
-    if backend in legacy:
-        return validate_effort_levels(
-            [
-                {"name": level["name"], "model": level["model"]}
-                for level in legacy[backend]
-            ]
-        )
-    levels = default_effort_levels(backend)
-    choices = _read_json(root / _LEGACY_CHOICES_FILE)
-    replacements = choices if isinstance(choices, dict) else {}
-    for level in levels:
-        replacement = replacements.get(level["model"])
-        if isinstance(replacement, str) and replacement.strip():
-            level["model"] = validate_model_id(replacement)
-    return levels
+    return default_effort_levels(backend)
 
 
 def write_effort_levels(
@@ -197,8 +176,6 @@ def write_effort_levels(
     """
 
     levels = validate_effort_levels(levels)
-    if any(_SEPARATOR.strip() in str(level["name"]) for level in levels):
-        raise ValueError("Effort level names cannot contain '|'.")
     profile = _read(root)
     section = _EFFORT_SECTION.format(backend=backend)
     if not profile.has_section(section):
@@ -224,7 +201,7 @@ def read_search_depth(root: Path | None) -> list[int]:
     -------
     list[int]
         Five steps from ``profile.ini``; for a project that has not saved
-        them yet, from an earlier version's files, otherwise the defaults.
+        them yet, from current application preferences.
 
     Raises
     ------
@@ -247,10 +224,7 @@ def read_search_depth(root: Path | None) -> list[int]:
                 "Search depth steps must be whole numbers."
             ) from error
         return validate_search_depth(steps)
-    legacy = _legacy(root)
-    if "search_depth" in legacy:
-        return validate_search_depth(legacy["search_depth"])
-    return _legacy_depth(legacy) or default_search_depth()
+    return default_search_depth()
 
 
 def write_search_depth(root: Path, steps: list[int]) -> None:
@@ -284,35 +258,49 @@ def save_project_settings(root: Path) -> bool:
     Returns
     -------
     bool
-        Whether anything was written. Saved values are never changed;
-        missing ones come from an earlier version's ``effort_levels.json``
-        and ``model_choices.json`` (then removed) or the defaults, so the
-        project no longer follows later changes to the defaults.
+        Whether missing settings were written. Saved values are never
+        changed; missing ones come from current application preferences.
+        A core-created project may legitimately lack GUI settings.
+
+    Raises
+    ------
+    ValueError
+        If a current saved setting or a required default is invalid.
+
+    Notes
+    -----
+    Validate current values and the defaults needed for initialization
+    before writing any missing settings. Historical sidecars are neither
+    read nor removed. A fully initialized profile is not rewritten.
 
     """
 
     profile = _read(root)
-    changed = False
+    pending_levels = {}
+    pending_routers = {}
+    # Read current settings first, so invalid settings cannot trigger a
+    # partial initialization of other missing settings.
     for backend in (BACKEND_MLX, BACKEND_TORCH):
+        levels = read_effort_levels(root, backend)
         if not profile.has_section(_EFFORT_SECTION.format(backend=backend)):
-            levels = read_effort_levels(root, backend)
-            write_effort_levels(root, backend, levels)
-            changed = True
-        if not profile.has_option(_ROUTER_SECTION, backend):
-            initial_router = read_router_model(
-                root, backend,
-                default_model=default_router_model(backend),
+            pending_levels[backend] = levels
+        if profile.has_option(_ROUTER_SECTION, backend):
+            read_router_model(root, backend)
+        else:
+            pending_routers[backend] = read_router_model(
+                root, backend, default_model=default_router_model(backend),
             )
-            write_router_model(root, backend, initial_router)
-            changed = True
-    if not profile.has_option(_SEARCH_SECTION, "depth"):
-        write_search_depth(root, read_search_depth(root))
-        changed = True
-    for name in (_LEGACY_EFFORT_FILE, _LEGACY_CHOICES_FILE):
-        if (root / name).exists():
-            (root / name).unlink()
-            changed = True
-    return changed
+    depth = read_search_depth(root)
+    pending_depth = not profile.has_option(_SEARCH_SECTION, "depth")
+    # Preserve the profile section order used during initialization.
+    for backend in (BACKEND_MLX, BACKEND_TORCH):
+        if backend in pending_levels:
+            write_effort_levels(root, backend, pending_levels[backend])
+        if backend in pending_routers:
+            write_router_model(root, backend, pending_routers[backend])
+    if pending_depth:
+        write_search_depth(root, depth)
+    return bool(pending_levels or pending_routers or pending_depth)
 
 
 def _read(root: Path) -> ConfigParser:
@@ -352,79 +340,3 @@ def _write(root: Path, profile: ConfigParser) -> None:
     stream = StringIO()
     profile.write(stream)
     atomic_write_text(path, stream.getvalue())
-
-
-def _read_json(path: Path) -> object:
-    """Read a JSON file, returning None if the file is absent.
-
-    Parameters
-    ----------
-    path: Path
-        Optional JSON file to parse.
-
-    Returns
-    -------
-    object
-        Parsed JSON object, or None when the file does not exist.
-
-    Raises
-    ------
-    json.JSONDecodeError
-        If the file does not contain valid JSON.
-
-    """
-
-    if not path.is_file():
-        return None
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _legacy(root: Path) -> dict:
-    """The ``effort_levels.json`` an earlier version kept, if any.
-
-    Parameters
-    ----------
-    root: Path
-        Project or workspace root directory.
-
-    Returns
-    -------
-    dict
-        Earlier-version effort settings, or an empty mapping.
-
-    """
-
-    saved = _read_json(root / _LEGACY_EFFORT_FILE)
-    return saved if isinstance(saved, dict) else {}
-
-
-def _legacy_depth(saved: dict) -> list[int] | None:
-    """Customized per-level counts saved by even earlier versions.
-
-    Parameters
-    ----------
-    saved: dict
-        Settings loaded from an earlier profile format.
-
-    Returns
-    -------
-    list[int] | None
-        Earlier per-level retrieval counts, or None when unavailable.
-
-    """
-
-    for key, levels in saved.items():
-        if key in ("router", "search_depth") or not isinstance(levels, list):
-            continue
-        counts = [
-            level.get("retrieval") for level in levels
-            if isinstance(level, dict)
-        ]
-        if (
-            len(counts) == LEVEL_COUNT
-            and all(type(c) is int and 1 <= c <= MAX_SEARCH_DEPTH
-                    for c in counts)
-            and tuple(counts) != _LEGACY_RETRIEVAL
-        ):
-            return counts
-    return None

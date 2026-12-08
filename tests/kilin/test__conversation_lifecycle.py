@@ -12,7 +12,7 @@ and interaction with ConversationStore without downloading model weights.
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,12 +25,18 @@ from kilin.conversation_format import (
     conversation_state,
     new_conversation_session,
 )
+from kilin.project import default_project_profile
 from kilin.rag import ConversationTurn, RAGSession, _conversation_trace
 from kilin.conversations import ConversationStore
 from kilin.trace_logging import (
     NullTraceLogger,
     TraceConfig,
     TraceLogger,
+)
+from tests.kilin._conversation_support import (
+    checkpoint_state,
+    conversation_metadata,
+    resumable_state,
 )
 
 
@@ -113,8 +119,12 @@ def _session(root: Path, trace) -> RAGSession:
         root=root,
         source=root / "sources",
         logs=root / "logs",
-        profile=SimpleNamespace(
-            type_id="code", temperature=0.0, thinking=False,
+        profile=replace(
+            default_project_profile("code"),
+            allow_download=False,
+            temperature=0.0,
+            thinking_temperature=1.0,
+            thinking=False,
             max_new_tokens=256,
         ),
     )
@@ -187,7 +197,7 @@ class TestConversationLifecycle(unittest.TestCase):
             data={"question": "Old question"},
         )
         trace.update_conversation(
-            {"turns": [], "checkpoint_id": "old-checkpoint"}
+            checkpoint_state("old-checkpoint")
         )
         before = self.path.read_bytes()
         session.turns = [object()]
@@ -258,7 +268,7 @@ class TestTraceReopening(unittest.TestCase):
                 turn_id=f"id-{number}",
                 data={"question": f"Question {number}"},
             )
-            trace.update_conversation({"checkpoint_id": f"cp-{number}"})
+            trace.update_conversation(checkpoint_state(f"cp-{number}"))
             trace.close()
         group = _group(self.path)
         self.assertEqual(
@@ -406,12 +416,12 @@ class TestCanonicalTracePersistence(unittest.TestCase):
 
     def test_reopen_keeps_canonical_resume_state_and_trace_operations(self):
         trace = _logger(self.path)
-        trace.update_conversation({"checkpoint_id": "before"})
+        trace.update_conversation(checkpoint_state("before"))
         trace.emit("conversation.restored", component="rag")
         trace.close()
         previous = _group(self.path)
         trace = _logger(self.path)
-        trace.update_conversation({"checkpoint_id": "after"})
+        trace.update_conversation(checkpoint_state("after"))
         trace.emit("turn.started", component="rag", turn_id="new")
         trace.close()
         current = _group(self.path)
@@ -477,9 +487,16 @@ class TestConversationStoreIntegration(unittest.TestCase):
         self.assertEqual(session.conversation_path, path)
         session.chat_session.reset.assert_called_once_with()
         session.chat_session.restore_history.assert_called_once()
-        session.chat_session.configure_generation.assert_called_once_with(
-            {"temperature": 0.0, "thinking": False, "max_new_tokens": 256}
+        session.chat_session.bind_project_generation.assert_called_once_with(
+            self.root,
+            {
+                "temperature": 0.0,
+                "thinking_temperature": 1.0,
+                "thinking": False,
+                "max_new_tokens": 256,
+            },
         )
+        session.chat_session.configure_generation.assert_not_called()
         session.chat_session.close.assert_not_called()
         session.embedding_session.close.assert_not_called()
 
@@ -561,7 +578,7 @@ class TestConversationStoreIntegration(unittest.TestCase):
         path = self.store.state_path(item)
         payload = _read(path)
         group = payload["sessions"][CONVERSATION_SESSION_KEY]
-        group["resume_state"]["custom_note"] = {"origin": "session"}
+        group["custom_note"] = {"origin": "session"}
         group["operations"] = {"01_action": {"title": "Retained"}}
         path.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -571,7 +588,7 @@ class TestConversationStoreIntegration(unittest.TestCase):
         session._save_conversation()
 
         saved = _read(path)["sessions"][CONVERSATION_SESSION_KEY]
-        self.assertEqual(saved["resume_state"]["custom_note"],
+        self.assertEqual(saved["custom_note"],
                          {"origin": "session"})
         self.assertEqual(saved["resume_state"]["conversation_id"],
                          item.conversation_id)
@@ -674,7 +691,7 @@ class TestConversationTraceSelection(unittest.TestCase):
 
     def test_grouped_state_survives_trace_restart(self):
         trace = _logger(self.path)
-        trace.update_conversation({"turns": [], "checkpoint_id": "saved"})
+        trace.update_conversation(checkpoint_state("saved"))
         trace.close()
         new_trace = _logger(self.path)
         self.addCleanup(new_trace.close)
@@ -685,11 +702,14 @@ class TestConversationTraceSelection(unittest.TestCase):
 
     def test_sequential_trace_reopens_preserve_grouped_metadata(self):
         trace = _logger(self.path)
-        trace.update_conversation({"name": "Session", "turns": []})
+        trace.update_conversation({
+            **conversation_metadata(name="Session"),
+            **resumable_state(),
+        })
         trace.close()
         reopened = _logger(self.path)
         self.addCleanup(reopened.close)
-        reopened.update_conversation({"checkpoint_id": "updated"})
+        reopened.update_conversation(checkpoint_state("updated"))
         state = conversation_state(_read(self.path))
         self.assertEqual(state["name"], "Session")
         self.assertEqual(state["checkpoint_id"], "updated")

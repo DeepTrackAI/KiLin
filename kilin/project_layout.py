@@ -5,7 +5,8 @@ Every project, including one created without the desktop interface, owns
 select tools through their intents; each registered tool may declare
 packaged resources for its validated settings. Only those resources are
 installed when a new profile is created. Opening an existing project never
-reinstalls deleted or edited templates.
+reinstalls deleted or edited templates. Templates are installed under
+``templates/<registered_tool_name>/``.
 
 The planner performs no writes. Materialization validates paths, preserves
 existing project files, and does not execute tool code. A project workspace
@@ -52,7 +53,7 @@ Module Structure
 
 - ``source_scan_exclusions``
 
-    Exclude managed folders only when the workspace root is also its source.
+    Exclude managed project paths from the configured source scan.
 
 Examples
 --------
@@ -66,18 +67,18 @@ Examples
 from __future__ import annotations
 
 from dataclasses import dataclass
-from importlib.resources import files
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 from typing import Final
 
 from kilin.project_type import project_type
-from kilin.tools._registry import TOOL_REGISTRY
+from kilin.tools import Tool, registered_tools
 from kilin.workspace_resources import (
     OUTPUTS_FOLDER,
     PROJECT_SOURCES_DIRECTORY,
     TEMPLATES_FOLDER,
     WorkspaceResource,
+    _template_owner,
 )
 
 __all__ = [
@@ -87,6 +88,7 @@ __all__ = [
     "install_project_resources",
     "plan_project_layout",
     "source_scan_exclusions",
+    "validate_project_sources",
 ]
 
 CORE_PROJECT_FOLDERS: Final[tuple[str, ...]] = (
@@ -94,12 +96,6 @@ CORE_PROJECT_FOLDERS: Final[tuple[str, ...]] = (
 )
 _RESERVED_RESOURCE_ROOTS: Final[frozenset[str]] = frozenset(
     (PROJECT_SOURCES_DIRECTORY, "indexes", "logs", "memory", "outputs")
-)
-_PROJECT_SOURCE_EXCLUDES: Final[tuple[str, ...]] = (
-    *CORE_PROJECT_FOLDERS,
-    "profile.ini",
-    "sources.json",
-    "source_snapshot.json",
 )
 
 
@@ -147,11 +143,20 @@ def _safe_destination(destination: str) -> PurePosixPath:
         or "\\" in destination
         or len(parts) < 2
         or any(part in ("", ".", "..") for part in parts)
-        or parts[0] in _RESERVED_RESOURCE_ROOTS
-        or parts[0] == "profile.ini"
+        or parts[0].casefold() in _RESERVED_RESOURCE_ROOTS
+        or parts[0].casefold() == "profile.ini"
         or ":" in destination
+        or "\x00" in destination
+        or any(part.endswith((".", " ")) for part in parts)
     ):
         raise ValueError(f"Unsafe tool resource destination: {destination}")
+    if parts[0].casefold() == TEMPLATES_FOLDER:
+        if parts[0] != TEMPLATES_FOLDER or len(parts) < 3:
+            raise ValueError(
+                "Template resources must use templates/<tool_name>/<file>: "
+                f"{destination}"
+            )
+        _template_owner(parts[1])
     return path
 
 
@@ -181,15 +186,15 @@ def _validated_source(source: Path) -> Path:
     return path.resolve(strict=True)
 
 
-def _tool_owned_source(source: Path, tool_name: str) -> Path:
+def _tool_owned_source(source: Path, tool: Tool) -> Path:
     """Require a declared file to belong to its registered tool package.
 
     Parameters
     ----------
     source: pathlib.Path
         Packaged file declared by the tool.
-    tool_name: str
-        Registered name of the declaring executable tool.
+    tool: Tool
+        Registered declaring tool with its loader-assigned resource root.
 
     Returns
     -------
@@ -204,10 +209,10 @@ def _tool_owned_source(source: Path, tool_name: str) -> Path:
     """
 
     path = _validated_source(source)
-    package = Path(files(f"kilin.tools.{tool_name}")).resolve()
+    package = tool.resource_root
     if not path.is_relative_to(package):
         raise ValueError(
-            f"Tool {tool_name!r} declared a resource outside "
+            f"Tool {tool.name!r} declared a resource outside "
             f"its package: {source}"
         )
     return path
@@ -236,23 +241,46 @@ def plan_project_layout(type_id: str) -> ProjectLayout:
 
     definition = project_type(type_id)
     resources: dict[str, WorkspaceResource] = {}
+    spellings: dict[str, str] = {}
     for intent in definition.intents.values():
         use = intent.tool
         if use is None:
             continue
-        declaration = TOOL_REGISTRY[use.name].workspace_resources
+        tool = registered_tools()[use.name]
+        declaration = tool.workspace_resources
         if declaration is None:
             continue
         for resource in declaration(use.settings):
             destination = _safe_destination(resource.destination)
-            source = _tool_owned_source(resource.source, use.name)
+            source = _tool_owned_source(resource.source, tool)
+            if (
+                destination.parts[0] == TEMPLATES_FOLDER
+                and destination.parts[1] != tool.name
+            ):
+                raise ValueError(
+                    f"Tool {tool.name!r} must declare templates under "
+                    f"templates/{tool.name}/, not {destination}."
+                )
             key = destination.as_posix()
+            # Resource paths must also be unambiguous on case-insensitive
+            # filesystems. Check directory prefixes as well as leaves.
+            for length in range(1, len(destination.parts) + 1):
+                prefix = "/".join(destination.parts[:length])
+                previous = spellings.setdefault(prefix.casefold(), prefix)
+                if previous != prefix:
+                    raise ValueError(
+                        f"Conflicting resource paths: {previous}, {prefix}."
+                    )
             old = resources.get(key)
             if old is not None and old.source != source:
                 raise ValueError(
                     f"Conflicting project resources for {key}."
                 )
             resources[key] = WorkspaceResource(source, key)
+    for key in resources:
+        for parent in PurePosixPath(key).parents:
+            if parent.as_posix() in resources:
+                raise ValueError(f"Conflicting project resources for {key}.")
     return ProjectLayout(tuple(resources[key] for key in sorted(resources)))
 
 
@@ -357,38 +385,94 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
                     ) from None
 
 
+def validate_project_sources(
+    root: Path, source: Path | None = None,
+) -> Path:
+    """Validate the single source directory owned by a current project.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Existing project directory. Workspace aliases are resolved first.
+    source: pathlib.Path | None, optional
+        Previously captured source path to check against the current layout.
+        Ancestor aliases are accepted when the real directory is the same.
+        Defaults to None, validating the canonical directory alone.
+
+    Returns
+    -------
+    pathlib.Path
+        Absolute, real ``sources`` directory inside the project.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the project or its sources directory is absent.
+    NotADirectoryError
+        If the project or its sources entry is not a directory.
+    ValueError
+        If the source path is noncanonical, a symbolic link, or a junction.
+
+    Notes
+    -----
+    This read-only check never repairs missing folders. Validate before
+    resolving the sources entry so links cannot become accepted aliases.
+
+    """
+
+    resolved_root = Path(root).resolve(strict=True)
+    if not resolved_root.is_dir():
+        raise NotADirectoryError(f"Choose a project folder: {resolved_root}")
+    canonical = resolved_root / PROJECT_SOURCES_DIRECTORY
+    if source is not None:
+        captured = Path(source)
+        # Resolve ancestors only; the source entry must still be canonical.
+        if (
+            captured.name != PROJECT_SOURCES_DIRECTORY
+            or not captured.parent.is_dir()
+            or captured.parent.resolve(strict=True) != resolved_root
+        ):
+            raise ValueError(
+                "Project source must be the project's sources folder."
+            )
+    if canonical.is_symlink() or canonical.is_junction():
+        raise ValueError(f"Project sources must not be a link: {canonical}")
+    canonical = canonical.resolve(strict=True)
+    if not canonical.is_dir():
+        raise NotADirectoryError(f"Choose a source folder: {canonical}")
+    return canonical
+
+
 def source_scan_exclusions(root: Path, source: Path) -> tuple[str, ...]:
-    """Exclude managed project folders when scanning the project root.
+    """Exclude unrecorded versions from a canonical project source scan.
 
     Parameters
     ----------
     root: pathlib.Path
         Absolute root of an opened KíLín project.
     source: pathlib.Path
-        Resolved source folder recorded in the project profile.
+        Canonical source folder recorded in the project profile.
 
     Returns
     -------
     tuple[str, ...]
-        Managed top-level folders to exclude when source is the project
-        root; the reserved version folder for managed sources; otherwise
-        an empty tuple.
+        The reserved version folder. Recorded retained copies are selected
+        separately using their ownership metadata.
+
+    Raises
+    ------
+    ValueError
+        If the project source layout is noncanonical or linked.
+    OSError
+        If the canonical source directory is absent or not a directory.
 
     Notes
     -----
-    Source folders of unrelated repositories named ``templates`` or
-    ``outputs`` are not excluded globally. Managed version files are added
-    separately from ``sources.json`` so only recorded versions are indexed.
+    General repository scans remain independent of project layout and have
+    no project-specific exclusions. Names such as ``templates`` or
+    ``sources.json`` inside sources are ordinary user source names.
 
     """
 
-    resolved_root = Path(root).resolve()
-    resolved_source = Path(source).resolve()
-    if resolved_root == resolved_source:
-        return _PROJECT_SOURCE_EXCLUDES
-    if (
-        resolved_source == resolved_root / PROJECT_SOURCES_DIRECTORY
-        and (resolved_root / "sources.json").is_file()
-    ):
-        return (".kilin_versions",)
-    return ()
+    validate_project_sources(root, source)
+    return (".kilin_versions",)

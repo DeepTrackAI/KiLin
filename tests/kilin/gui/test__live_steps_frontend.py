@@ -138,7 +138,7 @@ assert.deepEqual(labels({ parameters: {
   temperature: 0.3, max_new_tokens: 1024,
 } }), [
   "Tokens: 5,127 read, 545 written",
-  "Model: other-model (thinking off, T=0.3, 1,024 max tokens)",
+  "Model: other-model (thinking requested: off, T=0.3, 1,024 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
   usage, chat_model: "legacy-override", thinking: true,
@@ -146,7 +146,7 @@ assert.deepEqual(labels({ parameters: {
   max_new_tokens: 8192,
 } }), [
   "Tokens: 5,127 read, 545 written",
-  "Model: legacy-override (thinking off, T=0.9, 8,192 max tokens)",
+  "Model: legacy-override (thinking requested: off, T=0.9, 8,192 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
   usage, chat_model: "configured-model", thinking: true,
@@ -156,6 +156,32 @@ assert.deepEqual(labels({ parameters: {
 } }), [
   "Tokens: 5,127 read, 545 written",
   "Model: configured-model (thinking off, T=0.9, 8 192 max tokens)",
+]);
+assert.deepEqual(labels({ parameters: {
+  usage, chat_model: "auto-model", thinking: false,
+  temperature: 0.2, max_new_tokens: null,
+  model_summary: "Model: auto-model (thinking off, T=0.2, max tokens: Auto)",
+} }), [
+  "Tokens: 5,127 read, 545 written",
+  "Model: auto-model (thinking off, T=0.2, max tokens: Auto)",
+]);
+assert.deepEqual(labels({ parameters: {
+  usage, chat_model: "uncontrolled-model", thinking: false,
+  thinking_effective: false, thinking_observed: true, temperature: 0.6,
+  model_summary: "Model: uncontrolled-model (thinking requested: off, "
+    + "thinking text: present, T=0.6, max tokens: Auto)",
+} }), [
+  "Tokens: 5,127 read, 545 written",
+  "Model: uncontrolled-model (thinking requested: off, "
+    + "thinking text: present, T=0.6, max tokens: Auto)",
+]);
+assert.deepEqual(labels({ parameters: {
+  usage, chat_model: "uncontrolled-model", thinking: false,
+  thinking_effective: false, thinking_observed: true,
+} }), [
+  "Tokens: 5,127 read, 545 written",
+  "Model: uncontrolled-model (thinking requested: off, "
+    + "thinking text: present)",
 ]);
 assert.deepEqual(labels({ parameters: { usage } }),
   ["Tokens: 5,127 read, 545 written"]);
@@ -213,6 +239,41 @@ console.log("live steps passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("live steps passed", result.stdout)
+
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_generation_preview_uses_recorded_settings_only(self):
+        """Show actual saved settings even without timing or token usage."""
+        source = _APP.read_text(encoding="utf-8")
+        script = r"""
+const assert = require("node:assert/strict");
+const document = { createElement: type => ({
+  type, children: [], textContent: "", className: "",
+  append(...nodes) { this.children.push(...nodes); },
+}) };
+const usageSum = () => 0;
+const formatDuration = ms => String(ms);
+const formatTokens = n => String(n);
+"""
+        script += _function(source, "appendTimelineRows")
+        script += _function(source, "renderTimeline")
+        script += r"""
+const line = renderTimeline(null, {parameters: {
+  generation_applied: {temperature: 0.7, top_p: 0.9, seed: 2**63},
+  generation_provenance: {temperature: "project_override",
+    top_p: "family_profile", seed: "project_override"},
+  generation_project: {standard_temperature: 1,
+    standard_temperature_source: "project"},
+}});
+const text = el => [el.textContent, ...el.children.map(text)].join(" ");
+assert.match(text(line), /temperature: 0.7 \(project_override\)/);
+assert.match(text(line), /top p: 0.9 \(family_profile\)/);
+assert.match(text(line), /seed: Exact integer in trace file/);
+assert.match(text(line), /Standard temperature: 1 \(project\)/);
+assert.equal(renderTimeline(null, {parameters: {}}), null);
+"""
+        result = run_node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

@@ -2,18 +2,22 @@
 
 ## Ownership and boundaries
 
-KíLín's registered tools are Python subpackages under `kilin/tools/`.
-The central registry (`kilin/tools/_registry.py`) connects a stable tool
-identifier from a project type to `parse_settings` and `run`. It can also
-register an optional `workspace_resources` function. Project-type JSON may
+KíLín's bundled tools are Python subpackages under `kilin/tools/`.
+The registry (`kilin/tools/_registry.py`) discovers distribution and user
+packages exposing
+a `PLUGIN` descriptor, validates their contracts and binds each descriptor
+to its observed package root. The descriptor connects a stable tool identifier
+to `parse_settings`, `run` and optional hooks such as `workspace_resources`. Project-type JSON may
 select and configure registered tools, but cannot load arbitrary code.
 
-Each tool owns its implementation, its validated packaged `defaults.json`,
-and its local `README.md`. When a tool needs packaged templates, those
+Each bundled tool owns its implementation, its validated packaged
+`defaults.json`, and its local `README.md`. When a tool needs packaged templates, those
 resources also live in its package. The workspace planner rejects files
 outside their declaring tool package. Only the configured resources are
 installed into new project workspaces. The core always creates the
 `templates/` folder, including when the selected tools have no templates.
+Declared template files are installed under `templates/<registered_tool_name>/`.
+Each tool owns its formats and validation rules.
 
 The following files and directories form private infrastructure rather
 than tools callable by project types:
@@ -33,10 +37,11 @@ but shared infrastructure should not depend on a tool's configuration.
 
 ```text
 kilin/tools/example_tool/
-    __init__.py        # Tool's documented exports
+    __init__.py        # PLUGIN descriptor and documented exports
     tool.py            # Settings dataclass, parser, runner
     _configuration.py  # Strictly validate defaults on import
     defaults.json      # Tool-owned settings and internal parameters
+    settings_info.json # Descriptive metadata for settings
     README.md          # Explanation of every default
     templates/         # Only when this tool ships resources
 ```
@@ -47,9 +52,14 @@ remains an optional private GUI adapter (`kilin/gui/_report_pdf.py`), passed
 to the tool as a callback. The tool does not import the GUI, and it
 saves validated Markdown even without a PDF backend. Other tools can add private
 modules as needed.
-All registered built-in tools use packages, not flat `.py` modules. Use
-their documented package exports; obsolete flat-file import paths have no
-compatibility aliases.
+All registered built-in tools use packages, not flat `.py` modules. New
+packages are discovered without editing a central implementation list.
+User packages follow the same descriptor contract; see the
+[plugin API](PLUGIN_API.md#user-storage-discovery-and-validation) for their
+storage, validation, trust boundary and restart requirements.
+Use relative imports for package-local modules. The
+[public plugin API](PLUGIN_API.md) defines the descriptor and optional files. Use
+their documented package exports.
 
 ## Generated output safety
 
@@ -74,7 +84,7 @@ Markdown report remains available.
 
 ## Tool-owned settings information
 
-Every registered tool supplies a `settings_info.json` next to its
+Every existing bundled tool supplies a `settings_info.json` next to its
 `defaults.json`. The metadata contains the descriptive `title`, `summary`
 and `description` of **each public key in `SETTINGS`**, with lowercase
 keys matching the normalized names returned by the tool-settings API.
@@ -84,7 +94,9 @@ markup. The core resolves this metadata through
 `kilin.get_settings_info()` catalog. Core validation verifies the
 metadata keys against the tool's `defaults.json` without loading a model.
 Unknown or invalid descriptions are not used by tool execution and cannot
-change a tool's behavior. Future interfaces can consume the same metadata.
+change a tool's behavior. Future interfaces can consume the same metadata. A minimal plugin may omit
+the help file; the metadata interface then returns an empty mapping. Supplied
+metadata remains subject to validation.
 
 ## Configuration precedence
 
@@ -145,10 +157,12 @@ For `suggest_reference`, the tool-local `SETTINGS` values in
 may override these settings, followed by saved project `[tool.name]`
 settings. When `source_first` is explicitly selected, candidate papers
 are source-ranked using scientific-paper cards where present. The tool
-continues to verify claims against separately ranked original passages;
-that second passage ranking can incur another query embedding. Its existing
-`FILES`, `PASSAGES`, and `PASSAGE_TOKENS` remain authoritative for how many
-papers are judged and how much content is read for each judgment.
+continues to verify claims against separately ranked original passages in
+its verification view. Each ranking operation is constrained by its own
+resolved membership; matching formatted-query embeddings are reused across
+bound views within the operation. Candidate selection does not establish
+scientific support. `FILES`, `PASSAGES`, and `PASSAGE_TOKENS` determine how
+many papers are judged and how much content is selected for each judgment.
 
 Other tools, especially exhaustive scanners and full-document readers,
 retain their existing retrieval behavior. A selected source does not imply
@@ -157,7 +171,7 @@ that every passage was read or that the source supports the claim.
 ## Creating a tool
 
 Follow the [registration and extension checklist](extension_interfaces.md#implementing-a-built-in-tool)
-for the parser, runner, registry entry, project intent, packaging and tests.
+for the parser, runner, descriptor, project intent, packaging and tests.
 The layout and shared-service boundary above remain part of that contract.
 A tool needing workspace files declares resources; it does not copy them
 from a GUI handler. Tool-specific parameters, outputs and confirmation cost
@@ -176,15 +190,18 @@ preserving the active answering model, temperature and user allowance.
 | `ToolContext.write` | Inherits the active session setting | Streams and returns the full user-visible reply, including thinking. |
 | `ToolContext.ask_router` | Separate deterministic, nonthinking router policy | Isolated router reply; not controlled by the tool's answering-model policy. |
 
-Side calls restore isolated conversation history on success and failure;
-internal temporary thinking overrides are restored as well. Their replies
-are not inserted as extra persistent conversation turns. Models still need
-to support the existing template control; a policy request does not guarantee
+Side calls supply isolated messages and immutable per-call settings. They
+do not mutate conversation history or configured thinking preferences, and
+their replies are not inserted as extra persistent conversation turns. Models
+still need to support the existing template control; a policy request does not guarantee
 that an unsupported model obeys it.
 
 ### Internal thinking policy
 
-Each tool declares one `MODEL_CALLS` section in its packaged `defaults.json`:
+The existing bundled tools declare a `MODEL_CALLS` section in their packaged
+`defaults.json`. A minimal plugin may omit this section or the entire file;
+its internal calls then inherit the active session. When supplied, the section
+must satisfy the same strict validation:
 
 ```json
 {
@@ -256,24 +273,23 @@ and `internal_generation.calls` with requested thinking, caps, attempts and
 completion status; model traces record the effective allowance. See
 [trace records](trace_recording.md#recorded-data) for diagnostic ownership.
 
-### Compatibility notes for customized tool configuration
+### Validation of customized tool configuration
 
-Customized intent tool objects must not retain `answer_tokens`,
-`note_tokens` or `section_tokens`. The corresponding packaged `SETTINGS`
-keys `ANSWER_TOKENS`, `NOTE_TOKENS` and `SECTION_TOKENS` are not accepted.
-Unknown settings fail validation rather than overriding the user allowance
-or becoming ineffective settings. In `reference_check` only, rename a
-customized `max_model_calls` override to `max_checked_claims`; other tools
-retain their own `max_model_calls` settings.
+Use the documented tool-specific `SETTINGS` keys for customized intent
+settings. Output allowances inherit the active session as described above;
+`answer_tokens`, `note_tokens` and `section_tokens` are not accepted as
+intent settings, nor are their uppercase equivalents in packaged
+`SETTINGS`. Unknown or invalid settings fail validation.
 
-`MODEL_CALLS` accepts only `THINKING`; remove `SHORT_REPLY_THINKING` and
-`SHORT_REPLY_MAX_TOKENS` from older customized files. The old selection caps
-`find_passages.JUDGE_REPLY_TOKENS`, `filter_results.REPLY_TOKENS` and
-`batch_classify.REPLY_TOKEN_LIMIT_PER_ITEM` must also be removed from
-customized estimate groups; their validators no longer accept those keys.
-Use the current validated defaults and restart the process/kernel after
-edits. These settings changes require neither source reindexing nor
-rewriting historical answers.
+`reference_check` accepts `max_checked_claims` as its claim limit, not
+`max_model_calls`. Other tools may define their own `max_model_calls`
+settings; consult each tool's configuration documentation.
+
+`MODEL_CALLS` accepts only `THINKING`. Internal estimate groups must match
+the owning tool's validated defaults. They do not set generation limits;
+use the active session settings and the documented output-limit policy.
+Restart the process/kernel after editing packaged defaults. These settings
+changes require neither source reindexing nor rewriting saved answers.
 
 ## Partial tool completion
 

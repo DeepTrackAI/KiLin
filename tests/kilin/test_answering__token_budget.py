@@ -14,6 +14,7 @@ from __future__ import annotations
 import unittest
 
 from kilin.answering import side_reply
+from tests.kilin._llm_fakes import fake_chat, mock_generation
 from tests.kilin.test_answering import _FakeChat
 
 
@@ -98,6 +99,29 @@ class TestToolTokenBudget(unittest.TestCase):
         self.assertEqual(observed["temperature"], 0.0)
         self.assertTrue(chat.thinking)
         self.assertEqual(chat.max_new_tokens, 16)
+
+    def test_router_none_inherits_numeric_or_auto_session_limit(self):
+        """Translate the side-call inheritance sentinel before generation."""
+
+        for configured, resolved in ((7, 7), (None, 29)):
+            with self.subTest(configured=configured):
+                chat = fake_chat(max_new_tokens=configured, thinking=True)
+                self.addCleanup(chat.close)
+                self.addCleanup(chat.llm.close)
+                with mock_generation(chat) as generate:
+                    self.assertEqual(
+                        side_reply(
+                            chat, "System", "Question", max_new_tokens=None,
+                        ),
+                        "Answer",
+                    )
+                generate.assert_called_once()
+                effective = generate.call_args.args[1]
+                self.assertEqual(effective.max_new_tokens, resolved)
+                self.assertFalse(effective.thinking)
+                self.assertEqual(effective.temperature, 0.0)
+                self.assertEqual(chat.max_new_tokens, configured)
+                self.assertTrue(chat.thinking)
 
 
 if __name__ == "__main__":

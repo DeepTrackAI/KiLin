@@ -10,7 +10,7 @@ from pathlib import Path
 
 from kilin.chunking import Chunk
 
-__all__ = ["chunk"]
+__all__ = ["bind_sources", "chunk"]
 
 
 def chunk(
@@ -47,3 +47,96 @@ def chunk(
         symbol=None,
         section=None,
     )
+
+
+def bind_sources(context, *, selected=None, links=(), roles=None):
+    """Attach a model-free scoped service to a lightweight test context.
+
+    Parameters
+    ----------
+    context: object
+        Existing fixture exposing physical chunks and rank callback.
+    selected: Iterable[pathlib.Path] | None, optional
+        Explicit selection, or indexed paths by default.
+    links: Iterable[tuple[str, str, str]], optional
+        Accepted dependency/association triples.
+    roles: Mapping[str, str] | None, optional
+        Explicit role assignments; other paths use the literature default.
+
+    Notes
+    -----
+    Resolve real immutable views against synthetic captured identities.
+    Existing workspace fixtures still exercise verified raw-file access.
+
+    """
+    from hashlib import sha256
+    from kilin._source_manifest import (
+        AcceptedOrganization, OrganizationIdentity, RelationKey,
+        SourceManifest, SourceRelation, SourceRole, SourceRoot,
+    )
+    from kilin._source_access import selected_source_file
+    from kilin.project_type import project_type
+    from kilin.source_manifest import (
+        SourceManifestInspection, SourceManifestSnapshot,
+    )
+    from kilin.source_views import (
+        SourceFileState, SourceInventory, resolve_source_view,
+        read_source_bytes,
+    )
+    from kilin.retrievals._scope import rank_members
+    from kilin.tools import ToolSourceServices
+
+    paths = tuple(sorted(
+        set(selected if selected is not None else
+            (chunk.path for chunk in context.chunks)), key=Path.as_posix,
+    ))
+    indexed = {chunk.path for chunk in context.chunks}
+    root = Path(getattr(context, "project_root", "/missing"))
+    source = Path(getattr(context, "source_root", root / "sources"))
+    states = []
+    for path in paths:
+        file = selected_source_file(root, source, path, paths)
+        digest = sha256(file.read_bytes()).hexdigest() if file else None
+        if digest is None and path in indexed:
+            digest = "a" * 64
+        states.append(SourceFileState(path, digest, path in indexed))
+    inventory = SourceInventory(tuple(states), "b" * 64)
+    declaration = project_type("literature").source_organization
+    binding = SourceRoot("project", "sources")
+    assignments = tuple(SourceRole(
+        p.as_posix(), (roles or {}).get(p.as_posix(),
+                                       declaration.default_role), "user",
+    ) for p in paths)
+    edges = tuple(SourceRelation(RelationKey(*link), "user") for link in links)
+    manifest = SourceManifest(0, binding, AcceptedOrganization(
+        OrganizationIdentity("literature", "0.1.0", 1, "distribution",
+                             "c" * 64), declaration, (),
+    ), assignments, edges)
+    inspection = SourceManifestInspection(
+        SourceManifestSnapshot(manifest, "d" * 64), binding,
+        tuple(p.as_posix() for p in paths), assignments, edges, (), (), (),
+    )
+
+    def bind(policy, scope):
+        view = resolve_source_view(inspection, inventory, policy, scope)
+        names = set(rank_members(view)) if policy.purpose != "raw" else set()
+        chunks = tuple(c for c in context.chunks if c.path in names)
+
+        def rank(text):
+            return [r for r in context.rank(text) if r.chunk.path in names]
+
+        def retrieve(request):
+            callback = getattr(context, "retrieve", None)
+            if callback is None:
+                raise RuntimeError("Scoped retrieval requires ToolContext.")
+            return callback(request)
+
+        def read(path):
+            return read_source_bytes(root, source, view, path)
+
+        card = getattr(context, "card", None)
+        return ToolSourceServices(view, chunks, rank, retrieve,
+                                  card or (lambda path: None), read,
+                                  lambda: None)
+
+    context.source_view = bind

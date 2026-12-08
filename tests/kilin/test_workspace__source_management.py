@@ -162,8 +162,8 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
         )
         self.assertEqual(after["kept.py"], before["kept.py"])
 
-    def test_manifest_without_stamps_is_still_accepted(self) -> None:
-        """Older manifests open, and the next import adds stamps."""
+    def test_manifest_without_stamps_is_rejected(self) -> None:
+        """A required stamp mapping is never inferred on subsequent import."""
 
         original = self._file("note.md")
         prepare_sources_workspace([original], "code", self.destination)
@@ -173,10 +173,16 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
         manifest.write_text(json.dumps(payload), encoding="utf-8")
 
         open_project(self.destination)
-        add_project_sources(self.destination, [])
+        before = manifest.read_bytes()
+        snapshot = self.destination / "sources/note.md"
+        copied = snapshot.read_bytes()
+        for inputs in ([], [original]):
+            with self.subTest(inputs=inputs):
+                with self.assertRaisesRegex(ValueError, "stamps"):
+                    add_project_sources(self.destination, inputs)
+                self.assertEqual(manifest.read_bytes(), before)
+                self.assertEqual(snapshot.read_bytes(), copied)
         self.assertNotIn("stamps", self._records()[0])
-        add_project_sources(self.destination, [original])
-        self.assertEqual(set(self._records()[0]["stamps"]), {"note.md"})
 
     def test_invalid_stamps_are_rejected(self) -> None:
         """Stamps must be non-negative integers for tracked files only."""
@@ -263,11 +269,13 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
         )
         original = external / "analysis.py"
         original.write_text("number = 1\n", encoding="utf-8")
-        project = open_project(external)
-        self.assertEqual(project.source, external)
-        with self.assertRaisesRegex(ValueError, "managed sources"):
+        before = profile.read_bytes()
+        with self.assertRaisesRegex(ValueError, "project.source"):
+            open_project(external)
+        with self.assertRaisesRegex(ValueError, "project.source"):
             remove_workspace_sources(project, ["sources/analysis.py"])
-        self.assertTrue(original.is_file())
+        self.assertEqual(profile.read_bytes(), before)
+        self.assertEqual(original.read_text(), "number = 1\n")
 
     def test_removed_explicit_file_is_no_longer_scanned(self) -> None:
         """RAG selection tracks only remaining direct import snapshots."""

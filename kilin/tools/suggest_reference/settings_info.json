@@ -40,6 +40,21 @@
       "title": "Discovery token budget",
       "summary": "Sets the token budget for reference discovery.",
       "description": "Limits the amount of retrieved context considered while searching for plausible references."
+    },
+    "candidate_roles": {
+      "title": "Publication roles",
+      "summary": "Accepted roles for independent publication candidates.",
+      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+    },
+    "evidence_roles": {
+      "title": "Supporting source roles",
+      "summary": "Accepted roles for related scientific evidence.",
+      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+    },
+    "related_evidence": {
+      "title": "Supporting relationships",
+      "summary": "One-hop relations permitting supporting passages.",
+      "description": "Empty disables expansion. Identifiers must belong to the accepted project organization."
     }
   }
 }

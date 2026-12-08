@@ -5,7 +5,10 @@
     "MAX_DOCUMENTS": 200,
     "REPAIR_ATTEMPTS": 2,
     "CONFIRMATION": "when_large",
-    "LARGE_BATCHES": 10
+    "LARGE_BATCHES": 10,
+    "TARGET_ROLES": [],
+    "EVIDENCE_ROLES": [],
+    "RELATED_EVIDENCE": []
   },
   "READING": {
     "QUICK_DOCUMENT_TOKENS": 600,

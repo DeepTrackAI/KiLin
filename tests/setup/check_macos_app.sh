@@ -3,8 +3,8 @@
 # This is a package smoke test, not a first-run model-installation test.
 set -euo pipefail
 
-if [ "$#" -ne 0 ]; then
-    echo "Usage: bash tests/setup/check_macos_app.sh" >&2
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--wheel" ]; }; then
+    echo "Usage: bash tests/setup/check_macos_app.sh [--wheel]" >&2
     exit 2
 fi
 
@@ -35,20 +35,9 @@ if grep -Eq '@KILIN_SPEC@|@KILIN_WHEEL_SHA@' "$launcher"; then
 fi
 bash -n "$launcher"
 plutil -lint "$plist"
-short_version=$(/usr/libexec/PlistBuddy -c \
-    'Print :CFBundleShortVersionString' "$plist")
-build_version=$(/usr/libexec/PlistBuddy -c \
-    'Print :CFBundleVersion' "$plist")
-source_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' \
-    "$project_dir/pyproject.toml" | head -n 1)
-base_version=$(printf '%s' "$source_version" | \
-    sed -E 's/(b|rc)[0-9]+$//')
-if [ "$short_version" != "$base_version" ] || \
-    [[ ! "$short_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || \
-    [[ ! "$build_version" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
-    echo "Invalid or mismatched numeric macOS bundle versions." >&2
-    exit 1
-fi
+# Independently derive exact release identity from the source manifest.
+checker="$project_dir/tests/setup/check_macos_version.py"
+python3 -I "$checker" "$project_dir/pyproject.toml" "$app" "$@"
 codesign --verify --deep --strict "$app"
 hdiutil verify "$dmg" >/dev/null
 
@@ -74,5 +63,11 @@ if [ ! -f "$mount_dir/KíLín.app/Contents/MacOS/KiLin" ] || \
 fi
 cmp "$uv" "$mount_dir/KíLín.app/Contents/Resources/uv"
 cmp "$launcher" "$mount_dir/KíLín.app/Contents/MacOS/KiLin"
+cmp "$plist" "$mount_dir/KíLín.app/Contents/Info.plist"
+# The same launcher checksum must identify the wheel in the mounted app.
+python3 -I "$checker" "$project_dir/pyproject.toml" \
+    "$mount_dir/KíLín.app" "$@"
+# Verify the signature of the actual distributed application as well.
+codesign --verify --deep --strict "$mount_dir/KíLín.app"
 
 printf 'Verified KíLín macOS app, signature and disk image.\n'

@@ -99,6 +99,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
+from io import BytesIO
 import re
 from typing import Final
 import unicodedata
@@ -498,7 +499,7 @@ def _ends_list(line: str) -> bool:
 def reference_list(
     passages: Sequence[Chunk],
     layout: ReferenceLayout,
-    file: Path | None = None,
+    file: Path | bytes | None = None,
     which: int = -1,
 ) -> str:
     """Return one of the paper's reference lists, found by its heading.
@@ -509,7 +510,7 @@ def reference_list(
         The paper's passages, in order.
     layout: ReferenceLayout
         The caller's thresholds; ``max_characters`` limits the list.
-    file: pathlib.Path | None, optional
+    file: pathlib.Path | bytes | None, optional
         The paper on disk. For a PDF, the list is read again from the
         page layout in column order (``pdf_text``), because extracted text
         can interleave the columns of a two-column list. Defaults to
@@ -552,7 +553,7 @@ def reference_list(
 def reference_lists(
     passages: Sequence[Chunk],
     layout: ReferenceLayout,
-    file: Path | None = None,
+    file: Path | bytes | None = None,
     *,
     accept_short: Callable[[str], bool] | None = None,
 ) -> list[ReferenceList]:
@@ -568,7 +569,7 @@ def reference_lists(
         The paper's passages, in order.
     layout: ReferenceLayout
         The caller's thresholds.
-    file: pathlib.Path | None, optional
+    file: pathlib.Path | bytes | None, optional
         The paper on disk, for a PDF's column order. Defaults to ``None``.
     accept_short: Callable[[str], bool] | None, optional
         As for ``numbered_reference_entries``.
@@ -601,7 +602,7 @@ def reference_lists(
 def reference_entries(
     passages: Sequence[Chunk],
     layout: ReferenceLayout,
-    file: Path | None = None,
+    file: Path | bytes | None = None,
 ) -> list[str]:
     """Split the paper's reference list into entries, as printed.
 
@@ -611,7 +612,7 @@ def reference_entries(
         The paper's passages, in order.
     layout: ReferenceLayout
         The caller's thresholds for splitting and filtering entries.
-    file: pathlib.Path | None, optional
+    file: pathlib.Path | bytes | None, optional
         The paper on disk, for a PDF's column order (``reference_list``).
         Defaults to ``None``.
 
@@ -631,7 +632,7 @@ def reference_entries(
 def numbered_reference_entries(
     passages: Sequence[Chunk],
     layout: ReferenceLayout,
-    file: Path | None = None,
+    file: Path | bytes | None = None,
     *,
     accept_short: Callable[[str], bool] | None = None,
     which: int = -1,
@@ -644,7 +645,7 @@ def numbered_reference_entries(
         The paper's passages, in order.
     layout: ReferenceLayout
         The caller's thresholds for splitting and filtering entries.
-    file: pathlib.Path | None, optional
+    file: pathlib.Path | bytes | None, optional
         The paper on disk, for a PDF's column order (``reference_list``).
         Defaults to ``None``.
     accept_short: Callable[[str], bool] | None, optional
@@ -921,14 +922,14 @@ def _joined_numbers(lines: list[str]) -> list[str]:
     return joined
 
 
-def _source_text(passages: Sequence[Chunk], file: Path | None) -> str:
+def _source_text(passages: Sequence[Chunk], file: Path | bytes | None) -> str:
     """Return the text a reference list is read from.
 
     Parameters
     ----------
     passages: Sequence[Chunk]
         The paper's passages, in order.
-    file: pathlib.Path | None
+    file: pathlib.Path | bytes | None
         The paper on disk, or None.
 
     Returns
@@ -990,7 +991,7 @@ def joined_text(passages: Sequence[Chunk]) -> str:
     return "\n".join(parts)
 
 
-def pdf_text(file: Path) -> str:
+def pdf_text(file: Path | bytes) -> str:
     """Return a PDF's text with each page read in column order.
 
     ``pdfminer.six`` orders text boxes in a way that can interleave the
@@ -1003,8 +1004,8 @@ def pdf_text(file: Path) -> str:
 
     Parameters
     ----------
-    file: pathlib.Path
-        A file on disk.
+    file: pathlib.Path | bytes
+        A file on disk or verified PDF bytes.
 
     Returns
     -------
@@ -1014,6 +1015,8 @@ def pdf_text(file: Path) -> str:
 
     """
 
+    if isinstance(file, bytes):
+        return _pdf_text(file, 0, len(file))
     if file.suffix.lower() != ".pdf" or not file.is_file():
         return ""
 
@@ -1022,13 +1025,13 @@ def pdf_text(file: Path) -> str:
 
 
 @lru_cache(maxsize=8)
-def _pdf_text(file: str, modified: int, size: int) -> str:
+def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
     """Return a PDF's column-ordered text, cached per file version.
 
     Parameters
     ----------
-    file: str
-        The PDF on disk.
+    file: str | bytes
+        The PDF on disk or its verified content.
     modified: int
         Its modification time in nanoseconds, so an edited file is read
         again.
@@ -1047,7 +1050,10 @@ def _pdf_text(file: str, modified: int, size: int) -> str:
         from pdfminer.high_level import extract_pages
         from pdfminer.layout import LAParams, LTTextContainer, LTTextLine
 
-        pages = list(extract_pages(file, laparams=LAParams()))
+        pages = list(extract_pages(
+            BytesIO(file) if isinstance(file, bytes) else file,
+            laparams=LAParams(),
+        ))
     except Exception:  # Unreadable PDF: the caller uses the passages.
         return ""
 

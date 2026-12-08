@@ -37,7 +37,7 @@ class TestMacOSLauncherLock(unittest.TestCase):
         self.sandbox = LauncherSandbox()
         self.support = self.sandbox.support
         self.runtime_root = self.sandbox.runtime_root
-        self.runtime = self.sandbox.runtime
+        self.legacy_runtime = self.sandbox.legacy_runtime
         self.launcher = self.sandbox.launcher
         self.uv_calls = self.sandbox.uv_calls
         self.gui_calls = self.sandbox.gui_calls
@@ -101,14 +101,14 @@ class TestMacOSLauncherLock(unittest.TestCase):
 
         """
 
-        self.runtime.mkdir(parents=True)
-        (self.runtime / "partial").write_text("old", encoding="utf-8")
+        self.legacy_runtime.mkdir(parents=True)
+        (self.legacy_runtime / "partial").write_text("old", encoding="utf-8")
         (self.runtime_root / ".install.lock").write_text(
             "old", encoding="utf-8"
         )
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.runtime / "partial").is_file())
+        self.assertTrue((self.legacy_runtime / "partial").is_file())
         self.assertTrue(
             (self.sandbox.release_runtime() / ".installed").is_file()
         )
@@ -135,6 +135,44 @@ class TestMacOSLauncherLock(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot open its installation lock", result.stderr)
         self.assertFalse(self.uv_calls.exists())
+
+    def test_installation_paths_are_not_followed_through_links(self) -> None:
+        """Reject linked lock, log, Python and cache paths before writing.
+
+        """
+
+        self.runtime_root.mkdir(parents=True)
+        for name, directory in (
+            (".install.lock", False), ("install.log", False),
+            ("python", True), ("uv-cache", True),
+        ):
+            with self.subTest(name=name):
+                external = self.sandbox.root / "external"
+                if directory:
+                    external.mkdir()
+                    (external / "valuable").write_text(
+                        "keep", encoding="utf-8",
+                    )
+                else:
+                    external.write_text("keep", encoding="utf-8")
+                link = self.runtime_root / name
+                link.symlink_to(external, target_is_directory=directory)
+                before = self.sandbox.tree_state(self.runtime_root)
+                outside = self.sandbox.tree_state(external)
+                result = self._run()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("installation", result.stderr)
+                self.assertFalse(self.uv_calls.exists())
+                self.assertFalse(self.gui_calls.exists())
+                self.assertEqual(
+                    self.sandbox.tree_state(self.runtime_root), before,
+                )
+                self.assertEqual(self.sandbox.tree_state(external), outside)
+                link.unlink()
+                if directory:
+                    shutil.rmtree(external)
+                else:
+                    external.unlink()
 
     def test_invalid_timeouts_are_rejected_before_installing(self) -> None:
         """Reject malformed or unreasonably long lock waits.

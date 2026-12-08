@@ -1,0 +1,9 @@
+{
+  "SETTINGS": {
+    "MAX_OPTIONS": 5,
+    "MAX_CHARS": 2000
+  },
+  "MODEL_CALLS": {
+    "THINKING": "inherit"
+  }
+}

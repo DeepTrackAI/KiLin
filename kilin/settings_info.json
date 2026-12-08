@@ -79,12 +79,17 @@
     "project.profile.thinking": {
       "title": "Request thinking",
       "summary": "Requests thinking when supported by the selected chat template.",
-      "description": "Controls the default thinking request for generated answers. An individual intent may explicitly inherit, enable, or disable it."
+      "description": "Controls the default thinking request for generated answers. An individual intent may explicitly inherit, enable, or disable it. A template probe is advisory; the selected model may generate thinking even when the request is off."
     },
     "project.profile.temperature": {
       "title": "Temperature",
-      "summary": "Controls randomness in generated answers.",
-      "description": "Lower values favor more deterministic text; higher values allow more variation. The effect depends on the selected model and backend."
+      "summary": "Controls randomness in nonthinking answers on the standard 0–2 scale.",
+      "description": "The main control edits the selected thinking mode. Lower values favor deterministic text; zero selects nonsampling generation. A model-specific native override takes precedence."
+    },
+    "project.profile.thinking_temperature": {
+      "title": "Thinking temperature",
+      "summary": "Independent standard temperature for thinking answers.",
+      "description": "Defaults to 1.0, on the same 0–2 scale as nonthinking answers. Selecting a mode does not overwrite the other mode's preference."
     },
     "project.profile.max_new_tokens": {
       "title": "Maximum answer tokens",
@@ -210,6 +215,21 @@
       "title": "Include related evidence",
       "summary": "Allows evidence from related earlier turns to support this intent.",
       "description": "Adds eligible previously retrieved context where supported by the conversation and intent policies."
+    },
+    "project_behavior.intents.retrieval.related_evidence": {
+      "title": "Linked source evidence",
+      "summary": "Declares relation types whose linked sources may support an ordinary intent.",
+      "description": "Selects declared relation IDs independently of evidence from earlier conversation turns. The accepted project vocabulary validates the policy. Tool-backed intents own their policies."
+    },
+    "project_behavior.intents.retrieval.related_lookup": {
+      "title": "Linked source lookup",
+      "summary": "Declares relation types whose linked sources may provide lookup material.",
+      "description": "Selects declared relation IDs for lookup rather than scientific support. The accepted project vocabulary validates the policy. Tool-backed intents own their policies."
+    },
+    "project_behavior.intents.retrieval.grouped": {
+      "title": "Logical document groups",
+      "summary": "Counts independent anchors rather than individual files in source-first retrieval.",
+      "description": "Opt in to anchor-centered ranking and evidence allocation. Related evidence uses the same passage and estimated-token budgets; lookup-only material does not vote. Defaults to false."
     },
     "project_behavior.intents.retrieval.prefer_source_code": {
       "title": "Prefer source code",

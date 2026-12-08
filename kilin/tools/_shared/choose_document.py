@@ -95,9 +95,12 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.source_eligibility import (
+    bibliography_lookup, document_candidate, paper_request,
+)
 from kilin.retrievals.document_reading import dominant_path, named_paths
 from kilin.retrievals.source_descriptions import described_sources
-from kilin.tools._contract import ToolContext, ToolRequest
+from kilin.tools._contract import ToolContext, ToolRequest, ToolSourceServices
 from kilin.tools._shared.planning import ask_choice
 
 __all__ = [
@@ -165,6 +168,9 @@ def choose_document(
     example: str,
     prefer: tuple[str, ...] = (),
     avoid: frozenset[Path] = frozenset(),
+    paper_only: bool = False,
+    services: ToolSourceServices | None = None,
+    allow_unindexed: bool = False,
 ) -> tuple[Path, str, bool] | str:
     """Choose one indexed source file for a request.
 
@@ -187,6 +193,14 @@ def choose_document(
         Files not to choose or offer unless the question names them, such
         as the papers already discussed when the user asks for "another
         paper". Defaults to an empty set.
+    paper_only: bool, optional
+        Require independent documents even for an explicit bibliography
+        operand. Defaults to False (explicit file lookup is permitted).
+    services: ToolSourceServices | None, optional
+        Bound target view and ranking service. Defaults to None for
+        existing physical-document consumers.
+    allow_unindexed: bool, optional
+        Include eligible anchors without indexed passages for group reading.
 
     Returns
     -------
@@ -197,7 +211,32 @@ def choose_document(
 
     """
 
-    sources = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    chunks = context.chunks if services is None else services.chunks
+    sources = list(dict.fromkeys(chunk.path for chunk in chunks))
+    if services is not None:
+        names = {path.as_posix() for path in services.view.targets}
+        sources = (list(services.view.targets) if allow_unindexed else
+                   [path for path in sources if path.as_posix() in names])
+        selected = services.view.operation.inventory.selected
+        named = named_paths(request.question, list(selected))
+        allowed = {path.as_posix() for path in sources}
+        if named and any(path.as_posix() not in allowed for path in named):
+            return "The named file is not an eligible indexed paper."
+
+    explicit_lookup = bibliography_lookup(request.question)
+    if paper_only and explicit_lookup:
+        named = named_paths(request.question, sources)
+    else:
+        named = []
+    if named and not any(document_candidate(path) for path in named):
+        return (
+            "A bibliography is not an independent paper. Name the paper "
+            "instead, or ask to inspect the bibliography entries."
+        )
+    if paper_only or not explicit_lookup:
+        sources = [path for path in sources if document_candidate(path)]
+    if (chunks or services is not None) and not sources:
+        return "The project has no eligible indexed document to select."
     known = set(sources)
     hits = named_paths(request.question, sources, authors=True)
     if len(hits) == 1:
@@ -223,8 +262,12 @@ def choose_document(
                 for path, _ in counts.most_common(2)
             ]
 
-        ranked = context.rank(request.text) if context.chunks else []
-        top = ranked[: context.retrieval_count]
+        ranked = []
+        if sources:
+            rank = context.rank if services is None else services.rank
+            ranked = rank(request.text)
+        top = [result for result in ranked if result.chunk.path in known]
+        top = top[: context.retrieval_count]
         preferred = [
             path for path in sources if path.suffix.lower() in prefer
         ]
@@ -249,25 +292,39 @@ def choose_document(
         options += [
             (path, "in this project")
             for path in sorted(
-                sources, key=lambda source: source.name.casefold()
+                sources, key=lambda source: (
+                    source.suffix.lower() not in prefer if allow_unindexed
+                    else False, source.as_posix().casefold()
+                    if allow_unindexed else source.name.casefold(),
+                )
             )
             if path not in listed
             and path not in avoid
-            and (not prefer or path.suffix.lower() in prefer)
+            and (allow_unindexed or not prefer
+                 or path.suffix.lower() in prefer)
         ]
 
     options = options[:_MAX_CHOICES]
-    names = ", ".join(path.name for path, _ in options)
+    names = ", ".join(
+        path.as_posix() if allow_unindexed else path.name
+        for path, _ in options
+    )
     if not options:
         return (
             f"I couldn't tell which file you mean. Name it, for example: "
             f"{example}."
         )
 
+    if allow_unindexed and len(hits) > 1 and context.choose is None:
+        return f"Name one document to read. Matching files: {names}."
+
     if context.choose is not None:
         index = ask_choice(
             question,
-            tuple(f"{path.name} ({why})" for path, why in options),
+            tuple(
+                f"{path.as_posix() if allow_unindexed else path.name} ({why})"
+                for path, why in options
+            ),
             context,
         )
         if index is None:
@@ -406,6 +463,8 @@ def document_scope(
 
     """
 
+    if paper_request(request.question):
+        sources = [path for path in sources if document_candidate(path)]
     named = named_paths(request.question, sources, authors=True)
     indexed = set(sources)
     described = described_sources(

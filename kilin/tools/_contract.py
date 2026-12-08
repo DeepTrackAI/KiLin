@@ -33,6 +33,11 @@ Key Features
     KíLín's services, including optional bounded retrieval, as plain
     callables; complete hybrid ranking remains unchanged.
 
+- **Scoped sources**
+
+    Bind an immutable source view to original passages, ranking, cards,
+    verified raw bytes, and bounded retrieval services.
+
 - **Result**
 
     Answer, evidence fields, and a JSON-compatible summary.
@@ -45,6 +50,14 @@ Key Features
 Module Structure
 ----------------
 
+- ``PLUGIN_API_VERSION`` and ``ToolName``
+
+    Independent API generation and extensible tool identifier type.
+
+- ``Tool`` and ``ToolUse``
+
+    A registration descriptor and an intent's validated settings.
+
 - ``EarlierTurn``
 
     An earlier turn the question points back to.
@@ -53,9 +66,17 @@ Module Structure
 
     What the user asked.
 
-- ``ToolContext``
+- ``ToolContext`` and ``ToolTrace``
 
-    KíLín's services, as a tool may use them.
+    KíLín's services and the tool-facing trace interface.
+
+- ``ToolSourceServices`` and ``require_source_services``
+
+    View-bound source access without unscoped fallback.
+
+- ``check_source_ids``
+
+    Validate a list of distinct role or relation identifiers.
 
 - ``ToolResult``
 
@@ -83,7 +104,7 @@ Module Structure
 
 Examples
 --------
->>> from kilin.tools._contract import ToolRequest, check_int
+>>> from kilin.tools import ToolRequest, check_int
 >>> question = "list every mention of MRI"
 >>> request = ToolRequest(question, question)
 >>> check_int("code.intents.x.tool", {"max_calls": 5}, "max_calls", 10, 1, 50)
@@ -94,21 +115,42 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, Protocol, TypeAlias
+
+from kilin.tools._defaults import load_tool_defaults
+from kilin.tools._model_calls import (
+    ModelCallSettings,
+    load_optional_model_call_settings,
+)
+from kilin.workspace_resources import WorkspaceResource
+from kilin.source_organization import SourceOrganization, _identifier
+from kilin.source_views import (
+    SourceFileState, SourcePolicy, SourceScope, SourceView,
+    validate_source_policy,
+)
 
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
     from kilin.retrievals import CodeGraph, HybridResult
     from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
     from kilin.tools._shared.planning import ToolPlan
-    from kilin.trace_logging import TraceSink
+    from kilin.question_suggestions import Suggestion
 
 __all__ = [
+    "PLUGIN_API_VERSION",
+    "Tool",
+    "ToolName",
+    "ToolUse",
     "EarlierTurn",
     "ToolContext",
+    "ToolSourceServices",
+    "require_source_services",
+    "check_source_ids",
     "ToolRequest",
+    "ToolTrace",
     "ToolResult",
     "ToolRouting",
     "check_bool",
@@ -116,6 +158,11 @@ __all__ = [
     "check_int",
     "reject_unknown",
 ]
+
+
+# The API generation does not track the KíLín distribution version.
+PLUGIN_API_VERSION: Final[int] = 1
+ToolName: TypeAlias = str
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +231,133 @@ class ToolRequest:
     earlier: tuple[EarlierTurn, ...] = ()
 
 
+class ToolTrace(Protocol):
+    """The subset of the conversation trace supported for tool authors.
+
+    The host owns the trace lifetime, persistence, and turn correlation.
+    A disabled trace supports the same operations without writing events.
+
+    """
+
+    @property
+    def include_content(self) -> bool:
+        """Whether the user's trace policy permits content in diagnostics.
+
+        Returns
+        -------
+        bool
+            True when tool diagnostics may include source or prompt text.
+
+        """
+
+        ...
+
+    def emit(
+        self,
+        event_type: str,
+        *,
+        component: str,
+        data: Mapping[str, object] | None = None,
+        status: str = "completed",
+        turn_id: str | None = None,
+    ) -> None:
+        """Record an event through the host's trace sink.
+
+        Parameters
+        ----------
+        event_type: str
+            Nonempty, conventionally dot-separated event name.
+        component: str
+            Nonempty subsystem identifier, normally ``"tool"``.
+        data: Mapping[str, object] | None, optional
+            JSON-compatible diagnostic fields. Defaults to ``None``.
+        status: str, optional
+            Event status. Defaults to ``"completed"``.
+        turn_id: str | None, optional
+            Active turn identifier, normally ``context.trace_turn_id``.
+
+        """
+
+        ...
+
+    def span(
+        self,
+        event_type: str,
+        *,
+        component: str,
+        data: Mapping[str, object] | None = None,
+        turn_id: str | None = None,
+    ) -> AbstractContextManager[str]:
+        """Record the lifetime of an operation and propagate its failures.
+
+        Parameters
+        ----------
+        event_type: str
+            Nonempty operation name, conventionally dot-separated.
+        component: str
+            Nonempty subsystem identifier, normally ``"tool"``.
+        data: Mapping[str, object] | None, optional
+            JSON-compatible diagnostic fields. Defaults to ``None``.
+        turn_id: str | None, optional
+            Active turn identifier, normally ``context.trace_turn_id``.
+
+        Returns
+        -------
+        contextlib.AbstractContextManager[str]
+            Context manager yielding the span identifier.
+
+        """
+
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSourceServices:
+    """Bind source operations to one immutable, host-resolved view.
+
+    Attributes
+    ----------
+    view: SourceView
+        Accepted semantic and physical generation and allowed members.
+    chunks: tuple[Chunk, ...]
+        Original indexed passages for the view's ranking purpose, in
+        physical index order. Raw-only views expose no indexed passages.
+    rank: Callable[[str], list[HybridResult]]
+        Rank only authorized original passages before rank fusion.
+    retrieve: Callable[[RetrievalRequest], RetrievalResult]
+        Bounded retrieval; requests must use this view and its scope.
+    card: Callable[[pathlib.Path], Mapping[str, str] | None]
+        Read indexed metadata for an eligible independent anchor.
+    read_bytes: Callable[[pathlib.Path], bytes]
+        Return content-verified bytes of an evidence or lookup member.
+    validate: Callable[[], None]
+        Reject an operation whose semantic or physical state has changed.
+        Call before publishing any derived output.
+
+    Notes
+    -----
+    The host provides the callbacks. This is a provenance contract for
+    trusted tools, not a sandbox for arbitrary Python plugins.
+
+    """
+
+    view: SourceView
+    chunks: tuple[Chunk, ...]
+    rank: Callable[[str], list[HybridResult]]
+    retrieve: Callable[[RetrievalRequest], RetrievalResult]
+    card: Callable[[Path], Mapping[str, str] | None]
+    read_bytes: Callable[[Path], bytes]
+    validate: Callable[[], None]
+
+    @property
+    def files(self) -> tuple[SourceFileState, ...]:
+        """Return physical member identities, including unindexed files."""
+        names = {path.as_posix() for path in
+                 (*self.view.evidence, *self.view.lookup)}
+        return tuple(item for item in self.view.operation.inventory.files
+                     if item.path.as_posix() in names)
+
+
 @dataclass(frozen=True, slots=True)
 class ToolContext:
     """KíLín's services, as a tool may use them.
@@ -194,11 +368,13 @@ class ToolContext:
         The project folder (``outputs/`` and ``templates/`` live here; see
         ``kilin.tools._shared.outputs`` and the report-summary tool).
     chunks: Sequence[Chunk]
-        Every indexed chunk, in index order.
+        Every indexed chunk, in index order, for physical inventory tools.
+        Scoped consumers use ``source_view`` instead.
     graph: CodeGraph
         The project's code graph (empty without code).
     rank: Callable[[str], list[HybridResult]]
         Ranks every chunk for a text with the fused search channels.
+        This physical service is not appropriate for a scoped operation.
     retrieval_count: int
         The project's retrieval count, for "top results" decisions.
     unsearchable: Callable[[list[pathlib.Path]], list[pathlib.Path]]
@@ -206,7 +382,8 @@ class ToolContext:
         no indexed text (for coverage reports).
     source_files: Callable[[], dict[pathlib.Path, int]]
         Every selected source file (as in the source manifest) with its
-        size in bytes.
+        size in bytes. This is intentionally the full physical inventory.
+        Required callback; returns an empty mapping without selected files.
     ask_router: Callable[[str, str, int], str]
         Asks the router model ``(system, prompt, max_new_tokens)`` with
         thinking off and greedy decoding; the conversation is untouched.
@@ -239,7 +416,7 @@ class ToolContext:
     confirm: Callable[[ToolPlan], str] | None
         Asks the user to confirm a plan and returns ``continue``,
         ``quick``, or ``cancel``; None runs every plan.
-    trace: TraceSink
+    trace: ToolTrace
         The conversation's trace; emit events with ``trace_turn_id``.
     trace_turn_id: str | None
         The turn the tool runs for.
@@ -259,7 +436,7 @@ class ToolContext:
     source_root: pathlib.Path | None, optional
         Saved project source directory. The selected-source reader rejects
         this path when it is outside the project workspace. Defaults to
-        ``None`` for legacy test contexts.
+        ``None`` when no source directory is supplied.
     model_attempt_count: Callable[[], int] | None, optional
         Cumulative number of internal answering-model generation attempts,
         including incomplete attempts and bounded recovery, for this tool
@@ -278,7 +455,7 @@ class ToolContext:
         decoding, such as whether the passages found answer the question;
         the conversation is untouched. None for contexts without it, where
         tools fall back to ``ask_router``. Defaults to ``None``.
-    suggestions: Callable[[], Sequence[object]] | None, optional
+    suggestions: Callable[[], Sequence[Suggestion]] | None, optional
         Returns the project's suggested questions, each with ``intent`` and
         ``question`` (``kilin.question_suggestions.Suggestion``), possibly
         several per intent, without those of the intent being answered;
@@ -287,6 +464,11 @@ class ToolContext:
     fixed_suggestions: tuple[str, ...], optional
         The project type's fixed example requests, for a project without
         sources. Defaults to ``()``.
+    source_view: Callable | None, optional
+        Bind scoped operations to one captured generation for this tool
+        run. None when the host cannot provide these services. A tool
+        requiring them must fail explicitly, not fall back to ``rank`` or
+        ``chunks``.
 
     """
 
@@ -304,7 +486,7 @@ class ToolContext:
     progress: Callable[..., None]
     done: Callable[..., None]
     confirm: Callable[[ToolPlan], str] | None
-    trace: TraceSink
+    trace: ToolTrace
     trace_turn_id: str | None
     write_pdf: Callable[..., int] | None = None
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None
@@ -313,8 +495,51 @@ class ToolContext:
     source_root: Path | None = None
     card: Callable[[Path], Mapping[str, str] | None] | None = None
     ask_check: Callable[[str, str, int], str] | None = None
-    suggestions: Callable[[], Sequence[object]] | None = None
+    suggestions: Callable[[], Sequence[Suggestion]] | None = None
     fixed_suggestions: tuple[str, ...] = ()
+    source_view: (
+        Callable[[SourcePolicy, SourceScope], ToolSourceServices] | None
+    ) = None
+
+
+def require_source_services(
+    context: ToolContext, policy: SourcePolicy = SourcePolicy(),
+    scope: SourceScope = SourceScope(),
+) -> ToolSourceServices:
+    """Request a scoped service, never an implicit physical fallback.
+
+    Parameters
+    ----------
+    context: ToolContext
+        Active tool host services.
+    policy: SourcePolicy, optional
+        Effective source policy, document discovery by default.
+    scope: SourceScope, optional
+        Explicit scope, project-wide by default.
+
+    Returns
+    -------
+    ToolSourceServices
+        Bound source services for this operation.
+
+    Raises
+    ------
+    RuntimeError
+        If the host does not supply the requested policy and scope.
+
+    """
+    bind = getattr(context, "source_view", None)
+    if not callable(bind):
+        raise RuntimeError("Scoped access requires ToolContext.source_view.")
+    result = bind(policy, scope)
+    if not isinstance(result, ToolSourceServices):
+        raise RuntimeError("Host did not return scoped source services.")
+    operation = result.view.operation
+    if (operation.policy != policy or operation.scope.mode != scope.mode
+            or tuple(p.as_posix() for p in operation.scope.paths)
+            != tuple(p.as_posix() for p in scope.paths)):
+        raise RuntimeError("Host returned a different policy or scope.")
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,7 +576,8 @@ class ToolRouting:
     """Routing a tool adds to its intent for one project.
 
     A tool whose use depends on the project's own files (the report
-    templates in ``templates/``) describes them for routing, so a new file
+    templates under ``templates/<tool_name>/``) describes them for routing,
+    so a new file
     is routed to without editing the project type.
 
     Attributes
@@ -366,6 +592,147 @@ class ToolRouting:
 
     cues: tuple[str, ...] = ()
     description: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Tool:
+    """Describe one tool for registration.
+
+    Attributes
+    ----------
+    name: ToolName
+        Name used in project types.
+    summary: str
+        What the tool does, for documentation and listings.
+    parse_settings: Callable[[dict, str], object]
+        Validates the tool's settings from a project type and returns a
+        dataclass with JSON-compatible fields.
+    run: Callable[[object, ToolRequest, ToolContext], ToolResult]
+        Runs the tool with validated settings.
+    follows_up: bool
+        True when the tool works on an earlier answer, so a question
+        routed to it always relates to an earlier turn. Automatic routing
+        omits the tool's intents when no eligible earlier turn exists.
+    follows_up_when: Callable[[str], bool] | None
+        For a tool that works on an earlier answer only for some
+        questions: True for those questions, which then relate to an
+        earlier turn like ``follows_up`` when one exists. Conditional
+        follow-ups remain available without earlier turns and are not
+        ruled out for naming a file.
+    routing: Callable[[object, Path, tuple[object, ...]], ToolRouting | None]
+        Optional ``routing(settings, project_root, others)``: cues and a
+        router description from the project's own files, added to the
+        intent before routing (``with_project_routing``); ``others`` are
+        the settings of the project type's other intents using the same
+        tool, whose cases the routing can leave to them.
+    model_calls: ModelCallSettings
+        Tool-owned policy for internal answering-model calls, available
+        after registration. Absent policies inherit the session.
+    resource_root: pathlib.Path
+        Package directory assigned by the registry, not by the author.
+    workspace_resources: Callable | None
+        Optional declaration of packaged resources for a new project.
+    source_policies: Callable[[object], tuple[SourcePolicy, ...]] | None
+        Optional pure declaration of policies used by validated settings.
+        The core validates their identifiers against the project type and
+        the project's accepted vocabulary before running the tool.
+    version: str
+        Required independent implementation version (SemVer 2.0.0).
+    api_version: int
+        Required integer API generation implemented by the tool,
+        validated against the supported generation during registration.
+
+    """
+
+    name: ToolName
+    summary: str
+    parse_settings: Callable[[dict, str], object]
+    run: Callable[[object, ToolRequest, ToolContext], ToolResult]
+    follows_up: bool = False
+    follows_up_when: Callable[[str], bool] | None = None
+    routing: (
+        Callable[[object, Path, tuple[object, ...]], ToolRouting | None]
+        | None
+    ) = None
+    workspace_resources: (
+        Callable[[object], tuple[WorkspaceResource, ...]] | None
+    ) = None
+    source_policies: (
+        Callable[[object], tuple[SourcePolicy, ...]] | None
+    ) = None
+    version: str = field(kw_only=True)
+    api_version: int = field(kw_only=True)
+
+    @property
+    def resource_root(self) -> Path:
+        """Return the package root assigned by the registry.
+
+        Returns
+        -------
+        pathlib.Path
+            Absolute directory containing this registered tool's resources.
+
+        Raises
+        ------
+        RuntimeError
+            If the descriptor has not been bound to an installed package.
+
+        """
+
+        raise RuntimeError(f"Tool {self.name!r} is not registered.")
+
+    @property
+    def model_calls(self) -> ModelCallSettings:
+        """Return the registered tool's validated internal thinking policy.
+
+        Returns
+        -------
+        ModelCallSettings
+            Cached policy from this tool's own packaged defaults.
+
+        """
+
+        return load_optional_model_call_settings(
+            self.resource_root / "defaults.json"
+        )
+
+    @property
+    def internal_defaults(self) -> dict[str, object]:
+        """Return the tool's packaged defaults other than ``SETTINGS``.
+
+        These sections, such as ``MODEL_CALLS`` or ``ESTIMATES``, belong to
+        the tool: project types and users cannot change them.
+
+        Returns
+        -------
+        dict[str, object]
+            The sections by name, empty when the tool has no defaults file.
+
+        """
+
+        path = self.resource_root / "defaults.json"
+        if not path.is_file():
+            return {}
+        defaults = load_tool_defaults(path)
+        defaults.pop("SETTINGS", None)
+        return defaults
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUse:
+    """An intent's tool with its validated settings.
+
+    Attributes
+    ----------
+    name: ToolName
+        The tool.
+    settings: object
+        The tool's settings dataclass, such as ``ScanSettings``.
+
+    """
+
+    name: ToolName
+    settings: object
 
 
 def reject_unknown(where: str, data: dict, known: Collection[str]) -> None:
@@ -506,3 +873,60 @@ def check_choice(
         )
 
     return value
+
+
+def check_source_ids(
+    where: str, data: Mapping[str, object], key: str,
+    default: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Read distinct role or relation identifiers without normalization.
+
+    Parameters
+    ----------
+    where: str
+        Diagnostic location of the settings.
+    data: Mapping[str, object]
+        Raw JSON-compatible tool settings.
+    key: str
+        Setting containing a list of identifiers.
+    default: tuple[str, ...], optional
+        Immutable value used when the key is absent. Defaults to empty.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Ordered identifiers. Vocabulary validation occurs separately.
+
+    """
+    values = data.get(key, default)
+    if not isinstance(values, (list, tuple)):
+        raise ValueError(f"{where}.{key} requires a list of identifiers.")
+    result = tuple(_identifier(value, f"{where}.{key}") for value in values)
+    if len(set(result)) != len(result):
+        raise ValueError(f"{where}.{key} contains duplicate identifiers.")
+    return result
+
+
+def _validate_tool_policies(
+    tool: Tool, settings: object, organization: SourceOrganization,
+) -> None:
+    """Validate the policies declared by a tool's effective settings.
+
+    Parameters
+    ----------
+    tool: Tool
+        Registered descriptor, with optional policy declaration.
+    settings: object
+        Validated settings from the type or project overrides.
+    organization: SourceOrganization
+        Vocabulary for the configuration boundary being checked.
+
+    """
+    if tool.source_policies is not None:
+        policies = tool.source_policies(settings)
+        if not isinstance(policies, tuple) or any(
+            not isinstance(policy, SourcePolicy) for policy in policies
+        ):
+            raise ValueError(f"{tool.name}: invalid source policies.")
+        for policy in policies:
+            validate_source_policy(policy, organization)

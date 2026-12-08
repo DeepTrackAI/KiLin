@@ -16,8 +16,8 @@ Where nobody can be asked (notebooks, scripts), a guessed paper is named
 at the end of the answer.
 
 Passages that do not fit the token budget are left out, so a long paper is
-summarized from part of its text. The first passage is always included,
-even when it alone is larger than the budget.
+summarized from part of its text. A passage exceeding the remaining
+aggregate budget is omitted.
 
 Key Features
 ------------
@@ -74,10 +74,14 @@ from typing import Final
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.citations import inspect_citations
-from kilin.tools._shared.document_notes import answer_citations
-from kilin.tools._shared.choose_document import choose_document
-from kilin.tools.paper_overview import _configuration as _config
-from kilin.tools._contract import (
+from kilin.tools._shared.group_reading import (
+    choose_group, reading_policy,
+)
+from kilin.tools import (
+    SourcePolicy, check_source_ids,
+)
+from . import _configuration as _config
+from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -86,6 +90,7 @@ from kilin.tools._contract import (
 )
 
 __all__ = [
+    "source_policies",
     "OverviewSettings",
     "overview_prompt",
     "parse_settings",
@@ -106,9 +111,19 @@ class OverviewSettings:
     max_tokens: int
         Most estimated tokens of the paper given to the model (1000-20000).
 
+    target_roles: tuple[str, ...]
+        Eligible anchor roles; empty means unrestricted.
+    evidence_roles: tuple[str, ...]
+        Eligible related evidence roles; empty means unrestricted.
+    related_evidence: tuple[str, ...]
+        Accepted relation identifiers to expand; empty reads only the anchor.
+
     """
 
     max_tokens: int = _config.DEFAULT_MAX_TOKENS
+    target_roles: tuple[str, ...] = _config.DEFAULT_TARGET_ROLES
+    evidence_roles: tuple[str, ...] = _config.DEFAULT_EVIDENCE_ROLES
+    related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
 
 
 def parse_settings(data: dict, where: str) -> OverviewSettings:
@@ -133,14 +148,38 @@ def parse_settings(data: dict, where: str) -> OverviewSettings:
 
     """
 
-    reject_unknown(where, data, ("max_tokens",))
+    reject_unknown(where, data, (
+        "max_tokens", "target_roles", "evidence_roles", "related_evidence",
+    ))
 
     defaults = OverviewSettings()
     return OverviewSettings(
         max_tokens=check_int(
             where, data, "max_tokens", defaults.max_tokens, 1000, 20000
         ),
+        target_roles=check_source_ids(
+            where, data, "target_roles", defaults.target_roles
+        ),
+        evidence_roles=check_source_ids(
+            where, data, "evidence_roles", defaults.evidence_roles
+        ),
+        related_evidence=check_source_ids(
+            where, data, "related_evidence", defaults.related_evidence
+        ),
     )
+
+
+def source_policies(settings: OverviewSettings) -> tuple[SourcePolicy, ...]:
+    """Declare the reading policy for accepted vocabulary validation.
+
+    Parameters
+    ----------
+    settings: OverviewSettings
+        Validated settings for this tool.
+
+    """
+    return (reading_policy(settings.target_roles, settings.evidence_roles,
+                           settings.related_evidence),)
 
 
 def overview_prompt(
@@ -170,14 +209,17 @@ def overview_prompt(
     """
 
     system = (
-        "You summarize one scientific paper for KíLín from passages of "
-        "it. Use only the passages, cite them like [3], and never add "
+        "You summarize a chosen document for KíLín from its passages and "
+        "explicitly permitted related evidence. Distinguish the physical "
+        "sources; never attribute a related passage to the anchor. "
+        "Use only the passages, cite them like [3], and never add "
         "results they do not state."
     )
     listed = "\n\n".join(
-        f"[{number}] {chunk.text.strip()}" for number, chunk in passages
+        f"Source: {chunk.path.as_posix()}\n[{number}] {chunk.text.strip()}"
+        for number, chunk in passages
     )
-    user = f"""Passages of {name}, in reading order:
+    user = f"""Passages for {name}, in physical source order:
 
 {listed}
 
@@ -213,44 +255,57 @@ def run(
     """
 
     context.progress("Finding the paper")
-    chosen = choose_document(
-        request,
-        context,
+    chosen = choose_group(
+        request, context, source_policies(settings)[0],
         question="Which paper should I summarize?",
         example="give me a short summary of smith2020.pdf",
         prefer=(".pdf",),
+        paper_only=True,
     )
     summary: dict[str, object] = {"name": "paper_overview"}
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
-    path, reason, guessed = chosen
+    path, reason, guessed = chosen.anchor, chosen.reason, chosen.guessed
     summary.update(
         {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
     )
 
-    # The opening passages first, then the best-ranked ones, while they fit
-    # the budget; the first passage is always taken.
-    paper = [chunk for chunk in context.chunks if chunk.path == path]
+    # Anchor openings first, then rank within the chosen physical members.
+    paper = chosen.chunks
     order = {chunk.identifier: index for index, chunk in enumerate(paper)}
     ranked = [
         order[result.chunk.identifier]
-        for result in context.rank(request.question)
+        for result in (chosen.services.rank(request.question) if paper
+                       else ())
         if result.chunk.identifier in order
     ]
     picked: list[int] = []
     used = 0
-    for index in list(range(_OPENING_PASSAGES)) + ranked:
+    opening = [i for i, chunk in enumerate(paper) if chunk.path == path]
+    for index in opening[:_OPENING_PASSAGES] + ranked + list(
+        range(len(paper))
+    ):
         if index >= len(paper) or index in picked:
             continue
         size = estimate_tokens(paper[index].text)
-        if picked and used + size > settings.max_tokens:
+        if used + size > settings.max_tokens:
             continue
         picked.append(index)
         used += size
     chunks = [paper[index] for index in sorted(picked)]
+    summary["member_coverage"] = chosen.coverage(picked)
+    summary["reading_complete"] = all(
+        row["complete"] for row in summary["member_coverage"]
+    )
+    notice = chosen.notice(picked)
+    if not chunks:
+        context.done("No fitting indexed passages", evidence_count=0)
+        return ToolResult("No fitting indexed passages to read. " + notice,
+                          (), summary)
+    chosen.validate()
     context.done(
-        f"Read {len(chunks)} passages of {path.name}",
+        f"Read {len(chunks)} passages for {path.name}",
         evidence_count=len(chunks),
     )
 
@@ -260,7 +315,12 @@ def run(
         list(enumerate(chunks, start=1)),
         request.guidance,
     )
+    if notice:
+        prompt += "\n\n" + notice
     answer = context.write(system, prompt, None)
+    chosen.validate()
+    if notice:
+        answer += "\n\n*" + notice + "*"
     citation_report = inspect_citations(answer, len(chunks))
     summary["invalid_citations"] = list(citation_report.invalid_numbers)
     if citation_report.invalid_groups:

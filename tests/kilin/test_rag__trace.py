@@ -13,11 +13,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import warnings
 from kilin import rag
+from kilin.llm._backends import BackendResult
 from kilin.conversation_format import CONVERSATION_SESSION_KEY
+from kilin.conversation_memory.inspection import read_memory_summaries
+from kilin.conversations import ConversationStore
 from kilin.project_type import Intent, RETRIEVAL_MODE_NONE
 from kilin.tools import ToolUse
 from kilin.trace_logging import (
@@ -28,6 +32,7 @@ from kilin.trace_logging import (
     TraceLogger,
 )
 
+from tests.kilin._llm_fakes import fake_chat
 from tests.kilin._rag_support import (
     _answer_patches,
     _intent,
@@ -93,6 +98,139 @@ class TestRAGTraceIntegration(unittest.TestCase):
                 phase_callback=phase_callback,
             )
 
+    def _memory_summary_references(self, conversation_id):
+        """Request summaries by the actual committed checkpoint UUIDs."""
+
+        turns = self._conversation()["resume_state"]["turns"]
+        return [{
+            "turn_uuid": turn["conversation_turn_uuid"],
+            "role": "assistant",
+            "origins": [{
+                "conversation_id": conversation_id, "turn_number": number,
+            }],
+        } for number, turn in enumerate(turns, 1)]
+
+    def test_memory_summary_after_cancelled_attempt(self):
+        """Cancelled diagnostic turns must not shift saved summaries."""
+
+        store = ConversationStore(self.root)
+        info = store.create()
+        self.session.conversation_path = store.state_path(info)
+        trace = self._bind_trace()
+        chat = self.session.chat_session
+        chat.reply.side_effect = rag.GenerationCancelled("Stopped")
+        with self.assertRaises(rag.GenerationCancelled):
+            self._ask_with_real_save("Cancelled attempt", _intent())
+        self.assertEqual(self.session.turns, [])
+        chat.reply.side_effect = None
+        chat.reply.return_value = "First committed answer about optics."
+        self._ask_with_real_save("First question", _intent())
+        chat.reply.return_value = "Second committed answer about proteins."
+        self._ask_with_real_save("Second question", _intent())
+        trace.close()
+        self.assertEqual(list(self._conversation()["turns"]), [
+            "turn_0001", "turn_0002", "turn_0003",
+        ])
+        references = self._memory_summary_references(info.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(store, references)
+        ], [
+            "First committed answer about optics.",
+            "Second committed answer about proteins.",
+        ])
+
+    def test_memory_summary_after_failed_checkpoint(self):
+        """Ignore the generated summary for an answer that was not saved."""
+
+        store = ConversationStore(self.root)
+        info = store.create()
+        self.session.conversation_path = store.state_path(info)
+        trace = self._bind_trace()
+        chat = self.session.chat_session
+        chat.reply.return_value = "First saved answer."
+        self._ask_with_real_save("First question", _intent())
+        chat.reply.return_value = "Generated but not committed."
+        with patch.object(
+            trace, "update_conversation", side_effect=OSError("no space"),
+        ):
+            with self.assertRaisesRegex(OSError, "no space"):
+                self._ask_with_real_save("Failed checkpoint", _intent())
+        self.assertEqual(len(self.session.turns), 1)
+        chat.reply.return_value = "Second saved answer."
+        self._ask_with_real_save("Successful retry", _intent())
+        trace.close()
+        failed = self._conversation()["turns"]["turn_0002"]
+        self.assertTrue(any(
+            op.get("details", {}).get("summary") == (
+                "Generated but not committed."
+            ) for op in failed["stages"]["01_question"]["operations"].values()
+        ))
+        references = self._memory_summary_references(info.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(store, references)
+        ], ["First saved answer.", "Second saved answer."])
+
+    def test_memory_summary_on_branch_with_local_diagnostics(self):
+        """An inherited turn cannot borrow a branch's first new summary."""
+
+        store = ConversationStore(self.root)
+        parent = store.create()
+        self.session.conversation_path = store.state_path(parent)
+        trace = self._bind_trace()
+        self.session.chat_session.reply.return_value = "Parent answer."
+        self._ask_with_real_save("Parent question", _intent())
+        trace.close()
+        branch = store.create(
+            branch_from=parent.conversation_id, turn_count=1,
+        )
+        path = store.state_path(branch)
+        self.session = _session(self.root)
+        next_trace = TraceLogger(
+            TraceConfig(enabled=True, output_path=path),
+            default_directory=self.root,
+        )
+        self.addCleanup(next_trace.close)
+        self.session.switch_conversation(path, trace=next_trace)
+        self.session.chat_session.reply.return_value = "Branch answer."
+        self._ask_with_real_save("Branch question", _intent())
+        next_trace.close()
+        self.assertEqual(list(self._conversation()["turns"]), ["turn_0001"])
+        references = self._memory_summary_references(branch.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(store, references)
+        ], ["Parent answer.", "Branch answer."])
+
+    def test_memory_summary_reopening_previously_untraced_conversation(self):
+        """Resolve new diagnostic operations after an untraced checkpoint."""
+
+        store = ConversationStore(self.root)
+        info = store.create()
+        path = store.state_path(info)
+        self.session.conversation_path = path
+        self.session.chat_session.reply.return_value = "Untraced answer."
+        self._ask_with_real_save("Untraced question", _intent())
+        self.assertEqual(self._conversation()["turns"], {})
+        self.session = _session(self.root)
+        trace = TraceLogger(
+            TraceConfig(enabled=True, output_path=path),
+            default_directory=self.root,
+        )
+        self.addCleanup(trace.close)
+        self.session.switch_conversation(path, trace=trace)
+        self.session.chat_session.reply.return_value = "Traced answer."
+        self._ask_with_real_save("Traced question", _intent())
+        trace.close()
+        self.assertEqual(list(self._conversation()["turns"]), ["turn_0001"])
+        references = self._memory_summary_references(info.conversation_id)
+        reopened = ConversationStore(self.root)
+        self.assertEqual(reopened.ensure().conversation_id,
+                         info.conversation_id)
+        self.assertEqual([
+            item["text"] for item in read_memory_summaries(
+                reopened, references,
+            )
+        ], ["Untraced answer.", "Traced answer."])
+
     def test_full_trace_persists_metadata_and_checkpoint(
         self,
     ) -> None:
@@ -146,6 +284,205 @@ class TestRAGTraceIntegration(unittest.TestCase):
             "Sensitive question",
         )
         self.assertFalse(trace.output_path.with_suffix(".json.tmp").exists())
+
+    def test_automatic_budget_commits_and_restores_settings(self) -> None:
+        """Run both backend paths through a real reply and checkpoint."""
+
+        for backend in ("mlx", "torch"):
+            with self.subTest(backend=backend):
+                session = _session(self.root)
+                self.session = session
+                session.backend = backend
+                session.conversation_path = (
+                    self.root / "logs" / "traces"
+                    / f"conversation_auto_{backend}.json"
+                )
+                trace = self._bind_trace()
+                chat = fake_chat(
+                    model_id="chat-model", backend=backend, temperature=0.2,
+                    max_new_tokens=128, trace=trace,
+                    block_unrequested_cjk=False,
+                )
+                session.chat_session = chat
+                # Use nested configuration even without MLX runtime
+                # arguments, as in the original automatic-budget failure.
+                config = {"text_config": {"max_position_embeddings": 32}}
+                chat.llm._runtime.model = SimpleNamespace(config=config)
+                if backend == "mlx":
+                    chat.llm._runtime.mlx_config = config
+                chat.llm._runtime.tokenizer = Mock()
+                chat.llm._runtime.tokenizer.apply_chat_template.side_effect = (
+                    lambda *args, **options: [1, 2, 3]
+                    if options["tokenize"] else "Rendered prompt"
+                )
+                chat.llm._runtime.tokenizer.encode.return_value = [4]
+
+                def generate(tokens, settings, call):
+                    """Return a complete answer using the resolved limit."""
+                    self.assertEqual(tokens, [1, 2, 3])
+                    self.assertEqual(settings.max_new_tokens, 29)
+                    return BackendResult("Complete answer.", "stop")
+
+                with (
+                    _answer_patches(session, _intent()) as mocks,
+                    patch.object(chat.llm._runtime, "generate",
+                                 side_effect=generate) as reply,
+                ):
+                    mocks.save.side_effect = lambda **options: (
+                        rag.RAGSession._save_conversation(session, **options)
+                    )
+                    answer = session.ask(
+                        "Question", use_router=False,
+                        generation_settings={"max_new_tokens": None},
+                    )
+                reply.assert_called_once()
+                self.assertEqual(answer, "Complete answer.")
+                self.assertEqual(len(session.turns), 1)
+                turn = session.turns[0]
+                self.assertEqual(turn.answer, answer)
+                self.assertIsNone(turn.parameters["max_new_tokens"])
+                label = (
+                    "Model: chat-model "
+                    "(thinking requested: off, thinking text: absent, "
+                    "T=0.2, max tokens: Auto)"
+                )
+                self.assertEqual(turn.parameters["model_summary"], label)
+                saved = self._conversation()["resume_state"]["turns"][0]
+                self.assertEqual(saved["answer"], answer)
+                self.assertIsNone(saved["parameters"]["max_new_tokens"])
+                self.assertIs(saved["parameters"]["thinking_observed"], False)
+                self.assertEqual(saved["parameters"]["model_summary"], label)
+                self.assertEqual(saved["parameters"]["finish_reason"],
+                                 "stop")
+
+                # The historical Auto request must not replace the current
+                # project allowance when reopening the saved conversation.
+                chat.configure_generation({"max_new_tokens": 128})
+                reopened = session.switch_conversation(
+                    session.conversation_path, trace=trace,
+                )
+                self.assertEqual(reopened, [turn])
+                self.assertEqual(chat.max_new_tokens, 128)
+                self.assertEqual(chat.messages[-1]["content"], answer)
+
+    def test_project_generation_metadata_survives_checkpoint_and_reopen(self):
+        """Persist real LLM observations for complete and repetitive calls."""
+
+        for backend in ("mlx", "torch"):
+            with self.subTest(backend=backend):
+                root = self.root / backend
+                session = _session(root)
+                self.session = session
+                session.backend = backend
+                session.conversation_path.parent.mkdir(parents=True)
+                trace = self._bind_trace()
+                chat = fake_chat(
+                    model_id="chat-model", backend=backend,
+                    temperature=0.2, max_new_tokens=1024, trace=trace,
+                    block_unrequested_cjk=False,
+                )
+                self.addCleanup(chat.llm.close)
+                session.chat_session = chat
+                session.project.profile.thinking = True
+                session.project.profile.max_new_tokens = 1024
+                chat.bind_project_generation(
+                    root, session.project.profile.answer_settings(),
+                )
+                # Keep a recognized and a retired override in the record.
+                # The latter is diagnostic only and must survive serialization.
+                record = {chat.model_id: {backend: {"thinking": {
+                    "top_p": 0.9, "retired_parameter": 1,
+                }}}}
+                (root / "llm_settings.json").write_text(
+                    json.dumps(record), encoding="utf-8",
+                )
+                tokenizer = chat.llm._runtime.tokenizer
+                tokenizer.get_added_vocab.return_value = {
+                    "<think>": 100, "</think>": 101,
+                }
+                tokenizer.apply_chat_template.side_effect = (
+                    lambda *args, **options: [1, 2, 3]
+                    if options["tokenize"] else "Prompt <think>"
+                )
+                tokenizer.encode.return_value = [4]
+
+                def generate(tokens, settings, call):
+                    """Emit a successful answer followed by a detected loop."""
+
+                    if not session.turns:
+                        call.repetition.observe(101)
+                        return BackendResult(
+                            "Reason</think>Complete answer.", "stop", 5,
+                        )
+                    for _ in range(640):
+                        if call.repetition.observe(3):
+                            break
+                    self.assertTrue(call.repetition.detected)
+                    return BackendResult("Repeated draft", "repetition", 640)
+
+                with patch.object(chat.llm._runtime, "generate",
+                                  side_effect=generate) as reply:
+                    first = self._ask_with_real_save("First", _intent())
+                    second = self._ask_with_real_save("Second", _intent())
+                self.assertEqual(reply.call_count, 2)
+                self.assertIn("Complete answer.", first)
+                self.assertIn("repetitive thinking", second)
+                saved = self._conversation()["resume_state"]["turns"]
+                self.assertEqual(len(saved), 2)
+                for turn, stored in zip(session.turns, saved):
+                    self.assertEqual(turn.parameters, stored["parameters"])
+                    project = stored["parameters"]["generation_project"]
+                    self.assertEqual(project["saved_override_keys"],
+                                     ["retired_parameter", "top_p"])
+                    self.assertTrue(project["diagnostics"])
+                    repetition = stored["parameters"]["generation_repetition"]
+                    self.assertEqual(repetition["policy"]["patterns"],
+                                     [[3, 4], [8, 3], [16, 2]])
+                self.assertFalse(saved[0]["parameters"][
+                    "generation_repetition"]["detected"])
+                self.assertTrue(saved[1]["parameters"][
+                    "generation_repetition"]["detected"])
+                self.assertEqual(saved[1]["parameters"]["completion"][
+                    "reason"], "repetition")
+                self.assertEqual(saved[1]["parameters"]["incomplete_thinking"],
+                                 "Repeated draft")
+                turns = session.switch_conversation(
+                    session.conversation_path, trace=trace,
+                )
+                self.assertEqual(len(turns), 2)
+                self.assertEqual(rag.history_messages(turns, [1, 2]), [
+                    {"role": "user", "content": "First"},
+                    {"role": "assistant", "content": "Complete answer."},
+                ])
+
+    def test_automatic_budget_preserves_incomplete_and_tool_turns(self):
+        """Commit failure notices and tool answers with Auto metadata."""
+
+        self._bind_trace()
+        chat = self.session.chat_session
+        chat.max_new_tokens = None
+        chat.reply.return_value = "Partial answer"
+        chat.last_finish_reason = "length"
+        answer = self._ask_with_real_save("Truncated question", _intent())
+        first = self.session.turns[0]
+        self.assertIn("No reliable result", answer)
+        self.assertEqual(first.parameters["incomplete_answer"],
+                         "Partial answer")
+        self.assertEqual(first.parameters["completion"]["status"],
+                         "incomplete")
+        intent = _intent(
+            RETRIEVAL_MODE_NONE,
+            tool=ToolUse("project_inventory", object()),
+        )
+        self.assertEqual(self._ask_with_real_save("Inventory", intent),
+                         "tool answer")
+        saved = self._conversation()["resume_state"]["turns"]
+        self.assertEqual(len(saved), 2)
+        for turn in saved:
+            self.assertIsNone(turn["parameters"]["max_new_tokens"])
+            self.assertIn("max tokens: Auto",
+                          turn["parameters"]["model_summary"])
+        chat.reply.assert_called_once()
 
     def test_trace_keeps_question_and_related_turn_operations(
         self,

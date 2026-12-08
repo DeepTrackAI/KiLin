@@ -1,0 +1,67 @@
+{
+  "version": "0.1.0",
+  "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "notes",
+      "data",
+      "supporting"
+    ],
+    "default_role": "notes",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      }
+    },
+    "automatic_rules": []
+  },
+  "display_name": "Tutorial Research Notes",
+  "description": "Review experimental notes and propose clearly labeled hypotheses.",
+  "extensions": [".md", ".txt"],
+  "max_file_bytes": 2000000,
+  "retrieval_instruction": "Find observations, methods, limitations, and evidence relevant to the question.",
+  "system_prompt": "Distinguish observations in project sources from interpretations and proposed hypotheses. Cite evidence immediately after supported claims. State when the supplied evidence is insufficient. Never invent measurements or references.",
+  "answer_guidance": "Use concise scientific language. Make uncertainty explicit.",
+  "history": {
+    "recent_turns": 0,
+    "exclude_disliked_answers": true
+  },
+  "conversation_memory": {
+    "enabled": false,
+    "questions": "none",
+    "answers": "none",
+    "max_hits": 4,
+    "max_tokens": 2000
+  },
+  "capabilities": {
+    "code_graph": false
+  },
+  "generation": {
+    "thinking": false,
+    "temperature": 0.2
+  },
+  "default_intent": "evidence",
+  "intents": {
+    "evidence": {
+      "description": "Summarize or compare the recorded evidence and its limitations.",
+      "system_prompt": "Answer from supplied evidence only. Distinguish recorded results from interpretations. If an answer cannot be supported, say what information is missing.",
+      "history": {"policy": "none"},
+      "retrieval": {"mode": "search"},
+      "shortcuts": ["summarize the recorded evidence"]
+    },
+    "hypotheses": {
+      "description": "Propose testable hypotheses or follow-up experiments, distinguishing proposals from evidence.",
+      "system_prompt": "First identify relevant observations with citations. Then label every proposed hypothesis as a hypothesis, explain its rationale, and suggest a test. Do not present proposals as established findings.",
+      "history": {"policy": "none"},
+      "retrieval": {"mode": "search"},
+      "shortcuts": ["propose testable hypotheses"]
+    }
+  },
+  "suggestions": [
+    "Summarize the recorded evidence.",
+    "Propose testable hypotheses."
+  ]
+}

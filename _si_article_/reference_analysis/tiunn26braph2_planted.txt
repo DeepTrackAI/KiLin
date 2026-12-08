@@ -1,0 +1,721 @@
+SoftwareX 35 (2026) 102791 
+
+Contents lists available at ScienceDirect
+
+SoftwareX
+
+journal homepage: www.elsevier.com/locate/softx
+
+Original Software Publication
+
+BRAPH 2: A flexible, open-source, reproducible, community-oriented, 
+easy-to-use framework for network analyses in neurosciences
+
+Io̍ k-uí Tiunn a,1 , Blanca Zufiria-Gerbol´es b,1, Emiliano G´omez-Ruiz a, Anna Canal-Garcia b,  
+Hang Zhao a, Mite Mijalkov b, Joana B. Pereira b,*, Giovanni Volpe a,c,*
+a Department of Physics, University of Gothenburg, Gothenburg, Sweden
+b Department of Clinical Neuroscience, Division of Neuro, Karolinska Institutet, Stockholm, Sweden
+c Science for Life Laboratory, Department of Physics, University of Gothenburg, Gothenburg, Sweden
+
+A R T I C L E  I N F O
+
+A B S T R A C T
+
+Keywords:
+Network analyses
+Neuroscience
+Deep learning
+Specialized distributions
+Custom pipelines
+Reproducibility
+
+1. Metadata
+
+As network analyses in neuroscience continue to grow in both complexity and size, flexible methods are urgently 
+needed  to  provide  unbiased,  reproducible  insights  into  brain  function.  BRAPH  2  is  a  versatile,  open-source 
+framework  that  meets  this  challenge  by  offering  streamlined  workflows  for  advanced  statistical  models  and 
+deep  learning,  while  supporting  community-oriented  extension,  reuse,  and  sharing.  Through  its  Genesis 
+compiler,  users  can  build  specialized  distributions  with  custom  pipelines,  ensuring  flexibility  and  scalability 
+across  diverse  research  domains.  These  capabilities  support  reproducibility  and  accelerate  discovery  in 
+neuroscience.
+
+Nr
+C1
+C2
+
+C3
+
+C4
+
+C5
+C6
+
+C7
+
+C8
+
+C9
+
+Code metadata description
+Current code version
+Permanent link to code/repository 
+used for this code version
+Permanent link to reproducible 
+capsule
+Legal code license
+
+Code versioning system used
+Software code languages, tools and 
+services used
+Compilation requirements, 
+operating environments and 
+dependencies
+If available, link to developer 
+documentation/manual
+Support email for questions
+
+Metadata
+v2.0.1
+https://github.com/braph-softwar 
+e/BRAPH-2
+https://codeocean.com/caps 
+ule/6589176/tree/v1
+Creative Commons Attribution 4.0 
+International (CC-BY-4.0)
+Git
+MATLAB, C++
+
+MATLAB; MinGW C/C++ compiler for 
+Windows as a MATLAB Add-On for 
+compiling MEX files
+https://github.com/braph-software/B 
+RAPH-2/tree/develop/tutorials
+Giov
+
+2. Motivation and significance
+
+In  recent  years,  network  analyses  have  rapidly  gained  traction  in 
+neurosciences,  linking  multiple  brain  regions,  clinical  scores,  and 
+
+biomarkers to reveal system-wide interactions that often remain hidden 
+when single variables are studied in isolation [1–4]. This approach is 
+reshaping neurology, psychiatry, and cognitive sciences, driven by the 
+promise of new tools for disease diagnosis, improved treatment moni-
+toring, and deeper insights into how the brain functions.
+
+The  growing  availability  of  large-scale,  multimodal  datasets  has 
+made network analysis increasingly complex [5–7]. Initiatives such as 
+the UK Brain Biobank [8], the Human Connectome Project (HCP) [9], 
+and the ENIGMA Consortium [10] have generated large neuroimaging 
+datasets  together  with  omics  and  clinical  data  [5–7].  Although  many 
+software  tools  exist  for  handling  these  datasets,  implementing  new 
+robust, reproducible, and traceable features remains a significant chal-
+lenge [11]. These features require rigorous unit testing, the ability to 
+trace  outcomes  back  to  original  sources,  continuous  progress  moni-
+toring, and the development of user-friendly interfaces—tasks that often 
+demand far more time and resources than creating core functionalities. 
+Adopting  standardized,  containerized  environments  and  automated 
+testing frameworks can enhance reproducibility and traceability [12], 
+but integrating these practices into research-oriented software is com-
+plex and time-consuming. As a result, research groups often prioritize 
+the  rapid  development  of  new  techniques  at  the  expense  of  software 
+quality, reproducibility, and long-term maintenance.
+
+* Corresponding authors.
+
+E-mail addresses: joana.pereira@ki.se (J.B. Pereira), giovanni.volpe@gu.se (G. Volpe). 
+
+1 These authors contributed equally to this work.
+
+https://doi.org/10.1016/j.softx.2026.102791
+Received 22 March 2026; Received in revised form 27 May 2026; Accepted 8 June 2026  
+Available online 12 June 2026 
+2352-7110/© 2026 The Authors. Published by Elsevier B.V. This is an open access article under the CC BY license ( http://creativecommons.org/licenses/by/4.0/ ). 
+
+I.-u. Tiunn et al.                                                                                                                                                                                                                                 
+
+SoftwareX 35 (2026) 102791 
+
+Many free and open-source software platforms for brain connectivity 
+analysis exist, such as the Brain Connectivity Toolbox [13], eConnec-
+tome [14], GAT [25], CONN [16], BrainNet Viewer [20], GRETNA [15], 
+and BRAPH 1 [19]. A reference table comparing BRAPH 2 with these 
+related software platforms is provided in the Supplementary Material. 
+While  these  tools  provide  essential  functions  such  as  data  import, 
+network measures, and visualization, most focus on specific tasks. This 
+fragmentation  can  make  it  difficult  to  build  full  workflows  without 
+manual intervention, increasing the risk of mistakes and bias. Moreover, 
+rapid advances in computational modeling and AI demand continuous 
+software updates, which can delay the integration of new methods. This 
+challenge  also  reflects  broader  machine  learning  operations  (MLOps) 
+concerns  in  healthcare,  where  ML  workflows  increasingly  require 
+reproducibility, maintainability, and long-term reliability [20,21]. As a 
+result, researchers face difficulties in adopting cutting-edge analyses in a 
+manner  that  ensures  consistency,  transparency,  and  easy  verification 
+across  studies,  slowing  scientific  progress  and  potentially  introducing 
+mistakes.
+
+BRAPH  2  addresses  these  challenges  by  combining  a  user-friendly 
+environment  for  network  analysis  with  a  software-generating  frame-
+work. Compared with BRAPH 1, it adds multiplex graph analysis, deep 
+learning pipelines, and Genesis-based generation of reusable pipelines 
+and specialized distributions. Unlike tools focused mainly on individual 
+analysis steps, BRAPH 2 centers on its Genesis module, which compiles 
+structured  element  descriptions  into  executable  MATLAB  classes, 
+graphical user interfaces (GUIs), and unit tests, thereby supporting in-
+tegrated statistical testing and reproducible workflows. Users can create 
+custom elements to extend both pipelines and GUIs without extensive 
+coding. For example, BRAPH 2 has been used to implement a recursive 
+feature  elimination  pipeline  for  deep  learning  [3]  and  a  standalone 
+distribution  for  reservoir  computing  to  study  brain  network  memory 
+capacity  [22]. Written in MATLAB, BRAPH 2 is portable across oper-
+ating systems and supports multiple data types beyond brain imaging. 
+During development, we also created specialized pipelines for yeast-cell 
+synchronization [24] and dendritic spine loss in postmortem brain tissue 
+[18], illustrating its flexibility across domains.
+
+3. Software description
+
+BRAPH 2 supports network analysis at three complementary levels: a 
+standard distribution with ready-to-use pipelines, custom pipelines built 
+by extending the framework, and standalone  specialized distributions 
+that combine user-defined elements with selected standard components. 
+This structure supports no-code analyses for domain scientists, workflow 
+extension  for  advanced  users,  and  development  of  new  methods  for 
+developers.  By  using  a  structured  configuration  system  and  modular 
+design,  Genesis  simplifies  the  addition  of  new  graph  types,  analysis 
+pipelines, and user interface elements, making it easier to develop and 
+share specialized analytical tools.
+
+3.1. Software architecture
+
+To create a custom BRAPH 2 distribution, users define their desired 
+components —  such as graph types, measures, analyses, and GUI ele-
+ments — within a configuration file (braph2newdistribution_config.m) 
+(Fig. 1a). Alongside this, custom *.gen.m scripts describe the behavior 
+and properties of each element. The Genesis module then compiles these 
+inputs through a step-by-step workflow (Fig. 1b): 
+
+• Directory  Setup:  Establishes  the  folder  structure  for  the  new 
+
+distribution.
+
+• File Integration: Incorporates custom scripts and resources into the 
+
+framework.
+
+• Element  Compilation:  Generates  MATLAB  classes  and  methods 
+
+based on the *.gen.m templates.
+
+• GUI Generation: Builds interactive graphical interfaces for the new 
+
+components.
+
+• Unit  Test  Creation:  Produces  tests  to  ensure  functionality  and 
+
+maintain integrity.
+
+The  result  is  a  standalone  BRAPH  2  distribution,  packaging  all 
+custom features into a cohesive and user-friendly environment (Fig. 1c).
+For  example,  the  “Hello,  World!”  distribution  (https://github. 
+com/braph-software/HelloWorld)  demonstrates  the  minimal  setup 
+
+Fig. 1. Genesis in action: compiling a custom BRAPH 2 distribution. a To create a specialized BRAPH 2 distribution with custom analysis pipelines, the user prepares 
+a compilation configuration file (braph2newdistribution_config.m) and a folder with the necessary custom elements (e.g., _NewAlgorithm.gen.m), pipeline files (e.g., 
+pipeline_NewAlgorithm.braph2),  and  optionally  tutorial  LaTeX  files  (e.g.,  tutorial_NewAlgorithm.tex).  b  The  Genesis  module  of  BRAPH  2  compiles  these  files 
+together with the core BRAPH 2 files through a series of steps, including creating directory structure, copying static files into the new directories, compiling elements, 
+creating layouts for the graphical user interface (GUI), and generating unit tests. c The resulting custom BRAPH 2 distribution includes a no-code GUI for end users. 
+This provides a framework for network analysis in neuroscience that is Flexible, Open-source, Reproducible, Community-oriented, and Easy-to-use (FORCE).
+
+2 
+
+I.-u. Tiunn et al.                                                                                                                                                                                                                                 
+
+SoftwareX 35 (2026) 102791 
+
+required to build a functional BRAPH 2 extension. On the other hand, 
+the “Memory Capacity” distribution (https://github.com/braph-softwar 
+e/MemoryCapacity) highlights how Genesis can support advanced ap-
+plications,  such  as  reservoir  computing  approaches  for  evaluating 
+cognitive decline [15].
+
+3.2. Software functionalities
+
+The three usage levels introduced above are implemented in BRAPH 
+2 through the following complementary software functionalities, which 
+also  correspond  to  different  user  profiles  and  levels  of  technical 
+expertise.
+
+3.2.1. Standard distribution for ready-to-use pipelines
+
+The standard BRAPH 2 distribution (https://github.com/braph-soft 
+ware/BRAPH-2)  provides  over  100  fully  functional  pipelines  for 
+network neuroscience, including single-layer analyses, multilayer graph 
+analyses integrating imaging and non-imaging data, and deep learning 
+pipelines  for  supervised  tasks  such  as  classification,  prediction,  and 
+diagnosis. These deep learning pipelines are implemented in MATLAB 
+within BRAPH 2 and rely on the MATLAB Deep Learning Toolbox. Each 
+pipeline guides users through data import, graph construction, network 
+measure computation, statistical comparison, and visualization through 
+a user-friendly interface. In addition to GUI-based usage, BRAPH 2 can 
+also  be  used  programmatically,  facilitating  scripted  execution,  batch 
+processing,  and  integration  with  high-performance  computing  envi-
+ronments for large-scale datasets.
+
+3.2.2. Custom pipelines built on the standard distribution
+
+BRAPH 2 also allows users and developers to create custom pipelines 
+that  are  not  included  in  the  standard  distribution  while  reusing  the 
+functionalities  already  available  in  the  framework.  By  relying  on  the 
+Genesis module and the modular design of BRAPH 2, users can adapt 
+pipeline scripts and introduce new graphs, measures, or analyses with 
+minimal programming effort. These custom elements integrate with the 
+existing  GUI  and  workflows,  which  accelerates  development  while 
+maintaining robustness, reproducibility, and traceability.
+
+3.2.3. Standalone specialized distributions with new methods
+
+Beyond extending the standard distribution, BRAPH 2 supports the 
+generation of standalone specialized distributions for specific scientific 
+applications.  In  this  case,  users  combine  user-defined  elements  with 
+selected  components from the  standard distribution and  specify them 
+through a configuration file. Genesis then assembles these resources into 
+a complete BRAPH 2 distribution, including executable MATLAB classes, 
+automatically  generated  GUI  components,  and  unit  tests.  This  allows 
+BRAPH 2 to function not only as a software package for network anal-
+ysis, but also as a framework for creating specialized software solutions 
+with minimal coding effort.
+
+Taken together, these three levels show that BRAPH 2 serves both 
+
+domain scientists and developers. For a quick start, users can: 
+
+1.  download the latest stable release;
+2.  unzip it into a directory;
+3.  launch MATLAB;
+4.  navigate to the braph2 folder; and
+5.  run the script braph2.m.
+
+This launches the GUI (Fig. 1c) for pipeline selection. The BRAPH 2 
+pipeline  tutorials  (https://github.com/braph-software/BRAPH-2/tree/ 
+develop/tutorials/pipelines)  and  developer  documentation  (https: 
+//github.com/braph-software/BRAPH-2/tree/develop/tutorials/deve 
+lopers)  provide 
+instructions  for  running  ready-to-use  pipelines, 
+including  minimal  datasets  and  scripts,  and  for  creating,  testing,  and 
+distributing new features under the FORCE principles. Their practical 
+implementation is illustrated in Section 4.
+
+3 
+
+4. Illustrative examples
+
+The capabilities of BRAPH 2 are illustrated by three case studies in 
+network  neuroscience,  all  realized  within  the  same  description- 
+centered,  generative  infrastructure.  They  are  deliberately  arranged to 
+show three scales of reuse: (i) a fully standard pipeline assembled purely 
+from  existing  elements,  (ii)  a  new  pipeline  built  by  reusing  the  same 
+neural-network  elements,  and  (iii)  a  new  BRAPH  2  distribution  con-
+structed by adding elements implementing a state-of-the-art method on 
+top of the existing graph and subject infrastructure.
+
+4.1. Standard BRAPH 2 distribution: multiplex graph analysis
+
+In  the  first  case  study,  ready-made  pipelines  from  the  standard 
+BRAPH 2 distribution (Fig. 2a) were used to investigate sex differences 
+in  brain  organization  using  combined  diffusion  magnetic  resonance 
+imaging (dMRI) and resting-state functional magnetic resonance imag-
+ing (fMRI) data from the Human Connectome Project (HCP, http://db. 
+humanconnectome.org).  In  this  work,  the  term  sex  refers  to  the  bio-
+logical grouping variable provided in the dataset metadata. As shown in 
+Fig.  2b,  the  standard  pipeline  supports  multiplex  graph  theory  by 
+combining  anatomical  and  functional  connectomes  into  a  multilayer 
+representation.  Structural  and  functional  connectivity  matrices  were 
+constructed from the Brainnetome atlas, and core–periphery structure 
+was estimated separately for each modality as well as for their multiplex 
+combination.  Fig.  2c–e  show  the  corresponding  outputs  generated 
+directly by BRAPH 2 from the ready-made pipeline: Fig. 2c reports the 
+single-layer anatomical analysis, Fig. 2d reports the single-layer func-
+tional  analysis,  and  Fig.  2e  reports  the  multiplex  analysis  combining 
+both modalities. The regions highlighted in Fig. 2c–e correspond to sex 
+differences  in  nodal  coreness,  with  “Women  > Men”  and  “Men  >
+Women”  indicating regions that show significantly higher coreness in 
+women  and  men,  respectively.  All  analyses  were  performed  through 
+standard  pipelines  and  saved  as  .b2  files  (available  at  https://github. 
+com/braph-software/BRAPH-2/issues/1745), 
+that 
+multiplex graph analysis and visualization can be combined reproduc-
+ibly  without  bespoke  coding.  Together,  these  panels  illustrate  how  a 
+ready-made  BRAPH  2  pipeline  supports  core–periphery  analysis  and 
+visualization in a reproducible workflow without adding new elements.
+
+demonstrating 
+
+4.2. Custom pipeline: deep learning analysis of recursive feature 
+elimination
+
+The  second  case  study  implements  recursive  feature  elimination 
+(RFE) for schizophrenia classification. Most building blocks — including 
+subject  elements,  connectivity  graphs,  graph-derived  features,  the 
+multilayer perceptron (MLP) classifier, and brain-surface visualization 
+—  are reused from the standard distribution. The results of this study 
+were published [22]. As shown in Fig. 3a, the project adds a single new 
+Genesis  generator  file  (_NNxMLP_FeatureImportance.gen.m)  together 
+with example scripts (example_RFE.m). This produces an RFE pipeline in 
+which  the  MLP  classifier  is  trained,  feature-importance  scores  are 
+computed, the least important regions are removed, and the model is 
+retrained until a stable subset of predictive regions is obtained (Fig. 3b). 
+The consistency of the identified regions across two independent cohorts 
+is shown in Fig. 3c, providing a robust basis for the subsequent genomic 
+analysis.  Fig. 3d  shows the  corresponding brain-surface  visualization. 
+This  example  shows  how  a  new  and  custom  analysis  pipeline  can  be 
+created  by  reusing  existing  elements  and  adding  a  single  Genesis 
+generator file.
+
+4.3. Standalone specialized distribution: memory capacity
+
+The third case study constructs the BRAPH 2 Memory Capacity dis-
+tribution  to  quantify  how  reservoir-computing-based  measures  of 
+memory capacity change across the lifespan. The results of this study 
+
+I.-u. Tiunn et al.                                                                                                                                                                                                                                 
+
+SoftwareX 35 (2026) 102791 
+
+Fig. 2. Standard BRAPH 2 distribution. a An analysis pipeline from the Standard BRAPH 2 distribution. b This pipeline implements multiplex graph theory, where 
+anatomical and functional data are combined to create multiplex networks, providing deeper insights into brain organization. c Results from single-layer analysis of 
+anatomical data. d Results from single-layer analysis of functional data. e Results from multiplex analysis combining anatomical and functional data, providing new 
+insights. In panels c–e, “Women > Men” and “Men > Women” denote regions with significantly higher nodal coreness in women and men, respectively. All results 
+and analysis steps can be reproduced using the provided .b2 files, available at https://github.com/braph-software/BRAPH-2/issues/1745, together with the standard 
+distribution available at https://github.com/braph-software/BRAPH-2.
+
+were  recently  published  [23].  Unlike  the  previous  examples,  which 
+extended  standard  BRAPH  2  pipelines  with  custom  scripts,  this  case 
+involved the creation of a standalone distribution. As shown in Fig. 4a, a 
+dedicated BRAPH 2 distribution was developed to study computational 
+memory  capacity  in  brain  networks.  Here,  almost  all  components  — 
+subject and group handling, structural graphs, statistics, and visualiza-
+tion — are inherited from the standard distribution, while a small set of 
+new  elements  (_GlobalMemoryCapacity.gen.m,  _NodalMemoryCapacity. 
+gen.m)  is  added  to  implement  the  specialized  reservoir-computing 
+functionality.  Fig.  4b  shows  the  relationship  between  memory capac-
+ity  and  aging,  Fig.  4c  illustrates  the  reservoir-computing  setup,  and 
+Fig. 4d shows the visualization of the identified regions associated with 
+memory  capacity  decline.  This  approach  allows  researchers  to  build 
+customized tools that contain only the necessary functionalities for their 
+specific  applications,  thereby  reducing  complexity  and  enhancing  us-
+ability. Crucially, all distributions generated this way preserve BRAPH 
+2′s  GUI  functionality,  reproducibility  mechanisms,  and  compatibility 
+across  platforms.  The Memory  Capacity  distribution presented  in  this 
+case study is publicly available at https://github.com/braph-software/ 
+MemoryCapacity.
+
+An  introductory  video  demonstrating  how  to  build  a  specialized 
+BRAPH 2 distribution in practice, using the Memory Capacity example 
+in  Section  3.3,  is  provided  as  supplementary  material.  The  human 
+datasets  used  in  the  illustrative  examples  came  from  previously 
+approved  studies  with  informed  consent,  as  described  in  the  source 
+datasets  and  original  publications  [9,22,23].  Only  de-identified  or 
+publicly available data were used here.
+
+5. Impact
+
+Network-based approaches have become central to neuroscience, yet 
+
+many widely used tools remain limited to a single analysis type or data 
+modality. As the field moves toward multimodal and computationally 
+intensive models, including deep learning and multilayer analysis, such 
+limitations  have  become  more  evident.  BRAPH  2  addresses  them  by 
+providing  a  modular,  extensible,  and  reproducible  platform  for  both 
+standard graph analysis and custom software development. Its flexibility 
+is illustrated through three case studies: a standard multiplex pipeline, a 
+custom  deep  learning  pipeline  for  recursive  feature  elimination  [17], 
+and  a  Genesis-generated  standalone  distribution  for  memory capacity 
+analysis [23].
+
+A key strength of BRAPH 2 lies in its commitment to reproducibility 
+by  design.  All  analyses  can  be  encapsulated  in  a  single  .b2  file,  as 
+exemplified by the .b2 files provided for the first case study (https://gith 
+ub.com/braph-software/BRAPH-2/issues/1745).  Each  file  records 
+every step of the pipeline, including software versions and configuration 
+settings.  These  files  can  be  shared  and  re-executed  across  systems, 
+ensuring exact replication while excluding sensitive personal data. This 
+infrastructure  makes  BRAPH  2  particularly  useful  for  collaborative 
+studies,  pre-registered  workflows,  and  reproducible  supplements  to 
+published work. The portability of BRAPH 2 is further supported by unit 
+testing across different operating systems (Linux, Windows, and macOS) 
+and MATLAB versions (R2022a, R2022b, R2023a, R2023b, R2024a, and 
+R2024b), as documented in the README on its GitHub page.
+
+BRAPH  2′s  open-source  development  model  strengthens  its  reli-
+ability and transparency. Hosted on GitHub, it supports issue tracking, 
+feature requests, code submissions, and documentation, while an active 
+discussion  forum  fosters  knowledge  exchange  among  users  and  de-
+velopers.  This  model  promotes  sustainable  development  and  broad 
+participation.
+
+One of the most powerful features of BRAPH 2 is the Genesis module, 
+which  allows  researchers  to  package  tailored  tools,  pipelines,  and 
+
+4 
+
+I.-u. Tiunn et al.                                                                                                                                                                                                                                 
+
+SoftwareX 35 (2026) 102791 
+
+Fig.  3. Custom  deep  learning  pipeline.  a  Custom  pipeline  for  deep  learning  focusing  on  recursive  feature  elimination.  b  The  regions  were  identified  using  a 
+multilayer perceptron and iterative feature elimination (used in [22]). c The deep learning pipeline identifies consistent important brain regions across two datasets. 
+d Results showing the identified regions on a brain surface.
+
+interfaces  into  standalone,  shareable  distributions.  This  capability  is 
+particularly valuable in translational, clinical, and educational settings, 
+where simplicity, reproducibility, and scope-specific design are crucial. 
+The Memory Capacity distribution exemplifies this model: it introduces 
+two reservoir-computing-based metrics, applies them to lifespan imag-
+ing data, and demonstrates their sensitivity to cognitive aging and brain 
+integrity.  Built  entirely  with  Genesis,  the  distribution  is  portable, 
+reproducible, and requires no additional configuration.
+
+BRAPH 2 is built on Genesis and is primarily designed for region-of- 
+interest (ROI)-based brain connectivity analyses, which remain standard 
+in  many  neuroimaging  studies.  Because  BRAPH  2  is  implemented  in 
+MATLAB,  large  voxel-level  networks  may  be  limited  by  memory  de-
+mands, although sparse-matrix representations can help mitigate this at 
+the cost of some computational efficiency. A further limitation of the 
+present study is that Genesis, as the software-generating core of BRAPH 
+2, is not naturally suited to direct benchmarking against conventional 
+analysis tools. Rather, benchmarking is more meaningful for the soft-
+ware produced by Genesis, such as the BRAPH 2 standard distribution, 
+and is therefore left for future work.
+
+Beyond technical strengths, BRAPH 2 is designed to be accessible and 
+inclusive. Its GUI supports users with limited coding experience, while 
+its modular architecture and documentation support full customization. 
+It  accommodates  multiple  data  types,  including  structural  and  func-
+tional MRI, behavioral data, and electroencephalography (EEG), as well 
+as analytical approaches ranging from single-layer graphs to multiplex 
+models and neural networks.
+
+Future  development  of  BRAPH  2  includes  MATLAB–Python  inter-
+operability, broader multi-omics integration, improved batch processing 
+for  scalable  and  automated  analyses  of  larger  datasets,  and  built-in 
+quality-control  tools.  The  Genesis  architecture  further  supports  long- 
+term  scalability  by  enabling  specialized  distributions  to  be  generated 
+and maintained while preserving core functionality and reproducibility. 
+BRAPH 2 is also suited to real-time and streaming data integration, with 
+
+5 
+
+potential  applications  in  EEG,  functional  near-infrared  spectroscopy, 
+neurofeedback, closed-loop systems, and brain–computer interfaces.
+
+6. Conclusions
+
+BRAPH 2 is an open-source framework that combines ready-to-use 
+network-neuroscience  pipelines  with  a  generative  system  for  creating 
+custom pipelines and standalone software distributions. Its core inno-
+vation, the Genesis module, enables new elements to be defined at a high 
+level  and  compiled  into  executable  MATLAB  classes,  graphical  in-
+terfaces, and unit tests, thereby providing a reproducible and extensible 
+foundation for both network analysis and scientific software develop-
+ment. Hosted through the BRAPH GitHub organization (https://github. 
+com/braph-software),  this  foundation  supports  the  standard  and 
+specialized BRAPH 2 distributions, together with the associated repro-
+ducible capsule, while promoting the long-term accessibility and future 
+growth of  the BRAPH software  family. Through an  active  user forum 
+(https://github.com/braph-software/BRAPH-2/discussions),  user  tuto-
+rials, and developer documentation, BRAPH 2 further lowers technical 
+barriers  and  supports  shareable  workflows  in  open  and  collaborative 
+science.
+
+Declaration of generative AI and AI-assisted technologies in the 
+manuscript preparation process
+
+During  the  preparation  of  this  work  the  authors  used  ChatGPT 
+(OpenAI) in order to improve the clarity, grammar, and phrasing of the 
+manuscript text. After using this tool, the authors reviewed and edited 
+the content as needed and take full responsibility for the content of the 
+published article.
+
+I.-u. Tiunn et al.                                                                                                                                                                                                                                 
+
+SoftwareX 35 (2026) 102791 
+
+Fig. 4. Memory capacity distribution. a Distribution folder designated to the memory capacity (MC) distribution using reservoir computing. b Boxplots showing the 
+area under the curve (AUC) of global memory capacity in an aging cohort, highlighting differences between the young and the old groups. c This schematic illustrates 
+the  setup  of  reservoir  computing,  where  an  input  signal  propagates through  the  nodes of  a brain  network  and  emerges  as an  output signal.  If  the  network  has 
+sufficient memory capacity, the output will closely resemble the original input. d Visualization showing the correlation between regional MC and age, where negative 
+correlations are shown in blue and positive in red. This demonstrates how a new algorithm can be provided to the community through a custom pipeline (used in 
+[23], https://github.com/braph-software/MemoryCapacity).
+
+CRediT authorship contribution statement
+
+Foundation (Grant No 2019.0079) (GV).
+
+Io̍ k-uí Tiunn: Writing – review & editing, Writing – original draft, 
+Visualization, Validation, Software, Investigation, Formal analysis, Data 
+curation. Blanca Zufiria-Gerbol´es: Writing – review & editing, Writing 
+–  original  draft,  Visualization,  Validation,  Software,  Investigation, 
+Formal  analysis.  Emiliano  G´omez-Ruiz:  Visualization,  Software, 
+Investigation. Anna Canal-Garcia: Visualization, Validation, Software, 
+Investigation,  Formal  analysis,  Data  curation.  Hang  Zhao:  Software, 
+Investigation. Mite Mijalkov: Validation, Software, Resources, Investi-
+gation, Data  curation. Joana  B. Pereira: Writing –  review &  editing, 
+Writing  –  original  draft,  Supervision,  Software,  Resources,  Project 
+administration,  Methodology,  Investigation,  Conceptualization.  Gio-
+vanni  Volpe:  Writing  –  review  &  editing,  Writing  –  original  draft, 
+Visualization,  Validation,  Supervision,  Software,  Resources,  Project 
+Investigation,  Funding  acquisition, 
+administration,  Methodology, 
+Formal analysis, Data curation, Conceptualization.
+
+Declaration of competing interest
+
+The authors declare that they have no known competing financial 
+interests or personal relationships that could have appeared to influence 
+the work reported in this paper.
+
+Acknowledgements
+
+The  authors  would  like  to  acknowledge  funding  from  the  H2020 
+European  Research  Council  (ERC)  Starting  Grant  ComplexSwimmers 
+(Grant No 677511) (GV), the Horizon Europe ERC Consolidator Grant 
+MAPEI (Grant No 101001267) (GV), and the Knut and Alice Wallenberg 
+
+Supplementary materials
+
+Supplementary material associated with this article can be found, in 
+
+the online version, at doi:10.1016/j.softx.2026.102791.
+
+References
+
+[1] Seguin C, Sporns O, Zalesky A. Brain network communication: concepts, models 
+
+and applications. Nat Rev Neurosci 2023;24(9):557–74.
+
+[2] Sebenius I, Dorfschmidt L, Seidlitz J, Alexander-Bloch A, Morgan SE, Bullmore E. 
+
+Structural MRI of brain similarity networks. Nat Rev Neurosci 2025:1–18.
+
+[3] Tanner J, Faskowitz J, Teixeira AS, Seguin C, Coletta L, Gozzi A, Miˇsi´c B, Betzel RF. 
+A multi-modal, asymmetric, weighted, and signed description of anatomical 
+connectivity. Nat Commun 2024;15(1):5865.
+
+[4] Wang J, He Y. Toward individualized connectomes of brain morphology. Trends 
+
+Neurosci 2024;47(2):106–19.
+
+[5] Nogare DD, Hartley M, Deschamps J, Ellenberg J, Jug F. Using AI in bioimage 
+
+analysis to elevate the rate of scientific discovery as a community. Nat Methods 
+2023;20(7):973–5.
+
+[6] Marek S, Tervo-Clemmens B, Calabro FJ, Montez DF, Kay BP, Hatoum AS, 
+
+Donohue MR, Foran W, Miller RL, Hendrickson TJ, Lynch BJ, Tam A, Chen J, 
+Newbold DJ, Zheng A, Seider NA, Van AN, Laumann TO, Greene DJ, 
+Dosenbach NUF. Reproducible brain-wide association studies require thousands of 
+individuals. Nature 2022;603(7902):654–60.
+
+[7] Li X, Zhang Y, Wu J, Dai Q. Challenges and opportunities in bioimage analysis. Nat 
+
+Methods 2023;20(7):958–61.
+
+[8] Matthews PM, Sudlow C. The UK biobank. Brain 2015;138(12):3463–5.
+[9] Van Essen DC, Ugurbil K, Auerbach E, Barch D, Behrens TEJ, Bucholz R, Chang A, 
+Chen L, Corbetta M, Curtiss SW, Della Penna S, Feinberg D, Glasser MF, Harel N, 
+Heath AC, Larson-Prior L, Marcus D, Michalareas G, Moeller S, Yacoub E. The 
+Human Connectome Project: a data acquisition perspective. Neuroimage 2012;62 
+(4):2222–31.
+
+[10] Thompson PM, Stein JL, Medland SE, Hibar DP, Vasquez AA, Renteria ME, Toro R, 
+
+Jahanshad N, Schumann G, Franke B, Wright MJ, Martin NG, Agartz I, Alda M, 
+Alhusaini S, Almasy L, Almeida J, Alpert K, Andreasen NC, Drevets W. The 
+
+6 
+
+I.-u. Tiunn et al.                                                                                                                                                                                                                                 
+
+SoftwareX 35 (2026) 102791 
+
+ENIGMA Consortium: large-scale collaborative analyses of neuroimaging and 
+genetic data. Brain Imaging Behav 2014;8(2):153–82.
+
+[11] Botvinik-Nezer R, Wager TD. Reproducibility in neuroimaging analysis: challenges 
+
+and solutions. Biol Psychiatry 2023;8(8):780–8.
+
+[12] Renton AI, Dao TT, Johnstone T, Civier O, Sullivan RP, White DJ, Lyons P, 
+
+Slade BM, Abbott DF, Amos TJ, Bathelt J, Bellgrove MA, Bissett PG, Brown GG, 
+Calhoun VD, Cardenas VA, Chen J, Chen X, Choi YY, Gatt JM. Neurodesk: an 
+accessible, flexible and portable data analysis environment for reproducible 
+neuroimaging. Nat Methods 2024;21(5):804–8.
+
+[13] Rubinov M, Sporns O. Complex network measures of brain connectivity: uses and 
+
+interpretations. Neuroimage 2010;52(3):1059–69.
+
+[14] He B, Dai Y, Astolfi L, Babiloni F, Yuan H, Yang L. eConnectome: a MATLAB 
+toolbox for mapping and imaging of brain functional connectivity. J Neurosci 
+Methods 2011;195(2):261–9.
+
+[15] Hosseini SMH, Hoeft F, Kesler SR. GAT: a graph-theoretical analysis toolbox for 
+
+analyzing between-group differences in large-scale structural and functional brain 
+networks. PLoS One 2012;7(7):e40709.
+
+[16] Whitfield-Gabrieli S, Nieto-Castanon A. Conn: a functional connectivity toolbox for 
+
+correlated and anticorrelated brain networks. Brain Connect 2012;2(3):125–41.
+[17] Xia M, Wang J, He Y. BrainNet Viewer: a network visualization tool for human 
+
+brain connectomics. PLoS One 2013;8(7):e68910.
+
+[18] Wang J, Wang X, Xia M, Liao X, Evans A, He Y. GRETNA: a graph theoretical 
+
+network analysis toolbox for imaging connectomics. Front Hum Neurosci 2015;9: 
+386.
+
+[19] Mijalkov M, Kakaei E, Pereira JB, Westman E, Volpe G, Alzheimer’s Disease 
+
+Neuroimaging Initiative. BRAPH: a graph theory software for the analysis of brain 
+connectivity. PLoS One 2017;12(8):e0178798.
+
+[20] Yan AP, Guo LL, Inoue J, Celi LA, Shickel B, Hong C, Michelson KA, Yoon- 
+
+Flannery K, Brat G, Weiss JC. A roadmap to implementing machine learning in 
+healthcare: from concept to practice. Front Digit Health 2025;7:1462751.
+[21] Steidl M, Felderer M, Ramler R. The pipeline for the continuous development of 
+artificial intelligence models—current state of research and practice. J Syst Softw 
+2023;199:111615.
+
+[22] Yao S, Harder A, Darki F, Chang Y-W, Li A, Nikouei K, Volpe G, Lundstr¨om JN, 
+
+Zeng J, Wray NR, Lu Y, Sullivan PF, Hjerling-Leffler J. Connecting genomic results 
+for psychiatric disorders to human brain cell types and regions reveals convergence 
+with functional connectivity. Nat Commun 2025;16(1):395.
+
+[23] Mijalkov M, Storm L, Zufiria-Gerbol´es B, Ver´eb D, Xu Z, Canal-Garcia A, Sun J, 
+Chang Y-W, Zhao H, G´omez-Ruiz E, Passaretti M, Garcia-Ptacek S, Kivipelto M, 
+Svenningsson P, Zetterberg H, Jacobs H, Lüdge K, Brunner D, Mehlig B, Pereira JB. 
+Computational memory capacity predicts aging and cognitive decline. Nat 
+Commun 2025;16:2748.
+
+[24] Mojica-Benavides M, van Niekerk DD, Mijalkov M, Snoep JL, Mehlig B, Volpe G, 
+
+Goks¨or M, Adiels CB. Intercellular communication induces glycolytic 
+synchronization waves between individually oscillating cells. In: Proceedings of 
+the National Academy of Sciences. 118; 2021, e2010075118.
+
+[25] Mijalkov M, Volpe G, Fernaud-Espinosa I, DeFelipe J, Pereira JB, Merino-Serrais P. 
+
+Dendritic spines are lost in clusters in Alzheimer’s disease. Sci Rep 2021;11(1): 
+12350.
+
+7 
+
+

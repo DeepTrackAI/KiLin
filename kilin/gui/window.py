@@ -7,8 +7,11 @@ owns repository access, model loading, generation, and conversation storage.
 
 The page's local-content access to remote URLs is disabled. This setting is
 not a network prohibition for the engine, which may download model files.
-Stopping a task kills the engine process, discards queued commands, and
-starts a fresh process; it is not a resumable model-generation pause.
+Stopping an answer requests cooperative cancellation, retaining the engine
+and loaded models when cancellation succeeds. If no terminal answer event
+arrives within the grace period, the window stops and restarts the engine.
+A process-level stop kills the engine, discards queued commands, and starts
+a fresh process; it is not a resumable model-generation pause.
 
 Key Features
 ------------
@@ -60,6 +63,7 @@ import sys
 from PySide6.QtCore import (
     QObject,
     QProcess,
+    QProcessEnvironment,
     QRectF,
     Qt,
     QTimer,
@@ -84,9 +88,12 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QWidget
 
 from kilin._project_creation import cleanup_stopped_creation
-from kilin.conversation_format import conversation_state
+from kilin.conversation_format import (
+    conversation_state,
+    read_conversation_json,
+)
+from kilin.plugins._lifecycle import _ensure_runtime
 from kilin.gui._paths import (
-    available_legacy_workspace_directory,
     default_workspace_directory,
     saved_workspace_folder,
     standard_workspace_directory,
@@ -109,6 +116,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # How long Stop waits for the engine to end an answer before restarting it,
 # as a last resort for an engine that no longer responds.
 CANCEL_GRACE_MS = 30_000
+# Let the engine finalize its project on EOF before forceful termination.
+SHUTDOWN_GRACE_MS = 3000
 ICONS = Path(__file__).resolve().parent / "icons"
 
 
@@ -173,8 +182,6 @@ class ChatBridge(QObject):
         Choose the folder where KíLín keeps its projects.
     useDefaultProjectsFolder()
         Choose the standard projects folder.
-    useLegacyProjectsFolder()
-        Reuse the previous installed-app folder, without moving projects.
     confirmProjectsFolder()
         Confirm the projects folder in use, as KíLín setup asks.
     acceptTerms(version)
@@ -204,6 +211,8 @@ class ChatBridge(QObject):
         Use installed models in place of missing preferred ones.
     applyModelSettings(settings_json)
         Send the JSON-decoded model settings to the backend.
+    modelGenerationSettings(request_json)
+        Inspect or save a correlated mode-specific sampling record.
     setAppearance(mode)
         Report the page's color mode: system, light, or dark.
     setBackendPreference(backend)
@@ -225,12 +234,12 @@ class ChatBridge(QObject):
         Delete confirmed workspace source copies and reindex.
     syncProjectSources(decisions_json)
         Apply the user's choice for each changed source and reindex.
+    sourceOrganization(request_json)
+        Forward a correlated semantic source command to the engine.
     renameProject(name)
         Ask the backend to rename the active project directory.
-    findSavedProject(type_id, workspace)
-        Refresh Resume for the selected project type and workspace.
     listSavedProjects(workspace)
-        List all valid saved projects without loading their models.
+        List recognized saved projects without loading their models.
     resumeProject(directory)
         Open a saved project without changing its source snapshot.
     resumeProjectConversation(directory, conversation_id)
@@ -255,9 +264,9 @@ class ChatBridge(QObject):
     previewReference(turn_index, citation)
         Request source context for one saved answer citation.
     resetConversation()
-        Archive the current conversation in the backend process.
+        Open a new empty conversation, retaining the previous one.
     newConversation()
-        Create and open a separate empty conversation.
+        Open an unused empty conversation, creating one if needed.
     branchConversation(turn_count)
         Branch the active conversation, keeping its first turns.
     viewConversation(conversation_id)
@@ -299,8 +308,16 @@ class ChatBridge(QObject):
     saveProjectBehavior(project, scope, intent_id, ...)
         Submit one revision-checked project behavior editor.
 
-    **Tool settings.**
+    **Application plugins and project tool settings.**
 
+    choosePluginPath(kind)
+        Select a tool package folder or project-type JSON file.
+    managePlugins(request_json)
+        Forward a correlated application-level plugin management request.
+    applicationVersion()
+        Return the executing application version.
+    requestVersions(request_id)
+        Request the complete version inventory and active project origin.
     requestToolSettings()
         Ask for the open project's tools and their settings.
     saveToolSettings(name, settings_json)
@@ -395,7 +412,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         folder: str
-            Name of the workspace folder whose files are requested.
+            Workspace-relative directory whose files are requested.
         purpose: str
             Reason for choosing the files, supplied to the page.
 
@@ -426,7 +443,7 @@ class ChatBridge(QObject):
 
     @Slot(str)
     def editFolder(self, request_json: str) -> None:
-        """Add, replace, or delete files in outputs or templates.
+        """Edit entries within the user-editable workspace directories.
 
         Parameters
         ----------
@@ -474,29 +491,6 @@ class ChatBridge(QObject):
             )
             return
         self.projectsFolderChosen.emit(folder)
-
-    @Slot()
-    def useLegacyProjectsFolder(self) -> None:
-        """Reuse an existing legacy projects folder, without moving data.
-
-        Notes
-        -----
-        Resolve and validate the candidate again when clicked; the folder
-        may have changed since the frontend received its suggestion.
-
-        """
-
-        folder = available_legacy_workspace_directory()
-        if folder is None:
-            self.event.emit(json.dumps({
-                "event": "projects_folder_failed",
-                "message": (
-                    "The previous projects folder is no longer available. "
-                    "Choose a folder with Browse instead."
-                ),
-            }))
-            return
-        self.projectsFolderChosen.emit(str(folder))
 
     @Slot()
     def confirmProjectsFolder(self) -> None:
@@ -566,8 +560,7 @@ class ChatBridge(QObject):
         Notes
         -----
         Sends ``projects_folder`` with the effective, standard, and saved
-        folders; ``missing`` reports an unavailable saved folder, while
-        ``legacy`` offers an existing old installed-app directory. No
+        folders; ``missing`` reports an unavailable saved folder. No
         project is moved or selected without user confirmation.
 
         """
@@ -581,7 +574,6 @@ class ChatBridge(QObject):
             )
             return
         saved = saved_workspace_folder()
-        legacy = available_legacy_workspace_directory()
         self.event.emit(
             json.dumps(
                 {
@@ -589,7 +581,6 @@ class ChatBridge(QObject):
                     "folder": folder,
                     "standard": standard,
                     "saved": saved,
-                    "legacy": str(legacy) if legacy else "",
                     "missing": bool(saved)
                     and not Path(saved).expanduser().is_dir(),
                 }
@@ -845,12 +836,12 @@ class ChatBridge(QObject):
 
     @Slot()
     def resetConversation(self) -> None:
-        """Archive the current conversation in the backend process.
+        """Open a new empty conversation in the backend process.
 
         Notes
         -----
-        The engine reset action creates a new conversation rather than erasing
-        the previous one.
+        The engine reset action creates a new registered conversation. The
+        previous conversation remains selectable and is not archived.
 
         """
 
@@ -858,7 +849,7 @@ class ChatBridge(QObject):
 
     @Slot()
     def newConversation(self) -> None:
-        """Create and open a separate empty conversation."""
+        """Open an unused empty conversation, creating one if needed."""
 
         self.commandRequested.emit({"action": "new_conversation"})
 
@@ -966,6 +957,22 @@ class ChatBridge(QObject):
                 "conversation_id": conversation_id,
             }
         )
+
+    @Slot(str)
+    def modelGenerationSettings(self, request_json: str) -> None:
+        """Forward one correlated model-generation editor request.
+
+        Parameters
+        ----------
+        request_json: str
+            JSON request containing identity, operation and sparse edits.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "model_generation_settings",
+            "request": json.loads(request_json),
+        })
 
     @Slot(str)
     def applyModelSettings(self, settings_json: str) -> None:
@@ -1241,6 +1248,79 @@ class ChatBridge(QObject):
             "request_id": request_id,
         })
 
+    @Slot(str, result=str)
+    def choosePluginPath(self, kind: str) -> str:
+        """Select a candidate without importing or installing its code.
+
+        Parameters
+        ----------
+        kind: str
+            Tool package folder or project_type JSON file.
+
+        Returns
+        -------
+        str
+            Selected source path, or an empty string on cancellation.
+
+        """
+
+        if kind == "tool":
+            return QFileDialog.getExistingDirectory(
+                None, "Choose a tool package folder"
+            )
+        if kind == "project_type":
+            path, _ = QFileDialog.getOpenFileName(
+                None, "Choose a project type", "", "JSON files (*.json)"
+            )
+            return path
+        return ""
+
+    @Slot(str)
+    def managePlugins(self, request_json: str) -> None:
+        """Forward one plugin management request to the engine.
+
+        Parameters
+        ----------
+        request_json: str
+            JSON request envelope with its operation and explicit trust.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "plugin_management",
+            "request": json.loads(request_json),
+        })
+
+    @Slot(result=str)
+    def applicationVersion(self) -> str:
+        """Return the application version without initializing catalogs.
+
+        Returns
+        -------
+        str
+            Authoritative version of the executing KíLín application.
+
+        """
+
+        import kilin
+
+        return kilin.__version__
+
+    @Slot(str)
+    def requestVersions(self, request_id: str) -> None:
+        """Forward a read-only version report request to the engine.
+
+        Parameters
+        ----------
+        request_id: str
+            Frontend correlation identifier.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "versions", "request_id": request_id,
+        })
+
     @Slot()
     def requestToolSettings(self) -> None:
         """Ask for the open project's tools and their settings."""
@@ -1328,6 +1408,27 @@ class ChatBridge(QObject):
         )
 
     @Slot(str)
+    def sourceOrganization(self, request_json: str) -> None:
+        """Forward semantic source commands without interpreting edits.
+
+        Parameters
+        ----------
+        request_json: str
+            JSON-encoded project-bound command from the editor.
+
+        """
+        try:
+            request = json.loads(request_json)
+        except (ValueError, TypeError):
+            self.event.emit(json.dumps({
+                "event": "error", "message": "Invalid source command JSON.",
+            }))
+            return
+        self.commandRequested.emit({
+            "action": "source_organization", "request": request,
+        })
+
+    @Slot(str)
     def renameProject(self, name: str) -> None:
         """Ask the backend to rename the active project directory.
 
@@ -1384,36 +1485,15 @@ class ChatBridge(QObject):
 
         QGuiApplication.clipboard().setText(text)
 
-    @Slot(str, str)
-    def findSavedProject(self, type_id: str, workspace: str) -> None:
-        """Refresh Resume for the selected project type and workspace.
-
-        Parameters
-        ----------
-        type_id: str
-            Project category string forwarded to the backend engine.
-        workspace: str
-            Workspace path string, possibly empty when the engine should
-            discover or allocate a default.
-
-        """
-
-        self.commandRequested.emit(
-            {
-                "action": "saved_project",
-                "type_id": type_id,
-                "workspace": workspace,
-            }
-        )
-
     @Slot(str)
     def listSavedProjects(self, workspace: str) -> None:
-        """List all valid saved projects without loading their models.
+        """List recognized saved projects without loading their models.
 
         Parameters
         ----------
         workspace: str
-            Workspace containing saved projects.
+            Explicit workspace path, or an empty string to discover saved
+            projects in the engine workspace root.
 
         """
 
@@ -1602,17 +1682,13 @@ def saved_conversation_turns(
             continue
         try:
             state = conversation_state(
-                json.loads(path.read_text(encoding="utf-8"))
+                read_conversation_json(path.read_text(encoding="utf-8"))
             )
         except (OSError, ValueError):
             continue
         turns = state.get("turns", [])
         if state.get("conversation_id") != conversation_id:
             continue
-        if not isinstance(turns, list):
-            return None
-        if not all(isinstance(turn, dict) for turn in turns):
-            return None
         return turns
     return None
 
@@ -1692,7 +1768,7 @@ class SourceDropView(QWebEngineView):
         ]
 
     def _target(self, event) -> str | None:
-        """``"sources"``, a folder name, or None at the event position.
+        """Return the deepest editable drop target at the event position.
 
         Parameters
         ----------
@@ -1709,10 +1785,11 @@ class SourceDropView(QWebEngineView):
         position = event.position()
         if self.drop_target.contains(position):
             return "sources"
-        for name, rect in self.folder_targets:
-            if rect.contains(position):
-                return name
-        return None
+        # Parent and child rectangles overlap. Prefer the deepest visible
+        # directory, independently of the order supplied by the page.
+        matches = [name for name, rect in self.folder_targets
+                   if rect.contains(position)]
+        return max(matches, key=lambda name: name.count("/"), default=None)
 
     def _local_drag(self, event) -> bool:
         """Check whether the drag contains only local file URLs.
@@ -1823,7 +1900,7 @@ class ChatWindow(QMainWindow):
     Methods
     -------
     closeEvent(event)
-        Stop only this window's backend child process on exit.
+        Gracefully shut down only this window's child process on exit.
 
     Notes
     -----
@@ -1875,7 +1952,13 @@ class ChatWindow(QMainWindow):
         self._update_icon()
 
         # Model work belongs in a child process so Stop can interrupt it.
+        # Keep the application, not just its replaceable engine, in the
+        # runtime cohort. Engine recovery must never activate pending code.
+        plugin_root = _ensure_runtime()
         self.process = QProcess(self)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("KILIN_PLUGINS_DIR", str(plugin_root))
+        self.process.setProcessEnvironment(environment)
         self.process.setWorkingDirectory(str(ROOT))
         self.process.started.connect(self._send_pending)
         self.process.started.connect(self._process_started)
@@ -1990,7 +2073,7 @@ class ChatWindow(QMainWindow):
     def _process_started(self) -> None:
         """Report a successful automatic restart after an unexpected exit."""
 
-        if self._recovery_event is not None:
+        if not self._closing and self._recovery_event is not None:
             self.bridge.event.emit(json.dumps(self._recovery_event))
             self._recovery_event = None
 
@@ -2005,6 +2088,8 @@ class ChatWindow(QMainWindow):
 
         """
 
+        if self._closing:
+            return
         self._pending.append(command)
         if self.process.state() == QProcess.ProcessState.NotRunning:
             self._start_engine()
@@ -2014,7 +2099,10 @@ class ChatWindow(QMainWindow):
     def _send_pending(self) -> None:
         """Write queued commands as one JSON object per line."""
 
-        if self.process.state() != QProcess.ProcessState.Running:
+        if (
+            self._closing
+            or self.process.state() != QProcess.ProcessState.Running
+        ):
             return
         while self._pending:
             command = self._pending.pop(0)
@@ -2026,8 +2114,8 @@ class ChatWindow(QMainWindow):
         Notes
         -----
         Buffers incomplete stdout lines until newline, parses complete JSON
-        events, and ignores malformed lines. Events arriving during a stop are
-        discarded.
+        events, and ignores malformed lines. Events arriving during a stop or
+        shutdown are discarded.
 
         """
 
@@ -2038,7 +2126,7 @@ class ChatWindow(QMainWindow):
             try:
                 event = json.loads(line)
                 if (
-                    not self._stopping
+                    not (self._stopping or self._closing)
                     and isinstance(event, dict)
                     and "event" in event
                 ):
@@ -2108,7 +2196,7 @@ class ChatWindow(QMainWindow):
 
         """
 
-        if self._stopping:
+        if self._stopping or self._closing:
             return
         self._stopping = True
         self._stopped_pid = int(self.process.processId())
@@ -2198,24 +2286,40 @@ class ChatWindow(QMainWindow):
                 )
             )
 
+    def _shutdown_engine(self) -> None:
+        """End engine input and allow its existing cleanup path to finish.
+
+        Notes
+        -----
+        Window closure and application exit can both invoke this method.
+        Discard unsent commands, suppress restarts, and deliver EOF after
+        already written input. The engine closes its session and traces in
+        its command-loop finally block. An unresponsive child is killed
+        after the bounded grace period; incomplete recordings remain possible.
+
+        """
+
+        if self._closing:
+            return
+        self._closing = True
+        self._cancel_timer.stop()
+        self._pending.clear()
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            self.process.closeWriteChannel()
+            if not self.process.waitForFinished(SHUTDOWN_GRACE_MS):
+                if self.process.state() != QProcess.ProcessState.NotRunning:
+                    self.process.kill()
+                    self.process.waitForFinished(SHUTDOWN_GRACE_MS)
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Stop only this window's backend child process on exit.
+        """Gracefully shut down the backend and close the window.
 
         Parameters
         ----------
         event: QCloseEvent
             Qt event delivered by the corresponding widget event handler.
 
-        Notes
-        -----
-        Marks shutdown, kills a running child, waits up to the existing 3000 ms
-        bound, and delegates the event to QMainWindow. This is process
-        termination, not a graceful checkpoint request.
-
         """
 
-        self._closing = True
-        if self.process.state() != QProcess.ProcessState.NotRunning:
-            self.process.kill()
-            self.process.waitForFinished(3000)
+        self._shutdown_engine()
         super().closeEvent(event)

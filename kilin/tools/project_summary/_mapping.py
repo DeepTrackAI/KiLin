@@ -69,7 +69,7 @@ from kilin.tools._shared.report_templates import (
     ReportTemplate,
     TemplateSection,
 )
-from kilin.tools.project_summary._documents import ProjectDocument
+from ._documents import ProjectDocument
 
 __all__ = [
     "CHECK_NO",
@@ -136,6 +136,12 @@ class Check:
     why: str
         For an unresolved answer, its evidence-validation problem; else
         ``""``. A negative classification needs an explicit quotation.
+    quote_citations: tuple[int, ...]
+        Physical source IDs supplying the checked quotation.
+    entry_citations: tuple[int, ...]
+        Physical source IDs supplying a verified entry.
+    cell_citations: tuple[tuple[int, ...], ...]
+        Physical evidence IDs for each verified table value.
 
     """
 
@@ -144,6 +150,9 @@ class Check:
     entry: str = ""
     cells: tuple[str, ...] = ()
     why: str = ""
+    quote_citations: tuple[int, ...] = ()
+    entry_citations: tuple[int, ...] = ()
+    cell_citations: tuple[tuple[int, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +162,7 @@ class DocumentNotes:
     Attributes
     ----------
     number: int
-        The document's number in the report.
+        The logical group's number in the report.
     notes: dict[str, str]
         For each ``notes`` section, by name, what the document says about
         it; sections it says nothing about are left out.
@@ -161,6 +170,10 @@ class DocumentNotes:
         For each per-document section, by name, its check.
     failure: str
         Why the document could not be read, or ``""``.
+    note_citations: dict[str, tuple[int, ...]]
+        Physical citations retained with each map note.
+    issues: tuple[str, ...]
+        Notes rejected because their physical provenance is unavailable.
 
     """
 
@@ -168,6 +181,8 @@ class DocumentNotes:
     notes: dict[str, str] = field(default_factory=dict)
     checks: dict[str, Check] = field(default_factory=dict)
     failure: str = ""
+    note_citations: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    issues: tuple[str, ...] = ()
 
 
 def topics(template: ReportTemplate) -> list[TemplateSection]:
@@ -248,7 +263,7 @@ def map_prompt(
     document: ProjectDocument
         The document.
     excerpt: str
-        What is read from it (``document_excerpt``).
+        Text read from it (``prepare_excerpt(...).text``).
 
     Returns
     -------
@@ -264,10 +279,20 @@ def map_prompt(
         "of documents. Use only the excerpt given; never add facts from "
         "elsewhere. Quote the excerpt's own words."
     )
+    grouped = len(document.paths) > 1
+    if grouped:
+        system += (
+            " The excerpt contains separately labelled physical sources."
+            " Cite their physical numbers, not the logical group number."
+            " A supplement is not an independent publication. Do not"
+            " infer absence from unread or unavailable material."
+        )
+    label = (f"Logical document G{document.number}" if grouped
+             else f"Document [{document.number}]")
     parts = [
         f"Report: {template.title}"
         + (f" — {template.description}" if template.description else ""),
-        f'Document [{document.number}]: {document.title}\n\nExcerpt:\n"""\n'
+        f'{label}: {document.title}\n\nExcerpt:\n"""\n'
         f'{excerpt}\n"""',
     ]
     format_lines: list[str] = []
@@ -283,6 +308,12 @@ def map_prompt(
                 for index, s in enumerate(notes, start=1)
             )
         )
+        if grouped:
+            parts.append(
+                "For each NOTE, cite the physical source number after"
+                " each fact, for example [3]. Use only source numbers"
+                " actually shown in the excerpt."
+            )
         format_lines += [
             f"NOTE {index}: <facts, or NONE>"
             for index in range(1, len(notes) + 1)
@@ -626,6 +657,8 @@ def parse_notes(
     number: int,
     excerpt: str,
     source_passages: Sequence[str] | None = None,
+    *, source_ids: Sequence[int] | None = None,
+    grouped: bool = False, incomplete_members: bool = False,
 ) -> DocumentNotes:
     """Return one document's checked notes from the model's reply.
 
@@ -642,6 +675,12 @@ def parse_notes(
     source_passages: Sequence[str] | None, optional
         Ordered, original indexed passages (no source-card summaries).
         Defaults to ``(excerpt,)`` for callers without source provenance.
+    source_ids: Sequence[int] | None
+        Physical IDs parallel to the original supplied passages.
+    grouped: bool
+        Require explicit physical citations on map notes.
+    incomplete_members: bool
+        Prevent negative classifications when members were not read.
 
     Returns
     -------
@@ -659,29 +698,74 @@ def parse_notes(
     lines: dict[tuple[str, str], str] = {}
     for kind, key, text in _LINE.findall(strip_thinking(reply)):
         lines.setdefault((kind.upper(), key.upper()), text.strip())
+    raw_source = tuple((excerpt,) if source_passages is None
+                       else source_passages)
+    ids = tuple(source_ids) if source_ids is not None else (
+        (number,) * len(raw_source)
+    )
+    if len(ids) != len(raw_source):
+        raise ValueError("Physical source IDs must match supplied passages.")
+    source = tuple(_plain(passage) for passage in raw_source)
+    by_id = {n: tuple(p for p, key in zip(source, ids) if key == n)
+             for n in dict.fromkeys(ids)}
     notes: dict[str, str] = {}
+    note_citations: dict[str, tuple[int, ...]] = {}
+    issues: list[str] = []
     for index, section in enumerate(topics(template), start=1):
         note = lines.get(("NOTE", str(index)), "").strip()
+        if grouped and ("NOTE", str(index)) not in lines:
+            issues.append(f"{section.name}: no map note or explicit NONE")
         if note and not _NONE.match(note):
+            markers = re.findall(r"\[([^\]]+)\]", note)
+            valid_markers = all(re.fullmatch(r"\d+(?:\s*,\s*\d+)*", m)
+                                for m in markers)
+            cited = tuple(dict.fromkeys(
+                int(n) for marker in markers
+                if re.fullmatch(r"\d+(?:\s*,\s*\d+)*", marker)
+                for n in re.findall(r"\d+", marker)
+            )) if grouped else tuple(by_id)
+            if grouped and (not valid_markers or not cited
+                            or not set(cited) <= set(by_id)):
+                issues.append(f"{section.name}: note lacks valid physical "
+                              "source citations")
+                continue
             notes[section.name] = note
+            note_citations[section.name] = cited
     checks: dict[str, Check] = {}
     # Normalize indexed passages only once for all template conditions.
     normalized_excerpt = _plain(excerpt)
-    source = tuple(_plain(passage) for passage in (
-        (excerpt,) if source_passages is None else source_passages
-    ))
+
+    def value_citations(value: str) -> tuple[int, ...]:
+        """Locate a literal value in one actual supplied physical source.
+
+        Parameters
+        ----------
+        value: str
+            Model-proposed entry or table value.
+
+        """
+        return next(((n,) for n, passages in by_id.items()
+                     if any(_value_found(value, p) for p in passages)), ())
     for letter, section in zip(_LETTERS, per_document_sections(template)):
         answer = lines.get(("CHECK", letter), "").split()
         answer = answer[0].strip(".:*").casefold() if answer else ""
         quote = lines.get(("QUOTE", letter), "").strip()
         entry = lines.get(("ENTRY", letter), "").strip()
-        anchored = (
-            bool(quote) and quote_found(quote, excerpt)
-            and _source_quote_found(quote, source)
-        )
+        # Even an ellipsis quotation must stay within one physical file.
+        # Checking the combined excerpt alone could splice unrelated files.
+        quote_ids = next(((n,) for n, passages in by_id.items()
+                          if quote and _source_quote_found(quote, passages)),
+                         ())
+        anchored = bool(quote_ids) and quote_found(quote, excerpt)
         if answer == CHECK_NO:
-            if anchored and _explicit_negative(quote, section.when):
-                checks[section.name] = Check(CHECK_NO, quote)
+            if incomplete_members:
+                checks[section.name] = Check(
+                    CHECK_UNCLEAR, quote, why="not all group members read",
+                )
+            elif anchored and _explicit_negative(quote, section.when):
+                checks[section.name] = Check(
+                    CHECK_NO, quote, quote_citations=quote_ids,
+                )
             else:
                 checks[section.name] = Check(
                     CHECK_UNCLEAR, quote,
@@ -704,12 +788,13 @@ def parse_notes(
                     CHECK_UNCLEAR, quote, why="no values were written"
                 )
                 continue
+            cell_ids = tuple(value_citations(cell) if cell != _MISSING
+                             else () for cell in cells)
             missing = [
-                column for column, cell in zip(section.columns, cells)
-                if cell != _MISSING and (
-                    not _value_found(cell, normalized_excerpt)
-                    or not any(_value_found(cell, passage)
-                               for passage in source)
+                column for column, cell, cited in zip(
+                    section.columns, cells, cell_ids
+                ) if cell != _MISSING and (
+                    not _value_found(cell, normalized_excerpt) or not cited
                 )
             ]
             if missing:
@@ -719,13 +804,14 @@ def parse_notes(
                 )
             else:
                 checks[section.name] = Check(
-                    CHECK_YES, quote, " | ".join(cells), cells
+                    CHECK_YES, quote, " | ".join(cells), cells,
+                    quote_citations=quote_ids, cell_citations=cell_ids,
                 )
         elif not entry or _NONE.match(entry):
             checks[section.name] = Check(CHECK_UNCLEAR, quote,
                                          why="no entry was written")
-        elif not _value_found(entry, normalized_excerpt) or not any(
-            _value_found(entry, passage) for passage in source
+        elif not _value_found(entry, normalized_excerpt) or not (
+            entry_ids := value_citations(entry)
         ):
             checks[section.name] = Check(
                 CHECK_UNCLEAR, quote,
@@ -735,5 +821,9 @@ def parse_notes(
             words = entry.split()
             if section.words and len(words) > section.words[1]:
                 entry = " ".join(words[:section.words[1]]).rstrip(",;:") + "…"
-            checks[section.name] = Check(CHECK_YES, quote, entry)
-    return DocumentNotes(number, notes, checks)
+            checks[section.name] = Check(
+                CHECK_YES, quote, entry, quote_citations=quote_ids,
+                entry_citations=entry_ids,
+            )
+    return DocumentNotes(number, notes, checks,
+                         note_citations=note_citations, issues=tuple(issues))

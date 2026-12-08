@@ -1,5 +1,8 @@
 {
   "SETTINGS": {
+    "CANDIDATE_ROLES": [],
+    "EVIDENCE_ROLES": [],
+    "RELATED_EVIDENCE": [],
     "FILES": 5,
     "PASSAGES": 4,
     "PASSAGE_TOKENS": 4000,

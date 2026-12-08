@@ -3,8 +3,8 @@
 The coordinator selects one registered card kind per source, validates saved
 outcomes and reuse plans, generates only missing cards with an isolated model,
 and embeds only missing vector groups with the existing embedding session.
-Source-card failures do not affect ordinary passage retrieval. No old paper
-cache is imported or migrated.
+Source-card failures do not affect ordinary passage retrieval. Invalid saved
+card content cannot establish reusable card state.
 
 Key Features
 ------------

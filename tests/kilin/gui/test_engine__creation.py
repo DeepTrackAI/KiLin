@@ -8,6 +8,7 @@ These tests use real workspace/conversation files and mocked model loading.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+from configparser import ConfigParser
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -88,6 +89,44 @@ class TestEngineCreation(unittest.TestCase):
         self.assertTrue(conflict["existing_project"])
         self.assertEqual(conflict["workspace"], str(self.project.root))
 
+    def test_incomplete_profile_rejects_resume_before_side_effects(self):
+        """Reject missing core fields before releasing the active project."""
+
+        session = self.engine.session
+        conversation = self.engine.active_conversation
+        for section, option in (
+            ("metadata", None),
+            ("generation", "block_unrequested_cjk"),
+        ):
+            with self.subTest(section=section, option=option):
+                target = kilin.initialize_project(
+                    self.root / section, "code",
+                )
+                path = target.root / "profile.ini"
+                parser = ConfigParser()
+                parser.read(path, encoding="utf-8")
+                if option is None:
+                    parser.remove_section(section)
+                else:
+                    parser.remove_option(section, option)
+                with path.open("w", encoding="utf-8") as stream:
+                    parser.write(stream)
+                previous = self.snapshot(self.project.root)
+                rejected = self.snapshot(target.root)
+                with patch("kilin.gui.engine.ConversationStore") as store, \
+                        patch("kilin.gui.engine.RAGSession") as rag:
+                    self.engine.resume_project(str(target.root))
+                store.assert_not_called()
+                rag.assert_not_called()
+                self.assertIs(self.engine.session, session)
+                self.assertFalse(session.closed)
+                self.assertIs(self.engine.active_conversation, conversation)
+                self.assertEqual(self.snapshot(self.project.root), previous)
+                self.assertEqual(self.snapshot(target.root), rejected)
+                self.assertEqual(self.events[-1]["event"], "error")
+                self.assertIn(option or section, self.events[-1]["message"])
+                self.assertFalse(self.events[-1]["resume_released"])
+
     def test_start_screen_choices_go_into_the_new_project(self):
         """The intent model and search depth chosen before creation."""
         target = self.root / "chosen"
@@ -109,6 +148,20 @@ class TestEngineCreation(unittest.TestCase):
         profile = (target / "profile.ini").read_text(encoding="utf-8")
         self.assertIn("depth = 3, 4, 5, 6, 7", profile)
         self.assertIn("mlx = Qwen/Qwen3-1.7B-MLX-4bit", profile)
+
+    def test_model_generation_draft_survives_project_creation(self):
+        """Preserve sparse values and exact seeds across the web bridge."""
+        target = self.root / "draft-created"
+        draft = ('{"example/model":{"mlx":{"thinking":'
+                 '{"seed":9223372036854775807}}}}')
+        self.engine.open_project(
+            [str(self.source)], "literature", str(target),
+            settings={"_gui_llm_settings": draft},
+        )
+        self.assertEqual(self.events[-1]["event"], "opened")
+        self.assertEqual(kilin.read_llm_overrides(
+            target, "example/model", "mlx", True,
+        ), {"seed": 2**63 - 1})
 
     def test_source_card_preferences_precede_first_indexing(self):
         """Save card choices before a new project session is constructed."""
@@ -176,7 +229,7 @@ class TestEngineCreation(unittest.TestCase):
         settings = self.root / "preferences.json"
         target = self.root / "custom-router"
         with patch.dict(
-            os.environ, {"KILIN_DEFAULTS_FILE": str(settings)}
+            os.environ, {"KILIN_PREFERENCES_FILE": str(settings)}
         ):
             write_defaults({
                 "router_models": {"mlx": "example/preferred-router"},

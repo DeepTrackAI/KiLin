@@ -11,9 +11,12 @@ replacement, deletion, containment, and project inventory without models.
 
 from __future__ import annotations
 
+from dataclasses import replace
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from kilin.project import initialize_project
 from kilin.project_files import (
@@ -127,6 +130,102 @@ class TestProjectFiles(unittest.TestCase):
         self.assertIn("indexes/", listed)
         self.assertIn("memory/", listed)
         self.assertIn("profile.ini", listed)
+
+    def test_inventory_rejects_linked_sources_before_traversal(self) -> None:
+        """An opened project cannot authorize a replaced source root."""
+
+        for predicate in ("is_symlink", "is_junction"):
+            with self.subTest(predicate=predicate):
+                with patch.object(
+                    Path, predicate, autospec=True,
+                    side_effect=lambda path: path == self.project.source,
+                ), patch.object(Path, "walk") as walk:
+                    with self.assertRaisesRegex(ValueError, "link"):
+                        list_project_files(self.project)
+                    walk.assert_not_called()
+
+    def test_inventory_rejects_noncanonical_captured_source(self) -> None:
+        """A fabricated source path must fail before any file listing."""
+
+        for source in (
+            self.project.root, self.root / "external",
+            self.project.source / "nested",
+        ):
+            with self.subTest(source=source):
+                captured = replace(self.project, source=source)
+                with patch.object(Path, "walk") as walk:
+                    with self.assertRaisesRegex(ValueError, "sources"):
+                        list_project_files(captured)
+                    walk.assert_not_called()
+
+    def test_inventory_rejects_redirected_saved_profile(self) -> None:
+        """Recheck the saved profile even when the captured path is valid."""
+
+        profile = self.project.root / "profile.ini"
+        redirected = profile.read_text(encoding="utf-8").replace(
+            "source = sources", "source = documents"
+        )
+        profile.write_text(redirected, encoding="utf-8")
+        with patch.object(Path, "walk") as walk:
+            with self.assertRaisesRegex(ValueError, "project.source"):
+                list_project_files(self.project)
+            walk.assert_not_called()
+        self.assertEqual(profile.read_text(encoding="utf-8"), redirected)
+        self.assertTrue(self.project.source.is_dir())
+        self.assertFalse((self.project.root / "documents").exists())
+
+    def test_inventory_prunes_nested_links_before_enumerating(self) -> None:
+        """Linked descendants must not expose their names or target files."""
+
+        hidden = self.project.source / "linked"
+        hidden.mkdir()
+        (hidden / "hidden.py").write_text("hidden\n", encoding="utf-8")
+        visible = self.project.source / "regular"
+        visible.mkdir()
+        (visible / "visible.py").write_text("visible\n", encoding="utf-8")
+        scan = os.scandir
+
+        def guarded_scan(path):
+            if Path(path) == hidden:
+                raise AssertionError("Linked target must not be enumerated.")
+            return scan(path)
+
+        for predicate in ("is_symlink", "is_junction"):
+            with self.subTest(predicate=predicate):
+                with patch.object(
+                    Path, predicate, autospec=True,
+                    side_effect=lambda path: path == hidden,
+                ), patch("os.scandir", side_effect=guarded_scan):
+                    listed = list_project_files(self.project)
+                self.assertIn("sources/regular/", listed)
+                self.assertIn("sources/regular/visible.py", listed)
+                self.assertNotIn("sources/linked/", listed)
+                self.assertNotIn("sources/linked/hidden.py", listed)
+
+    def test_inventory_keeps_unavailable_types_and_missing_folders(
+        self,
+    ) -> None:
+        """Read-only listing needs no plugin and repairs no derived folder."""
+
+        profile = self.project.root / "profile.ini"
+        saved = profile.read_text(encoding="utf-8").replace(
+            "type_id = code", "type_id = unavailable_type"
+        )
+        profile.write_text(saved, encoding="utf-8")
+        self.project.indexes.rmdir()
+        (self.project.root / "memory").rmdir()
+        with patch(
+            "kilin.project._require_project_type",
+            side_effect=AssertionError("Listing must not load project types"),
+        ):
+            listed = list_project_files(self.project)
+        self.assertIn("sources/", listed)
+        self.assertIn("profile.ini", listed)
+        self.assertNotIn("indexes/", listed)
+        self.assertNotIn("memory/", listed)
+        self.assertEqual(profile.read_text(encoding="utf-8"), saved)
+        self.assertFalse(self.project.indexes.exists())
+        self.assertFalse((self.project.root / "memory").exists())
 
     def test_invalid_paths_and_managed_root_are_rejected(self) -> None:
         """Deletion cannot escape, or remove, a protected project folder."""

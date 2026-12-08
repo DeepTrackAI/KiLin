@@ -27,15 +27,21 @@ class TestSelectedSourceAccess(unittest.TestCase):
     """Test selected-file authorization and containment."""
 
     def test_manifest_is_authoritative_even_when_empty(self) -> None:
-        indexed = SimpleNamespace(path=Path("paper.tex"))
-        context = SimpleNamespace(
-            chunks=[indexed], source_files=lambda: {},
-        )
-        self.assertEqual(selected_paths(context), frozenset())
-        del context.source_files
-        self.assertEqual(
-            selected_paths(context), frozenset({Path("paper.tex")})
-        )
+        indexed = SimpleNamespace(path=Path("stale.tex"))
+        context = SimpleNamespace(chunks=[indexed])
+        for inventory in ({}, {Path("unindexed.tex"): 12}):
+            with self.subTest(inventory=inventory):
+                context.source_files = lambda: inventory
+                self.assertEqual(selected_paths(context), frozenset(inventory))
+
+    def test_source_inventory_is_required(self) -> None:
+        indexed = SimpleNamespace(path=Path("stale.tex"))
+        for fields in ({}, {"source_files": None}, {"source_files": {}}):
+            with self.subTest(fields=fields):
+                context = SimpleNamespace(chunks=[indexed], **fields)
+                with self.assertRaisesRegex(RuntimeError,
+                                            "ToolContext.source_files"):
+                    selected_paths(context)
 
     def test_only_selected_regular_workspace_files(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -62,6 +68,46 @@ class TestSelectedSourceAccess(unittest.TestCase):
                 selected_source_file(root, source, Path("paper.tex"),
                                      allowed), paper.resolve(),
             )
+
+    def test_workspace_ancestor_alias_preserves_source_access(self) -> None:
+        """Resolve workspace identity without authorizing linked sources."""
+
+        with TemporaryDirectory() as temporary:
+            outer = Path(temporary).resolve()
+            root = outer / "physical" / "project"
+            source = root / "sources"
+            source.mkdir(parents=True)
+            relative = Path("paper.tex")
+            paper = source / relative
+            paper.write_text("Text", encoding="utf-8")
+            alias = outer / "alias"
+            try:
+                alias.symlink_to(root.parent, target_is_directory=True)
+            except (NotImplementedError, OSError):
+                self.skipTest("Symbolic links are unavailable")
+            alias_root = alias / root.name
+            for project_path in (root, alias_root):
+                for source_path in (source, alias_root / "sources"):
+                    with self.subTest(root=project_path, source=source_path):
+                        self.assertEqual(selected_source_file(
+                            project_path, source_path, relative, {relative},
+                        ), paper.resolve())
+            external = outer / "elsewhere" / "sources"
+            external.mkdir(parents=True)
+            (external / relative).write_text("Private", encoding="utf-8")
+            self.assertIsNone(selected_source_file(
+                alias_root, external, relative, {relative},
+            ))
+            alternate = root / "documents"
+            alternate.symlink_to(source, target_is_directory=True)
+            self.assertIsNone(selected_source_file(
+                root, alternate, relative, {relative},
+            ))
+            source.rename(root / "real_sources")
+            source.symlink_to(root / "real_sources", target_is_directory=True)
+            self.assertIsNone(selected_source_file(
+                alias_root, alias_root / "sources", relative, {relative},
+            ))
 
     def test_external_saved_source_root_is_not_authorized(self) -> None:
         with TemporaryDirectory() as temporary:

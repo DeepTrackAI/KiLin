@@ -566,7 +566,10 @@ def verification_prompt(
             "of the sentence is context."
         )
     listed_passages = "\n\n".join(
-        f"Passage {index}:\n{chunk.text.strip()}"
+        f"Passage {index}:\n"
+        + (f"Related source: {chunk.path.as_posix()}\n"
+           if chunk.path != claim.cited else "")
+        + chunk.text.strip()
         for index, chunk in enumerate(passages, start=1)
     )
     preceding = (
@@ -653,7 +656,10 @@ def support_prompt(
         "what you know. Be strict and fair, and copy quotes exactly."
     )
     listed_passages = "\n\n".join(
-        f"Passage {index}:\n{chunk.text.strip()}"
+        f"Passage {index}:\n"
+        + (f"Related source: {chunk.path.as_posix()}\n"
+           if chunk.path != cited else "")
+        + chunk.text.strip()
         for index, chunk in enumerate(passages, start=1)
     )
     user = f"""A writer needs a reference for this sentence:

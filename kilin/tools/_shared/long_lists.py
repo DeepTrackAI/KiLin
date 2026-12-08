@@ -62,6 +62,7 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import re
 from typing import Final
@@ -87,6 +88,7 @@ def offer_export(
     what: str,
     name: str,
     markdown: str,
+    validate: Callable[[], None] | None = None,
 ) -> Path | None:
     """Ask whether to save a long list as a Markdown file, and save it.
 
@@ -103,6 +105,8 @@ def offer_export(
         taken name gets ``-2``, ``-3``, ...
     markdown: str
         The full list as Markdown.
+    validate: Callable[[], None] | None, optional
+        Verify the source operation after confirmation and before saving.
 
     Returns
     -------
@@ -127,6 +131,8 @@ def offer_export(
     if index != 0:
         return None
 
+    if validate is not None:
+        validate()
     text = _CITATION.sub("", markdown).strip() + "\n"
     return save_output_file(context.project_root, name, text)
 

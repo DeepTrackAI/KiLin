@@ -7,6 +7,11 @@ on:
       - ".github/workflows/macos_app.yml"
       - "setup/macos/**"
       - "tests/setup/**"
+      - "kilin/plugins/**"
+      - "kilin/tools/**"
+      - "kilin/project_types/**"
+      - "kilin/project_type.py"
+      - "examples/plugins/**"
       - "kilin/gui/**"
       - "pyproject.toml"
       - "uv.lock"
@@ -17,6 +22,11 @@ on:
       - ".github/workflows/macos_app.yml"
       - "setup/macos/**"
       - "tests/setup/**"
+      - "kilin/plugins/**"
+      - "kilin/tools/**"
+      - "kilin/project_types/**"
+      - "kilin/project_type.py"
+      - "examples/plugins/**"
       - "kilin/gui/**"
       - "pyproject.toml"
       - "uv.lock"
@@ -48,13 +58,18 @@ jobs:
         run: >-
           python -m unittest
           tests.setup.test__macos_builder
+          tests.setup.test__macos_version
           tests.setup.test__macos_launcher_lock
           tests.setup.test__macos_launcher_update
           tests.setup.test__macos_backend_repair -v
+      - name: Verify plugin lifecycle on macOS
+        run: >-
+          uv run --locked --no-dev --python 3.12
+          python examples/plugins/check_examples.py
       - name: Build ad-hoc signed application with bundled wheel
         run: bash setup/macos/build_app.sh --wheel
       - name: Inspect actual application, signing and disk image
-        run: bash tests/setup/check_macos_app.sh
+        run: bash tests/setup/check_macos_app.sh --wheel
       - name: Upload validated ad-hoc signed disk image
         if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4

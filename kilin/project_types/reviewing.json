@@ -1,4 +1,40 @@
 {
+  "version": "0.1.0",
+  "schema_version": 1,
+  "source_organization": {
+    "roles": [
+      "unassigned",
+      "primary",
+      "supplementary",
+      "reference",
+      "bibliography",
+      "background",
+      "guidelines"
+    ],
+    "default_role": "unassigned",
+    "relation_types": {
+      "attached_to": {
+        "behavior": "dependency"
+      },
+      "related_to": {
+        "behavior": "association"
+      },
+      "bibliography_for": {
+        "behavior": "dependency"
+      },
+      "supplement_to": {
+        "behavior": "dependency"
+      }
+    },
+    "automatic_rules": [
+      {
+        "id": "latex_bibliography",
+        "detector": "latex_bibliography",
+        "relation": "bibliography_for",
+        "mode": "apply"
+      }
+    ]
+  },
   "display_name": "Reviewing Assistant",
   "description": "Evidence-only assistance for examining manuscripts, grant proposals, and supporting materials. Does not evaluate submissions or write reviews.",
   "extensions": [
@@ -37,7 +73,9 @@
   },
   "generation": {
     "temperature": 0.2,
-    "thinking": false
+    "thinking": false,
+    "thinking_temperature": 1.0,
+    "max_new_tokens": null
   },
   "default_intent": "question_answering",
   "intents": {
@@ -48,6 +86,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 8,
@@ -142,6 +182,7 @@
       },
       "tool": {
         "name": "reference_check",
+        "related_lookup": ["bibliography_for"],
         "max_listed": 20,
         "verify": true,
         "online_lookup": false
@@ -164,6 +205,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 12,

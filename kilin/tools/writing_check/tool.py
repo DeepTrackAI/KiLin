@@ -62,14 +62,15 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import importlib
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from typing import Final
 
-from kilin.tools._contract import (
+from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -77,13 +78,16 @@ from kilin.tools._contract import (
     check_int,
     reject_unknown,
 )
+from kilin.retrievals.document_reading import named_paths
+from kilin.source_views import SourcePolicy, SourceScope
 from kilin.tools._shared.choose_document import choose_document
+from kilin.tools._shared.source_access import optional_source_bytes
 from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
 )
-from kilin.tools._shared.outputs import save_output_file
-from kilin.tools._shared.planning import (
+from kilin.tools import save_output_file
+from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
@@ -91,25 +95,25 @@ from kilin.tools._shared.planning import (
     ToolPlan,
     confirm_plan,
 )
-from kilin.tools._shared.source_access import (
-    selected_paths,
-    selected_source_file,
+from kilin.tools import (
+    ToolSourceServices,
+    require_source_services,
 )
-from kilin.tools.writing_check import _configuration as _config
-from kilin.tools.writing_check._checks import (
+from . import _configuration as _config
+from ._checks import (
     LEVEL_CONSISTENCY,
     LEVEL_GRAMMAR,
     LEVEL_STYLE,
     Finding,
     check_document,
 )
-from kilin.tools.writing_check._document import (
+from ._document import (
     LATEX_SUFFIXES,
     MARKDOWN_SUFFIXES,
     Document,
     read_document,
 )
-from kilin.tools.writing_check._followup import (
+from ._followup import (
     ShownFinding,
     option_rejection,
     parse_options,
@@ -118,20 +122,19 @@ from kilin.tools.writing_check._followup import (
     shown_findings,
     target_text,
 )
-from kilin.tools.writing_check._review import (
+from ._review import (
     CONTEXT_QUOTED,
     Dropped,
     document_brief,
     document_context,
     review_paragraph,
 )
-from kilin.tools.writing_check._scope import (
+from ._scope import (
     Scope,
     ScopeProblem,
     choose_scope,
     section_scope,
 )
-from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
 __all__ = [
     "WritingCheckSettings",
@@ -317,12 +320,8 @@ def run(
     if line is not None:
         return _rewrite(settings, request, context, line, summary)
     context.progress("Finding the document")
-    chosen = choose_document(
-        request, context,
-        question="Which document should I check?",
-        example="check the grammar and style of draft.tex",
-        prefer=(".tex", ".md", ".docx", ".txt"),
-    )
+    documents = require_source_services(context)
+    chosen = _choose_physical(request, context, documents)
     if isinstance(chosen, str):
         context.done("No document chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
@@ -331,8 +330,9 @@ def run(
         {"document": path.as_posix(), "reason": reason, "guessed": guessed}
     )
 
-    text, read_as = _source_text(path, context)
-    if text is None:
+    raw = _raw_source(path, context, documents)
+    text, read_as = _source_text(path, raw)
+    if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
             f"I could not read {path.name} from the project's selected "
@@ -376,8 +376,7 @@ def run(
     in_scope = set(scope.paragraphs)
     findings = [f for f in code_findings if f.paragraph in in_scope]
 
-    card_reader = getattr(context, "card", None)
-    card = card_reader(path) if card_reader is not None else None
+    card = _source_card(path, documents)
     levels = _levels(settings.level, request.question)
     paragraphs = scope.paragraphs
     # Reserve a scarce request for an actual paragraph, not a brief.
@@ -557,6 +556,9 @@ def run(
         notes.append(_dropped_note(dropped))
 
     counts = Counter(finding.level for finding in findings)
+    raw.validate()
+    # Detect an edit made while the model was reviewing the captured text.
+    raw.read_bytes(path)
     saved = save_output_file(
         context.project_root,
         ("question_writing_check.md" if from_question else
@@ -652,6 +654,7 @@ def _rewrite(
 
     """
 
+    documents = require_source_services(context)
     findings: list[ShownFinding] = []
     path = None
     for turn in request.earlier:  # Latest first.
@@ -660,20 +663,22 @@ def _rewrite(
             findings = shown
             path = turn.paths[0] if turn.paths else None
             break
+    named = named_paths(
+        request.question, documents.view.operation.inventory.selected
+    )
+    if named and (len(named) != 1 or named[0] != path):
+        # A new explicit operand takes precedence over the old finding.
+        path, findings = None, []
     if path is None:
-        chosen = choose_document(
-            request, context,
-            question="Which document is that line in?",
-            example="rephrase line 75 of draft.tex",
-            prefer=(".tex", ".md", ".docx", ".txt"),
-        )
+        chosen = _choose_physical(request, context, documents)
         if isinstance(chosen, str):
             context.done("No document chosen", evidence_count=0)
             return ToolResult(chosen, (), summary)
         path = chosen[0]
     summary.update({"document": path.as_posix(), "rewrite_line": line})
-    text, read_as = _source_text(path, context)
-    if text is None:
+    raw = _raw_source(path, context, documents)
+    text, read_as = _source_text(path, raw)
+    if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
             f"I could not read {path.name} from the project's selected "
@@ -691,8 +696,7 @@ def _rewrite(
     index, original, finding = target
     paragraph = document.paragraphs[index]
     _, glossary = check_document(document)
-    card_reader = getattr(context, "card", None)
-    card = card_reader(path) if card_reader is not None else None
+    card = _source_card(path, documents)
     about = document_context(card, "", glossary)
     context.progress(f"Rewriting line {line}")
     system, prompt = rewrite_prompt(original, paragraph.text, about, finding)
@@ -749,6 +753,8 @@ def _rewrite(
         completion = f"Proposed {len(kept)} {noun} for line {line}"
     else:
         completion = f"No acceptable rewrite for line {line}"
+    raw.validate()
+    raw.read_bytes(path)
     context.done(completion, evidence_count=1)
     evidence = ({
         "citation": 1,
@@ -762,48 +768,136 @@ def _rewrite(
     return ToolResult("\n".join(lines), evidence, summary)
 
 
-def _source_text(
-    path: Path, context: ToolContext
-) -> tuple[str | None, Path]:
-    """Return a selected document's text, and the path to read it as.
+def _choose_physical(
+    request: ToolRequest, context: ToolContext,
+    documents: ToolSourceServices,
+) -> tuple[Path, str, bool] | str:
+    """Choose one physical file, never an automatically assembled group.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        Current writing or rewriting request.
+    context: ToolContext
+        Host services for user choice and scoped ranking.
+    documents: ToolSourceServices
+        Independent document candidates from the accepted generation.
+
+    Returns
+    -------
+    tuple[pathlib.Path, str, bool] | str
+        Selected file and selection reason, or an explanatory response.
+
+    """
+    selected = documents.view.operation.inventory.selected
+    named = named_paths(request.question, selected)
+    if len(named) == 1:
+        return named[0], "named in the question", False
+    if len(named) > 1:
+        return "Please name just one physical file to check or rewrite."
+    return choose_document(
+        request, context,
+        question="Which document should I check?",
+        example="check the grammar and style of draft.tex",
+        prefer=(".tex", ".md", ".docx", ".txt"),
+        services=documents,
+    )
+
+
+def _raw_source(
+    path: Path, context: ToolContext, documents: ToolSourceServices,
+) -> ToolSourceServices | None:
+    """Bind a verified raw-file view of one authorized physical operand.
 
     Parameters
     ----------
     path: pathlib.Path
-        The document's indexed path.
+        Exact source-relative path, including a historical follow-up path.
     context: ToolContext
-        Tool services, for the project and its selected sources.
+        Host for the captured operation.
+    documents: ToolSourceServices
+        Discovery view supplying the selected physical inventory.
+
+    Returns
+    -------
+    ToolSourceServices | None
+        Restricted raw view, or None if the file is no longer selected.
+
+    """
+    if path.as_posix() not in {
+        item.as_posix()
+        for item in documents.view.operation.inventory.selected
+    }:
+        return None
+    return require_source_services(
+        context, SourcePolicy(purpose="raw"),
+        SourceScope("restricted", (path,)),
+    )
+
+
+def _source_card(
+    path: Path, documents: ToolSourceServices,
+) -> Mapping[str, str] | None:
+    """Read context only for an independent indexed document candidate.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Physical document being checked.
+    documents: ToolSourceServices
+        Bound independent document view.
+
+    Returns
+    -------
+    Mapping[str, str] | None
+        Available document card, without borrowing another file's card.
+
+    """
+    if path.as_posix() not in {
+        p.as_posix() for p in documents.view.candidates
+    }:
+        return None
+    return documents.card(path)
+
+
+def _source_text(
+    path: Path, services: ToolSourceServices | None,
+) -> tuple[str | None, Path]:
+    """Extract text from verified bytes, not a reopened workspace path.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Original physical source identity.
+    services: ToolSourceServices | None
+        Raw view restricted to that file, or None if not selected.
 
     Returns
     -------
     tuple[str | None, pathlib.Path]
-        The text, or None when the file is not a selected, readable
-        source; and the path whose suffix says how to read the text (a
-        Word file is read as Markdown after its source reader, a PDF as
-        plain text).
+        Extracted text, or None when unavailable, and the suffix used by
+        the document parser (Markdown for Word, plain text for PDF).
 
     """
-
-    root = Path(context.project_root)
-    source = getattr(context, "source_root", None)
-    if source is None:
-        source = root / PROJECT_SOURCES_DIRECTORY
-    file = selected_source_file(
-        root, Path(source), path, selected_paths(context)
-    )
-    if file is None:
+    if services is None:
+        return None, path
+    data = optional_source_bytes(services, path)
+    if data is None:
         return None, path
     suffix = path.suffix.lower()
     if suffix not in _READ_BY_EXTENSION:
-        try:
-            return file.read_text(encoding="utf-8", errors="replace"), path
-        except OSError:
-            return None, path
+        text = data.decode("utf-8", errors="replace")
+        return text.replace("\r\n", "\n").replace("\r", "\n"), path
     try:
         reader = importlib.import_module(
             f"kilin.sources.extensions.sources_{suffix[1:]}"
         )
-        text = reader.read_source_file(file, path).text
+        # Existing binary readers take paths. Give them only a temporary
+        # copy of the already verified bytes, with the original identity.
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / path.name
+            file.write_bytes(data)
+            text = reader.read_source_file(file, path).text
     except (OSError, ValueError, ImportError):
         return None, path
     kind = ".md" if suffix in _MARKDOWN_AFTER_READING else ".txt"

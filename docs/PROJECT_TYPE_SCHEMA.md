@@ -1,0 +1,338 @@
+# Project-type JSON schema (version 1)
+
+The authoritative [versioning policy](versioning.md) governs release numbers,
+compatibility generations, and changelog maintenance.
+
+## Identity and compatibility
+
+A project type is a single UTF-8 JSON object, not executable Python. It
+selects source defaults, shared instructions, routing, retrieval, history,
+conversation memory and optionally registered tools. Distribution definitions
+live under `kilin/project_types/`; user definitions live under
+`plugins/project_types/` in the user-level plugin directory returned by
+`kilin.plugins.plugin_directory()`. Neither belongs to a workspace.
+
+Name the file `<type-id>.json`. Its stem is the stable type identifier saved
+in `profile.ini`. Type and intent IDs match `[a-z][a-z0-9_-]{0,31}`. Tool IDs
+instead match `[a-z][a-z0-9_]*` and must match a Python package directory and
+its `PLUGIN.name`. Distribution IDs take precedence over user conflicts.
+Every definition must explicitly declare an independent SemVer 2.0.0
+`version` (initially `"0.1.0"`) and integer `schema_version: 1`. Missing
+or malformed declarations, unsupported schema generations, unknown fields
+and duplicate JSON object keys are errors. Booleans are not accepted as
+integers. Field names are case-sensitive.
+The runtime parser, not a second schema implementation, is authoritative:
+see [project_type.py](../kilin/project_type.py). Schema generation is
+independent of the Python tool API and the application version.
+
+## Required project-wide fields
+
+| Field | Accepted value |
+| --- | --- |
+| `version` | Required independent implementation version, strict SemVer 2.0.0. |
+| `schema_version` | Required integer schema generation, currently 1. |
+| `display_name` | Nonblank text shown in the selector. |
+| `description` | Nonblank text about the project, shown to the router. |
+| `extensions` | Nonempty list of literal file suffixes starting with `.`; normalized to lowercase. A suffix does not implement a new source reader. |
+| `max_file_bytes` | Positive integer size limit per source file. |
+| `retrieval_instruction` | Nonblank task description for embedding queries. |
+| `system_prompt` | Nonblank shared answer instructions. |
+| `history.exclude_disliked_answers` | Required boolean, excludes disliked answers from context without deleting history. |
+| `conversation_memory` | Object with all five fields below, even when disabled. |
+| `intents` | Nonempty object mapping intent IDs to their definitions, in routing order. |
+
+`history.recent_turns` is optional (integer 0–100; defaults to
+`PROJECT_TYPES.DEFAULT_RECENT_TURNS` in `kilin_defaults.json`, currently 2).
+Conversation memory is distinct from recent or related turns and source
+retrieval. The memory object accepts exactly:
+
+| Field | Accepted values |
+| --- | --- |
+| `enabled` | Boolean. |
+| `questions` | `all` or `none`. |
+| `answers` | `none`, `selected`, or `all`. |
+| `max_hits` | Integer 1–20. |
+| `max_tokens` | Integer 128–20000. |
+
+## Optional project-wide fields
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `default_intent` | One of the defined intent IDs; defaults to the first intent. |
+| `answer_guidance` | Text; empty by default. |
+| `source_organization` | Role vocabulary, default role, relation types and deterministic discovery declarations. See below. |
+| `generation` | `thinking` (boolean), `temperature` and `thinking_temperature` (standard finite numbers from 0 to 2), and `max_new_tokens` (positive integer or null for Auto). Omitted fields inherit packaged profile defaults. Applies to new projects only. |
+| `capabilities.code_graph` | `true`, `false`, or `"auto"` (default). |
+| `capabilities.document_headers` | Boolean; default false. |
+| `capabilities.source_cards` | Optional object with `enabled` (boolean, false), `kind` (snake-case identifier or null), `automatic` (boolean, defaults to enabled). |
+| `welcome_prompts`, `suggestions` | Lists of nonblank strings, default empty. |
+| `welcome_templates` | List of nonblank fill-in headings, default empty. |
+| `suggestion_templates` | Object mapping known intent IDs to one nonblank template or a nonempty list of templates. |
+
+Template placeholders are `{file}`, `{file2}`, `{topic}`, `{term}`, and
+`{theme}`. Other placeholders or unmatched braces fail validation. Source-card
+kinds must correspond to the available card-generation behavior when used;
+this JSON field does not register a new card generator. The parser accepts
+an identifier structurally, rather than importing a generator by name.
+
+## Source organization declarations
+
+`source_organization` declares a vocabulary, not assignments to individual
+files. It is independent of intrinsic file eligibility, physical indexing,
+source-card kinds and conversation memory. Both distribution and user types use the same declaration parser. New projects
+capture the accepted vocabulary and exact type identity in the
+[semantic source manifest](source_manifest.md); later changes to installed
+defaults require explicit adoption. Deterministic discovery executes under
+accepted settings. [Source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+resolve accepted declarations without I/O; ranking integration remains
+subsequent work.
+
+If the object is omitted, the neutral default is the single role
+`unassigned`, the two generic relations, and no automatic rules. If supplied,
+`roles` and `default_role` are required. The other fields are optional.
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `roles` | Nonempty array of unique role IDs. |
+| `default_role` | One of the declared roles; not inferred from file extension. |
+| `relation_types` | Object mapping relation IDs to objects containing exactly `behavior`: `dependency` or `association`. Omitted defaults to the two generic relations. |
+| `automatic_rules` | Array of objects containing exactly `id`, `detector`, `relation`, `mode`. Omitted defaults to empty. |
+
+Role, relation and rule IDs match `[a-z][a-z0-9_-]{0,31}`. Case and whitespace
+are not normalized. `attached_to` is always a directed `dependency`, from
+the dependent file to its parent. `related_to` is always a symmetric
+`association`, preserving both files' independence. Both are supplied even
+when omitted and cannot be redefined with a different behavior. A role
+alone does not grant access to a file or establish a scientific publication.
+
+The closed detector registry currently accepts only `latex_bibliography`.
+Its declared relation must exist and have `dependency` behavior. The rule
+may name a custom dependency relation. Each detector can occur at most once
+per vocabulary; duplicate rule IDs also fail validation. Rule mode `apply`
+applies confidently identified selected relationships; `propose` returns
+them for user acceptance. Omit the rule to disable discovery.
+No rule accepts executable expressions, Python paths, or arbitrary imports.
+Explicit manifest reconciliation executes the accepted rule and preserves
+manual links and suppressions. See [deterministic discovery](source_manifest.md#deterministic-bibliography-discovery).
+
+Example declaration (inside a complete project type):
+
+```text
+"source_organization": {
+  "roles": ["document", "bibliography", "supplementary"],
+  "default_role": "document",
+  "relation_types": {
+    "bibliography_for": {"behavior": "dependency"},
+    "supplement_to": {"behavior": "dependency"}
+  },
+  "automatic_rules": [
+    {
+      "id": "latex_bibliography",
+      "detector": "latex_bibliography",
+      "relation": "bibliography_for",
+      "mode": "propose"
+    }
+  ]
+}
+```
+
+| Bundled type | Default role | Additional roles | Declared discovery |
+| --- | --- | --- | --- |
+| `code` | `source` | test, documentation, example, configuration, data | None |
+| `literature` | `document` | paper, supplementary, reference, bibliography, background | LaTeX bibliography (`apply`) |
+| `writing` | `document` | draft, reference, bibliography, figure, supporting | LaTeX bibliography (`apply`) |
+| `reviewing` | `unassigned` | primary, supplementary, reference, bibliography, background, guidelines | LaTeX bibliography (`apply`) |
+| `grounded_brainstorming` | `material` | paper, background, notes, data, supporting | None |
+| `creative_brainstorming` | `material` | notes, background, data, supporting | None |
+
+Literature, writing and reviewing also declare `bibliography_for` and
+`supplement_to` as dependencies. Reviewing never infers a primary role.
+The parsed `ProjectType.source_organization` contains immutable tuples of
+roles, `RelationType` and `DiscoveryRule` records. Inspect available relation
+IDs with `.relation_ids`. `kilin.parse_source_organization()` validates a
+standalone declaration using the same parser.
+
+## Intent objects
+
+Every intent requires a nonblank `description` for the router. An ordinary
+(non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
+own answer, so that prompt may be omitted for tool-backed intents.
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `description` | Required nonblank text describing when to select this intent. |
+| `system_prompt` | Instruction added to shared prompt; required for ordinary intents, optional text for a tool. |
+| `answer_guidance` | Text or null, defaults to null (inherit). |
+| `history.policy` | `none`, `recent`, or `relevant` (default). |
+| `shortcuts` | List of regular expressions matching entire questions; skips model routing. |
+| `cues` | List of patterns searched in a question after history routing. |
+| `requires` | List of patterns, at least one of which a question must match for this route to stand. |
+| `thinking` | Boolean or null (default null, inherit); tools require null or omission. |
+| `memory.indexing` | `automatic` (default), `explicit`, or `never`. |
+| `memory.read` | Boolean, defaults to true. |
+| `retrieval` | Object described below. |
+| `tool` | Object described below; omit for ordinary answering. |
+
+Patterns are compiled case-insensitively. Missing pattern lists are empty.
+Write distinguishing descriptions and narrowly scoped patterns; do not make
+all intents match the same broad question.
+
+### Retrieval object
+
+| Field | Accepted values and defaults |
+| --- | --- |
+| `mode` | `search` (default without tool), `document`, `reuse`, or `none` (required/default with tool). |
+| `strategy` | `hybrid` (default) or `source_first`. |
+| `include_related_evidence` | Boolean, false by default; related earlier conversation evidence. |
+| `related_evidence` | Ordinary intent only: array of unique declared relation IDs for linked original evidence; default empty. |
+| `related_lookup` | Ordinary intent only: array of unique declared relation IDs for linked lookup material; default empty. |
+| `prefer_source_code` | Boolean, false by default. |
+| `max_tokens` | Integer 1000–200000; document-reading budget defaults to packaged `PROJECT_TYPES.DOCUMENT_MAX_TOKENS` (currently 30000). |
+| `max_sources` | Integer 1–50; omitted defaults to 3 in source-first search. |
+| `passages_per_source` | Integer 1–10; omitted defaults to 1. |
+| `max_passages` | Integer 1–200; defaults to 8. |
+| `evidence_tokens` | Integer 1000–200000; defaults to 5000. |
+| `coverage` | `bounded` (default) or `exhaustive`. |
+| `grouped` | Boolean, false by default; true selects logical-group source-first retrieval. |
+
+The five source-first fields (`max_sources` through `coverage`) may be
+specified only for non-tool intents with mode `search` and strategy
+`source_first`. Coverage describes the retrieval objective, not proof that
+all sources were read; budgets still apply. `grouped: true` is allowed only
+for an ordinary `source_first` search intent; tool-backed intents must omit
+the field. Grouped source quotas count logical anchors and passage quotas
+apply to groups, with shared physical passages counted once against global
+passage and estimated-token limits. The mode `document` reads one
+selected file/function subject to the budget, `reuse` uses related earlier
+evidence, and `none` requests no ordinary evidence. See the
+[retrieval pipeline](retrieval_pipeline.md) for precise behavior.
+
+The two relation policies are independent of `include_related_evidence` and
+comparison semantics. Both arrays must refer to the enclosing type's
+relation vocabulary; unknown IDs, duplicates and non-array values are errors.
+Tool-backed intents must omit both fields, even if empty; their policies are
+tool-owned. `reference_check` and `suggest_reference` declare role and
+relation settings in their `tool` objects. The registered tool validates
+identifier syntax and its optional policy callback is validated against
+the type vocabulary; project overrides additionally use the accepted
+manifest vocabulary. Ordinary intents may retain declarations when retrieval is
+`none`, but no retrieval is enabled by these fields. Literature, writing and
+reviewing ordinary search intents declare `supplement_to` for evidence and
+`bibliography_for` for lookup. Other intents default to empty arrays. These
+are validated configuration; ordinary search now expands the allowed
+one-hop evidence and lookup members before ranking. For example, a restricted
+manuscript search with `related_evidence: ["supplement_to"]` can rank its
+selected supplement, but `related_lookup: ["bibliography_for"]` does not
+make bibliography text scientific support. A physical lookup view may use
+lookup members instead. `project_behavior.json` may override these ordinary
+intent arrays
+but cannot edit the vocabulary. The core source-view resolver validates a
+`SourcePolicy` using these relation IDs against the project's **accepted**
+vocabulary; an installed type update does not silently import new relation
+semantics. Unknown IDs require explicit adoption or revised policy. See
+[source views](retrieval_pipeline.md#source-views-and-operation-snapshots).
+
+### Tool object
+
+`tool` must be a JSON object with `name` (the registered ID) and optional
+settings fields defined by that tool's `parse_settings`. The tool replaces
+ordinary retrieval and answering; set `retrieval.mode` to `none` or omit it.
+Do not set a per-intent `thinking` override; tool-owned `MODEL_CALLS` and
+session generation policy govern calls. Unknown tool-specific fields fail
+when the tool parser runs. A name is never a Python module path. The Python
+package must be compatible and registered; a JSON definition alone cannot
+install it.
+
+## Complete example and validation
+
+This standalone project type uses the bundled inventory tool, so no additional
+Python package is required. The source selection and retrieval instructions
+are still necessary project-wide fields even for a deterministic tool.
+
+```json
+{
+  "version": "0.1.0",
+  "schema_version": 1,
+  "source_organization": {
+    "roles": ["notes"],
+    "default_role": "notes"
+  },
+  "display_name": "Text inventory",
+  "description": "Inventory a collection of plain text notes.",
+  "extensions": [".txt", ".md"],
+  "max_file_bytes": 2000000,
+  "retrieval_instruction": "Find relevant notes.",
+  "system_prompt": "Describe the selected project files.",
+  "capabilities": {"code_graph": false},
+  "history": {"exclude_disliked_answers": true},
+  "conversation_memory": {
+    "enabled": false,
+    "questions": "all",
+    "answers": "selected",
+    "max_hits": 4,
+    "max_tokens": 2000
+  },
+  "default_intent": "inventory",
+  "intents": {
+    "inventory": {
+      "description": "List selected files.",
+      "history": {"policy": "none"},
+      "retrieval": {"mode": "none"},
+      "tool": {"name": "project_inventory", "max_listed": 20}
+    }
+  },
+  "suggestions": ["List my project files."]
+}
+```
+
+Save as `text-inventory.json` outside the active plugin store. Validate it
+without activating any candidate code:
+
+```python
+from pathlib import Path
+from kilin import plugins
+
+path = Path("text-inventory.json")
+structural = plugins.validate_project_type(path, bind_tools=False)
+assert structural.error is None, structural.error
+print(structural.required_tools, structural.bound)
+# Resolve references to already installed, trusted tools.
+bound = plugins.validate_project_type(path)
+assert bound.available, bound.error
+```
+
+Structural validation checks the JSON, field values and tool-reference shape
+but not availability or tool-specific settings. Full validation resolves
+registered tools and runs their settings parsers, and can initialize the
+runtime catalog. `kilin.project_type.load_project_types(directory)` is the
+strict explicit-folder loader, not a registration or installation API.
+Use `plugins.install_project_type(path)` or **Settings > Plugins** to queue
+a new definition. The next eligible process startup publishes pending changes
+before discovery. An unresolved but structurally valid installed type is
+listed as unavailable, with the reason; it does not hide unrelated projects.
+
+The runtime catalog captures the raw definition and parsed configuration;
+`kilin.project_type_catalog()` retains diagnostics, `kilin.project_type_ids()`
+returns usable IDs, and `kilin.project_type_raw(type_id)` returns a defensive
+copy of an available definition. `plugins.list_project_types()` also reports
+conflicting candidates. See the [tool API](PLUGIN_API.md) for trust, storage,
+validation, lifecycle and trace identity.
+
+## Settings precedence and updates
+
+A new workspace inherits the selected type's source and generation defaults,
+then explicit creation settings. Saved profiles take precedence on reopen.
+Workspace behavior overrides are checked against the captured installed type;
+they do not rename intents or change their tool bindings. Tool defaults are
+owned by the tool parser, its intent's `tool` fields override them, and saved
+workspace tool settings override the intent. Internal tool-owned model policy
+is separate. See [configuration](configuration.md) for the full settings
+precedence. Updating a definition does not rewrite profiles, source files,
+workspace templates or historic trace identities. Changing IDs or required
+settings can make existing workspaces unavailable; keep stable IDs and test
+updates on disposable workspaces before staging them.
+
+## Related
+
+[Plugin authoring](PLUGIN_AUTHORING.md), [Python tool API](PLUGIN_API.md),
+[Configuration](configuration.md), [Extension interfaces](extension_interfaces.md).

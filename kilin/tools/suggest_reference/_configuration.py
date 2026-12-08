@@ -48,7 +48,7 @@ from kilin.tools._defaults import (
     require_section,
     require_string,
 )
-from kilin.tools._shared.planning import CONFIRMATION_CHOICES
+from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
 
 from kilin.tools._model_calls import (
     ModelCallSettings,
@@ -60,6 +60,10 @@ __all__ = [
     "MODEL_CALLS",
     "CALL_SECONDS",
     "DEFAULT_CONFIRMATION",
+    "DEFAULT_CANDIDATE_ROLES",
+    "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_RELATED_EVIDENCE",
+
     "DEFAULT_DISCOVERY_STRATEGY",
     "DEFAULT_DISCOVERY_TOKENS",
     "DEFAULT_FILES",
@@ -83,6 +87,10 @@ _GROUPS = {
         "THINKING",
     },
     "SETTINGS": {
+        "CANDIDATE_ROLES",
+        "EVIDENCE_ROLES",
+        "RELATED_EVIDENCE",
+
         "FILES", "PASSAGES", "PASSAGE_TOKENS",
         "QUICK_FILES", "CONFIRMATION", "LARGE_BATCHES",
         "DISCOVERY_STRATEGY", "DISCOVERY_TOKENS",
@@ -104,6 +112,17 @@ _SETTINGS = require_section(_DEFAULTS, "SETTINGS", _TOOL)
 _STATEMENT = require_section(_DEFAULTS, "STATEMENT", _TOOL)
 _ESTIMATES = require_section(_DEFAULTS, "ESTIMATES", _TOOL)
 _WHERE = f"{_TOOL}.SETTINGS"
+
+DEFAULT_CANDIDATE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "CANDIDATE_ROLES"
+)
+DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "EVIDENCE_ROLES"
+)
+DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
+    _WHERE, _SETTINGS, "RELATED_EVIDENCE"
+)
+
 
 DEFAULT_FILES: Final[int] = require_int(_SETTINGS, "FILES", _WHERE, 1, 20)
 DEFAULT_PASSAGES: Final[int] = require_int(

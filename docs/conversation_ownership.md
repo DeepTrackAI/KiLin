@@ -6,6 +6,103 @@ The session's checkpoint and callback lifecycles distinguish committed turns
 from unsuccessful operations. This document describes how KíLín keeps
 individual conversation files consistent across components and processes.
 
+## Current persisted schema
+
+`kilin/conversation_format.py` owns the shared validation contract used by
+RAG, tracing, the named conversation store, conversation memory, GUI readers,
+and system-test inspection. Resumable state exists only in
+`sessions["05_conversations"]["resume_state"]`. The session's separate
+`turns` mapping contains diagnostics; `resume_state.turns` is the list of
+completed, durable question/answer records. Diagnostics cannot supply
+missing resumable fields.
+
+Registration and resumable history are independent groups. An absent group
+is valid; a partially present group is invalid. Fixed records reject unknown
+fields. Required nullable fields must be present as JSON `null` when unused.
+Readers reject duplicate JSON keys, incorrect scalar types, and unsupported
+state fields without coercion, repair, or file rewriting. Resumable-state
+parameters contain only finite JSON values. The diagnostic writer's existing
+nonfinite-number representation remains readable outside resumable state;
+diagnostic numeric values do not prevent restoring valid history. Recording
+inspection retains its separate, stricter diagnostic-data requirements.
+
+| Lifecycle state | Required content |
+| --- | --- |
+| New trace before any completed answer | Empty `resume_state` is valid. |
+| Named conversation before any answer | All seven registration fields; no history required. |
+| Core-only conversation | `system_prompt` and `turns`; no named-store registration required. |
+| Registered conversation with history | Complete registration and history groups. |
+| Full branch | Copies completed turns and any applicable checkpoint. |
+| Truncated branch | Keeps `system_prompt` and the selected prefix of `turns`; omits both checkpoint fields. |
+| Interrupted attempt | Retains the previous completed state; an unfinished diagnostic turn does not become saved history. |
+
+A missing conversation file means a new in-memory history. Existing invalid
+files never mean an empty history. The named store retains accessible valid
+records, reports invalid candidates through logging and `discovery_errors()`,
+and refuses to silently create an empty replacement if every registered
+candidate is invalid. Valid core-only files remain outside the named catalog
+and are retained when a separate named conversation is created.
+
+### Registration fields
+
+Every registered conversation contains `conversation_id`, `name`,
+`created_at_utc`, `updated_at_utc`, `parent_conversation_id`,
+`origin_checkpoint_id`, and `origin_turn_count`. Identifiers remain safe,
+opaque strings; they need not follow the generated identifier's spelling.
+Names are nonblank strings of at most 80 characters. Metadata timestamps
+are valid UTC dates and times, accepting both `Z` and `+00:00`.
+
+Parent and origin checkpoint identifiers are explicitly nullable.
+`origin_turn_count` is an exact nonnegative integer or `null`; a Boolean is
+not an integer here. Absence of this field is not interpreted as `null`.
+
+### Completed turns and evidence
+
+Every completed turn contains these seven fields:
+
+| Field | Current value |
+| --- | --- |
+| `conversation_turn_uuid` | Unique, lowercase, hyphen-free UUID4 string. |
+| `timestamp` | Saved timestamp string, retained without rewriting. |
+| `question`, `answer` | Strings, including valid empty strings. |
+| `evidence` | List of complete evidence records; an empty list is valid. |
+| `parameters` | JSON mapping whose keys vary by answering path. |
+| `timeline` | Valid timing record or explicit `null` for an untimed answer. |
+
+Each evidence record requires `citation`, `path`, `start_line`, `end_line`,
+`symbol`, `text`, `cell`, and `context_role`. Citation and line numbers are
+positive exact integers, with `end_line >= start_line`. `cell` is a positive
+exact integer or `null`; `symbol` is a string or `null`; `context_role` is
+`"direct"`, `"related"`, `"alternative"`, or `null`. Text is a string and
+the saved path is a nonempty, NUL-free string. Historical evidence is read
+without resolving or requiring the source file to exist. These references
+grant no filesystem access.
+
+A timeline requires `elapsed_ms` and `steps`; every step requires `phase`,
+`label`, and `ms`. Durations are nonnegative exact integers, step durations
+sum to elapsed time, and phase and label are nonblank strings. The existing
+timeline parser owns those duration rules. Missing timing and explicit
+`null` timing have different meanings: only the latter is an untimed turn.
+
+### Checkpoint consistency
+
+The outer `checkpoint_id` and `checkpoint` object are optional together.
+When present, the checkpoint requires `checkpoint_id`,
+`parent_checkpoint_id`, `conversation_sha256`, `index_fingerprint`, and
+`turn_count`. The two checkpoint identifiers must agree, the exact integer
+count must match the saved turn list, and the SHA256 must match the existing
+writer's sorted, UTF-8 JSON serialization of `system_prompt` and `turns`.
+The parent identifier is explicitly nullable and the index fingerprint is
+a string. Checkpoint identifiers are not recomputed using current models,
+project locations, or index settings: the original full snapshot includes
+runtime information absent from this persisted checkpoint summary.
+
+All writers validate the complete candidate after merging an update. A
+partial metadata update is allowed only when the resulting full record is
+valid. Rejected candidates leave both saved bytes and active in-memory state
+unchanged. Conversation initialization validates existing data under its
+ownership lease before diagnostic writes or model initialization.
+
 ## The ownership contract
 
 ![TraceLogger or a session owns a companion lock before validated state is atomically checkpointed to conversation JSON; conflicting writers fail.](figures/conversation-ownership.svg)
@@ -47,18 +144,21 @@ disk after closure; **its existence does not mean that the file is locked**.
 Do not remove lock files while KíLín may still be using them, because a
 removed/recreated companion can break coordination between writers.
 The leading dot hides the sidecar in Finder and typical Linux file browsers.
-This fresh-release convention does not migrate legacy lock filenames.
 
 ## Lifetimes and ownership
 
 | Component | Who holds the lock? | When is it released? |
 | --- | --- | --- |
-| `TraceLogger` | Its own `ConversationFileLock` | `close()`, including exceptions during the final write |
+| Conversation `TraceLogger` | Its own `ConversationFileLock` | `close()`, including exceptions during the final write |
 | `RAGSession` with an owned trace | The owned trace logger | Session close or failed initialization |
 | `RAGSession` with a caller-owned trace | The caller's trace logger | The caller must close the logger |
 | `RAGSession` with tracing disabled | An independent session lock | Session close, successful switch away, or failed initialization |
 | `ConversationStore` editing an inactive conversation | A short-lived lock | The operation returns or raises |
 | `ConversationStore` editing the active conversation | A borrowed owner from RAG or the GUI logger | The originating owner releases it |
+
+Shared project traces and the sequence counter use short write leases,
+not conversation-lifetime ownership. See
+[Trace architecture](trace_architecture.md).
 
 Passing an ownership token to a store operation does not transfer the lease.
 The store checks the token and never releases a borrowed lease. GUI metadata
@@ -114,18 +214,29 @@ one. If the new logger cannot acquire its target, the previous GUI trace
 remains active. This also works when the GUI owns the trace used by RAG:
 RAG borrows it rather than acquiring a second lock.
 
-`RAGSession.reset()` archives the current file while owning its path and
-continues with a fresh conversation under that same path. The GUI's
-`ConversationStore.archive()` borrows the active owner where applicable,
-then moves only the JSON to `logs/traces/.deleted/`. The hidden lock
-companion remains at its original path even while a borrowed writer holds
-the lease. The GUI closes the old logger with `emit_event=False` to release
-ownership without rewriting the archived JSON. An inactive conversation is
-locked independently during archival; a competing owner prevents deletion.
+`RAGSession.reset()` renames the current JSON to a timestamped
+`conversation_*.json` file **in the same directory**, while owning the original
+path. It clears the in-memory turns and checkpoint identity, resets chat
+history to the system instruction, and continues a fresh conversation under
+the original path. Loaded models and indexes are reused. An archive retained
+in `logs/traces/` still matches conversation discovery and memory scans; it
+can remain eligible for memory under the usual validation and indexing policy.
+Resetting alone does not exclude that retained history from memory.
 
-Archived conversations are excluded from the active catalog. There is no
-in-app restore command. Exceptional restoration requires closing all KíLín
-instances using the project, moving the archived JSON back to
+GUI deletion uses `ConversationStore.archive()`, which borrows the active
+owner where applicable and moves only the JSON to `logs/traces/.deleted/`.
+The hidden lock companion remains at its original path even while a borrowed
+writer holds the lease. Before archiving an active trace, the GUI flushes only
+pending diagnostics. It then closes the old logger with `emit_event=False`
+to release ownership without rewriting the archived JSON. An inactive
+conversation is locked independently during archival; a competing owner
+prevents deletion.
+
+The `.deleted` directory is outside active catalog discovery and conversation
+memory scans. Derived memory records are reconciled on the next applicable
+memory synchronization; see [Conversation memory](conversation_memory.md).
+There is no in-app restore command for these archives. Exceptional restoration
+requires closing all KíLín instances using the project, moving the JSON back to
 `logs/traces/`, and reopening the project. Returning it under its original
 filename reuses the hidden lock. If an archive collision added a suffix,
 restore to an unused conversation filename; a different filename receives
@@ -151,11 +262,14 @@ force data to stable storage after power loss. File access and permissions
 remain the responsibility of the local environment; this helper introduces
 no configurable permissions policy.
 
-On `RAGSession.close()`, KíLín attempts to close every owned model, its
-owned trace, and its direct-write lock even if one cleanup step raises. The
-first failure still propagates, with later failures attached as exception
-notes. Errors during partial initialization likewise do not prevent other
-models or the owned trace from being cleaned up.
+On `RAGSession.close()`, KíLín attempts every owned model's cleanup, closes
+both the owned conversation trace and the owned project trace, and releases
+its direct-write lock even if one cleanup step raises. Caller-owned trace
+sinks remain open for their owner to close. The first failure still
+propagates, with later failures attached as exception notes. Failed
+initialization likewise attempts cleanup of constructed model sessions,
+owned trace sinks, and the session's conversation lease, preserving the
+initialization error and attaching cleanup failures as notes.
 
 ## Errors and recovery
 

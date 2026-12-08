@@ -30,6 +30,12 @@ class TestConversationFormatConstants(unittest.TestCase):
             "CONVERSATION_RESUME_STATE_KEY",
             "new_conversation_session",
             "conversation_state",
+            "validate_conversation_state",
+            "validate_conversation_payload",
+            "validate_conversation_metadata",
+            "validate_conversation_turn",
+            "decode_conversation_json",
+            "read_conversation_json",
         }
         self.assertEqual(set(fmt.__all__), expected)
         for name in expected:

@@ -37,7 +37,7 @@ class TestGUIPreferences(unittest.TestCase):
         self.root = Path(temporary.name)
         self.path = self.root / "config" / "preferences.json"
         self.override = patch.dict(
-            "os.environ", {"KILIN_DEFAULTS_FILE": str(self.path)}
+            "os.environ", {"KILIN_PREFERENCES_FILE": str(self.path)}
         )
         self.override.start()
         self.addCleanup(self.override.stop)
@@ -64,6 +64,22 @@ class TestGUIPreferences(unittest.TestCase):
         self.assertEqual(
             preferences.defaults_file(), preferences.DEFAULTS_FILE
         )
+
+    def test_instant_default_changes_without_overwriting_user_levels(
+        self,
+    ) -> None:
+        """Prefer the corrected template but preserve a user's model."""
+
+        levels = preferences.default_effort_levels("mlx")
+        self.assertEqual(levels[0], {
+            "name": "Instant", "model": "mlx-community/Qwen3-1.7B-4bit-DWQ",
+        })
+        torch = preferences.default_effort_levels("torch")
+        self.assertEqual(torch[0]["model"], "Qwen/Qwen3-1.7B")
+        levels[0]["model"] = "Qwen/Qwen3-1.7B-MLX-4bit"
+        preferences.write_defaults({"effort_levels": {"mlx": levels}})
+        self.assertEqual(preferences.default_effort_levels("mlx"), levels)
+        self.assertEqual(preferences.default_effort_levels("torch"), torch)
 
     def test_write_and_reload_sparse_overrides(self) -> None:
         """Persist only changed backends and keep the original profile."""
@@ -128,7 +144,10 @@ class TestGUIPreferences(unittest.TestCase):
     def test_invalid_preferences_are_not_silently_replaced(self) -> None:
         """Preserve malformed data and identify the offending setting."""
 
+        old_levels = preferences.default_effort_levels("mlx")
+        old_levels[0]["retrieval"] = 5
         invalid = (
+            json.dumps({"effort_levels": {"mlx": old_levels}}),
             "not JSON",
             "[]",
             '{"unrecognized": true}',
@@ -160,6 +179,20 @@ class TestGUIPreferences(unittest.TestCase):
         with self.assertRaises(ValueError):
             preferences.write_defaults({"router_models": {"bad": "id"}})
         self.assertEqual(self.path.read_bytes(), original)
+        # A current preference update must not silently discard extra keys.
+        levels = preferences.default_effort_levels("mlx")
+        for record in (
+            {"name": "Light"},
+            dict(levels[0], retrieval=5),
+            dict(levels[0], unknown=True),
+            dict(levels[0], name="Light | deep"),
+        ):
+            with self.subTest(record=record):
+                with self.assertRaises(ValueError):
+                    preferences.write_defaults({
+                        "effort_levels": {"mlx": [record, *levels[1:]]},
+                    })
+                self.assertEqual(self.path.read_bytes(), original)
 
     def test_packaged_file_and_alias_cannot_be_write_targets(self) -> None:
         """Prevent direct and symbolic-link writes to shipped resources."""

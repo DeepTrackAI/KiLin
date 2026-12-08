@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
+from kilin.source_eligibility import document_candidate
 from kilin.project_type import ProjectType
 from kilin.retrievals.source_cards.models import _check_path
 from kilin.retrievals.source_cards.registry import SOURCE_CARD_KINDS
@@ -348,7 +349,7 @@ def select_source_card_kinds(
     Returns
     -------
     dict[pathlib.Path, str]
-        One registered kind per selected and enabled source.
+        One registered kind per selected, enabled, eligible source.
 
     """
 
@@ -363,7 +364,8 @@ def select_source_card_kinds(
         kind = override.kind if override and override.kind else policy.kind
         if kind is not None:
             _check_kind(kind)
-            selected[path] = kind
+            if kind != "scientific_paper" or document_candidate(path):
+                selected[path] = kind
     return selected
 
 

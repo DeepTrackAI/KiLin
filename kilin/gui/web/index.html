@@ -7,12 +7,16 @@
     <link rel="stylesheet" href="styles.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="katex/katex.min.js" defer></script>
+    <script src="plugin_panel.js" defer></script>
+    <script src="version_panel.js" defer></script>
+    <script src="source_organization_panel.js" defer></script>
+    <script src="model_generation_panel.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
     <div class="app-shell">
       <aside id="conversations-panel" class="conversations-panel hidden" aria-label="Conversations">
-        <button id="home-logo" type="button" class="sidebar-logo" aria-label="Back to the start screen" title="Back to the start screen"><span class="sidebar-logo-mark" aria-hidden="true"></span><span class="sidebar-logo-wordmark" aria-hidden="true"></span></button>
+        <button id="home-logo" type="button" class="sidebar-logo" aria-label="Back to the start screen" title="Back to the start screen"><span class="sidebar-logo-mark" aria-hidden="true"></span><span class="application-version" data-kilin-version></span></button>
         <section class="sidebar-section" data-section="projects">
           <div class="sidebar-section-head">
             <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="project-list">Projects<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
@@ -48,6 +52,7 @@
           <div class="setup-brand-copy">
             <h1 class="setup-brand-name"><span class="setup-brand-wordmark" aria-hidden="true"></span><span class="visually-hidden">KíLín</span></h1>
             <p class="intro">Your AI. Your Knowledge. Your Control.</p>
+            <p class="application-version" data-kilin-version></p>
           </div>
         </div>
         <section id="saved-projects" class="saved-projects hidden" aria-label="Saved projects"></section>
@@ -94,8 +99,12 @@
                 <div id="effort-menu" class="effort-menu hidden">
                   <button id="effort-name" class="effort-title" type="button" aria-expanded="false" aria-controls="effort-thinking"><span id="effort-level-name">Lagom</span><span class="effort-chevron" aria-hidden="true">›</span></button>
                   <div id="effort-thinking" class="effort-section effort-thinking hidden">
-                    <div class="effort-heading"><span>Thinking</span><div class="segmented" role="radiogroup" aria-label="Thinking"><label><input type="radio" name="effort-thinking" value="on"><span>On</span></label><label><input type="radio" name="effort-thinking" value="off"><span>Off</span></label></div></div>
-                    <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
+                    <div class="effort-heading"><span>Thinking</span><div id="effort-thinking-switch" class="segmented" role="radiogroup" aria-label="Thinking"><label><input type="radio" name="effort-thinking" value="on"><span>On</span></label><label><input type="radio" name="effort-thinking" value="off"><span>Off</span></label></div><span id="effort-thinking-status" class="hidden" role="status"></span></div>
+                    <div id="effort-thinking-note" class="effort-thinking-note hidden"></div>
+                    <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" max="2" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
+                    <small id="effort-native-temperature-note"></small>
+                    <div class="effort-heading effort-temperature-row"><label for="effort-max-new-tokens">Max answer tokens</label><input id="effort-max-new-tokens" type="number" min="1" step="1" placeholder="Auto" form="effort-settings" aria-label="Maximum answer tokens"></div>
+                    <button id="effort-model-settings" type="button" class="secondary effort-model-settings">Model settings…</button>
                   </div>
                   <div class="effort-section">
                     <div class="effort-heading"><span>Model</span></div>
@@ -153,6 +162,10 @@
         <details open>
           <summary>Workspace</summary>
           <p id="workspace-location" class="hint">No project open</p>
+          <div id="source-org-workspace" class="source-org-entry hidden">
+            <button id="source-org-open" class="secondary" type="button" disabled>Organize sources…</button>
+            <p id="source-org-workspace-status" class="hint" role="status"></p>
+          </div>
           <div id="workspace-tree" class="file-tree"></div>
         </details>
       </aside>
@@ -189,10 +202,6 @@
               <label for="workspace-path" data-settings-key="interface.workspace_folder">Projects folder</label>
               <div class="folder-row"><input id="workspace-path" type="text" readonly><button id="browse-workspace" type="button" class="secondary">Browse</button><button id="default-workspace" type="button" class="secondary">Use default</button></div>
               <p id="workspace-note" class="hint hidden"></p>
-              <div id="legacy-workspace-choice" class="hidden">
-                <p id="legacy-workspace-note" class="hint"></p>
-                <button id="use-legacy-workspace" type="button" class="secondary">Use existing projects</button>
-              </div>
               <p class="hint">Projects remain in the folder you choose. iCloud, OneDrive, or another service may synchronize that folder; choose a non-synchronized location for sensitive data.</p>
               <button id="confirm-workspace" type="button" class="primary hidden">Confirm projects folder</button>
               <p id="confirm-workspace-note" class="hint hidden">This is where KíLín keeps your projects. Confirm it, or choose another folder with Browse.</p>
@@ -202,6 +211,44 @@
                 <p id="copyright" class="hint"></p>
               </div>
             </div>
+          </details>
+        </section>
+        <section id="settings-plugins" class="settings-section">
+          <details id="plugin-panel" class="readiness-card">
+            <summary class="readiness-heading"><h3>Plugins</h3><span id="plugin-summary" class="readiness-status"></span></summary>
+            <p class="hint">Application-wide tools and project types, independent of the current project.</p>
+            <p id="plugin-directory" class="hint plugin-path"></p>
+            <div class="plugin-actions">
+              <button id="plugin-refresh" type="button" class="secondary" data-plugin-action>Refresh</button>
+              <button id="plugin-choose-tool" type="button" class="secondary" data-plugin-action>Choose tool folder…</button>
+              <button id="plugin-choose-type" type="button" class="secondary" data-plugin-action>Choose project type JSON…</button>
+            </div>
+            <div id="plugin-candidate" class="plugin-candidate hidden">
+              <strong id="plugin-candidate-title"></strong>
+              <p id="plugin-candidate-path" class="plugin-path"></p>
+              <div class="plugin-actions">
+                <button id="plugin-structure" type="button" class="secondary" data-plugin-action>Check structure</button>
+                <button id="plugin-validate" type="button" class="secondary" data-plugin-action>Validate</button>
+                <button id="plugin-stage" type="button" class="primary" data-plugin-action>Install</button>
+                <button id="plugin-clear" type="button" class="secondary" data-plugin-action>Clear</button>
+              </div>
+              <p id="plugin-validation" class="hint" aria-live="polite"></p>
+            </div>
+            <p id="plugin-status" class="hint" role="status" aria-live="polite"></p>
+            <div id="plugin-inventory"></div>
+          </details>
+        </section>
+        <section id="settings-versions" class="settings-section">
+          <details id="version-panel" class="readiness-card">
+            <summary class="readiness-heading"><h3>Versions</h3><span class="readiness-status" data-kilin-version></span></summary>
+            <p class="hint">Application, compatibility contracts, tools, project types, persistent formats and current project origin.</p>
+            <div class="plugin-actions">
+              <button id="version-refresh" type="button" class="secondary">Refresh</button>
+              <button id="version-copy" type="button" class="secondary" disabled>Copy report</button>
+            </div>
+            <p class="hint">Reports include local plugin paths and diagnostics; review before sharing.</p>
+            <p id="version-status" class="hint" role="status" aria-live="polite"></p>
+            <div id="version-inventory"></div>
           </details>
         </section>
         <!-- The open project's settings, or the next new project's. -->
@@ -227,6 +274,26 @@
                 <select id="query-format"><option value="qwen3">Qwen3</option><option value="plain">Plain text</option></select>
               </div>
 
+          <details class="source-card-settings" id="model-generation-editor" open>
+            <summary id="model-generation-title">Answer generation settings</summary>
+            <p class="hint">Configure a model and thinking mode without selecting it for answers, loading weights, or downloading files. Overrides belong to this project (or the next new project).</p>
+            <div class="settings-grid">
+              <label for="model-generation-backend">Backend<select id="model-generation-backend"><option value="mlx">MLX</option><option value="torch">PyTorch</option></select></label>
+              <label for="model-generation-mode">Thinking mode<select id="model-generation-mode"><option value="nonthinking">Nonthinking</option><option value="thinking">Thinking</option></select></label>
+            </div>
+            <label for="model-generation-model">Language model</label>
+            <select id="model-generation-model"></select>
+            <div id="model-generation-metadata"></div>
+            <p id="model-generation-draft-note" class="hint"></p>
+            <div id="model-generation-parameters"></div>
+            <div class="source-card-actions">
+              <button id="model-generation-reload" type="button" class="secondary">Reload settings</button>
+              <button id="model-generation-reset" type="button" class="secondary">Reset all</button>
+              <button id="model-generation-cancel" type="button" class="secondary">Cancel edits</button>
+              <button id="model-generation-save" type="button" class="primary">Save model settings</button>
+            </div>
+            <p id="model-generation-status" class="hint" role="status" aria-live="polite"></p>
+          </details>
           <section class="source-card-settings" aria-labelledby="card-model-title">
             <h4 id="card-model-title">Source-card generation</h4>
             <p class="hint">Independent Qwen3-8B models create scientific-paper cards during indexing. Models are loaded only when cards need generation.</p>
@@ -253,12 +320,14 @@
           </section>
           <section id="settings-answers" class="settings-section" data-settings-tab="answers">
             <div class="conversation-fields">
-              <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" step="0.1"></label>
+              <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" max="2" step="0.1"></label>
+              <small id="native-temperature-note"></small>
               <label class="chat-setting" for="max-new-tokens" data-settings-key="project.profile.max_new_tokens">Maximum answer tokens <input id="max-new-tokens" type="number" min="1" placeholder="Automatic (remaining context)"></label>
             </div>
             <!-- Filled with the Models tab's drafts, so it applies with them. -->
             <div id="search-depth"></div>
             <label class="check-row thinking-row" for="thinking" data-settings-key="project.profile.thinking"><input id="thinking" type="checkbox"> Request thinking via chat template</label>
+            <p class="hint">This is a saved request, not a guarantee that the selected model can switch thinking on or off.</p>
           </section>
           <section id="settings-intents" class="settings-section" data-settings-tab="intents">
             <p class="hint">Customize instructions, routing, and retrieval for this project. Packaged project types remain unchanged. Save each section explicitly.</p>
@@ -272,6 +341,12 @@
             <label for="project-title" data-settings-key="interface.project_name">Project name</label>
             <!-- On the start screen the name is used for the next new project. -->
             <div class="folder-row"><input id="project-title" type="text" autocomplete="off"><button id="delete-project" type="button" class="secondary danger hidden">Delete project</button></div>
+            <div class="source-card-settings" aria-labelledby="source-org-settings-title">
+              <h4 id="source-org-settings-title">Source organization</h4>
+              <p class="hint">Manage the accepted role vocabulary, relationships and automatic discovery for this project, separately from indexing.</p>
+              <button id="source-org-settings-open" class="secondary" type="button" disabled>Source organization settings…</button>
+              <p id="source-org-settings-status" class="hint" role="status">Open a project to edit source organization.</p>
+            </div>
           </section>
           <section id="settings-indexing" class="settings-section" data-settings-tab="indexing">
             <div class="advanced-fields">
@@ -352,6 +427,92 @@
         <button id="cancel-model-download" class="secondary hidden" type="button">Stop download</button>
       </div>
     </section>
+    <dialog id="source-org-dialog" class="sync-dialog source-org-dialog" aria-labelledby="source-org-title">
+      <div class="source-org-heading">
+        <h2 id="source-org-title">Source organization</h2>
+        <button id="source-org-close" class="secondary" type="button">Close</button>
+      </div>
+      <p class="hint">Roles and relationships describe sources, not their physical location. Edits are saved only after an engine-validated preview and Apply.</p>
+      <p id="source-org-status" role="status" class="source-org-status"></p>
+      <div class="source-org-actions">
+        <button id="source-org-full-editor" type="button" class="secondary hidden">Full editor</button>
+        <button id="source-org-inspect" type="button" class="secondary">Refresh inspection</button>
+        <button id="source-org-initialize" type="button" class="secondary hidden">Initialize missing metadata</button>
+      </div>
+      <div id="source-org-body" class="hidden">
+        <details id="source-org-files-section" open>
+          <summary>Files and roles</summary>
+          <p id="source-org-identity" class="hint"></p>
+          <div id="source-org-file-filters">
+            <label for="source-org-filter">Filter source-relative paths</label>
+            <input id="source-org-filter" type="search" placeholder="Search paths…" autocomplete="off">
+            <label class="check-row"><input id="source-org-pending-only" type="checkbox"> Only pending role assignments</label>
+          </div>
+          <label for="source-org-files">Select files (use Shift or Ctrl/Command for multiple)</label>
+          <select id="source-org-files" size="7" multiple></select>
+          <p id="source-org-file-info" class="hint"></p>
+          <div class="source-org-actions">
+            <label for="source-org-role">Role</label><select id="source-org-role"></select>
+            <button id="source-org-stage-role" class="secondary" type="button">Stage role</button>
+            <button id="source-org-reset-role" class="secondary" type="button">Stage default</button>
+          </div>
+          <div class="source-org-actions">
+            <button id="source-org-restore-file" class="secondary" type="button">Stage restore retained assignment</button>
+            <button id="source-org-reset-file" class="secondary" type="button">Stage reset retained assignment</button>
+          </div>
+        </details>
+        <details id="source-org-links-section" open>
+          <summary>Relationships</summary>
+          <p class="hint">Choose the other source and dependency direction. Associations are symmetric.</p>
+          <div id="source-org-links"></div>
+          <p id="source-org-link-source" class="hint"></p>
+          <label for="source-org-relation">Relationship type</label><select id="source-org-relation"></select>
+          <label for="source-org-direction">Dependency direction (not used for associations)</label>
+          <select id="source-org-direction">
+            <option value="outgoing">Selected file depends on target</option>
+            <option value="incoming">Target depends on selected file</option>
+          </select>
+          <label for="source-org-target">Target source</label><select id="source-org-target"></select>
+          <button id="source-org-stage-link" class="secondary" type="button">Stage link</button>
+        </details>
+        <details id="source-org-settings-section">
+          <summary>Accepted organization settings</summary>
+          <p id="source-org-provenance" class="hint"></p>
+          <label class="check-row"><input id="source-org-adopt-type" type="checkbox"> Adopt currently installed project-type declarations</label>
+          <p class="hint">Otherwise edit the accepted project-local declaration below. Identifiers and mappings are validated by the core.</p>
+          <label for="source-org-roles">Role identifiers (one per line)</label><textarea id="source-org-roles" rows="4" spellcheck="false"></textarea>
+          <label for="source-org-default-role-choice">Default role</label><select id="source-org-default-role-choice"></select>
+          <input id="source-org-default-role" type="hidden">
+          <h4>Automatic discovery</h4>
+          <div id="source-org-rule-controls"></div>
+          <p class="hint">Choose whether each configured rule applies automatically, proposes links for review, or is disabled. Disabling removes the rule from the declaration; restore it through Advanced settings or adopt type defaults.</p>
+          <details>
+            <summary>Advanced settings</summary>
+            <label for="source-org-relation-types">Relationship types (JSON object)</label><textarea id="source-org-relation-types" rows="5" spellcheck="false"></textarea>
+            <label for="source-org-rules">Automatic discovery rules (JSON array; modes propose or apply; remove a rule to disable it)</label><textarea id="source-org-rules" rows="5" spellcheck="false"></textarea>
+            <label for="source-org-role-mapping">Explicit role mappings (JSON object, if required)</label><textarea id="source-org-role-mapping" rows="2" spellcheck="false">{}</textarea>
+            <label for="source-org-relation-mapping">Explicit relation mappings (JSON object, if required)</label><textarea id="source-org-relation-mapping" rows="2" spellcheck="false">{}</textarea>
+            <label class="check-row"><input id="source-org-adopt-detectors" type="checkbox"> Adopt installed detector implementation versions</label>
+          </details>
+        </details>
+        <details id="source-org-draft-section" open>
+          <summary>Staged changes <span id="source-org-draft-count"></span></summary>
+          <ol id="source-org-draft" class="source-org-list"></ol>
+          <button id="source-org-discard" class="secondary" type="button">Discard draft</button>
+        </details>
+        <div id="source-org-preview-result" class="hidden">
+          <h3>Validated preview</h3>
+          <p id="source-org-preview-summary" class="hint"></p>
+          <pre id="source-org-diff" tabindex="0"></pre>
+          <div id="source-org-proposals"></div>
+        </div>
+        <div class="sync-actions source-org-footer">
+          <p id="source-org-footer-status" class="hint" role="status"></p>
+          <button id="source-org-preview" class="secondary" type="button">Preview / reconcile</button>
+          <button id="source-org-apply" class="primary" type="button" disabled>Apply preview</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="source-sync" class="sync-dialog" aria-labelledby="source-sync-title">
       <h2 id="source-sync-title">Original files changed</h2>
       <p id="source-sync-summary"></p>

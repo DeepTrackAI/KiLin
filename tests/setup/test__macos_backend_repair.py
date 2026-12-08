@@ -11,6 +11,7 @@ This verifies the exported repair context without macOS, Qt, or a download.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import shlex
@@ -49,15 +50,7 @@ class TestMacOSBackendRepair(unittest.TestCase):
             uv.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             uv.chmod(0o755)
             support = root / "Application Support" / "kilin"
-            runtime = support / "runtime" / "app"
-            script = runtime / "bin" / "kilin-gui"
-            script.parent.mkdir(parents=True)
-            script.write_text(
-                '#!/bin/sh\nprintf "%s\\n%s\\n" '
-                '"$KILIN_APP_UV" "$KILIN_APP_SPEC"\n',
-                encoding="utf-8",
-            )
-            script.chmod(0o755)
+            runtime_root = support / "runtime"
             mock_bin = root / "mock-bin"
             mock_bin.mkdir()
             uname = mock_bin / "uname"
@@ -76,8 +69,21 @@ class TestMacOSBackendRepair(unittest.TestCase):
                 "@RESOURCES@/kilin-0.1.0-py3-none-any.whl[app]",
             ):
                 with self.subTest(spec=spec):
-                    # A matching marker skips installation entirely.
+                    # Both release identity and marker match the build.
                     expanded = spec.replace("@RESOURCES@", str(resources))
+                    digest = hashlib.sha256(
+                        expanded.encode("utf-8")
+                    ).hexdigest()
+                    runtime = runtime_root / "releases" / digest
+                    executable(runtime / "bin/python", "#!/bin/sh\nexit 0\n")
+                    executable(
+                        runtime / "bin/kilin-gui",
+                        '#!/bin/sh\nprintf "%s\\n%s\\n" '
+                        '"$KILIN_APP_UV" "$KILIN_APP_SPEC"\n',
+                    )
+                    (runtime_root / "active").write_text(
+                        "releases/" + digest + "\n", encoding="utf-8",
+                    )
                     (runtime / ".installed").write_text(
                         expanded + "\n", encoding="utf-8"
                     )
@@ -106,6 +112,9 @@ class TestMacOSBackendRepair(unittest.TestCase):
                     self.assertEqual(
                         result.stdout.strip().splitlines(),
                         [str(uv), expanded],
+                    )
+                    self.assertFalse(
+                        (runtime_root / ".install.lock").exists()
                     )
 
     @unittest.skipUnless(shutil.which("bash"), "bash is required")

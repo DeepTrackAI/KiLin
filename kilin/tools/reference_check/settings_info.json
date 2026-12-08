@@ -60,6 +60,36 @@
       "title": "Maximum online lookups",
       "summary": "Caps the number of online source lookups.",
       "description": "Limits the external requests that reference checking can attempt."
+    },
+    "target_roles": {
+      "title": "Citing document roles",
+      "summary": "Accepted roles for selecting the citing anchor.",
+      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+    },
+    "candidate_roles": {
+      "title": "Publication roles",
+      "summary": "Accepted roles for independent publication candidates.",
+      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+    },
+    "evidence_roles": {
+      "title": "Supporting source roles",
+      "summary": "Accepted roles for related scientific evidence.",
+      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+    },
+    "lookup_roles": {
+      "title": "Lookup source roles",
+      "summary": "Accepted roles for related bibliography lookup.",
+      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+    },
+    "related_evidence": {
+      "title": "Supporting relationships",
+      "summary": "One-hop relations permitting supporting passages.",
+      "description": "Empty disables expansion. Identifiers must belong to the accepted project organization."
+    },
+    "related_lookup": {
+      "title": "Lookup relationships",
+      "summary": "One-hop relations permitting bibliography lookup.",
+      "description": "Empty disables expansion. Identifiers must belong to the accepted project organization."
     }
   }
 }

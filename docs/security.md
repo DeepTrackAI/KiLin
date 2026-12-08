@@ -31,8 +31,8 @@ data protections remain important.
 
 ## Workspace source-access policy
 
-**Project tools may read source content only from the project's explicit
-source selection within its workspace.** A path appearing in a document,
+**Project tools and semantic discovery may read original source content
+only from the project's explicit source selection within its workspace.** A path appearing in a document,
 a model response, a bibliography command or a tool argument is a reference,
 not permission to import or read another file. The active selected-source
 inventory establishes authorization; filesystem existence alone does not.
@@ -50,7 +50,7 @@ redirect reads. They must not fall back from an absent selected source to
 another file with the same name at the workspace root or in the original
 import directory. Missing or ambiguous dependencies are reported.
 
-The reusable `tools/_shared/source_access.py` helper applies these checks
+The reusable core `_source_access.py` helper applies these checks
 for reference checking. In particular, `.tex` references to `.bib` and
 `.bbl` files resolve **only** to explicitly selected workspace sources;
 when the same filename exists in several selected directories, the
@@ -58,6 +58,12 @@ referring `.tex` directory is preferred. Other tools should use the same
 contract for future source-reading changes. Existing profiles that point
 to source directories outside their workspace must import those files
 before this helper can read them.
+
+A [semantic source role or link](source_manifest.md) does not change the
+selected-source authority or broaden a tool's access to external files. Its
+metadata is validated independently of live availability; unavailable endpoints
+stay inactive. Manifest edits coordinate cooperating writers with a stable
+sidecar and exact-content conflict checks, not an operating-system sandbox.
 
 These are **application-level rules**, not an OS-enforced sandbox or a
 claim of complete repository-wide filesystem isolation. Existing reads
@@ -68,7 +74,8 @@ still require a stronger boundary for adversarial multi-user operation.
 ## Sensitive data paths
 
 The original sources, copied `sources/` tree, `sources.json` provenance,
-`source_snapshot.json` manifest, `indexes/` vectors and cached exact text,
+`source_snapshot.json` mirror inventory, `source_manifest.json` roles, links
+and source-root identity, `indexes/` vectors and cached exact text,
 `logs/traces/conversation_*.json`, archived/deleted conversations,
 `outputs/`, `templates/`, user preferences and model caches can each expose
 private information. Embeddings are **derived from** sensitive text and
@@ -144,9 +151,30 @@ code. Numeric citation checking establishes only that cited indices exist,
 not that the answer is supported or correct. Human review is still required
 for scientific conclusions, software changes and high-impact decisions.
 
-Tools are explicitly registered, and `ToolContext` limits how models
-interact with KíLín operations. This is good architectural containment but
-not a comprehensive prompt-injection mitigation or command-execution sandbox.
+Tools expose explicit descriptors, and `ToolContext` defines the supplied
+host services. This is architectural containment, not a comprehensive
+prompt-injection mitigation or command-execution sandbox. User Python
+plugins execute with the user's permissions. Structural checks do not
+execute candidate code; trusted validation imports it in a subprocess,
+which is not a security sandbox. Review all source and dependencies before
+trusted validation or installation. Managed activation coordinates cooperating
+runtimes; it does not contain malicious code. See [plugin authoring](PLUGIN_AUTHORING.md)
+for safe draft testing and confidentiality when using a frontier LLM.
+Resolved [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+never grant access outside the selected inventory. The verified raw-byte
+service additionally retains workspace containment and checks captured
+content digests. Project sources must be the real `sources/` directory;
+alternate roots, symbolic links, and junctions are rejected for raw reads.
+These checks are best effort, not race-free or protection from malicious
+trusted Python. Ordinary retrieval and bounded tool `retrieve()` validate
+and enforce the resolved view before ranking, including code-graph traversal
+and context expansion. Stale views and invalid explicit restrictions cannot
+silently broaden selection. Current-evidence reuse additionally checks saved
+source digests, exact indexed passages and current file content. Historical
+turns are not rewritten. The remaining unbound tool services do not yet
+promise view-aware restrictions; trusted tools must not substitute them for
+a required bounded retrieval operation.
+
 There is no general agentic OS-shell execution boundary documented as
 implemented in this repository snapshot.
 

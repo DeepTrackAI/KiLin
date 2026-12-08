@@ -10,7 +10,7 @@ Key Features
 
 - **Explicit operations**
 
-    Copy new files, replace existing files, and remove project-owned entries.
+    Copy new files, create folders, replace files, and remove entries.
 
 - **Constrained destinations**
 
@@ -25,6 +25,7 @@ Module Structure
 ----------------
 
 - ``add_project_files``
+- ``create_project_folder``
 - ``replace_project_file``
 - ``remove_project_files``
 - ``list_project_files``
@@ -49,8 +50,10 @@ import shutil
 from tempfile import NamedTemporaryFile
 from typing import Sequence
 
-from kilin.project import QAProject
-from kilin.project_layout import CORE_PROJECT_FOLDERS
+from kilin.project import QAProject, _read_project
+from kilin.project_layout import (
+    CORE_PROJECT_FOLDERS, validate_project_sources,
+)
 from kilin.workspace_resources import (
     OUTPUTS_FOLDER,
     PROJECT_SOURCES_DIRECTORY,
@@ -59,6 +62,7 @@ from kilin.workspace_resources import (
 
 __all__ = [
     "add_project_files",
+    "create_project_folder",
     "replace_project_file",
     "remove_project_files",
     "list_project_files",
@@ -94,19 +98,19 @@ def _project_root(project: QAProject) -> Path:
 
 
 def _managed_directory(root: Path, folder: str) -> Path:
-    """Require one of the two real, editable project directories.
+    """Require a real directory within either editable workspace folder.
 
     Parameters
     ----------
     root: pathlib.Path
         Canonical project root.
     folder: str
-        User-editable folder name.
+        Workspace-relative POSIX directory path.
 
     Returns
     -------
     pathlib.Path
-        The folder, without following a final symbolic link.
+        The folder, without following symbolic links at any level.
 
     Raises
     ------
@@ -115,11 +119,14 @@ def _managed_directory(root: Path, folder: str) -> Path:
 
     """
 
-    if folder not in _EDITABLE_FOLDERS:
+    relative = _relative_path(folder)
+    if relative.parts[0] not in _EDITABLE_FOLDERS:
         raise ValueError("Only outputs/ and templates/ can be edited.")
-    directory = root / folder
-    if directory.is_symlink() or not directory.is_dir():
-        raise ValueError(f"Invalid project folder: {directory}")
+    directory = root
+    for part in relative.parts:
+        directory = directory / part
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError(f"Invalid project folder: {directory}")
     return directory
 
 
@@ -151,6 +158,8 @@ def _relative_path(value: str) -> PurePosixPath:
         or PureWindowsPath(value).drive
         or "\\" in value
         or ":" in value
+        or "\x00" in value
+        or any(part.endswith((".", " ")) for part in value.split("/"))
         or any(part in ("", ".", "..") for part in value.split("/"))
     ):
         raise ValueError(f"Invalid workspace path: {value}")
@@ -183,13 +192,8 @@ def _target(root: Path, value: str) -> Path:
     relative = _relative_path(value)
     if len(relative.parts) < 2:
         raise ValueError("Select an item inside outputs/ or templates/.")
-    directory = _managed_directory(root, relative.parts[0])
-    current = directory
-    for part in relative.parts[1:-1]:
-        current = current / part
-        if current.is_symlink() or not current.is_dir():
-            raise ValueError(f"Invalid project subfolder: {current}")
-    destination = current / relative.parts[-1]
+    directory = _managed_directory(root, relative.parent.as_posix())
+    destination = directory / relative.name
     if destination.is_symlink():
         raise ValueError(f"Do not follow a project link: {destination}")
     return destination
@@ -294,14 +298,14 @@ def add_project_files(
     *,
     replace: bool = False,
 ) -> list[str]:
-    """Copy selected files or folders into outputs/ or templates/.
+    """Copy files or folders into an existing editable directory.
 
     Parameters
     ----------
     project: QAProject
         Project owning the destination.
     folder: str
-        Either ``outputs`` or ``templates``.
+        Workspace-relative directory within ``outputs`` or ``templates``.
     paths: Sequence[str | pathlib.Path]
         External file or directory paths to copy.
     replace: bool, optional
@@ -339,6 +343,10 @@ def add_project_files(
     for source in sources:
         if source == directory or source.is_relative_to(directory):
             raise ValueError(f"{source.name} is already in {folder}/.")
+        # An ancestor directory would recursively copy the destination
+        # into itself, even when the destination is a nested folder.
+        if source.is_dir() and directory.is_relative_to(source):
+            raise ValueError(f"Cannot copy {source} into its own subtree.")
     changed = []
     for source in sources:
         destination = directory / source.name
@@ -355,6 +363,51 @@ def add_project_files(
             _copy_regular_file(source, destination)
         changed.append(destination.relative_to(root).as_posix())
     return changed
+
+
+def create_project_folder(
+    project: QAProject, folder: str, name: str,
+) -> str:
+    """Create one new directory in an existing editable project folder.
+
+    Parameters
+    ----------
+    project: QAProject
+        Project owning the destination.
+    folder: str
+        Existing workspace-relative directory within outputs or templates.
+    name: str
+        New directory basename, without path separators.
+
+    Returns
+    -------
+    str
+        Workspace-relative path of the created directory.
+
+    Raises
+    ------
+    ValueError
+        If the parent or basename is invalid, or the name is taken.
+    OSError
+        If directory creation fails.
+
+    Notes
+    -----
+    No source indexing takes place. Existing files and directories are
+    never replaced or adopted by this operation.
+
+    """
+
+    root = _project_root(project)
+    directory = _managed_directory(root, folder)
+    relative = _relative_path(name)
+    if len(relative.parts) != 1:
+        raise ValueError("Choose a single directory name.")
+    destination = directory / relative.name
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"Project entry already exists: {destination}")
+    destination.mkdir()
+    return destination.relative_to(root).as_posix()
 
 
 def replace_project_file(
@@ -484,26 +537,51 @@ def list_project_files(project: QAProject) -> list[str]:
         Workspace-relative paths. Directory entries end with ``/``, so
         empty folders remain visible. Inventory is capped at 10,000 entries.
 
+    Raises
+    ------
+    ValueError
+        If the saved profile or captured source directory is invalid.
+    OSError
+        If the project profile or canonical sources directory is absent.
+
+    Notes
+    -----
+    Listing revalidates the current layout without loading project types or
+    models, creating missing folders, or changing files. Linked directories,
+    including junctions, are pruned before their contents are enumerated.
+
     """
 
     root = _project_root(project)
+    validate_project_sources(root, project.source)
+    _read_project(root, require_registered_type=False)
     names = set(CORE_PROJECT_FOLDERS)
     names.add(PROJECT_SOURCES_DIRECTORY)
-    if project.source.is_relative_to(root) and project.source != root:
-        names.add(project.source.relative_to(root).parts[0])
     found = ["profile.ini"]
     for name in sorted(names):
         directory = root / name
-        if not directory.is_dir() or directory.is_symlink():
+        if (not directory.is_dir() or directory.is_symlink()
+                or directory.is_junction()):
             continue
         found.append(f"{name}/")
-        for entry in directory.rglob("*"):
-            if entry.is_symlink():
-                continue
-            if entry.is_dir():
-                found.append(entry.relative_to(root).as_posix() + "/")
-            elif entry.is_file():
-                found.append(entry.relative_to(root).as_posix())
+        for current, folders, files in directory.walk(top_down=True):
+            # Prune before descent: filtering a yielded junction alone does
+            # not stop recursive globbing from enumerating its target.
+            folders[:] = sorted(
+                name for name in folders
+                if not (current / name).is_symlink()
+                and not (current / name).is_junction()
+            )
+            for name in (*folders, *sorted(files)):
+                entry = current / name
+                if entry.is_symlink() or entry.is_junction():
+                    continue
+                if entry.is_dir():
+                    found.append(entry.relative_to(root).as_posix() + "/")
+                elif entry.is_file():
+                    found.append(entry.relative_to(root).as_posix())
+                if len(found) >= _INVENTORY_LIMIT:
+                    break
             if len(found) >= _INVENTORY_LIMIT:
                 break
     return sorted(set(found))[:_INVENTORY_LIMIT]

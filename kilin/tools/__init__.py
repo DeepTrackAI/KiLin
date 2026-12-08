@@ -12,10 +12,9 @@ defines their requests and results. Other shared operations reside in
 ``_shared/``. Tool packages can own their ``defaults.json``, helper
 modules, and templates. Every registered executable tool is a package.
 
-This package re-exports the contract, the planning vocabulary, the
-registry, and the names other modules use from ``batch_classify`` and
-``scan_and_list``. Other tools and helpers are reached through their own
-submodules.
+This package exposes the public tool API and planning vocabulary without
+constructing the registry. Catalog queries load definitions on demand.
+The plugin API version is independent of the application version.
 
 Key Features
 ------------
@@ -86,7 +85,47 @@ Key Features
 Module Structure
 ----------------
 
-- ``EarlierTurn``, ``ToolRequest``, ``ToolContext``, and ``ToolResult``
+- ``PLUGIN_API_VERSION``
+
+    Independent generation of the authoring contract.
+
+- ``registered_tools`` and ``tool_choices``
+
+    Explicit queries for the process-local catalog.
+
+- ``Tool``, ``ToolRouting``, and ``WorkspaceResource``
+
+    Registration, routing, and resource declarations.
+
+- ``ask_choice`` and ``confirm_plan``
+
+    Recorded user interactions.
+
+- ``selected_paths``, ``selected_source_file``, and ``save_output_file``
+
+    Source inventory, contained file lookup, and non-overwriting output.
+
+- ``partial_result``, ``IncompleteModelResponse``, ``GenerationCancelled``
+
+    Explicit model failures and partial results, separate from cancellation.
+
+- ``Chunk``, ``CodeEntity``, ``CodeGraph``, ``CodeRelation``,
+  ``HybridResult``, ``EvidenceLimits``, ``RetrievalRequest``,
+  ``RetrievalResult``, and ``Suggestion``
+
+    Data records exchanged through the tool context.
+
+- ``SourceScope``, ``SourcePolicy``, ``SourceView``, ``SourceGroup``,
+  ``SourceOperation``, and physical inventory/coverage records
+
+    Immutable source-view declarations and operation membership services.
+
+- ``check_bool``, ``check_choice``, ``check_int``, and ``reject_unknown``
+
+    Settings-validation helpers.
+
+- ``EarlierTurn``, ``ToolRequest``, ``ToolContext``, ``ToolTrace``,
+  and ``ToolResult``
 
     What a tool receives and returns (from ``_contract``).
 
@@ -111,13 +150,9 @@ Module Structure
 
 - ``TOOL_BATCH_CLASSIFY``, ``TOOL_BATCH_REVIEW``,
   ``TOOL_GENERATE_PAPER_SUMMARY``, ``TOOL_PROJECT_INVENTORY``,
-  ``TOOL_SCAN_AND_LIST``, ``TOOL_CHOICES``, and ``ToolName``
+  ``TOOL_SCAN_AND_LIST`` and ``ToolName``
 
     Registered tool names (from ``_registry``).
-
-- ``TOOL_REGISTRY``
-
-    Map from each tool name to its registered tool.
 
 - ``Tool`` and ``ToolUse``
 
@@ -127,55 +162,72 @@ Module Structure
 
     Validate an intent's ``tool`` object, and run it.
 
-- ``CANDIDATES_MENTIONS``, ``CANDIDATE_CHOICES``, and ``CandidateSource``
-
-    How ``batch_classify`` collects the items it labels.
-
-- ``ClassifySettings``
-
-    Settings of ``batch_classify`` in a project type.
-
-- ``UNCLEAR`` and ``Label``
-
-    The always-offered category, and the category given to one mention.
-
-- ``MAX_TERMS``
-
-    Most terms ``scan_and_list`` scans for in one question.
-
-- ``ScanSettings``
-
-    Settings of ``scan_and_list`` in a project type.
-
-- ``Mention`` and ``MentionScan``
-
-    One occurrence of a term, and all mentions found.
-
-- ``scan_mentions``
-
-    Find every occurrence of the terms in the indexed text.
-
 Examples
 --------
->>> from kilin.tools import TOOL_REGISTRY, TOOL_SCAN_AND_LIST
->>> print(TOOL_REGISTRY[TOOL_SCAN_AND_LIST].summary)
+>>> from kilin.tools import registered_tools, TOOL_SCAN_AND_LIST
+>>> print(registered_tools()[TOOL_SCAN_AND_LIST].summary)
 List and count every exact mention of the question's terms.
 
 """
 
-from kilin.tools.batch_classify import (
-    CANDIDATE_CHOICES,
-    CANDIDATES_MENTIONS,
-    UNCLEAR,
-    CandidateSource,
-    ClassifySettings,
-    Label,
+from importlib import import_module
+
+from kilin._model_completion import (
+    GenerationCancelled,
+    IncompleteModelResponse,
+)
+from kilin.chunking import Chunk
+from kilin.retrievals import CodeEntity, CodeGraph, CodeRelation, HybridResult
+from kilin.retrievals.evidence_budget import EvidenceLimits
+from kilin.retrievals.requests import (
+    RetrievalRequest, RetrievalResult, SourceGroupCoverage, group_coverage,
+)
+from kilin.source_views import (
+    ScopeMode,
+    SourcePurpose,
+    SourceScope,
+    SourcePolicy,
+    SourceFileState,
+    SourceInventory,
+    SourceOperation,
+    SourceView,
+    SourceGroup,
+    UnavailableMember,
+    SourceViewConflict,
+    capture_source_inventory,
+    resolve_source_view,
+    validate_source_view,
+    validate_source_policy,
+    read_source_bytes,
+)
+from kilin.workspace_resources import (
+    WorkspaceResource,
+    template_resource,
+    templates_folder,
 )
 from kilin.tools._contract import (
+    PLUGIN_API_VERSION,
     EarlierTurn,
+    Tool,
     ToolContext,
+    ToolSourceServices,
+    require_source_services,
+    check_source_ids,
+    ToolName,
     ToolRequest,
+    ToolTrace,
     ToolResult,
+    ToolRouting,
+    ToolUse,
+    check_bool,
+    check_choice,
+    check_int,
+    reject_unknown,
+)
+from kilin.tools._shared.model_results import partial_result
+from kilin.tools._shared.source_access import (
+    selected_paths,
+    selected_source_file,
 )
 from kilin.tools._shared.planning import (
     CONFIRMATION_ALWAYS,
@@ -189,68 +241,126 @@ from kilin.tools._shared.planning import (
     ConfirmationPolicy,
     PlanChoice,
     ToolPlan,
+    ask_choice,
+    confirm_plan,
     needs_confirmation,
 )
 from kilin.tools._registry import (
     TOOL_BATCH_CLASSIFY,
     TOOL_BATCH_REVIEW,
-    TOOL_CHOICES,
     TOOL_GENERATE_PAPER_SUMMARY,
     TOOL_PROJECT_INVENTORY,
-    TOOL_REGISTRY,
     TOOL_SCAN_AND_LIST,
-    Tool,
-    ToolName,
-    ToolUse,
     parse_tool,
+    registered_tools,
     run_tool,
-)
-from kilin.tools.scan_and_list import (
-    MAX_TERMS,
-    Mention,
-    MentionScan,
-    ScanSettings,
-    scan_mentions,
+    tool_choices,
 )
 
 __all__ = [
-    "CANDIDATES_MENTIONS",
-    "CANDIDATE_CHOICES",
+    "PLUGIN_API_VERSION",
+    "Chunk",
+    "CodeEntity",
+    "CodeGraph",
+    "CodeRelation",
+    "EvidenceLimits",
+    "GenerationCancelled",
+    "HybridResult",
+    "IncompleteModelResponse",
+    "RetrievalRequest",
+    "RetrievalResult",
+    "ScopeMode",
+    "SourcePurpose",
+    "SourceScope",
+    "SourcePolicy",
+    "SourceFileState",
+    "SourceInventory",
+    "SourceOperation",
+    "SourceView",
+    "SourceGroup",
+    "UnavailableMember",
+    "SourceViewConflict",
+    "capture_source_inventory",
+    "resolve_source_view",
+    "validate_source_view",
+    "validate_source_policy",
+    "read_source_bytes",
+    "SourceGroupCoverage",
+    "group_coverage",
+    "Suggestion",
+    "ToolRouting",
+    "WorkspaceResource",
+    "template_resource",
+    "templates_folder",
+    "ask_choice",
+    "check_bool",
+    "check_choice",
+    "check_int",
+    "confirm_plan",
+    "registered_tools",
+    "partial_result",
+    "selected_paths",
+    "selected_source_file",
+    "save_output_file",
+    "reject_unknown",
+    "tool_choices",
     "CONFIRMATION_ALWAYS",
     "CONFIRMATION_CHOICES",
     "CONFIRMATION_NEVER",
     "CONFIRMATION_WHEN_LARGE",
-    "MAX_TERMS",
     "PLAN_CHOICE_CANCEL",
     "PLAN_CHOICE_CHOICES",
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
     "TOOL_BATCH_CLASSIFY",
     "TOOL_BATCH_REVIEW",
-    "TOOL_CHOICES",
     "TOOL_GENERATE_PAPER_SUMMARY",
     "TOOL_PROJECT_INVENTORY",
-    "TOOL_REGISTRY",
     "TOOL_SCAN_AND_LIST",
-    "UNCLEAR",
-    "CandidateSource",
-    "ClassifySettings",
     "ConfirmationPolicy",
     "EarlierTurn",
-    "Label",
-    "Mention",
-    "MentionScan",
     "PlanChoice",
-    "ScanSettings",
     "Tool",
     "ToolContext",
+    "ToolSourceServices",
+    "require_source_services",
+    "check_source_ids",
     "ToolName",
     "ToolPlan",
     "ToolRequest",
+    "ToolTrace",
     "ToolResult",
     "ToolUse",
     "needs_confirmation",
     "parse_tool",
     "run_tool",
-    "scan_mentions",
 ]
+
+
+def __getattr__(name: str) -> object:
+    """Resolve shared public helpers only on demand.
+
+    Parameters
+    ----------
+    name: str
+        Requested module attribute.
+
+    Returns
+    -------
+    object
+        The requested deferred export.
+
+    Raises
+    ------
+    AttributeError
+        If the module does not provide the requested attribute.
+
+    """
+
+    if name == "Suggestion":
+        return getattr(import_module("kilin.question_suggestions"), name)
+    if name == "save_output_file":
+        return getattr(
+            import_module("kilin.tools._shared.outputs"), name
+        )
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

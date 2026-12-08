@@ -55,9 +55,9 @@ DeepTrack checkout are never modified by these operations.
 ## Gold annotations and comparability
 
 - `gold/dogfood_kilin_code.json` contains 22 questions, including five
-  deliberate abstention cases, verified for source-chunk overlap against the
-  **23 October 2026** KíLín archive. Citation paths and line numbers describe
-  that snapshot; review them whenever code or notebooks change. An overlapping
+  deliberate abstention cases. Citation paths and line numbers were checked
+  by hand against commit **6cb105d20 (3 December 2026)** and describe that
+  revision; review them whenever code or notebooks change. An overlapping
   chunk does not, by itself, establish that the written reference answer is
   scientifically or technically correct.
 - `gold/dogfood_deeptrack_code.json` retains the historical DeepTrack2

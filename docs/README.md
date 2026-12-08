@@ -20,10 +20,11 @@ replace one another. The supported environment is defined in
 | --- | --- | --- |
 | Understand the system | [Architecture](architecture.md) | [Module map](module_map.md), then the owning subsystem and source |
 | Explain an answer | [Answering](answering_pipeline.md) | [Retrieval](retrieval_pipeline.md), [Traces](trace_recording.md) |
-| Import/update local data | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
+| Import/update local data | [Accepted source organization](source_manifest.md) | Accepted file roles, relations, settings, source-root binding, reconciliation and conflict-safe editing. |
+| Understand source selection and extraction | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
 | Add a type, reader or tool | [Extension interfaces](extension_interfaces.md) | [Configuration](configuration.md), [tool services](tool_packages.md) |
 | Change desktop behavior | [GUI architecture](gui_architecture.md) | [Protocol](gui_protocol.md), [conversation ownership](conversation_ownership.md) |
-| Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [macOS builds](release.md), [Performance](performance.md), [Security](security.md) |
+| Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [Native installers and releases](release.md), [Performance](performance.md), [Security](security.md) |
 
 ## Contract ownership
 
@@ -36,12 +37,16 @@ responsibility, not authority over the source implementation.
 | --- | --- |
 | [Architecture](architecture.md) | Overall component boundaries, core/GUI dependency direction and state lifetimes. |
 | [Project workspaces](project_workspaces.md) | Creation, source-directory convention, resources, explicit updates and filesystem failure residue. |
+| [Accepted source organization](source_manifest.md) | Accepted graph, role and relation declarations, lifecycle, explicit initialization, preview/apply and revision ownership. |
 | [Source pipeline](source_pipeline.md) | Selection versus reading, source coordinates, extraction and chunk identity. |
 | [Retrieval pipeline](retrieval_pipeline.md) | Ranking/fusion, context expansion, persisted index identity and empty/incremental indexes. |
 | [Answering pipeline](answering_pipeline.md) | Routing/history, answer production, completion/recovery, partial results and turn commitment. |
-| [Model management](model_management.md) | Backends, loading/cache/network behavior, chat/embedding sessions and model-specific limitations. |
+| [Model management](model_management.md) | Standalone LLMs, parameter inspection, backend loading, borrowed conversation sessions and model-specific limitations. |
 | [Configuration](configuration.md) | Setting ownership, precedence, canonical identifiers and project overrides. |
 | [Packaged defaults](package_defaults.md) | Validated core JSON keys, values, bounds and effects; not per-tool defaults. |
+| [Plugin API](PLUGIN_API.md) | Versioned tool-authoring contract, supported imports, and registry initialization. |
+| [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md) | Required and optional fields, versioning, intent and tool binding, validation. |
+| [Plugin authoring](PLUGIN_AUTHORING.md) | User extension workflow, LLM-assisted development, tested examples and lifecycle management. |
 | [Tool packages](tool_packages.md) | Package boundaries, safe generated outputs and internal/final model-call policy. |
 | [Extension interfaces](extension_interfaces.md) | Steps and interface obligations for adding types, readers, tools and other components. |
 | [GUI architecture](gui_architecture.md) | Desktop process/lifecycle integration and presentation ownership. |
@@ -49,11 +54,17 @@ responsibility, not authority over the source implementation.
 | [Conversation ownership](conversation_ownership.md) | Writer leases, atomic files, switching, archival and cleanup guarantees. |
 | [Conversation memory](conversation_memory.md) | Turn UUIDs, authoritative feedback, active branch origins, independent indexing and separate prompt provenance. |
 | [Trace recording](trace_recording.md) | Diagnostic activation/content, trace metadata, event versus checkpoint failure policy. |
+| [Trace architecture](trace_architecture.md) | Shared project numbering, trace ownership and chronological event identity. |
+| [System testing](system_testing.md) | Reference preparation, recording validation, chronological reconstruction, independent replay, and quantitative comparison. |
 | [Security](security.md) | Trust boundaries, sensitive data, deployment responsibilities and explicit non-guarantees. |
 | [Performance](performance.md) | Trace-derived measurements, reproducible workloads and limits of timing evidence. |
+| [Versioning](versioning.md) | Authoritative versioning policy, compatibility, changelogs and release obligations for humans and AI. |
+| [Tool API changelog](PLUGIN_API_CHANGELOG.md) | Tool API generation history. |
+| [Project-type schema changelog](PROJECT_TYPE_SCHEMA_CHANGELOG.md) | Project-type schema generation history. |
+| [Trace-format changelog](TRACE_FORMAT_CHANGELOG.md) | Trace-format generation history. |
 | [Development](development.md) | Coding/documentation process, test runners, packaging and PR verification. |
 | [README publication](readme_publication.md) | Branch-relative README links, generated PyPI metadata, release tags and checks. |
-| [macOS builds](release.md) | Ad-hoc development builds, native artifact checks, limitations and manual testing. |
+| [Native installers and releases](release.md) | macOS and Windows installer builds, release automation, native artifact checks, limitations and manual testing. |
 | [Module map](module_map.md) | Complete production Python inventory and the primary reference for each module. |
 | [Architecture diagrams](diagrams.md) | Editable SVG inventory, ownership, accessibility and visual-maintenance rules. |
 
@@ -75,10 +86,11 @@ still applies after a focused subset passes.
 | --- | --- | --- | --- |
 | Create/open projects or change their layout | [Workspaces](project_workspaces.md) | Reservation, profile publication, resources, GUI activation and saved-layout compatibility. | [Creation](../tests/kilin/test_project__creation.py), [transactions](../tests/kilin/test__project_transactions.py), [GUI creation](../tests/kilin/gui/test_engine__creation.py) |
 | Import, synchronize or remove sources | [Source pipeline](source_pipeline.md), [workspace updates](project_workspaces.md#explicit-imports-and-source-selection) | Selection, provenance/version records, original-file protection and explicit index refresh. | [Source management](../tests/kilin/test_workspace__source_management.py), [source changes](../tests/kilin/test_workspace__source_changes.py) |
+| Change accepted source roles, links or settings | [Source manifest](source_manifest.md) | Selected inventory, graph validation, creation journal, revision/content ownership and replay boundaries. | [Manifest](../tests/kilin/test_source_manifest.py), [recording validation](../tests/kilin/system_testing/test_experiment.py) |
 | Add a reader or change chunk boundaries | [Source extensions](extension_interfaces.md#source-readerextractor-contract) | Dispatch, exact text/coordinates, citation previews, chunk IDs and cache reuse. | [Readers](../tests/kilin/sources/), [chunking](../tests/kilin/test_chunking.py), [index provenance](../tests/kilin/test_rag__index_provenance.py) |
 | Change retrieval, expansion or saved indexes | [Retrieval](retrieval_pipeline.md) | All channel depths/order, model identity, evidence labels, checksum and empty-state behavior. | [Retrieval](../tests/kilin/retrievals/), [RAG corrections](../tests/kilin/test_rag__retrieval_corrections.py), [empty projects](../tests/kilin/test_rag__empty_workspace.py) |
 | Change answer completion or tool model calls | [Answering](answering_pipeline.md), [tool policy](tool_packages.md#generation-settings-for-tools) | Side-call isolation, thinking/budgets, retries, partial status, usage and committed history. | [Completion](../tests/kilin/test_rag__completion.py), [recovery](../tests/kilin/test_rag__tool_recovery.py), [budgets](../tests/kilin/test_rag__tool_budgets.py) |
-| Add a project type, tool or template | [Extensions](extension_interfaces.md) | Parser/registry, intents, settings/resources, package data, local README and module map. | [Type contracts](../tests/kilin/test__project_type_contract.py), [tool boundaries](../tests/kilin/tools/test__architecture.py), [resources](../tests/kilin/tools/test__resources.py) |
+| Add a project type, tool or template | [Extensions](extension_interfaces.md), [Plugin API](PLUGIN_API.md) | Parser/registry, intents, settings/resources, package data, local README and module map. | [Type contracts](../tests/kilin/test__project_type_contract.py), [tool boundaries](../tests/kilin/tools/test__architecture.py), [resources](../tests/kilin/tools/test__resources.py) |
 | Change model loading or generation controls | [Models](model_management.md) | Backend/tokenizer, history, completion metadata, download policy, cleanup and saved configuration. | [Runtime](../tests/kilin/test_runtime.py), [chat units](../tests/kilin/test_chat__unit.py), [embedding units](../tests/kilin/test_embeddings__unit.py) |
 | Change defaults or saved settings | [Configuration](configuration.md) | Owning JSON/validator, initialization versus reopening, GUI controls and cache invalidation. | [Core defaults](../tests/kilin/test_defaults.py), [tool settings](../tests/kilin/test_tool_settings.py), [documented values](../tests/setup/test__documentation_assets.py) |
 | Change conversation fields or writer ownership | [Conversation ownership](conversation_ownership.md), [conversation memory](conversation_memory.md), [traces](trace_recording.md) | Store/logger/RAG/GUI writers, old-state fixtures, lock cleanup and trace consumers. | [Format](../tests/kilin/test_conversation_format.py), [ownership](../tests/kilin/test_conversation_ownership.py), [lifecycle](../tests/kilin/test__conversation_lifecycle.py) |

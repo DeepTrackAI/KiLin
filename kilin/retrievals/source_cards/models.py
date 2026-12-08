@@ -7,7 +7,7 @@ validation of source identity and chunk references belongs to the core.
 
 Cards are not answer evidence: later retrieval stages must return the original
 chunks before making supported claims. This module performs no model calls,
-file I/O, or indexing, and does not replace the active paper-card pipeline.
+file I/O, or indexing.
 
 Key Features
 ------------

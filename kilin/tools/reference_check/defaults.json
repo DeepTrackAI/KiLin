@@ -1,5 +1,11 @@
 {
   "SETTINGS": {
+    "TARGET_ROLES": [],
+    "CANDIDATE_ROLES": [],
+    "EVIDENCE_ROLES": [],
+    "LOOKUP_ROLES": [],
+    "RELATED_EVIDENCE": [],
+    "RELATED_LOOKUP": [],
     "MAX_LISTED": 20,
     "VERIFY": true,
     "PASSAGES": 6,

@@ -1,14 +1,17 @@
 """Expose the package-level KíLín API.
 
-This initializer re-exports the conversation, source-processing, retrieval,
-project, workspace, and tracing objects listed in ``__all__``. Examples in
-KíLín documentation use this namespace when an object is exported here.
+This initializer re-exports the LLM, conversation, source-processing,
+retrieval, project, workspace, and tracing objects listed in ``__all__``.
+Examples in KíLín documentation use this namespace when an object is
+exported here.
 Objects exported only by a submodule must be accessed through that submodule.
 
-Importing this package does not construct a model session or start the GUI.
-Model sessions load their backend dependencies when instantiated; the GUI
-has a separate entry point. Imported submodules may nevertheless require
-non-model dependencies such as NumPy.
+Importing this package does not construct a tool or project-type catalog,
+construct a model session, or start the GUI.
+LLMs and embedding sessions load their backend dependencies explicitly;
+conversation wrappers borrow an existing LLM. The GUI has a separate entry
+point. Imported submodules may nevertheless require non-model dependencies
+such as NumPy.
 
 Key Features
 ------------
@@ -33,7 +36,7 @@ not export every public object from every submodule.
 Examples
 --------
 >>> import kilin
->>> isinstance(kilin.PROJECT_TYPE_IDS, tuple)
+>>> isinstance(kilin.project_type_ids(), tuple)
 True
 
 """
@@ -60,6 +63,24 @@ from .chat import ASSISTANT_ROLE, SYSTEM_ROLE, USER_ROLE, ChatSession
 from .answer_timeline import AnswerTimeline, AnswerTimelineStep
 from .chunking import Chunk, chunk_source_units
 from .embeddings import EmbeddingSession
+from .llm import (
+    GenerationParameter,
+    GenerationResult,
+    GenerationSettings,
+    GenericLLM,
+    Qwen3LLM,
+    Qwen38LLM,
+    LLM,
+    LLMRegistry,
+    ModelDescriptor,
+    ModelSignature,
+    create_llm,
+    read_llm_settings,
+    read_llm_overrides,
+    write_llm_overrides,
+    describe_llm,
+    inspect_llm_settings,
+)
 from .model_defaults import (
     DEFAULT_CHAT_MODEL_MLX,
     DEFAULT_CHAT_MODEL_TORCH,
@@ -96,9 +117,10 @@ from .query_formats import (
     format_qwen3_query,
 )
 from .project import (
-    PROJECT_TYPE_IDS,
+    project_type_ids,
     ProjectTypeId,
     ProjectProfile,
+    ProjectCreationProvenance,
     QAProject,
     initialize_project,
     ProjectAlreadyExistsError,
@@ -123,6 +145,59 @@ from .answering import (
     MACHINE_STATE_CHOICES,
     MachineState,
 )
+from .source_views import (
+    ScopeMode,
+    SourcePurpose,
+    SourceScope,
+    SourcePolicy,
+    SourceFileState,
+    SourceInventory,
+    SourceOperation,
+    SourceView,
+    SourceGroup,
+    UnavailableMember,
+    SourceViewConflict,
+    capture_source_inventory,
+    resolve_source_view,
+    validate_source_view,
+    read_source_bytes,
+)
+from .source_manifest import (
+    SOURCE_MANIFEST_FILE,
+    SOURCE_ORGANIZATION_FORMAT,
+    SourceRoot,
+    OrganizationIdentity,
+    AcceptedOrganization,
+    SourceRole,
+    RelationKey,
+    SourceRelation,
+    UnresolvedSource,
+    SourceManifest,
+    SourceManifestSnapshot,
+    SourceManifestInspection,
+    SourceManifestPreview,
+    SourceManifestResult,
+    SourceLifecycleResult,
+    SourceManifestConflict,
+    DiscoveryDiagnostic,
+    SourceDiscovery,
+    RoleEdit,
+    RelationEdit,
+    ResolveSourceEdit,
+    SourceManifestEdit,
+    initialize_source_manifest,
+    read_source_manifest,
+    inspect_source_manifest,
+    preview_source_manifest,
+    apply_source_manifest,
+    refresh_source_manifest,
+)
+from .source_organization import (
+    DiscoveryRule,
+    RelationType,
+    SourceOrganization,
+    parse_source_organization,
+)
 from .project_type import (
     MEMORY_ANSWER_CHOICES,
     MEMORY_INDEXING_CHOICES,
@@ -146,10 +221,14 @@ from .project_type import (
     MemoryIndexingPolicy,
     MemoryQuestionPolicy,
     ProjectType,
+    ProjectTypeInfo,
+    PROJECT_TYPE_SCHEMA_VERSION,
     RetrievalMode,
     RetrievalStrategy,
     load_project_types,
     project_type,
+    project_type_catalog,
+    project_type_raw,
 )
 from .tools import (
     CONFIRMATION_ALWAYS,
@@ -161,11 +240,13 @@ from .tools import (
     PLAN_CHOICE_CONTINUE,
     PLAN_CHOICE_QUICK,
     TOOL_BATCH_CLASSIFY,
-    TOOL_CHOICES,
+    tool_choices,
     TOOL_SCAN_AND_LIST,
     ConfirmationPolicy,
     PlanChoice,
     ToolContext,
+    ToolSourceServices,
+    require_source_services,
     ToolName,
     ToolPlan,
     ToolRequest,
@@ -190,6 +271,7 @@ from .rag import (
     ProgressCallback,
     ProgressEvent,
     RAGSession,
+    SourceMetadataRefresh,
 )
 from .repository import (
     build_repository_manifest,
@@ -198,6 +280,7 @@ from .repository import (
     repository_has_changed,
     scan_repository,
 )
+from .retrievals.requests import SourceGroupCoverage, group_coverage
 from .retrievals import (
     DOCUMENT_REASON_CHOICES,
     DOCUMENT_REASON_NAMED_FILE,
@@ -251,6 +334,7 @@ from .sources import (
     read_repository_files,
 )
 from .trace_logging import (
+    TRACE_FORMAT_VERSION,
     FAILURE_POLICY_CHOICES,
     FAILURE_POLICY_RAISE,
     FAILURE_POLICY_WARN,
@@ -268,6 +352,7 @@ from .trace_logging import (
 )
 from .project_files import (
     add_project_files,
+    create_project_folder,
     list_project_files,
     remove_project_files,
     replace_project_file,
@@ -286,11 +371,16 @@ from .workspace import (
     sync_project_sources,
 )
 
+from .versioning import version_info
+
 __all__ = [
+    "project_type_ids",
+    "tool_choices",
     "get_setting_info",
     "get_settings_info",
     "get_tool_settings_info",
     "__version__",
+    "version_info",
     "ANSWER_PHASE_CHOICES",
     "ANSWER_PHASE_COMPLETED",
     "ANSWER_PHASE_EVIDENCE_READY",
@@ -325,6 +415,19 @@ __all__ = [
     "DEFAULT_SOURCE_CARD_MODEL_MLX",
     "DEFAULT_SOURCE_CARD_MODEL_TORCH",
     "EmbeddingSession",
+    "GenerationParameter",
+    "GenerationResult",
+    "GenerationSettings",
+    "GenericLLM",
+    "read_llm_settings",
+    "read_llm_overrides",
+    "write_llm_overrides",
+    "Qwen3LLM",
+    "Qwen38LLM",
+    "LLM",
+    "LLMRegistry",
+    "ModelDescriptor",
+    "ModelSignature",
     "Evidence",
     "FAILURE_POLICY_CHOICES",
     "FAILURE_POLICY_RAISE",
@@ -339,17 +442,18 @@ __all__ = [
     "LexicalResult",
     "PersistentIndexes",
     "PROJECT_BEHAVIOR_FILE",
-    "PROJECT_TYPE_IDS",
     "ProjectTypeId",
     "QUERY_FORMAT_CHOICES",
     "QUERY_FORMAT_PLAIN",
     "QUERY_FORMAT_QWEN3",
     "QueryFormat",
     "ProjectProfile",
+    "ProjectCreationProvenance",
     "ProgressCallback",
     "ProgressEvent",
     "QAProject",
     "RAGSession",
+    "SourceMetadataRefresh",
     "ContextExpansionPlan",
     "SYSTEM_ROLE",
     "SelectedBackend",
@@ -357,6 +461,7 @@ __all__ = [
     "SemanticResult",
     "SourceFile",
     "SourceUnit",
+    "TRACE_FORMAT_VERSION",
     "TRACE_EVENT_ANSWER_ACTIVITY",
     "TRACE_EVENT_EMBEDDING_TOKENS_PREPARED",
     "TRACE_EVENT_LLM_CALL_INPUT",
@@ -378,6 +483,9 @@ __all__ = [
     "chunk_source_units",
     "code_search",
     "compare_repository_manifests",
+    "create_llm",
+    "describe_llm",
+    "inspect_llm_settings",
     "detect_repository_changes",
     "download_model",
     "expand_retrieval_context",
@@ -423,6 +531,7 @@ __all__ = [
     "SourceChanges",
     "SourceVersion",
     "add_project_files",
+    "create_project_folder",
     "replace_project_file",
     "remove_project_files",
     "list_project_files",
@@ -449,11 +558,12 @@ __all__ = [
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
     "TOOL_BATCH_CLASSIFY",
-    "TOOL_CHOICES",
     "TOOL_SCAN_AND_LIST",
     "ConfirmationPolicy",
     "PlanChoice",
     "ToolContext",
+    "ToolSourceServices",
+    "require_source_services",
     "ToolName",
     "ToolPlan",
     "ToolRequest",
@@ -480,10 +590,63 @@ __all__ = [
     "MemoryIndexingPolicy",
     "MemoryQuestionPolicy",
     "ProjectType",
+    "ProjectTypeInfo",
+    "DiscoveryRule",
+    "RelationType",
+    "SourceOrganization",
+    "SOURCE_MANIFEST_FILE",
+    "SOURCE_ORGANIZATION_FORMAT",
+    "SourceRoot",
+    "OrganizationIdentity",
+    "AcceptedOrganization",
+    "SourceRole",
+    "RelationKey",
+    "SourceRelation",
+    "UnresolvedSource",
+    "SourceManifest",
+    "SourceManifestSnapshot",
+    "SourceManifestInspection",
+    "ScopeMode",
+    "SourcePurpose",
+    "SourceScope",
+    "SourcePolicy",
+    "SourceFileState",
+    "SourceInventory",
+    "SourceOperation",
+    "SourceView",
+    "SourceGroup",
+    "UnavailableMember",
+    "SourceViewConflict",
+    "capture_source_inventory",
+    "resolve_source_view",
+    "validate_source_view",
+    "read_source_bytes",
+    "SourceGroupCoverage",
+    "group_coverage",
+    "SourceManifestPreview",
+    "SourceManifestResult",
+    "SourceLifecycleResult",
+    "SourceManifestConflict",
+    "DiscoveryDiagnostic",
+    "SourceDiscovery",
+    "RoleEdit",
+    "RelationEdit",
+    "ResolveSourceEdit",
+    "SourceManifestEdit",
+    "initialize_source_manifest",
+    "read_source_manifest",
+    "inspect_source_manifest",
+    "preview_source_manifest",
+    "apply_source_manifest",
+    "refresh_source_manifest",
+    "parse_source_organization",
+    "PROJECT_TYPE_SCHEMA_VERSION",
     "RetrievalMode",
     "RetrievalStrategy",
     "load_project_types",
     "project_behavior_settings",
     "save_project_behavior",
     "project_type",
+    "project_type_catalog",
+    "project_type_raw",
 ]

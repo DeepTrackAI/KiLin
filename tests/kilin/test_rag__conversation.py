@@ -10,21 +10,26 @@ All state and filesystem interactions use isolated fixtures.
 
 from __future__ import annotations
 
+from configparser import ConfigParser
+from dataclasses import replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import rag
+from kilin._model_completion import GenerationCancelled
 from kilin.chunking import Chunk
+from kilin.llm._backends import BackendResult
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     new_conversation_session,
 )
+from kilin.project import initialize_project
 from kilin.runtime import BACKEND_MLX
 from kilin.trace_logging import NullTraceLogger, TraceConfig
 from tests.kilin.retrievals._support import chunk
+from tests.kilin._llm_fakes import fake_chat
 
 from tests.kilin._rag_support import (
     _evidence,
@@ -32,9 +37,17 @@ from tests.kilin._rag_support import (
     _turn,
 )
 
+from tests.kilin._conversation_support import checkpoint_state
+
 
 class TestRAGLifecycle(unittest.TestCase):
     """Test model ownership, switching, refresh, and token bookkeeping."""
+
+    def project_for_refresh(self):
+        """Use a real current profile while keeping model services mocked."""
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        return initialize_project(Path(temporary.name) / "project", "code")
 
     def test_close_releases_sessions_once(self) -> None:
         """Close model resources exactly once per RAG session."""
@@ -43,6 +56,7 @@ class TestRAGLifecycle(unittest.TestCase):
         session.close()
         self.assertTrue(session._closed)
         session.chat_session.close.assert_called_once_with()
+        session.chat_session.llm.close.assert_called_once_with()
         session.embedding_session.close.assert_called_once_with()
 
     def test_close_releases_distinct_router_and_owned_trace(self) -> None:
@@ -55,6 +69,7 @@ class TestRAGLifecycle(unittest.TestCase):
         session.close()
         self.assertIsNone(session._router_session)
         router.close.assert_called_once()
+        router.llm.close.assert_called_once()
         session.trace.close.assert_called_once()
 
     def test_close_marks_closed_even_if_model_cleanup_fails(self) -> None:
@@ -73,28 +88,108 @@ class TestRAGLifecycle(unittest.TestCase):
         """Refresh indexed sources without reloading chat resources."""
         session = _session()
         previous_chat = session.chat_session
-        new_project = SimpleNamespace(root=Path("/new"))
+        new_project = self.project_for_refresh()
         values = ([chunk("new")], sentinel.indexes, "reused", {"a": 1})
         session._prepare_retrieval = Mock(return_value=values)
         session._prepare_source_cards = Mock(
             return_value=(sentinel.cards, sentinel.card_vectors)
         )
-        session.refresh_sources(new_project)
+        from kilin.source_manifest import SourceLifecycleResult
+
+        result = SourceLifecycleResult()
+        with patch.object(rag, "refresh_source_manifest",
+                          return_value=result) as refresh:
+            self.assertIs(session.refresh_sources(new_project), result)
+        refresh.assert_called_once_with(
+            new_project, trace=session._project_diagnostics(),
+        )
         session._prepare_source_cards.assert_called_once_with(
             values[0], sentinel.indexes, session.embedding_session,
         )
         self.assertIs(session.source_cards, sentinel.cards)
         self.assertIs(session.source_card_vectors, sentinel.card_vectors)
-        self.assertIs(session.project, new_project)
+        self.assertEqual(session.project, new_project)
         self.assertEqual(session.chunks, values[0])
         self.assertIs(session.indexes, sentinel.indexes)
         self.assertEqual(session.index_status, "reused")
         self.assertEqual(session.source_changes, {"a": 1})
         self.assertIs(session.chat_session, previous_chat)
 
+    def test_source_refresh_notifies_before_failed_indexing(self):
+        """Preserve semantic outcome when later physical indexing fails."""
+        from kilin.source_manifest import SourceLifecycleResult
+
+        session = _session()
+        project = self.project_for_refresh()
+        outcome = SourceLifecycleResult(changed=True)
+        observed = []
+        original_indexes = session.indexes
+
+        def fail(*args):
+            self.assertEqual(observed, [outcome])
+            raise OSError("index failure")
+
+        session._prepare_retrieval = Mock(side_effect=fail)
+        with patch.object(rag, "refresh_source_manifest",
+                          return_value=outcome):
+            with self.assertRaisesRegex(OSError, "index failure"):
+                session.refresh_sources(
+                    project, on_organization=observed.append,
+                )
+        self.assertIs(session.indexes, original_indexes)
+        self.assertEqual(observed, [outcome])
+
+    def test_source_refresh_rejects_invalid_layout_before_any_work(self):
+        project = self.project_for_refresh()
+        external = project.root.parent / "external"
+        external.mkdir()
+        (external / "secret.py").write_text("private", encoding="utf-8")
+        profile = project.root / "profile.ini"
+        config = ConfigParser()
+        config.read(profile, encoding="utf-8")
+        session = _session(project.root)
+        current = session.project
+        session._project_diagnostics = Mock(side_effect=AssertionError(
+            "Invalid source layout must not open diagnostics."))
+        session._prepare_retrieval = Mock(side_effect=AssertionError(
+            "Invalid source layout must not prepare retrieval."))
+        for changed_profile in (False, True):
+            with self.subTest(changed_profile=changed_profile):
+                candidate = replace(project, source=external)
+                if changed_profile:
+                    candidate = project
+                    config.set("project", "source", str(external))
+                    with profile.open("w", encoding="utf-8") as stream:
+                        config.write(stream)
+                before = {p: p.read_bytes()
+                          for p in project.root.parent.rglob("*")
+                          if p.is_file()}
+                with patch.object(rag, "refresh_source_manifest") as refresh:
+                    with self.assertRaisesRegex(ValueError, "sources"):
+                        session.refresh_sources(candidate)
+                    refresh.assert_not_called()
+                self.assertIs(session.project, current)
+                self.assertEqual(before, {p: p.read_bytes()
+                                          for p in
+                                          project.root.parent.rglob("*")
+                                          if p.is_file()})
+        session._prepare_retrieval.assert_not_called()
+        session._project_diagnostics.assert_not_called()
+
+    def test_source_state_rejects_a_fabricated_root_before_inspection(self):
+        project = self.project_for_refresh()
+        session = _session(project.root)
+        session.project = replace(project, source=project.root)
+        with patch.object(rag, "inspect_source_manifest",
+                          side_effect=AssertionError("Unexpected scan")):
+            with self.assertRaisesRegex(ValueError, "sources"):
+                session._source_operation_state()
+
     def test_card_refresh_uses_existing_indexes(self) -> None:
         """Reconcile cards without rescanning or embedding source chunks."""
-        session = _session()
+        project = self.project_for_refresh()
+        session = _session(project.root)
+        session.project = project
         session._prepare_retrieval = Mock()
         session._prepare_source_cards = Mock(return_value=(
             sentinel.cards, sentinel.vectors,
@@ -111,6 +206,7 @@ class TestRAGLifecycle(unittest.TestCase):
     ) -> None:
         """Unload both interactive models and restore conversation state."""
         session = _session()
+        session.project_trace = MagicMock()
         original = session.chat_session
         original.messages = [
             {"role": "system", "content": "instructions"},
@@ -127,12 +223,14 @@ class TestRAGLifecycle(unittest.TestCase):
         session._new_chat_session = Mock(return_value=replacement)
         with session._card_generation_guard():
             original.close.assert_called_once()
+            original.llm.close.assert_called_once()
             router.close.assert_called_once()
+            router.llm.close.assert_called_once()
             self.assertIsNone(session.chat_session)
             self.assertIsNone(session._router_session)
         session._new_chat_session.assert_called_once_with(
             original.model_id, thinking=True, temperature=0.2,
-            max_new_tokens=432,
+            max_new_tokens=432, trace=session.project_trace,
         )
         replacement.restore_history.assert_called_once_with(
             original.messages
@@ -140,6 +238,7 @@ class TestRAGLifecycle(unittest.TestCase):
         self.assertEqual(replacement.input_token_total, 123)
         self.assertEqual(replacement.output_token_total, 45)
         self.assertIs(session.chat_session, replacement)
+        self.assertIs(replacement.trace, session.trace)
         self.assertFalse(session._closed)
 
     def test_card_generation_restores_chat_when_generation_fails(self):
@@ -182,15 +281,52 @@ class TestRAGLifecycle(unittest.TestCase):
         self.assertTrue(session._closed)
         session.embedding_session.close.assert_called_once()
 
+    def test_card_restoration_failure_releases_new_llm_once(self):
+        """Keep ownership through history and trace restoration failures."""
+
+        for failed_stage in ("history", "trace"):
+            with self.subTest(stage=failed_stage):
+                session = _session()
+                previous = session.chat_session
+                restored = MagicMock()
+                session._new_chat_session = Mock(return_value=restored)
+                failure = OSError(f"restore {failed_stage} failed")
+                if failed_stage == "history":
+                    restored.restore_history.side_effect = failure
+                else:
+                    session.project_trace = MagicMock()
+                    session.project_trace.emit.side_effect = [None, failure]
+                restored.llm.close.side_effect = OSError("cleanup failed")
+
+                with self.assertRaisesRegex(RuntimeError, "Reopen") as caught:
+                    with session._card_generation_guard():
+                        pass
+
+                self.assertIs(caught.exception.__cause__, failure)
+                self.assertIn("cleanup failed", str(failure.__notes__))
+                self.assertTrue(session._closed)
+                self.assertIsNone(session.chat_session)
+                previous.close.assert_called_once()
+                previous.llm.close.assert_called_once()
+                restored.close.assert_called_once()
+                restored.llm.close.assert_called_once()
+                session.embedding_session.close.assert_called_once()
+                session.close()
+                restored.llm.close.assert_called_once()
+
     def test_refresh_failure_keeps_old_index_but_new_project(self) -> None:
         """Preserve the existing index after a failed source refresh."""
         session = _session()
         original_index = session.indexes
-        project = SimpleNamespace(root=Path("/new"))
+        project = self.project_for_refresh()
         session._prepare_retrieval = Mock(side_effect=OSError("bad scan"))
-        with self.assertRaisesRegex(OSError, "bad scan"):
+        from kilin.source_manifest import SourceLifecycleResult
+
+        with (patch.object(rag, "refresh_source_manifest",
+                           return_value=SourceLifecycleResult()),
+              self.assertRaisesRegex(OSError, "bad scan")):
             session.refresh_sources(project)
-        self.assertIs(session.project, project)
+        self.assertEqual(session.project, project)
         self.assertIs(session.indexes, original_index)
 
     def test_close_attempts_every_resource_after_multiple_failures(
@@ -265,6 +401,7 @@ class TestRAGLifecycle(unittest.TestCase):
         session._new_chat_session = Mock(return_value=replacement)
         session.use_chat_model("other")
         original.close.assert_called_once()
+        original.llm.close.assert_called_once()
         self.assertIs(session.chat_session, replacement)
         self.assertIsNone(session._router_session)
         self.assertEqual(
@@ -300,6 +437,7 @@ class TestRAGLifecycle(unittest.TestCase):
         session._new_chat_session = Mock(return_value=replacement)
         session.use_chat_model("other")
         original.close.assert_not_called()
+        original.llm.close.assert_not_called()
         self.assertIs(session._router_session, original)
         self.assertIs(session.chat_session, replacement)
 
@@ -315,6 +453,7 @@ class TestRAGLifecycle(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "cannot load"):
             session.use_chat_model("missing")
         original.close.assert_called_once()
+        original.llm.close.assert_called_once()
         self.assertIs(session.chat_session, restored)
         restored.restore_history.assert_called_once_with(
             [{"role": "system", "content": "system"}]
@@ -330,6 +469,7 @@ class TestRAGLifecycle(unittest.TestCase):
             session.use_chat_model("other")
         self.assertIs(session.chat_session, original)
         original.close.assert_not_called()
+        original.llm.close.assert_not_called()
 
     def test_router_model_change_closes_only_separate_session(self) -> None:
         """Close the old router only when it owns a separate session."""
@@ -338,6 +478,7 @@ class TestRAGLifecycle(unittest.TestCase):
         session._router_session = router
         session.use_router_model("other")
         router.close.assert_called_once()
+        router.llm.close.assert_called_once()
         self.assertIsNone(session._router_session)
         self.assertEqual(session.router_model, "other")
         session.use_router_model("other")
@@ -372,19 +513,116 @@ class TestRAGLifecycle(unittest.TestCase):
     def test_new_chat_session_uses_project_backend_and_trace(self) -> None:
         """Construct new chat models with the project runtime and trace."""
         session = _session()
-        with patch.object(rag, "ChatSession") as constructor:
+        with (
+            patch.object(rag, "create_llm") as loader,
+            patch.object(rag, "ChatSession") as constructor,
+        ):
             self.assertIs(
                 session._new_chat_session("model", temperature=0.6),
                 constructor.return_value,
             )
-        self.assertEqual(constructor.call_args.args, ("model",))
-        self.assertEqual(constructor.call_args.kwargs["backend"],
-                         BACKEND_MLX)
-        self.assertEqual(constructor.call_args.kwargs["temperature"], 0.6)
-        self.assertFalse(constructor.call_args.kwargs["allow_download"])
-        self.assertTrue(
-            constructor.call_args.kwargs["block_unrequested_cjk"]
-        )
+        self.assertEqual(loader.call_args.args, ("model",))
+        self.assertEqual(constructor.call_args.args, (loader.return_value,))
+        self.assertEqual(loader.call_args.kwargs["backend"], BACKEND_MLX)
+        self.assertEqual(loader.call_args.kwargs["temperature"], 0.6)
+        self.assertFalse(loader.call_args.kwargs["allow_download"])
+        self.assertTrue(loader.call_args.kwargs["block_unrequested_cjk"])
+        self.assertIs(constructor.call_args.kwargs["trace"], session.trace)
+
+    def test_lazy_router_receives_and_replaces_cancellation(self) -> None:
+        """Apply Stop to first router use and clear it for later calls."""
+
+        session = _session()
+        session.router_model = "separate-router"
+        first_stop = Mock(return_value=True)
+        next_stop = Mock(return_value=False)
+        session.chat_session.stop_requested = first_stop
+        router = MagicMock()
+        router.stop_requested = None
+        session._new_chat_session = Mock(return_value=router)
+
+        self.assertIs(session._router_chat().stop_requested, first_stop)
+        session.chat_session.stop_requested = next_stop
+        self.assertIs(session._router_chat().stop_requested, next_stop)
+        session.chat_session.stop_requested = None
+        self.assertIsNone(session._router_chat().stop_requested)
+        session._new_chat_session.assert_called_once_with("separate-router")
+
+    def test_close_deduplicates_llm_shared_by_distinct_wrappers(self) -> None:
+        """Close each conversation and its shared owned runtime once."""
+
+        session = _session()
+        router = MagicMock()
+        router.llm = session.chat_session.llm
+        session._router_session = router
+        llm = router.llm
+        session.close()
+        session.close()
+        session.chat_session.close.assert_called_once_with()
+        router.close.assert_called_once_with()
+        llm.close.assert_called_once_with()
+        session.embedding_session.close.assert_called_once_with()
+
+    def test_lazy_router_cancellation_reaches_only_the_current_call(self):
+        """Cancel first router inference and accept a later cleared Stop."""
+
+        session = _session()
+        session.chat_session = fake_chat()
+        session.router_model = "separate-router"
+        router = fake_chat()
+        session._new_chat_session = Mock(return_value=router)
+        session.chat_session.stop_requested = Mock(return_value=True)
+        runtime = router.llm._runtime
+
+        def respond(_tokens, _settings, call):
+            """Honor the cancellation predicate delivered to the runtime."""
+
+            if call.stopped():
+                raise GenerationCancelled("Stopped by the user.")
+            return BackendResult("route")
+
+        with patch.object(runtime, "generate",
+                          side_effect=respond) as generate:
+            with self.assertRaises(GenerationCancelled):
+                session.router_reply("system", "question", max_new_tokens=4)
+            generate.assert_called_once()
+            for stop in (Mock(return_value=False), None):
+                session.chat_session.stop_requested = stop
+                self.assertEqual(
+                    session.router_reply("system", "q", max_new_tokens=4),
+                    "route",
+                )
+                self.assertIs(generate.call_args.args[2].stop_requested, stop)
+
+        session._new_chat_session.assert_called_once_with("separate-router")
+
+    def test_chat_wrapper_failure_releases_newly_created_llm(self) -> None:
+        """Release owned weights if constructing the conversation fails."""
+
+        session = _session()
+        with (
+            patch.object(rag, "create_llm") as loader,
+            patch.object(rag, "ChatSession", side_effect=ValueError("bad")),
+        ):
+            with self.assertRaisesRegex(ValueError, "bad"):
+                session._new_chat_session("model")
+        loader.return_value.close.assert_called_once_with()
+
+    def test_new_chat_keeps_constructor_error_if_llm_cleanup_fails(self):
+        """Report construction failure while preserving cleanup evidence."""
+
+        session = _session()
+        primary = ValueError("invalid conversation")
+        with (
+            patch.object(rag, "create_llm") as loader,
+            patch.object(rag, "ChatSession", side_effect=primary),
+        ):
+            loader.return_value.close.side_effect = OSError("cleanup failed")
+            with self.assertRaises(ValueError) as caught:
+                session._new_chat_session("model")
+        self.assertIs(caught.exception, primary)
+        self.assertIn("cleanup failed", str(primary.__notes__))
+        loader.return_value.close.assert_called_once_with()
 
     def test_usage_counters_include_distinct_router_only(self) -> None:
         """Avoid double-counting token usage for a shared router."""
@@ -669,11 +907,10 @@ class TestRAGConversationPersistence(unittest.TestCase):
         """Restore chat messages and turns from canonical saved records."""
         session = self.session
         data = {"sessions": {CONVERSATION_SESSION_KEY:
-                             new_conversation_session({
-            "system_prompt": "Saved system prompt",
-            "turns": [rag._turn_to_data(_turn())],
-            "checkpoint_id": "checkpoint_previous",
-        })}}
+                             new_conversation_session(checkpoint_state(
+            "checkpoint_previous", [rag._turn_to_data(_turn())],
+            system_prompt="Saved system prompt",
+        ))}}
         session.conversation_path.write_text(
             json.dumps(data), encoding="utf-8"
         )
@@ -716,7 +953,9 @@ class TestRAGConversationPersistence(unittest.TestCase):
         for items in invalid:
             with self.subTest(items=items):
                 payload = {"sessions": {CONVERSATION_SESSION_KEY:
-                           new_conversation_session({"turns": items})}}
+                           new_conversation_session({
+                               "system_prompt": "Saved", "turns": items,
+                           })}}
                 self.session.conversation_path.write_text(
                     json.dumps(payload), encoding="utf-8"
                 )
@@ -759,22 +998,28 @@ class TestRAGConversationPersistence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid"):
                     session._load_conversation()
 
-    def test_load_conversation_ignores_invalid_checkpoint(self) -> None:
-        """Ignore invalid checkpoint identifiers while restoring turns."""
+    def test_load_conversation_rejects_invalid_checkpoint(self) -> None:
+        """Reject malformed present checkpoints without changing the file."""
         session = self.session
+        state = checkpoint_state()
+        state["checkpoint_id"] = 100
         session.conversation_path.write_text(json.dumps({
             "sessions": {CONVERSATION_SESSION_KEY:
-                         new_conversation_session({
-                "turns": [], "checkpoint_id": 100,
-            })},
+                         new_conversation_session(state)},
         }), encoding="utf-8")
-        self.assertIsNone(session._load_conversation()[2])
+        before = session.conversation_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "checkpoint ID"):
+            session._load_conversation()
+        self.assertEqual(session.conversation_path.read_bytes(), before)
 
     def test_save_preserves_existing_unrelated_sessions(self) -> None:
         """Keep unrelated trace sessions when saving without tracing."""
         session = self.session
         session.conversation_path.write_text(json.dumps({
-            "sessions": {"custom": {"title": "Keep"}},
+            "sessions": {
+                "custom": {"title": "Keep"},
+                CONVERSATION_SESSION_KEY: new_conversation_session(),
+            },
         }), encoding="utf-8")
         session._save_conversation()
         payload = json.loads(
@@ -907,10 +1152,9 @@ class TestRAGConversationPersistence(unittest.TestCase):
         })
         target.write_text(json.dumps({
             "sessions": {CONVERSATION_SESSION_KEY:
-                         new_conversation_session({
-                "turns": [rag._turn_to_data(earlier)],
-                "checkpoint_id": "restored",
-            })},
+                         new_conversation_session(checkpoint_state(
+                "restored", [rag._turn_to_data(earlier)],
+            ))},
         }), encoding="utf-8")
         old_chat = session.chat_session
         turns = session.switch_conversation(target, trace=NullTraceLogger())
@@ -919,9 +1163,8 @@ class TestRAGConversationPersistence(unittest.TestCase):
         self.assertEqual(session._checkpoint_id, "restored")
         self.assertEqual(session.conversation_path, target)
         self.assertEqual(
-            session.chat_session.configure_generation.call_args.args[0],
-            {"temperature": 0.7, "thinking": True,
-             "max_new_tokens": 64},
+            session.chat_session.bind_project_generation.call_args.args,
+            (session.project.root, session.project.profile.answer_settings()),
         )
         self.assertEqual(session.chat_session.trace, session.trace)
         self.assertEqual(session.embedding_session.trace, session.trace)
@@ -941,10 +1184,100 @@ class TestRAGConversationPersistence(unittest.TestCase):
         session.switch_conversation(target, trace=NullTraceLogger())
         old_trace.close.assert_called_once()
         self.assertEqual(
-            session.chat_session.configure_generation.call_args.args[0],
-            {"temperature": 0.2, "thinking": False,
-             "max_new_tokens": 128},
+            session.chat_session.bind_project_generation.call_args.args,
+            (session.project.root, session.project.profile.answer_settings()),
         )
+
+    def test_switch_rejects_trace_mode_changes_before_side_effects(
+        self,
+    ) -> None:
+        """Keep the active state, lease and sinks on either mode mismatch."""
+
+        from kilin.conversation_ownership import ConversationFileLock
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                session = _session(self.root / str(enabled))
+                previous = session.conversation_path
+                current_trace = MagicMock(enabled=enabled)
+                project_trace = MagicMock(enabled=enabled)
+                session.trace = current_trace
+                session.project_trace = project_trace
+                session._owns_trace = True
+                session.chat_session.trace = current_trace
+                session.embedding_session.trace = current_trace
+                session._router_session = MagicMock(trace=current_trace)
+                turns = [_turn("Keep this conversation")]
+                session.turns = turns
+                session._checkpoint_id = "previous-checkpoint"
+                target = (
+                    session.project.logs / "new/conversation_next.json"
+                ).resolve()
+                requested = MagicMock(
+                    enabled=not enabled, output_path=target
+                )
+                with ConversationFileLock(previous) as owner, patch.object(
+                    session, "_load_conversation", return_value=([], [], None)
+                ) as load:
+                    session._conversation_ownership = owner
+                    with self.assertRaisesRegex(
+                        ValueError, "Project and conversation tracing"
+                    ):
+                        session.switch_conversation(target, trace=requested)
+                    self.assertTrue(owner.holds(previous))
+                    self.assertIs(session._conversation_ownership, owner)
+                self.assertFalse(target.parent.exists())
+                load.assert_not_called()
+                self.assertIs(session.trace, current_trace)
+                self.assertIs(session.project_trace, project_trace)
+                self.assertTrue(session._owns_trace)
+                self.assertEqual(session.conversation_path, previous)
+                self.assertIs(session.turns, turns)
+                self.assertEqual(session._checkpoint_id, "previous-checkpoint")
+                self.assertIs(session.chat_session.trace, current_trace)
+                self.assertIs(session.embedding_session.trace, current_trace)
+                self.assertIs(session._router_session.trace, current_trace)
+                session.chat_session.reset.assert_not_called()
+                current_trace.close.assert_not_called()
+                project_trace.close.assert_not_called()
+                requested.close.assert_not_called()
+
+    def test_switch_preserves_shared_sink_and_borrowed_trace_ownership(
+        self,
+    ) -> None:
+        """Retain borrowed sinks across matching-mode switches and close."""
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                session = _session(self.root / str(enabled))
+                previous = MagicMock(enabled=enabled)
+                project_trace = MagicMock(enabled=enabled)
+                session.trace = previous
+                session.project_trace = project_trace
+                session._owns_project_trace = False
+                target = (
+                    session.project.logs / "traces/conversation_next.json"
+                ).resolve()
+                requested = MagicMock(enabled=enabled, output_path=target)
+                session._router_session = MagicMock(trace=previous)
+                with patch.object(
+                    session, "_load_conversation", return_value=([], [], None)
+                ):
+                    restored = session.switch_conversation(
+                        target, trace=requested
+                    )
+                try:
+                    self.assertEqual(restored, [])
+                    self.assertIs(session.project_trace, project_trace)
+                    self.assertIs(session.trace, requested)
+                    self.assertIs(session._router_session.trace, requested)
+                    self.assertFalse(session._owns_trace)
+                    self.assertFalse(session._owns_project_trace)
+                finally:
+                    session.close()
+                previous.close.assert_not_called()
+                requested.close.assert_not_called()
+                project_trace.close.assert_not_called()
 
     def test_switch_rejects_closed_session_and_mismatched_trace(self) -> None:
         """Reject switching after close or with an unrelated trace."""

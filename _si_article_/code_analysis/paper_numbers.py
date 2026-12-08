@@ -58,6 +58,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from assets.trace_benchmark import (  # noqa: E402
+    _operation_rows,
     read_trace_operations,
     summarize_trace_turns,
 )
@@ -95,6 +96,9 @@ QUESTIONS: tuple[tuple[str, str], ...] = (
 # Initialization operations reported separately from question turns.
 _STARTUP_OPERATIONS = (
     "session.ready",
+    "source.read",
+    "source.extract",
+    "source.chunk",
     "model.embedding.load",
     "model.chat.load",
     "indexing",
@@ -247,19 +251,60 @@ def export_revision(
     return {"ref": ref, "commit": commit, "excluded": list(excludes)}
 
 
-def _disable_downloads(profile_path: Path) -> None:
-    """Set ``allow_download = false`` in a sandbox project profile."""
+def default_temperature(type_id: str) -> float:
+    """Return the temperature a new project of this type starts with.
 
-    text = profile_path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r"^(\s*allow_download\s*=\s*).*$",
-        r"\1false",
-        text,
-        flags=re.M,
+    Parameters
+    ----------
+    type_id: str
+        Project type ID, such as ``code`` or ``literature``.
+
+    Returns
+    -------
+    float
+        The type's own temperature, or the packaged default when the type
+        does not set one.
+
+    """
+
+    from kilin.project import _PROFILE_TEMPERATURE
+    from kilin.project_type import load_project_types
+
+    temperature = load_project_types()[type_id].generation_temperature
+    return _PROFILE_TEMPERATURE if temperature is None else temperature
+
+
+def set_router_model(project: object, model_id: str | None) -> str:
+    """Save the project's intent (router) model and return it.
+
+    Parameters
+    ----------
+    project: kilin.QAProject
+        Sandbox project to configure.
+    model_id: str | None
+        Hugging Face model ID or local folder, or None for the packaged
+        default. Writing the default too means a model saved by an earlier
+        run never carries over.
+
+    Returns
+    -------
+    str
+        The router model the project now uses.
+
+    """
+
+    import kilin
+    from kilin.model_settings import (
+        default_router_model,
+        read_router_model,
+        write_router_model,
     )
-    if count != 1:
-        raise RuntimeError("Could not find allow_download in profile.ini.")
-    profile_path.write_text(updated, encoding="utf-8")
+
+    backend = kilin.choose_backend(project.profile.backend)
+    write_router_model(
+        project.root, backend, model_id or default_router_model(backend)
+    )
+    return read_router_model(project.root, backend)
 
 
 def prepare_code_project(
@@ -280,7 +325,9 @@ def prepare_code_project(
     Returns
     -------
     tuple[kilin.QAProject, dict[str, object]]
-        The sandbox project and the description of the indexed revision.
+        The sandbox project, set to the code type's default temperature
+        (also in a workspace saved with another value), and the description
+        of the indexed revision.
 
     Notes
     -----
@@ -324,8 +371,15 @@ def prepare_code_project(
                 f"Expected the sandbox workspace {workspace}, "
                 f"got {project.root}."
             )
-    if not allow_download:
-        _disable_downloads(project.root / "profile.ini")
+    from kilin.project import configure_project
+
+    project = configure_project(
+        project.root,
+        {
+            "temperature": default_temperature("code"),
+            "allow_download": allow_download,
+        },
+    )
     return project, revision
 
 
@@ -421,11 +475,94 @@ def peak_memory_gb() -> dict[str, float]:
     return result
 
 
-def _startup_operations(trace_path: Path, label: str) -> dict[str, float]:
-    """Sum completed initialization operations of one traced opening."""
+# Since the project trace was introduced, startup events (indexing, model
+# loading) are recorded in logs/traces/project.json rather than in the
+# conversation trace; each session's entries end with its trace ID.
+_PROJECT_TRACE = Path("logs") / "traces" / "project.json"
+_TRACE_SUFFIX = re.compile(r"_(trace_[0-9a-f]+)$")
 
+
+def _project_sessions(project_root: Path) -> dict[str, dict]:
+    """Return the project trace's sessions, or none when it is absent."""
+
+    path = project_root / _PROJECT_TRACE
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    sessions = payload.get("sessions") if isinstance(payload, dict) else None
+    return sessions if isinstance(sessions, dict) else {}
+
+
+def project_trace_ids(project_root: Path) -> frozenset[str]:
+    """List the session trace IDs already in the project trace.
+
+    Parameters
+    ----------
+    project_root: pathlib.Path
+        KíLín workspace.
+
+    Returns
+    -------
+    frozenset[str]
+        Trace IDs (``trace_…``) of the recorded sessions; empty when the
+        project has no project trace.
+
+    """
+
+    return frozenset(
+        match.group(1)
+        for key in _project_sessions(project_root)
+        if (match := _TRACE_SUFFIX.search(key))
+    )
+
+
+def _startup_operations(
+    trace_path: Path,
+    label: str,
+    project_root: Path | None = None,
+    known: frozenset[str] = frozenset(),
+) -> dict[str, float]:
+    """Sum completed initialization operations of one traced opening.
+
+    Parameters
+    ----------
+    trace_path: pathlib.Path
+        Conversation trace of the session.
+    label: str
+        Run label.
+    project_root: pathlib.Path | None, optional
+        Workspace whose project trace holds the startup events in current
+        KíLín versions. Defaults to None (conversation trace only).
+    known: frozenset[str], optional
+        Trace IDs present before the session opened (``project_trace_ids``),
+        so that only the new session's events are counted. Defaults to none.
+
+    Returns
+    -------
+    dict[str, float]
+        Seconds per startup operation; empty when no events were recorded.
+
+    """
+
+    rows = list(read_trace_operations(trace_path, label))
+    if project_root is not None:
+        for key, session in _project_sessions(project_root).items():
+            match = _TRACE_SUFFIX.search(key)
+            if (
+                match is None
+                or match.group(1) in known
+                or not isinstance(session, dict)
+                or not isinstance(session.get("operations"), dict)
+            ):
+                continue
+            rows.extend(_operation_rows(
+                session["operations"], label=label,
+                category=str(session.get("category", "")), stage="",
+                turn=None,
+            ))
     totals: dict[str, float] = defaultdict(float)
-    for row in read_trace_operations(trace_path, label):
+    for row in rows:
         if (
             row.get("turn") is None
             and row.get("status") == "completed"
@@ -543,6 +680,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="use the default intent instead of the router",
     )
     parser.add_argument(
+        "--router-model", default=None,
+        help="intent (router) model of the project, a Hugging Face ID such "
+             "as Qwen/Qwen3-8B-MLX-4bit (default: the packaged default)",
+    )
+    parser.add_argument(
         "--include-examples",
         action="store_true",
         help=(
@@ -573,6 +715,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ["git", "-C", str(REPOSITORY_ROOT), "rev-parse", "HEAD"]
         ),
         "use_router": not args.no_router,
+        "temperature": default_temperature("code"),
     }
 
     # 1. Export the pinned revision outside the repository and mirror it.
@@ -581,6 +724,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.ref, excludes, allow_download=args.allow_download
     )
     results["indexed_revision"] = revision
+    results["router_model"] = set_router_model(project, args.router_model)
     project_root = project.root
     backend = kilin.choose_backend(project.profile.backend)
     results["models"] = {
@@ -593,19 +737,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     if index_file.exists():
         index_file.unlink()
     _reset_backend_peak()
+    known = project_trace_ids(project_root)
     session, cold = open_session(project_root, "cold")
     trace_path = Path(session.conversation_path)
     session.close()
-    cold["operations_s"] = _startup_operations(trace_path, "cold")
+    cold["operations_s"] = _startup_operations(
+        trace_path, "cold", project_root, known
+    )
     results["cold_open"] = cold
     results["corpus"] = corpus_size(project_root, project.source)
     print(f"Cold opening: {cold['wall_s']} s ({cold['index_status']})")
 
     # 3. Warm opening with unchanged sources.
+    known = project_trace_ids(project_root)
     session, warm = open_session(project_root, "warm")
     warm_trace = Path(session.conversation_path)
     session.close()
-    warm["operations_s"] = _startup_operations(warm_trace, "warm")
+    warm["operations_s"] = _startup_operations(
+        warm_trace, "warm", project_root, known
+    )
     results["warm_open"] = warm
     print(f"Warm opening: {warm['wall_s']} s ({warm['index_status']})")
 

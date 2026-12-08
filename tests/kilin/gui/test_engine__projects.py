@@ -25,6 +25,7 @@ from kilin.gui.engine import ChatEngine
 from kilin.project import configure_project, open_project
 
 from kilin.workspace import prepare_sources_workspace
+from tests.kilin._conversation_support import saved_turn
 
 
 @dataclass
@@ -33,6 +34,9 @@ class Turn:
     answer: str
     parameters: dict = field(default_factory=dict)
     evidence: tuple = ()
+    timestamp: str = "2026-01-01T00:00:00Z"
+    conversation_turn_uuid: str = ""
+    timeline: dict | None = None
 
 
 class FakeSession:
@@ -54,6 +58,7 @@ class FakeSession:
             thinking=False,
             max_new_tokens=self.project.profile.max_new_tokens,
             configure_generation=self.configure,
+            bind_project_generation=self.bind_project_generation,
         )
         self.closed = False
         self.backend = "mlx"
@@ -63,10 +68,15 @@ class FakeSession:
         """Record the router selected for the fake session."""
         self.router_model = model_id
 
-    def refresh_sources(self, project):
+    def refresh_sources(self, project, *, on_organization=None):
         """Index the copied sources again: one stand-in chunk per file."""
 
+        from kilin.source_manifest import refresh_source_manifest
+
         self.project = project
+        outcome = refresh_source_manifest(project)
+        if on_organization is not None:
+            on_organization(outcome)
         self.refreshed = getattr(self, "refreshed", 0) + 1
         self.source_changes = {}
         self.chunks = [
@@ -74,6 +84,14 @@ class FakeSession:
             for path in project.source.rglob("*")
             if path.is_file()
         ]
+
+    def bind_project_generation(self, root, settings):
+        """Use the active mode's project temperature without loading."""
+        values = dict(settings)
+        values["temperature"] = values.pop("thinking_temperature") if (
+            values["thinking"]
+        ) else values["temperature"]
+        self.configure(values)
 
     def configure(self, settings):
         """Apply generation settings to the fake chat session."""
@@ -101,11 +119,9 @@ class TestEngineProjectRecovery(unittest.TestCase):
         self.active = store.ensure()
         self.history_path = store.state_path(self.active)
         payload = json.loads(self.history_path.read_text(encoding="utf-8"))
+        conversation_state(payload)["system_prompt"] = "Use project sources."
         conversation_state(payload)["turns"] = [
-            {
-                "question": "Original question",
-                "answer": "Original answer.",
-            }
+            saved_turn("Original question", "Original answer.")
         ]
         self.history_path.write_text(json.dumps(payload), encoding="utf-8")
         # Ensure the selected chat is not the most recently created one.
@@ -479,6 +495,72 @@ class TestEngineProjectRecovery(unittest.TestCase):
 
 class TestEngineEmptyProjects(unittest.TestCase):
     """Create empty workspaces through the normal GUI-to-core boundary."""
+
+    def test_reviewing_lifecycle_reports_actual_pending_and_retained_files(
+        self,
+    ):
+        """Observe real creation, import, sync and removal before indexing."""
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            events = []
+            original = root / "manuscript.md"
+            original.write_text("Manuscript", encoding="utf-8")
+            additional = root / "supplement.md"
+            additional.write_text("Supplement", encoding="utf-8")
+            engine = ChatEngine(root, events.append)
+            try:
+                with patch("kilin.gui.engine.RAGSession", FakeSession):
+                    engine.open_project([str(original)], "reviewing",
+                                        str(root / "review"))
+                    creation = next(item for item in events
+                                    if item["event"] ==
+                                    "source_organization_lifecycle")
+                    self.assertEqual(creation["operation"], "create")
+                    self.assertEqual(creation["new_pending_roles"],
+                                     ["manuscript.md"])
+                    self.assertEqual(events[-1]["event"], "opened")
+                    session = engine.session
+                    events.clear()
+                    engine.add_project_sources([str(additional)])
+                    added = next(item for item in events
+                                 if item["event"] ==
+                                 "source_organization_lifecycle")
+                    self.assertEqual(added["operation"], "add")
+                    self.assertEqual(added["new_pending_roles"],
+                                     ["supplement.md"])
+                    self.assertTrue(added["changed"])
+                    self.assertIs(engine.session, session)
+                    self.assertEqual(events[-1]["event"], "opened")
+                    additional.write_text("New version", encoding="utf-8")
+                    events.clear()
+                    engine.sync_sources({"sources/supplement.md":
+                                         "keep_both"})
+                    synced = next(item for item in events
+                                  if item["event"] ==
+                                  "source_organization_lifecycle")
+                    self.assertEqual(synced["operation"], "sync")
+                    inspection = synced["inspection"]
+                    self.assertEqual(len(inspection["retained_versions"]), 1)
+                    self.assertFalse(set(inspection["retained_versions"]) &
+                                     set(inspection["pending_roles"]))
+                    self.assertEqual(synced["new_pending_roles"], [])
+                    self.assertIs(engine.session, session)
+                    events.clear()
+                    engine.remove_project_sources(["sources/supplement.md"])
+                    removed = next(item for item in events
+                                   if item["event"] ==
+                                   "source_organization_lifecycle")
+                    self.assertEqual(removed["operation"], "remove")
+                    self.assertTrue(removed["changed"])
+                    self.assertIn("supplement.md", {item["path"] for item in
+                                  removed["inspection"]["inactive_files"]})
+                    self.assertTrue(additional.is_file())
+                    self.assertIs(engine.session, session)
+                    self.assertEqual(events[-1]["event"], "opened")
+                    self.assertFalse(any(item["event"] == "error"
+                                         for item in events))
+            finally:
+                engine.close()
 
     def test_empty_creation_allocates_name_and_imports_later(self):
         """Allocate a default without demo paths; allow explicit paths."""

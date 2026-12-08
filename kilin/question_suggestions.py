@@ -117,6 +117,7 @@ import re
 from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
+from kilin.source_eligibility import document_candidate
 from kilin.chunking import Chunk
 from kilin.retrievals.source_cards.models import SourceCard
 
@@ -295,6 +296,10 @@ def ask_for_words(
 
     """
 
+    if not prefer_code and not any(
+        document_candidate(chunk.path) for chunk in chunks
+    ):
+        return SuggestionWords((), ())
     documents = "\n".join(
         f"- {name}: {text}"
         for name, text in _descriptions(
@@ -474,6 +479,9 @@ def suggestion_words(
 
     """
 
+    if not prefer_code:
+        chunks = [item for item in chunks if document_candidate(item.path)]
+        cards = [card for card in cards if document_candidate(card.path)]
     if not chunks:
         return SuggestionWords((), ())
     fingerprint = _fingerprint(chunks, model_id, prefer_code)
@@ -531,6 +539,8 @@ def question_suggestions(
 
     """
 
+    if not prefer_code:
+        chunks = [item for item in chunks if document_candidate(item.path)]
     if not chunks or not templates:
         return []
     files, shuffled = _shuffled_values(
@@ -575,6 +585,8 @@ def welcome_prompts(
 
     """
 
+    if not prefer_code:
+        chunks = [item for item in chunks if document_candidate(item.path)]
     if not chunks or not templates:
         return []
     files, shuffled = _shuffled_values(
@@ -731,6 +743,8 @@ def _preferred_paths(
 
     """
 
+    if not prefer_code:
+        chunks = [item for item in chunks if document_candidate(item.path)]
     paths = _ranked_paths(chunks)
     code = {chunk.path for chunk in chunks if chunk.symbol}
     if prefer_code and code:

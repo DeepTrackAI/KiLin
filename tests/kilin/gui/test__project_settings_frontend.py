@@ -297,7 +297,8 @@ const bridge = {
 let ready = true;
 let busy = false;
 let openProjectPath = "/saved/project";
-let savedAnswerNumbers = { temperature: 0, max_new_tokens: null };
+let savedAnswerNumbers = { temperature: 0, max_new_tokens: null,
+  nonthinking_temperature: 0.2, thinking_temperature: 0 };
 let savedAnswerThinking = true;
 const answerSettingsSave = {
   nextId: 0, pending: null, queued: null, uncertain: false,
@@ -320,11 +321,13 @@ byId("thinking").checked = true;
 saveAnswerNumbers();
 assert.deepEqual(calls, [{
   request_id: 1, project: "/saved/project",
-  settings: { temperature: 0.7, thinking: true, max_new_tokens: null },
+  settings: { temperature: 0.7, thinking: true, max_new_tokens: null,
+    nonthinking_temperature: 0.2, thinking_temperature: 0.7 },
 }]);
 assert.equal(savedAnswerNumbers.temperature, 0);
 answerSettingsSaved({
   request_id: 1, project: "/saved/project", temperature: 0.7,
+  nonthinking_temperature: 0.2, thinking_temperature: 0.7,
   max_new_tokens: null, thinking: true,
 });
 assert.equal(savedAnswerNumbers.temperature, 0.7);

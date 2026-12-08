@@ -76,24 +76,39 @@ check. A positive verdict may have no confirmed quotation and is then marked
 provisional. Quote validation rejects changed numbers, negations and
 common direction-of-effect substitutions. Evidence status is also recorded
 in traces. An exact quote's source location is retained with its passage.
-Answering-model calls inherit main-interface thinking, temperature and
-maximum output tokens by default (`ANSWER_TOKENS` is `null`). An explicit
-`ANSWER_TOKENS` value imposes a per-call cap. Router calls remain
-deterministic.
+Answering-model calls inherit the active session's temperature and output
+allowance. Internal thinking follows `MODEL_CALLS.THINKING`; router calls
+remain deterministic. See [Generation settings](#generation-settings).
 
-With `source_first`, card matches identify candidates but do not establish
-claim support. The tool still calls the complete hybrid `rank()` interface
-for each candidate's original passages and may therefore perform a second
-query embedding. Without the shared retrieval callback, opting in raises
-an explicit error rather than silently reverting to hybrid discovery.
+Both strategies rank only eligible independent publication anchors. Card
+matches identify candidates, not scientific support. Verification binds a
+separate view of the selected anchors, optionally including permitted
+related evidence, with shared query embeddings across the operation.
+Related passages retain original physical citation paths. The required
+scoped host service must be available; no unscoped fallback is allowed.
 
 Its `defaults.json` is independent of `kilin_defaults.json`.
-Project-type tool settings override the keys in `SETTINGS`. Other sections
-are internal thresholds. All values are read and validated on import.
+Project-type intent settings override packaged `SETTINGS` values; saved
+project-specific overrides take precedence for exposed settings. See the
+[configuration policy](../../../docs/configuration.md#tool-configuration-and-resources).
+Other sections are internal parameters. Packaged values are validated on
+import.
+
+Bibliography containers (`.bib` and `.bbl`) cannot occupy a publication
+candidate slot in either discovery strategy. They remain available for
+explicit bibliography lookup, but an entry is not evidence from the cited
+publication itself.
 
 ## Defaults
 
 ### `SETTINGS`
+
+- `CANDIDATE_ROLES` (default `[]`): Accepted roles for independent publication candidates.
+  Empty means unrestricted roles.
+- `EVIDENCE_ROLES` (default `[]`): Accepted roles for related scientific evidence.
+  Empty means unrestricted roles.
+- `RELATED_EVIDENCE` (default `[]`): One-hop relations permitting supporting passages.
+  Empty disables expansion.
 
 - `FILES` (default `5`): Most papers judged, those with the best-ranked
   passages first. Allowed range: 1–20.
@@ -101,10 +116,6 @@ are internal thresholds. All values are read and validated on import.
   range: 1–20.
 - `PASSAGE_TOKENS` (default `4000`): Most estimated tokens of those
   passages; the best-ranked one is always read. Allowed range: 300–16000.
-  With `null`, the answering model inherits the main interface's maximum
-  output tokens (or its available context if no maximum was configured).
-  An explicit override accepts 100–131072 and is capped by any session
-  maximum.
 - `QUICK_FILES` (default `2`): Papers judged by the quick version, the most
   related first. Allowed range: 1–20.
 - `CONFIRMATION` (default `"when_large"`): When to ask before judging the
@@ -168,7 +179,7 @@ may use an explicit smaller cap, never exceeding the user's maximum.
 Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
 forces thinking and bypasses local short-response caps. Restart after editing
 cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, the retained exceptions, and migration of obsolete keys.
+for precedence, output-limit exceptions, and configuration validation.
 
 ## Partial completion
 

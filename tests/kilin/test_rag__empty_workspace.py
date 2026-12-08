@@ -47,6 +47,7 @@ class TestEmptyWorkspaceRAG(unittest.TestCase):
                 chat = _session().chat_session
                 with (
                     patch.object(rag, "choose_backend", return_value="mlx"),
+                    patch.object(rag, "create_llm", return_value=chat.llm),
                     patch.object(rag, "ChatSession", return_value=chat),
                     patch.object(rag, "EmbeddingSession",
                                  return_value=embedding),
@@ -93,7 +94,11 @@ class TestEmptyWorkspaceRAG(unittest.TestCase):
                             encoding="utf-8",
                         )
                         imported = add_project_sources(project.root, [source])
-                        session.refresh_sources(imported)
+                        organization = session.refresh_sources(imported)
+                        self.assertIsNone(organization.error)
+                        self.assertFalse(organization.changed)
+                        self.assertEqual(organization.inspection.selected,
+                                         ("notes.md",))
                         self.assertEqual(session.index_status, "rebuilt")
                         self.assertTrue(session.chunks)
                         self.assertTrue(embedding.calls)
@@ -108,14 +113,26 @@ class TestEmptyWorkspaceRAG(unittest.TestCase):
                         self.assertEqual(len(session.turns), 2)
 
                         (project.source / "notes.md").unlink()
-                        session.refresh_sources(open_project(project.root))
+                        organization = session.refresh_sources(
+                            open_project(project.root)
+                        )
+                        self.assertTrue(organization.changed)
+                        self.assertEqual(organization.inspection.selected, ())
+                        self.assertEqual(
+                            organization.inspection.inactive_files[0].path,
+                            "notes.md",
+                        )
                         self.assertEqual(session.index_status, "empty")
                         self.assertEqual(session.chunks, [])
                         self.assertEqual(session._source_files(), {})
                         self.assertEqual(session._unsearchable_sources([]),
                                          [])
                         count = len(embedding.queries)
-                        self.assertEqual(session._retrieve("diffusion"), ())
+                        self.assertEqual(
+                            session._retrieve(
+                                "diffusion", scope_mode="project",
+                            ), (),
+                        )
                         self.assertEqual(len(embedding.queries), count)
                         self.assertEqual(len(session.turns), 2)
                     finally:

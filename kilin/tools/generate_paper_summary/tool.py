@@ -4,10 +4,10 @@ The tool turns one paper into a report that follows a Markdown template
 from ``report_template``, such as ``research_briefing`` (the one-page
 Research Briefing format of Nature-family journals), and saves it in the
 project's ``outputs/`` folder. Templates live in the project's
-``templates/`` folder, which receives only the project type's required
+``templates/generate_paper_summary/`` folder, which receives the required
 templates on creation; the question picks one by title or name, and the
 intent's default applies otherwise. It is KíLín's reference example of a
-custom tool (see tutorial 170): it composes existing capabilities instead
+custom tool (see tutorial 190): it composes existing capabilities instead
 of re-implementing them.
 
 1. Choose the paper: a file in ``outputs/`` the question names by its
@@ -148,8 +148,9 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
+from io import BytesIO
 from pathlib import Path
 import re
 from time import perf_counter
@@ -167,15 +168,21 @@ from kilin.retrievals.document_reading import (
 )
 from kilin.tools._shared.document_notes import (
     NOTHING,
-    plan_parts,
     take_notes,
 )
-from kilin.tools._shared.choose_document import choose_document
+from kilin.tools._shared.group_reading import (
+    GroupReading, choose_group, reading_policy,
+)
+from kilin.tools import (
+    SourcePolicy, check_source_ids, require_source_services,
+)
+from kilin.tools._shared.source_access import optional_source_bytes
+from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.references import (
     ReferenceLayout,
     reference_entries,
 )
-from kilin.tools._contract import (
+from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
@@ -192,7 +199,7 @@ from kilin.tools._shared.outputs import (
     save_output_file,
     staged_output_file,
 )
-from kilin.tools._shared.planning import (
+from kilin.tools import (
     CONFIRMATION_ALWAYS,
     CONFIRMATION_CHOICES,
     CONFIRMATION_WHEN_LARGE,
@@ -204,11 +211,12 @@ from kilin.tools._shared.planning import (
     confirm_plan,
 )
 from kilin.workspace_resources import (
-    PROJECT_SOURCES_DIRECTORY,
     WorkspaceResource,
+    template_resource,
     templates_folder,
 )
-from kilin.tools.generate_paper_summary._configuration import (
+from . import _configuration as _config
+from ._configuration import (
     BEGINNING_CHARACTERS,
     BEGINNING_PASSAGES,
     CALL_SECONDS,
@@ -238,22 +246,37 @@ from kilin.tools.generate_paper_summary._configuration import (
     RUNNING_LINE_WORDS,
     SECTION_PROMPT_TOKENS,
 )
+from kilin.tools._registry import (
+    TOOL_GENERATE_PAPER_SUMMARY,
+    TOOL_PROJECT_SUMMARY,
+)
 from kilin.tools._shared.report_templates import SCOPE_DOCUMENT
-from kilin.tools.generate_paper_summary._report_template import (
+from kilin.tools._shared.report_selection import (
+    CHECK_TEMPLATE,
+    LIST_TEMPLATES,
+    ReportEntry,
+    report_entries,
+    report_matches,
+    select_report_matches,
+    sibling_report_entries,
+    without_report_references,
+)
+from ._report_template import (
     SECTION_SOURCE_CITATION,
     SECTION_SOURCE_NOTES,
     SECTION_SOURCE_REFERENCES,
     SHIPPED_TEMPLATES_DIR,
+    TEMPLATE_RULES,
     ReportTemplate,
     TemplateSection,
     check_report,
     count_words,
     load_template,
     section_problem,
-    template_names,
 )
 
 __all__ = [
+    "source_policies",
     "REFERENCE_LAYOUT",
     "TEMPLATE_CHOOSE",
     "SummarySettings",
@@ -304,16 +327,6 @@ _WRITE_WORDS: Final[str] = (
     r"do|give\s+me|turn)\b[^\n]{0,60}?"
 )
 _FOR_WORDS: Final[str] = r"\s+(?:of|for|on|from|about)\b"
-# A request for the project's templates, or to check one.
-_LIST_TEMPLATES: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:list|which|what|show|available)\b[^\n]{0,40}\btemplates\b"
-    r"|\btemplates\b[^\n]{0,40}\b(?:do\s+(?:i|we)\s+have|available)\b",
-    re.IGNORECASE,
-)
-_CHECK_TEMPLATE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:check|validate|test|verify)\b[^\n]{0,40}\btemplate\b",
-    re.IGNORECASE,
-)
 # Templates described to the router, and characters of each description.
 _ROUTED_TEMPLATES: Final[int] = 30
 _ROUTED_DESCRIPTION: Final[int] = 120
@@ -371,7 +384,7 @@ class SummarySettings:
     ----------
     template: str
         Template used when the question names none: a file name without
-        ``.md`` in the project's ``templates/`` folder.
+        ``.md`` in the tool's project template directory.
     part_tokens: int
         Estimated tokens of paper per reading part (1000-16000).
     repair_attempts: int
@@ -384,6 +397,13 @@ class SummarySettings:
         With ``when_large``, plans with more parts than this ask first
         (0-100).
 
+    target_roles: tuple[str, ...]
+        Eligible anchor roles; empty means unrestricted.
+    evidence_roles: tuple[str, ...]
+        Eligible related evidence roles; empty means unrestricted.
+    related_evidence: tuple[str, ...]
+        Accepted relation identifiers to expand; empty reads only the anchor.
+
     """
 
     template: str = DEFAULT_TEMPLATE
@@ -392,6 +412,9 @@ class SummarySettings:
     max_model_calls: int = DEFAULT_MAX_MODEL_CALLS
     confirmation: ConfirmationPolicy = DEFAULT_CONFIRMATION
     large_batches: int = DEFAULT_LARGE_BATCHES
+    target_roles: tuple[str, ...] = _config.DEFAULT_TARGET_ROLES
+    evidence_roles: tuple[str, ...] = _config.DEFAULT_EVIDENCE_ROLES
+    related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
 
 
 def parse_settings(data: dict, where: str) -> SummarySettings:
@@ -425,6 +448,7 @@ def parse_settings(data: dict, where: str) -> SummarySettings:
         "max_model_calls",
         "confirmation",
         "large_batches",
+        "target_roles", "evidence_roles", "related_evidence",
     )
     reject_unknown(where, data, names)
 
@@ -458,7 +482,29 @@ def parse_settings(data: dict, where: str) -> SummarySettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 100
         ),
+        target_roles=check_source_ids(
+            where, data, "target_roles", defaults.target_roles
+        ),
+        evidence_roles=check_source_ids(
+            where, data, "evidence_roles", defaults.evidence_roles
+        ),
+        related_evidence=check_source_ids(
+            where, data, "related_evidence", defaults.related_evidence
+        ),
     )
+
+
+def source_policies(settings: SummarySettings) -> tuple[SourcePolicy, ...]:
+    """Declare the reading policy for accepted vocabulary validation.
+
+    Parameters
+    ----------
+    settings: SummarySettings
+        Validated settings for this tool.
+
+    """
+    return (reading_policy(settings.target_roles, settings.evidence_roles,
+                           settings.related_evidence),)
 
 
 def workspace_resources(
@@ -477,8 +523,7 @@ def workspace_resources(
         One shipped template to install when available, otherwise
         an empty tuple for a user-provided custom template. An intent
         using any template (``TEMPLATE_CHOOSE``) installs every shipped
-        template and ``templates/README.md``, which explains how to
-        write one.
+        template and its ``README.md`` format guide.
 
     Notes
     -----
@@ -489,7 +534,7 @@ def workspace_resources(
 
     if settings.template == TEMPLATE_CHOOSE:
         return tuple(
-            WorkspaceResource(source, f"templates/{source.name}")
+            template_resource(source, TOOL_GENERATE_PAPER_SUMMARY)
             for source in sorted(SHIPPED_TEMPLATES_DIR.glob("*.md"))
         )
     name = f"{settings.template}.md"
@@ -497,7 +542,7 @@ def workspace_resources(
     if not source.exists():
         # A custom project-type template may be supplied by the user later.
         return ()
-    return (WorkspaceResource(source, f"templates/{name}"),)
+    return (template_resource(source, TOOL_GENERATE_PAPER_SUMMARY),)
 
 
 def _mentions_output_name(text: str, name: str) -> bool:
@@ -529,7 +574,8 @@ def _mentions_output_name(text: str, name: str) -> bool:
 
 
 def choose_paper(
-    request: ToolRequest, context: ToolContext, what: str = "summary"
+    request: ToolRequest, context: ToolContext, what: str = "summary",
+    *, settings: SummarySettings = SummarySettings(),
 ) -> tuple[Path, tuple[Chunk, ...], str, bool] | str:
     """Choose the paper to summarize and return its passages.
 
@@ -542,6 +588,8 @@ def choose_paper(
     what: str, optional
         What will be made, for the question to the user, such as
         "research briefing". Defaults to ``"summary"``.
+    settings: SummarySettings, optional
+        Effective anchor and related evidence policy.
 
     Returns
     -------
@@ -565,14 +613,45 @@ def choose_paper(
     relative path. Without a filename, "my paper" or "outputs" can use
     the only output when no indexed source is named. "This PDF" may use
     the sole saved PDF only if the project has no indexed sources.
-    Otherwise ``choose_document`` decides from the question and earlier
+    Otherwise the shared group selector decides from the question and earlier
     turns, asking the user when the paper is unclear. Stem or author
     matching never silently chooses a generated report for an indexed
     source.
 
     """
 
+    reading = _choose_paper(request, context, what, settings)
+    if isinstance(reading, str):
+        return reading
+    return reading.anchor, reading.chunks, reading.reason, reading.guessed
+
+
+def _choose_paper(
+    request: ToolRequest, context: ToolContext, what: str,
+    settings: SummarySettings,
+) -> GroupReading | str:
+    """Resolve a report's explicit output operand or one logical group.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        Question and earlier-turn context.
+    context: ToolContext
+        Host services for the current tool operation.
+    what: str
+        Description of the requested report type.
+    settings: SummarySettings
+        Validated settings for this tool.
+
+    """
     root = context.project_root
+    # A qualified report path names a format, never a source or output.
+    question = without_report_references(request.question)
+    if question != request.question:
+        request = replace(
+            request, question=question,
+            text=without_report_references(request.text),
+        )
     outputs = [
         path
         for path in output_files(root)
@@ -581,7 +660,7 @@ def choose_paper(
 
     def from_outputs(
         name: Path, reason: str
-    ) -> tuple[Path, tuple[Chunk, ...], str, bool]:
+    ) -> GroupReading:
         """Load an ``outputs/`` file; it is never a guess.
 
         Parameters
@@ -593,13 +672,14 @@ def choose_paper(
 
         Returns
         -------
-        tuple[Path, tuple[Chunk, ...], str, bool]
-            Named output file, selected chunks, selection reason, and flag.
+        GroupReading
+            Separate physical output operand without a bound source view.
 
         """
 
         document = load_output(root, name)
-        return document.path, document.passages, reason, False
+        return GroupReading(document.path, document.passages,
+                            (document.path,), (), reason, False)
 
     # Prefer a complete outputs/ path over an unqualified basename.
     # A full path disambiguates reports with the same name in subfolders.
@@ -631,36 +711,37 @@ def choose_paper(
     if len(bare) == 1:
         return from_outputs(bare[0], "named in the question")
 
-    sources = list(dict.fromkeys(chunk.path for chunk in context.chunks))
+    policy = source_policies(settings)[0]
+    targets = require_source_services(
+        context, SourcePolicy(target_roles=policy.target_roles),
+    )
+    # Output shortcuts must not widen a role-restricted source request.
+    sources = list(targets.view.targets)
     has_file_name = bool(_FILE_REFERENCE.search(text))
     if (
-        not has_file_name
+        policy.target_roles is None
+        and not has_file_name
         and _OWN_PAPER.search(request.question)
         and not named_paths(request.question, sources, authors=True)
     ):
         if len(outputs) == 1:
             return from_outputs(outputs[0], "the only outputs file")
 
-    if not sources and not has_file_name and _THIS_PDF.search(text):
+    if (policy.target_roles is None and not sources and not has_file_name
+            and _THIS_PDF.search(text)):
         pdfs = [path for path in outputs if path.suffix.lower() == ".pdf"]
         if len(pdfs) == 1:
             return from_outputs(pdfs[0], "the only outputs PDF")
         if len(pdfs) > 1:
             return "Several PDFs are in outputs/. Name the one to use."
 
-    chosen = choose_document(
-        request,
-        context,
+    return choose_group(
+        request, context, policy, targets=targets,
         question=f"Which paper should I turn into a {what}?",
         example=f"turn smith2020.pdf into a {what}",
         prefer=(".pdf",),
+        paper_only=True,
     )
-    if isinstance(chosen, str):
-        return chosen
-
-    path, reason, guessed = chosen
-    passages = tuple(c for c in context.chunks if c.path == path)
-    return path, passages, reason, guessed
 
 
 def choose_template(
@@ -668,6 +749,8 @@ def choose_template(
     folder: Path,
     default: str,
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
+    *,
+    other: list[ReportEntry] | None = None,
 ) -> ReportTemplate | None:
     """Pick the template a question asks for, or ask which.
 
@@ -684,6 +767,8 @@ def choose_template(
         ``ToolContext.choose``, to ask which template when the default is
         ``TEMPLATE_CHOOSE`` and the question names none. Defaults to
         ``None``.
+    other: list[ReportEntry] or None, optional
+        Validated whole-project entries for cross-scope diagnostics.
 
     Returns
     -------
@@ -704,7 +789,9 @@ def choose_template(
     """
 
     found = _templates(folder)
-    named = _named_templates(question, found)
+    named = select_report_matches(
+        question, TOOL_GENERATE_PAPER_SUMMARY, found, other or []
+    )
     if len(named) > 1:
         raise ValueError(_ambiguous_templates(named))
     if named:
@@ -714,7 +801,12 @@ def choose_template(
         return template
 
     if default != TEMPLATE_CHOOSE:
-        template = load_template(default, folder)
+        try:
+            template = load_template(default, folder)
+        except (UnicodeError, OSError) as error:
+            raise ValueError(
+                f"Cannot read report template {default!r}: {error}"
+            ) from error
         if template.scope != SCOPE_DOCUMENT:
             raise ValueError(
                 f"Template {template.name!r} is for project reports, "
@@ -725,12 +817,12 @@ def choose_template(
     if len(usable) == 1:
         return usable[0]
     if not usable:
-        raise ValueError(templates_answer(folder))
+        raise ValueError(templates_answer(folder, other=other))
     if choose is None:
         raise ValueError(
             "Which template? Name one in the question, for example "
             f"“write a {usable[0].title.lower()} of smith20”.\n\n"
-            + templates_answer(folder)
+            + templates_answer(folder, other=other)
         )
     index = choose(
         "Which template should the report use?",
@@ -741,96 +833,22 @@ def choose_template(
     return usable[index]
 
 
-def _templates(
-    folder: Path,
-) -> list[tuple[str, ReportTemplate | None, str]]:
-    """Return the project's templates, read and checked.
+def _templates(folder: Path) -> list[ReportEntry]:
+    """Inspect the individual-document template namespace.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The project's templates folder.
+        The tool's template directory.
 
     Returns
     -------
-    list[tuple[str, ReportTemplate | None, str]]
-        Each template's file name (without ``.md``), the template (None
-        when it breaks a rule) and the error (``""`` when valid), by name;
-        empty without the folder. Project templates (``scope: project``),
-        for reports on a whole project, are left out.
+    list[ReportEntry]
+        Entries and problems in filename order, including misplaced files.
 
     """
 
-    if not folder.is_dir():
-        return []
-    found: list[tuple[str, ReportTemplate | None, str]] = []
-    for name in template_names(folder):
-        try:
-            template = load_template(name, folder)
-        except ValueError as error:
-            found.append((name, None, str(error)))
-            continue
-        if template.scope == SCOPE_DOCUMENT:
-            found.append((name, template, ""))
-    return found
-
-
-def _named_templates(
-    question: str,
-    found: list[tuple[str, ReportTemplate | None, str]],
-) -> list[tuple[str, ReportTemplate | None, str]]:
-    """Find templates named by complete IDs, filenames, or titles.
-
-    Shorter names embedded in a longer matched name are discarded, but
-    separate mentions of distinct templates remain ambiguous. Name
-    separators (space, underscore, hyphen) are interchangeable.
-
-    Parameters
-    ----------
-    question: str
-        The user's request.
-    found: list[tuple[str, ReportTemplate | None, str]]
-        Project templates, including invalid ones without a usable title.
-
-    Returns
-    -------
-    list[tuple[str, ReportTemplate | None, str]]
-        All distinct templates explicitly mentioned, in folder order.
-
-    """
-
-    text = " ".join(question.casefold().split())
-    hits: list[tuple[str, tuple[int, int]]] = []
-    for name, template, _ in found:
-        aliases = {name, f"{name}.md"}
-        if template is not None:
-            aliases.add(template.title)
-        for alias in aliases:
-            words = [
-                part for part in re.split(r"[\s_-]+", alias.casefold())
-                if part
-            ]
-            if not words:
-                continue
-            pattern = (
-                r"(?<!\w)" + r"[\s_-]+".join(
-                    re.escape(word) for word in words
-                ) + r"(?!\w)"
-            )
-            hits.extend(
-                (name, match.span())
-                for match in re.finditer(pattern, text)
-            )
-
-    named = {
-        name for name, (start, end) in hits
-        if not any(
-            other_start <= start and end <= other_end
-            and (other_start, other_end) != (start, end)
-            for _, (other_start, other_end) in hits
-        )
-    }
-    return [item for item in found if item[0] in named]
+    return report_entries(folder, TEMPLATE_RULES, SCOPE_DOCUMENT)
 
 
 def _ambiguous_templates(
@@ -857,123 +875,106 @@ def _ambiguous_templates(
     )
 
 
-def _project_templates(folder: Path) -> list[tuple[str, ReportTemplate]]:
-    """Return the valid project report templates in a folder.
+def templates_answer(
+    folder: Path, *, other: list[ReportEntry] | None = None,
+) -> str:
+    """List report formats grouped by their owning tool.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The project's templates folder.
-
-    Returns
-    -------
-    list[tuple[str, ReportTemplate]]
-        Each template with ``scope: project`` and its file name, by name.
-
-    """
-
-    if not folder.is_dir():
-        return []
-    found: list[tuple[str, ReportTemplate]] = []
-    for name in template_names(folder):
-        try:
-            template = load_template(name, folder)
-        except ValueError:
-            continue
-        if template.scope != SCOPE_DOCUMENT:
-            found.append((name, template))
-    return found
-
-
-def templates_answer(folder: Path) -> str:
-    """Return the answer listing the project's templates.
-
-    Parameters
-    ----------
-    folder: pathlib.Path
-        The project's templates folder.
+        Individual-document template directory.
+    other: list[ReportEntry] or None, optional
+        Whole-project entries, already checked with their own rules.
 
     Returns
     -------
     str
-        Each valid template's title, file name and description, then the
-        project report templates (``scope: project``, used by
-        ``project_summary``), the templates that break a rule with the
-        problem, and where the format is explained: the project's
-        ``templates/README.md``, or for a project created before it was
-        installed, the guide shipped with KíLín.
+        Template names, descriptions, validation problems and guide paths.
 
     """
 
     found = _templates(folder)
-    lines = [
-        f"- **{template.title}** (`{name}.md`): {template.description}"
-        for name, template, _ in found if template is not None
-    ]
-    projects = [
-        f"- **{template.title}** (`{name}.md`): {template.description}"
-        for name, template in _project_templates(folder)
-    ]
-    broken = [
-        f"- `{name}.md` cannot be used: {error}"
-        for name, template, error in found if template is None
-    ]
-    head = (
-        "**Report templates in this project**" if lines
-        else "This project has no usable report template."
-    )
-    parts = [head, "", *lines]
-    if projects:
-        parts += [
-            "", "**Report templates for the whole project**", "",
-            *projects,
-            "",
-            "These read every document of the project (“write a "
-            "project overview”).",
+    inventories = {
+        TOOL_GENERATE_PAPER_SUMMARY: found,
+        TOOL_PROJECT_SUMMARY: other or [],
+    }
+    parts = []
+    broken = []
+    for owner, entries in inventories.items():
+        lines = [
+            f"- **{template.title}** (`templates/{owner}/{name}.md`): "
+            f"{template.description}"
+            for name, template, _ in entries if template is not None
         ]
+        broken.extend(
+            f"- `templates/{owner}/{name}.md` cannot be used: {error}"
+            for name, template, error in entries if template is None
+        )
+        if owner == TOOL_GENERATE_PAPER_SUMMARY:
+            parts += [
+                "**Report templates in this project**" if lines else
+                "This project has no usable report template.", "", *lines,
+            ]
+        elif lines:
+            parts += [
+                "", "**Report templates for the whole project**", "",
+                *lines, "", "These read every document of the project.",
+            ]
     if broken:
         parts += ["", "**Templates with problems**", "", *broken]
     guide = (
-        "`templates/README.md` explains how to write one"
-        if (folder / "README.md").is_file()
-        else "the guide shipped with KíLín "
+        "`templates/generate_paper_summary/README.md` explains "
+        "how to write one"
+        if (folder / "README.md").is_file() else
+        "the guide shipped with KíLín "
         "(`kilin/tools/generate_paper_summary/templates/README.md`) "
         "explains how to write one"
     )
     parts += [
-        "",
-        "Name one to use it (“write a research briefing of smith20”). "
-        "Templates are Markdown files in the project's `templates/` "
-        f"folder; {guide}.",
+        "", "Name a template by title, filename, or qualified path. "
+        f"For individual-document reports, {guide}. "
+        "For project reports see the `project_summary` template guide.",
     ]
     return "\n".join(parts)
 
 
-def _template_check(question: str, folder: Path) -> str:
-    """Return the answer to a request to check a template.
+def _template_check(
+    question: str, folder: Path, other: list[ReportEntry],
+) -> str:
+    """Check a named report template in either report namespace.
 
     Parameters
     ----------
     question: str
-        The question, naming the template.
+        Request naming the template.
     folder: pathlib.Path
-        The project's templates folder.
+        Individual-document template directory.
+    other: list[ReportEntry]
+        Validated whole-project entries.
 
     Returns
     -------
     str
-        For the named template, that it can be used, with its sections
-        and their limits, or the rule it breaks; the list of templates
-        when the question names none.
+        Sections and limits, a diagnostic, or the template inventory.
 
     """
 
-    named = _named_templates(question, _templates(folder))
+    named = report_matches(question, {
+        TOOL_GENERATE_PAPER_SUMMARY: _templates(folder),
+        TOOL_PROJECT_SUMMARY: other,
+    })
     if len(named) > 1:
-        return _ambiguous_templates(named)
-    for name, template, error in named:
+        paths = ", ".join(f"`templates/{owner}/{entry[0]}.md`"
+                          for owner, entry in named)
+        return (
+            f"Several report templates match: {paths}. "
+            "Name exactly one template by its qualified path."
+        )
+    for owner, (name, template, error) in named:
+        path = f"templates/{owner}/{name}.md"
         if template is None:
-            return f"`{name}.md` cannot be used: {error}"
+            return f"`{path}` cannot be used: {error}"
         sections = []
         for section in template.sections:
             limit = (
@@ -985,13 +986,10 @@ def _template_check(question: str, folder: Path) -> str:
             )
             sections.append(f"- {section.name} ({limit})")
         return "\n".join([
-            f"**{template.title}** (`{name}.md`) can be used.",
-            "",
-            template.description,
-            "",
-            *sections,
+            f"**{template.title}** (`{path}`) can be used.",
+            "", template.description, "", *sections,
         ])
-    return templates_answer(folder)
+    return templates_answer(folder, other=other)
 
 
 def routing(
@@ -1030,7 +1028,9 @@ def routing(
     claimed = {other.template for other in others}
     usable = [
         template
-        for name, template, _ in _templates(templates_folder(root))
+        for name, template, _ in _templates(
+            templates_folder(root, TOOL_GENERATE_PAPER_SUMMARY)
+        )
         if template is not None and name not in claimed
     ]
     if not usable:
@@ -1084,7 +1084,10 @@ def _shortened(text: str, limit: int) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
-def paper_citation(file: Path | None, passages: tuple[Chunk, ...]) -> str:
+def paper_citation(
+    file: Path | None, passages: tuple[Chunk, ...], *,
+    name: Path | None = None, original: bytes | None = None,
+) -> str:
     """Write a paper's citation from its metadata and first page.
 
     The language model never writes or edits the citation.
@@ -1095,6 +1098,10 @@ def paper_citation(file: Path | None, passages: tuple[Chunk, ...]) -> str:
         The paper on disk, for PDF or Word metadata; None when unknown.
     passages: tuple[Chunk, ...]
         The paper's passages, for the DOI, year, and author count.
+    name: pathlib.Path | None, optional
+        Physical anchor name when using captured bytes.
+    original: bytes | None, optional
+        Content-verified original bytes supplied by the source host.
 
     Returns
     -------
@@ -1108,19 +1115,24 @@ def paper_citation(file: Path | None, passages: tuple[Chunk, ...]) -> str:
 
     """
 
+    identity = name or file
     fallback = (
-        f"{file.name if file else 'The paper'} (the file has no title "
+        f"{identity.name if identity else 'The paper'} (the file has no title "
         "metadata)."
     )
-    if file is None or not file.is_file():
+    if identity is None or (original is None and (
+        file is None or not file.is_file()
+    )):
         return fallback
 
-    suffix = file.suffix.lower()
+    suffix = identity.suffix.lower()
     if suffix == ".pdf":
         try:
             from pypdf import PdfReader
 
-            metadata = PdfReader(file).metadata or {}
+            metadata = PdfReader(
+                BytesIO(original) if original is not None else file
+            ).metadata or {}
             raw_title = metadata.get("/Title")
             raw_author = metadata.get("/Author")
         except Exception:  # pylint: disable=broad-exception-caught
@@ -1128,7 +1140,10 @@ def paper_citation(file: Path | None, passages: tuple[Chunk, ...]) -> str:
     elif suffix in {".doc", ".docx"}:
         from kilin.sources._word_metadata import read_word_metadata
 
-        raw_title, raw_author = read_word_metadata(file)
+        raw_title, raw_author = (
+            read_word_metadata(identity, original=original)
+            if original is not None else read_word_metadata(file)
+        )
     else:
         return fallback
 
@@ -1343,9 +1358,9 @@ def section_prompt(
     """
 
     system = (
-        "You write one section of a structured summary of a scientific "
-        "paper for KíLín. You use only the reading notes you are given "
-        "and never invent results."
+        "You write one section of a structured summary for KíLín. Use only "
+        "the reading notes; distinguish their physical sources and never "
+        "attribute a related finding to the anchor without support."
     )
     earlier = "\n".join(
         f"- {heading}: "
@@ -1361,7 +1376,7 @@ Length: {_length(section)}
 
 Rules:
 - Use only information in the notes. If they do not cover this section,
-  write "Not stated in the paper."
+  write "Not established by the available reading notes."
 - {_NO_PLACEHOLDERS}
 - Keep names, numbers, and versions exactly as in the notes.
 - Mark your own inference with "Inferred:".
@@ -1608,7 +1623,7 @@ def run(
     -------
     ToolResult
         One line saying where the Markdown and PDF were saved, then the
-        saved Markdown itself; every passage of the paper as evidence; and
+        saved Markdown itself; successfully processed passages as evidence; and
         a summary of the checks, fixes, and files. When the template or
         the paper cannot be used, or the user cancels, a message saying so
         and no evidence.
@@ -1623,17 +1638,28 @@ def run(
 
     trace = context.trace
     summary: dict[str, object] = {"name": "generate_paper_summary"}
-    folder = templates_folder(context.project_root)
-    if _LIST_TEMPLATES.search(request.question):
-        context.done("Listed the templates", evidence_count=0)
-        summary["listed_templates"] = True
-        return ToolResult(templates_answer(folder), (), summary)
-    if _CHECK_TEMPLATE.search(request.question):
-        context.done("Checked the template", evidence_count=0)
-        summary["checked_template"] = True
-        return ToolResult(
-            _template_check(request.question, folder), (), summary
+    try:
+        folder = templates_folder(
+            context.project_root, TOOL_GENERATE_PAPER_SUMMARY
         )
+        other = sibling_report_entries(
+            context.project_root, TOOL_GENERATE_PAPER_SUMMARY
+        )
+        action = without_report_references(request.question)
+        if LIST_TEMPLATES.search(action):
+            context.done("Listed the templates", evidence_count=0)
+            summary["listed_templates"] = True
+            return ToolResult(
+                templates_answer(folder, other=other), (), summary
+            )
+        if CHECK_TEMPLATE.search(action):
+            answer = _template_check(request.question, folder, other)
+            context.done("Checked the template", evidence_count=0)
+            summary["checked_template"] = True
+            return ToolResult(answer, (), summary)
+    except (ValueError, OSError) as error:
+        context.done("Could not read templates", evidence_count=0)
+        return ToolResult(str(error), (), summary)
     # Reuse the shared choice protocol: it emits the options to the GUI
     # before waiting for the callback, and validates the returned index.
     chooser = (
@@ -1647,6 +1673,7 @@ def run(
             folder,
             settings.template,
             chooser,
+            other=other,
         )
     except ValueError as error:
         context.done("Could not read the template", evidence_count=0)
@@ -1658,7 +1685,9 @@ def run(
 
     context.progress("Choosing the paper to summarize")
     try:
-        chosen = choose_paper(request, context, template.title.lower())
+        chosen = _choose_paper(
+            request, context, template.title.lower(), settings,
+        )
     except (FileNotFoundError, ValueError) as error:
         context.done("Could not load the paper", evidence_count=0)
         return ToolResult(str(error), (), summary)
@@ -1667,7 +1696,13 @@ def run(
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
 
-    path, passages, reason, guessed = chosen
+    path, passages = chosen.anchor, chosen.chunks
+    reason, guessed = chosen.reason, chosen.guessed
+    if not passages:
+        summary["member_coverage"] = chosen.coverage(())
+        context.done("No indexed passages", evidence_count=0)
+        return ToolResult("No indexed passages to read. " + chosen.notice(()),
+                          (), summary)
     texts = [chunk.text for chunk in passages]
     trace.emit(
         "tool.generate_paper_summary.loaded",
@@ -1681,7 +1716,7 @@ def run(
         turn_id=context.trace_turn_id,
     )
 
-    parts = plan_parts(passages, settings.part_tokens)
+    parts = chosen.parts(settings.part_tokens)
     to_read = parts[: settings.max_model_calls]
     paper_tokens = sum(estimate_tokens(text) for text in texts)
     plan = ToolPlan(
@@ -1712,6 +1747,7 @@ def run(
                 else ()
             ),
             f"About {paper_tokens:,} tokens",
+            chosen.notice(()),
             f"Saved to {OUTPUTS_FOLDER}/{path.stem}_summary.md",
             f"Model: {context.model_id}",
         ),
@@ -1733,6 +1769,7 @@ def run(
             "asked": asked,
         }
     )
+    summary["member_coverage"] = chosen.coverage(())
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before reading", evidence_count=0)
         return ToolResult(
@@ -1742,6 +1779,7 @@ def run(
             summary,
         )
 
+    chosen.validate()
     started = perf_counter()
     runs = parts[:1] if choice == PLAN_CHOICE_QUICK else to_read
     failures: list[dict[str, object]] = []
@@ -1752,12 +1790,20 @@ def run(
         runs,
         context,
         what="paper",
-        whole=choice != PLAN_CHOICE_QUICK,
+        whole=choice != PLAN_CHOICE_QUICK and all(
+            row["complete"] for row in chosen.coverage(
+                i for part in runs for i in part
+            )
+        ),
         failures=failures,
+        paths=[c.path for c in passages],
     )
-    reading_incomplete = bool(failures)
     read_indices = {index for number, _ in notes for index in runs[number - 1]}
     read = len(read_indices)
+    coverage = chosen.coverage(read_indices)
+    summary["member_coverage"] = coverage
+    reading_incomplete = any(not row["complete"] for row in coverage)
+    notice = chosen.notice(read_indices)
 
     if not any(lines for _, lines in notes):
         if failures:
@@ -1773,6 +1819,14 @@ def run(
             reason="no_notes",
         )
 
+    # Label notes by member before synthesis; citation numbers stay global.
+    if len(chosen.members) > 1:
+        notes = [(n, [
+            f"{line} (physical source: "
+            f"{passages[runs[n - 1][0]].path.as_posix()})"
+            for line in lines
+        ]) for n, lines in notes]
+
     # Python owns the structure: the model writes the headline and each
     # section separately, and each piece is checked against its limit.
     try:
@@ -1780,9 +1834,19 @@ def run(
     except IncompleteModelResponse as error:
         headline, fixes = template.title, []
         failures.append({"item": "Headline", **error.to_dict()})
-    # The PDF on disk lets the shared extractor read two columns in order.
+    # Publication metadata belongs to the anchor, not the related files.
+    # Only the output operand has a separate workspace-file access path.
+    anchor_passages = tuple(c for c in passages if c.path == path)
+    anchor_file = None
+    original = None
+    if chosen.services is None:
+        anchor_file = _paper_file(path, context)
+    elif path.suffix.lower() in (".pdf", ".doc", ".docx"):
+        original = optional_source_bytes(chosen.services, path)
     entries = reference_entries(
-        passages, REFERENCE_LAYOUT, _paper_file(path, context)
+        anchor_passages, REFERENCE_LAYOUT,
+        original if path.suffix.lower() == ".pdf" and original is not None
+        else anchor_file,
     )
     written: list[tuple[str, str]] = []
     accepted: list[tuple[str, str]] = []
@@ -1791,7 +1855,10 @@ def run(
         try:
             if section.source == SECTION_SOURCE_CITATION:
                 # Bibliographic data is copied, not generated.
-                content = paper_citation(_paper_file(path, context), passages)
+                content = paper_citation(
+                    anchor_file, anchor_passages, name=path,
+                    original=original,
+                )
             elif section.source == SECTION_SOURCE_REFERENCES:
                 context.progress(f"Choosing {section.name}")
                 content, problem = _fill_references(
@@ -1805,6 +1872,16 @@ def run(
                     context, incomplete_reading=reading_incomplete,
                 )
                 fixes.extend(section_fixes)
+            if section.source == SECTION_SOURCE_NOTES:
+                cited = inspect_citations(content, len(passages))
+                invalid = set(cited.invalid_numbers) | (
+                    cited.valid - {i + 1 for i in read_indices}
+                )
+                if invalid or cited.invalid_groups:
+                    raise IncompleteModelResponse(
+                        "Section cites unread or nonexistent passages.",
+                        reason="invalid_output", raw_text=content,
+                    )
             accepted.append((section.name, content))
         except IncompleteModelResponse as error:
             failures.append({"item": section.name, **error.to_dict()})
@@ -1882,20 +1959,34 @@ def run(
         )
 
     file_text = summary_file_text(draft, path)
+    if notice:
+        file_text += "\n\n" + notice + "\n"
+    if len(chosen.members) > 1:
+        # Keep saved reports interpretable without the conversation turn.
+        sources = []
+        for member in chosen.members:
+            numbers = [str(i + 1) for i in sorted(read_indices)
+                       if passages[i].path == member]
+            if numbers:
+                sources.append(f"- {member.as_posix()}: {', '.join(numbers)}")
+        file_text += "\n\nPassage citation sources:\n" + "\n".join(sources)
     suffix = "_summary.md"
-    if failures:
+    if failures or reading_incomplete:
         suffix = "_summary_partial.md"
         file_text = (
             "> **Partial report:** incomplete items are marked below. "
             "Do not treat omissions as negative evidence.\n\n"
-            + file_text + incomplete_notice(failures) + "\n"
+            + file_text + (incomplete_notice(failures) if failures else "")
+            + "\n"
         )
+    chosen.validate()
     saved = save_output_file(
         context.project_root, path.stem + suffix, file_text
     )
     # A partial draft must not replace the completed report or its PDF.
     pdf, pdf_note = (
-        (None, "No PDF was produced for this partial report.") if failures
+        (None, "No PDF was produced for this partial report.")
+        if failures or reading_incomplete
         else _write_pdf(file_text, saved, template, context)
     )
     trace.emit(
@@ -1912,7 +2003,8 @@ def run(
         f" and `{pdf.as_posix()}`" if pdf else ""
     )
     lead = [
-        ("Partial report: the " if failures else "Done: the ")
+        ("Partial report: the " if failures or reading_incomplete
+         else "Done: the ")
         + f"{template.title.lower()} of {path.name} is saved as "
         f"{files}."
     ]
@@ -1932,7 +2024,9 @@ def run(
         {
             "passages_read": read,
             "notes": sum(len(lines) for _, lines in notes),
-            "valid": check.valid and not unsupported and not failures,
+            "valid": (check.valid and not unsupported and not failures
+                      and not reading_incomplete),
+            "reading_complete": not reading_incomplete,
             "problems": check.problems() + unsupported,
             "repairs": repairs,
             "saved": saved.as_posix(),
@@ -1941,10 +2035,10 @@ def run(
             "model": context.model_id,
         }
     )
-    if failures:
+    if failures or reading_incomplete:
         summary.update({
             "status": "partial", "reason": "item_completion",
-            "message": "Some report items could not be completed.",
+            "message": "Report reading or report items are incomplete.",
             "incomplete_items": failures,
         })
     trace.emit(
@@ -1959,7 +2053,7 @@ def run(
     )
     context.done(
         f"Saved {saved.as_posix()}",
-        evidence_count=read if failures else len(passages),
+        evidence_count=read,
     )
 
     evidence = tuple(
@@ -1973,7 +2067,7 @@ def run(
             "cell": chunk.cell,
         }
         for index, chunk in enumerate(passages)
-        if not failures or index in read_indices
+        if index in read_indices
     )
     answer = " ".join(lead) + "\n\n---\n\n" + file_text.strip()
     return ToolResult(answer, evidence, summary)
@@ -2106,7 +2200,8 @@ def _write_section(
     context.progress(f"Writing {section.name}")
     system, prompt = section_prompt(template, section, name, notes, written)
     coverage = (
-        "\n\nSome reading parts failed. Use only the supplied notes. "
+        "\n\nSome reading material was omitted or unavailable. "
+        "Use only the supplied notes. "
         "When these do not cover a topic, say it could not be established "
         "from the available notes, not that it is absent from the paper."
         if incomplete_reading else ""
@@ -2342,28 +2437,24 @@ def _write_pdf(
 
 
 def _paper_file(path: Path, context: ToolContext) -> Path | None:
-    """Return the paper on disk, for its PDF metadata and page layout.
+    """Return an explicitly chosen output, never an indexed source alias.
 
     Parameters
     ----------
-    path: pathlib.Path
-        The paper's path: ``outputs/...`` (relative to the project) or an
-        indexed source path (relative to the project's ``sources/``).
+    path: Path
+        Project-relative explicit output path.
     context: ToolContext
-        KíLín's services (``project_root``).
-
-    Returns
-    -------
-    pathlib.Path | None
-        The first of these that is a file, or None.
+        Host services for the current tool operation.
 
     """
-
     root = context.project_root
-    for candidate in (root / path, root / PROJECT_SOURCES_DIRECTORY / path):
-        if candidate.is_file():
-            return candidate
-
+    candidate = root / path
+    folder = root / OUTPUTS_FOLDER
+    if (path.parts and path.parts[0] == OUTPUTS_FOLDER
+            and candidate.is_file() and not candidate.is_symlink()
+            and candidate.resolve().is_relative_to(folder.resolve())
+            and not folder.is_symlink()):
+        return candidate
     return None
 
 
