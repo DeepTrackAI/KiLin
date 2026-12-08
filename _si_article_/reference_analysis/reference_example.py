@@ -1,30 +1,36 @@
 """Run the paper's reference example: checking and suggesting references.
 
-The script builds two literature projects from a committed revision of
-the article corpus, as a user would in the desktop app, and asks KíLín,
-through the ordinary answering pipeline (router, tool, saved conversation
-and trace):
+The script builds one literature project, ``reference_papers``, from a
+committed revision of the article corpus, as a user would in the desktop
+app: the article, the copy of the article with planted miscitations, and
+the works the article cites. It then organizes the sources by role, as in
+the app's source panel: the cited works (and the uncited distractor) get
+the role ``paper``, while the article and its copy keep the default role
+``document``. ``suggest_reference`` is set to suggest only sources with the
+role ``paper``. The article and its copy contain every test sentence word
+for word; with the roles, they are not suggested for their own sentences.
 
-- project ``reference_papers``: the article, the copy of the article with
-  planted miscitations, and the works the article cites. Two requests:
-  check the references of the article (run ``check``), and of the copy
+KíLín is asked, through the ordinary answering pipeline (router, tool,
+saved conversation and trace):
+
+- check the references of the article (run ``check``), and of the copy
   (run ``planted``). A check reads only the named paper and the files its
-  references match, so the other copy does not take part.
-- project ``reference_suggest``: the cited works only. One request per
-  test sentence for a reference to cite (run ``suggest``). The article and
-  its copy contain every test sentence word for word, and
-  ``suggest_reference`` cannot be told to leave a file out, so they are not
-  in this project.
+  references match, so the other copy does not take part; the roles do
+  not affect it;
+- one request per test sentence for a reference to cite (run
+  ``suggest``).
 
 Each request is asked in a new conversation; the same requests typed in
 the app on the same folders give the same answers.
 
-Every project generates at the default temperature of the literature
-type, as in the app, so a rerun can give slightly different verdicts.
-Confirmation prompts are answered "continue": every claim is
-checked. The workspaces are kept under ``sandbox/reference_example/`` with
-fixed names, so they can be opened in the desktop app afterwards and the
-saved conversations used for the figures.
+The project generates at the default temperature of the literature type,
+as in the app, so a rerun can give slightly different verdicts. Apart from
+the roles and the candidate roles of ``suggest_reference``, all settings
+are the defaults. Confirmation prompts are answered "continue": every
+claim is checked. The workspace is kept under
+``sandbox/reference_example/`` with a fixed name, so it can be opened in
+the desktop app afterwards and the saved conversations used for the
+figures.
 
 Scoring uses the hand annotations in ``reference_annotations.json``:
 
@@ -100,6 +106,10 @@ WORKSPACE_DIRECTORY = REPOSITORY_ROOT / "sandbox" / "reference_example"
 
 # Every run generates at the literature type's default temperature.
 TEMPERATURE = default_temperature("literature")
+
+# Role given to the works that may be suggested; the article and its copy
+# keep the literature type's default role.
+SUGGESTION_ROLE = "paper"
 
 # Verdicts that flag a citation as a problem.
 FLAGGED = ("not supported", "contradicted")
@@ -300,55 +310,109 @@ def export_corpus(ref: str, folder: str, destination: Path) -> dict:
 
 def stage_sources(
     corpus: Path,
-    article: str,
     planted: Path | None,
     planted_name: str,
     staging: Path,
-) -> dict[str, Path]:
-    """Prepare the source folder of each project.
+) -> Path:
+    """Prepare the source folder of the project.
 
     Parameters
     ----------
     corpus: pathlib.Path
         The exported corpus: the article and the works it cites.
-    article: str
-        File name of the article within the corpus.
     planted: pathlib.Path | None
         The copy of the article with planted miscitations, or None.
     planted_name: str
         File name of the copy in the project.
     staging: pathlib.Path
-        Empty directory for the two source folders.
+        Empty directory for the source folder.
 
     Returns
     -------
-    dict[str, pathlib.Path]
-        ``papers``: the whole corpus and the copy; ``suggest``: the corpus
-        without the article. The folder names fix the workspace names
-        (``project_reference_papers`` and ``project_reference_suggest``).
+    pathlib.Path
+        The whole corpus and the copy. The folder name fixes the workspace
+        name (``project_reference_papers``).
 
     """
 
-    files = [path for path in sorted(corpus.rglob("*")) if path.is_file()]
-
-    def fill(name: str, keep: list[Path]) -> Path:
-        folder = staging / f"reference_{name}"
-        folder.mkdir(parents=True)
-        for path in keep:
+    folder = staging / "reference_papers"
+    folder.mkdir(parents=True)
+    for path in sorted(corpus.rglob("*")):
+        if path.is_file():
             target = folder / path.relative_to(corpus)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-        return folder
-
-    papers = fill("papers", files)
     if planted is not None:
-        shutil.copy2(planted, papers / planted_name)
-    suggest = fill(
-        "suggest",
-        [path for path in files if path.relative_to(corpus).as_posix()
-         != article],
+        shutil.copy2(planted, folder / planted_name)
+    return folder
+
+
+def organize_sources(
+    project: object, documents: Sequence[str]
+) -> dict[str, object]:
+    """Give the cited works a role and limit suggestions to it.
+
+    Parameters
+    ----------
+    project: kilin.QAProject
+        The workspace.
+    documents: Sequence[str]
+        Source paths (relative to ``sources/``) that keep the default role:
+        the article and its copy.
+
+    Returns
+    -------
+    dict[str, object]
+        The role of every source and the candidate roles of
+        ``suggest_reference``, as saved in the workspace.
+
+    Notes
+    -----
+    Uses the same calls as the app's source panel and tool settings:
+    ``preview_source_manifest`` and ``apply_source_manifest`` for the
+    roles, and ``save_tool_settings`` for ``[tool.suggest_reference]`` in
+    ``profile.ini``. Repeating them on a reused workspace changes nothing.
+
+    """
+
+    import kilin
+    from kilin.tool_settings import save_tool_settings
+
+    try:
+        inspection = kilin.inspect_source_manifest(project)
+    except FileNotFoundError:
+        # A workspace created before source organization existed.
+        kilin.initialize_source_manifest(project)
+        inspection = kilin.inspect_source_manifest(project)
+    paths = [item.path for item in inspection.snapshot.manifest.files]
+    missing = sorted(set(documents) - set(paths))
+    if missing:
+        raise RuntimeError(f"Not among the project's sources: {missing}")
+    edits = tuple(
+        kilin.RoleEdit(path, SUGGESTION_ROLE)
+        for path in paths if path not in documents
     )
-    return {"papers": papers, "suggest": suggest}
+    kilin.apply_source_manifest(
+        project, kilin.preview_source_manifest(project, edits)
+    )
+    tools = save_tool_settings(
+        project.root, "suggest_reference",
+        {"candidate_roles": [SUGGESTION_ROLE]},
+    )
+    roles = {
+        item.path: item.role
+        for item in kilin.inspect_source_manifest(project).snapshot
+        .manifest.files
+    }
+    candidate_roles = next(
+        tool["settings"].get("candidate_roles")
+        for tool in tools if tool["name"] == "suggest_reference"
+    )
+    if candidate_roles != [SUGGESTION_ROLE]:
+        raise RuntimeError(
+            f"suggest_reference candidate roles: {candidate_roles}"
+        )
+    return {"roles": roles, "suggest_candidate_roles": candidate_roles}
 
 
 def open_project(source: Path, allow_download: bool) -> object:
@@ -943,7 +1007,7 @@ def run_suggest(
     Parameters
     ----------
     project: kilin.QAProject
-        Workspace with the cited works only.
+        The workspace, with suggestions limited to the cited works.
     sentences: list[dict[str, object]]
         Annotated sentences: ``group``, ``text`` and ``expected`` (file
         names of the works that answer it).
@@ -1198,26 +1262,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             "The planted copy needs a file name different from the "
             f"article's ({article})."
         )
-    sources = stage_sources(
-        corpus, article,
+    source = stage_sources(
+        corpus,
         Path(planted_file) if planted_file is not None else None,
         planted_name, staging / "sources",
     )
-    projects = {}
-    if "check" in runs or "planted" in runs:
-        projects["papers"] = open_project(
-            sources["papers"], args.allow_download
-        )
-    if "suggest" in runs:
-        projects["suggest"] = open_project(
-            sources["suggest"], args.allow_download
-        )
-
-    routers = {
-        name: set_router_model(project, args.router_model)
-        for name, project in projects.items()
-    }
-    results["router_model"] = next(iter(routers.values()), None)
+    project = open_project(source, args.allow_download)
+    results["source_organization"] = organize_sources(
+        project, [name for name in (article, planted_name) if name]
+    )
+    projects = {"papers": project}
+    results["router_model"] = set_router_model(project, args.router_model)
 
     question = annotations["check_question"]
     if "check" in runs:
@@ -1246,7 +1301,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         results["planted"] = record
     if "suggest" in runs:
         results["suggest"] = run_suggest(
-            projects["suggest"], annotations.get("suggestions", []),
+            projects["papers"], annotations.get("suggestions", []),
             annotations["suggest_question"],
         )
 
