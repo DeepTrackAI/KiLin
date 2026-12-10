@@ -1492,6 +1492,8 @@ class RAGSession:
                 100.0,
                 f"KíLín ready. Index {self.index_status}.",
             )
+            # The final progress observation follows session.ready.
+            self._flush_project_diagnostics()
         except BaseException as error:
             try:
                 self._project_diagnostics().exception(
@@ -1531,6 +1533,48 @@ class RAGSession:
         return getattr(
             self, "project_trace", getattr(self, "trace", NullTraceLogger())
         )
+
+    def _flush_project_diagnostics(self: RAGSession) -> None:
+        """Publish pending project events without changing conversation I/O.
+
+        The shared project sink may be caller-owned. Publication is not
+        closure. Standalone sessions may use a conversation-only sink;
+        leave its existing publication policy unchanged.
+
+        """
+
+        trace = self._project_diagnostics()
+        if isinstance(trace, TraceLogger) and trace.scope == "project":
+            trace.flush()
+
+    @contextmanager
+    def _flush_project_diagnostics_on_error(
+        self: RAGSession,
+    ) -> Iterator[None]:
+        """Publish pending project diagnostics if a turn fails.
+
+        Yields
+        ------
+        None
+            Control while the conversation turn executes.
+
+        Notes
+        -----
+        A secondary trace failure must not replace the initiating exception.
+        Successful turns publish after their completion notification.
+
+        """
+
+        try:
+            yield
+        except BaseException as error:
+            try:
+                self._flush_project_diagnostics()
+            except BaseException as trace_error:
+                error.add_note(
+                    f"Project trace flush failed: {trace_error!r}"
+                )
+            raise
 
     @contextmanager
     def _project_embedding_diagnostics(self: RAGSession) -> Iterator[None]:
@@ -1835,6 +1879,7 @@ class RAGSession:
         persistence fails, the previous chat-model history is restored.
         The final completed-phase callback runs after the turn span closes;
         its failure is traced separately and does not invalidate the answer.
+        Pending project diagnostics publish at the question boundary.
         Other callback errors and explicit strict diagnostic-write failures
         can still propagate after commit.
         Citation identifiers are checked once after generation against
@@ -1983,11 +2028,14 @@ class RAGSession:
         if trace.include_content:
             question_data["question"] = question
         usage = self.usage_mark()
-        with trace.span(
-            "turn",
-            component="rag",
-            data=question_data,
-            turn_id=turn_id,
+        with (
+            self._flush_project_diagnostics_on_error(),
+            trace.span(
+                "turn",
+                component="rag",
+                data=question_data,
+                turn_id=turn_id,
+            ),
         ):
             if generation_settings is not None:
                 before = {
@@ -3232,6 +3280,9 @@ class RAGSession:
                 data={"phase": ANSWER_PHASE_COMPLETED},
                 turn_id=turn_id,
             )
+        # The turn has already been committed and its span has closed.
+        # A strict project trace failure must not roll back saved history.
+        self._flush_project_diagnostics()
         return answer
 
     def switch_conversation(

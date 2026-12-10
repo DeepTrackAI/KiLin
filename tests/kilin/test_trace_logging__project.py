@@ -117,10 +117,16 @@ class TestProjectTraceLogger(unittest.TestCase):
         """
 
         logger = self._logger("project.json", scope="project")
-        with patch.object(
-            logger, "_write_readable_trace",
-            wraps=logger._write_readable_trace,
-        ) as write:
+        with (
+            patch.object(
+                trace_logging, "perf_counter",
+                return_value=logger._last_readable_write,
+            ),
+            patch.object(
+                logger, "_write_readable_trace",
+                wraps=logger._write_readable_trace,
+            ) as write,
+        ):
             for index in range(50):
                 logger.emit(f"index.step{index}.completed", component="tests")
             self.assertEqual(write.call_count, 0)
@@ -145,13 +151,19 @@ class TestProjectTraceLogger(unittest.TestCase):
 
         logger = self._logger("project.json", scope="project")
         logger.emit("session.ready", component="tests")
-        with patch.object(
-            logger, "_write_readable_trace",
-            wraps=logger._write_readable_trace,
-        ) as write:
+        with (
+            patch.object(
+                trace_logging, "perf_counter",
+                return_value=logger._last_readable_write,
+            ) as clock,
+            patch.object(
+                logger, "_write_readable_trace",
+                wraps=logger._write_readable_trace,
+            ) as write,
+        ):
             logger.emit("index.semantic.build.started", component="tests")
             self.assertEqual(write.call_count, 0)
-            logger._last_readable_write -= (
+            clock.return_value += (
                 trace_logging._PROJECT_REWRITE_INTERVAL
             )
             logger.emit("index.semantic.build.completed", component="tests")
