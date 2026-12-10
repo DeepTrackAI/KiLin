@@ -269,6 +269,46 @@ change from an obsolete snapshot. These are single-file guarantees, not
 transactions across metadata, model state, or multiple files; no power-loss
 durability is claimed.
 
+## Project trace publication
+
+The shared project trace (`project.json`) retains every recorded event and
+its original sequence, identity, timing, payload, and span relationships.
+Each rewrite reads and writes the full workspace history (issue 223).
+The logger accumulates events in memory and publishes its complete current
+run at checkpoints, preserving the sessions of other writers. The write
+policy changes publication frequency, not the trace format or event coverage.
+
+The project logger publishes immediately at lifecycle checkpoints
+(`trace.started`, `session.ready`, `indexing.completed`, `session.closed`,
+`trace.closed`), source preparation and synchronization completions
+(`workspace.prepare.completed`, `workspace.sync.completed`),
+`project.source_cards.regenerate.completed`, `project.llm_settings.changed`,
+project-scoped `gui.*` events, and failed events. Configuration and source
+snapshot references still publish immediately under the project lease.
+Explicit flushes also publish pending events: after the core saves project
+configuration (including unchanged settings), after the final initialization
+progress event, and at core and engine question boundaries. Normal close
+publishes pending events and serializes the terminal event with other writers.
+An explicit flush with no pending events does not rewrite the trace. A
+strict diagnostic failure after an answer's checkpoint does not undo that
+saved turn; the recording can nevertheless be incomplete.
+
+For other project events, publication occurs when a new event arrives at
+least two seconds after the last successful publication. The interval is
+measured from the end of the write. There is no background timer, and
+pending events can remain unpublished for longer during inactivity.
+
+Atomic replacement preserves the previous readable file if publication
+fails, but does not guarantee persistence through a power loss. A forced
+termination can lose any events still buffered in memory. The allocation
+counter is updated at event allocation, not publication; missing allocated
+events, including gaps between traces, invalidate an interrupted recording.
+The system-testing reader reconstructs the original sequence from project,
+conversation, and archived traces. A temporarily incomplete live trace is
+not a valid closed reference experiment. Close the recording normally before
+validation, replay, or comparison; never renumber or reconstruct missing
+events to make validation pass.
+
 ## Stopped and failed answers
 
 An acknowledged cooperative cancellation saves no turn: the conversation's
@@ -299,11 +339,10 @@ completed, idle project, this writes `gui.project.closed` and the closing
 fails or the window must forcibly terminate an unresponsive engine, these
 closing events may be absent. The trace retains events already written
 before termination. A mid-turn exit can leave an operation without
-a completion/failure event; reopening numbers later turns above it. Events
-other than throttled progress and answer-activity updates rewrite the file
-as they are emitted,
-but unwritten events cannot be recovered. Do not infer a successful answer
-from the mere presence of a traced turn operation.
+a completion/failure event; reopening numbers later turns above it. In a
+conversation trace, events other than throttled progress and answer-activity
+updates rewrite the file as they are emitted. Do not infer a successful answer from
+the mere presence of a traced turn operation.
 
 An answer that **fails before its checkpoint** adds no turn; the GUI shows
 the error and puts the question back. Its failure is recorded when diagnostic
@@ -366,6 +405,9 @@ The tracing contract is tested without network or model dependencies:
 ```sh
 python -m pytest -q \
     tests/kilin/test_trace_logging.py \
+    tests/kilin/test_trace_logging__project.py \
+    tests/kilin/test_trace_logging__publication.py \
+    tests/kilin/system_testing/test__trace_publication.py \
     tests/kilin/test_rag__trace.py \
     tests/kilin/test__conversation_lifecycle.py
 ```

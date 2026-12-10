@@ -4312,6 +4312,10 @@ class ChatEngine:
                             ),
                         },
                     )
+                # Question events belong to the conversation trace. Finish
+                # publishing any shared diagnostics before acknowledging the
+                # saved answer, including with a headless engine.
+                self.project_trace.flush()
                 # An answer can add files (a tool's report in outputs/, the
                 # conversation log), so the workspace tree is refreshed too.
                 self._send(
@@ -4327,9 +4331,20 @@ class ChatEngine:
                 component="gui_engine",
                 data={"reason": "Stopped by the user."},
             )
+            try:
+                self.project_trace.flush()
+            except Exception as error:
+                self._report_error("gui.question.failed", error, str(error))
+                return
             self._send("answer_cancelled", usage=self._usage_totals())
             return
         except Exception as error:
+            try:
+                self.project_trace.flush()
+            except Exception as trace_error:
+                error.add_note(
+                    f"Project trace flush failed: {trace_error!r}"
+                )
             self._report_error(
                 "gui.question.failed",
                 error,

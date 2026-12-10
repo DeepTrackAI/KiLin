@@ -107,6 +107,92 @@ class TestProjectTraceLogger(unittest.TestCase):
         numbers = self._numbers("conversation_a.json")
         self.assertEqual(sorted(numbers), list(range(1, 6)))
 
+    def test_project_trace_is_rewritten_at_checkpoints_only(self):
+        """Group the bursts of startup events into one rewrite (#223).
+
+        Each rewrite of the shared project trace reads and writes the
+        whole file, so its cost grows with the project's history; the
+        number of rewrites must not grow with the number of events.
+
+        """
+
+        logger = self._logger("project.json", scope="project")
+        with (
+            patch.object(
+                trace_logging, "perf_counter",
+                return_value=logger._last_readable_write,
+            ),
+            patch.object(
+                logger, "_write_readable_trace",
+                wraps=logger._write_readable_trace,
+            ) as write,
+        ):
+            for index in range(50):
+                logger.emit(f"index.step{index}.completed", component="tests")
+            self.assertEqual(write.call_count, 0)
+            logger.emit("session.ready", component="tests")
+            self.assertEqual(write.call_count, 1)
+            # The checkpoint published every event before it.
+            self.assertEqual(len(self._numbers("project.json")), 52)
+            # A user action in the desktop app, and a failure, are
+            # written at once.
+            logger.emit("gui.models.change.applied", component="tests")
+            self.assertEqual(write.call_count, 2)
+            logger.emit("index.load.failed", component="tests")
+            self.assertEqual(write.call_count, 3)
+            logger.emit("model.chat.load.completed", component="tests")
+            self.assertEqual(write.call_count, 3)
+            logger.flush()
+            self.assertEqual(write.call_count, 4)
+        self.assertEqual(len(self._numbers("project.json")), 55)
+
+    def test_pending_project_events_are_written_after_an_interval(self):
+        """Keep a long operation visible without a write per event."""
+
+        logger = self._logger("project.json", scope="project")
+        logger.emit("session.ready", component="tests")
+        with (
+            patch.object(
+                trace_logging, "perf_counter",
+                return_value=logger._last_readable_write,
+            ) as clock,
+            patch.object(
+                logger, "_write_readable_trace",
+                wraps=logger._write_readable_trace,
+            ) as write,
+        ):
+            logger.emit("index.semantic.build.started", component="tests")
+            self.assertEqual(write.call_count, 0)
+            clock.return_value += (
+                trace_logging._PROJECT_REWRITE_INTERVAL
+            )
+            logger.emit("index.semantic.build.completed", component="tests")
+            self.assertEqual(write.call_count, 1)
+
+    def test_closing_writes_pending_project_events(self):
+        """Leave a complete project trace when the session closes."""
+
+        logger = self._logger("project.json", scope="project")
+        logger.emit("session.ready", component="tests")
+        for index in range(5):
+            logger.emit(f"index.step{index}.completed", component="tests")
+        logger.close()
+        numbers = self._numbers("project.json")
+        self.assertEqual(sorted(numbers), list(range(1, len(numbers) + 1)))
+        self.assertEqual(len(numbers), 8)
+
+    def test_conversation_traces_are_still_written_per_event(self):
+        """Conversation traces are small and keep the previous rule."""
+
+        logger = self._logger("conversation_a.json")
+        with patch.object(
+            logger, "_write_readable_trace",
+            wraps=logger._write_readable_trace,
+        ) as write:
+            for index in range(3):
+                logger.emit(f"turn.step{index}.completed", component="tests")
+            self.assertEqual(write.call_count, 3)
+
     def test_flush_does_not_rewrite_published_trace(self):
         """Preserve committed bytes for both trace ownership scopes."""
 
@@ -116,7 +202,8 @@ class TestProjectTraceLogger(unittest.TestCase):
         ):
             with self.subTest(scope=scope):
                 logger = self._logger(name, scope=scope)
-                logger.emit("test.ready", component="tests")
+                # A checkpoint: the project trace is written at once.
+                logger.emit("session.ready", component="tests")
                 before = logger.readable_path.read_bytes()
                 with patch.object(
                     logger, "_write_readable_trace",
