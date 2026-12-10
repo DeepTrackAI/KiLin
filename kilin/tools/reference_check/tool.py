@@ -840,9 +840,42 @@ def _same_paragraph(left: Sentence, right: Sentence) -> bool:
     second = " ".join(right.text.split()).casefold()
     for paragraph in re.split(r"\n\s*\n", left.chunk.text):
         passage = " ".join(paragraph.split()).casefold()
-        if first in passage and second in passage:
+        if first not in passage:
+            continue
+        if second in passage:
             return passage.index(first) < passage.index(second)
+        # A sentence joined across a page break starts at the end of the
+        # paragraph and goes on in the next passage (#213).
+        start = _continued_start(passage, second)
+        if start is not None:
+            return passage.index(first) < start
     return False
+
+
+def _continued_start(passage: str, sentence: str) -> int | None:
+    """Find a sentence that ends a paragraph and goes on past it.
+
+    Parameters
+    ----------
+    passage: str
+        A paragraph, with whitespace joined and case-folded.
+    sentence: str
+        A sentence, normalized the same way.
+
+    Returns
+    -------
+    int | None
+        Where the sentence starts in the paragraph, when the paragraph
+        ends with at least its first three words; otherwise None.
+
+    """
+
+    words = sentence.split()
+    for count in range(len(words) - 1, 2, -1):
+        start = " ".join(words[:count])
+        if passage.endswith(start):
+            return len(passage) - len(start)
+    return None
 
 
 def report_claims(report: ReferenceReport) -> list[Claim]:

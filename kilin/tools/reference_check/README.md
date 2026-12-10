@@ -38,7 +38,8 @@ For "check the references of the Smith paper", the tool:
    Papers using only written-out numbered references are recognized.
    A sentence broken by a page break (page number, footer, running head,
    or a figure or table caption printed at the top of the next page) is
-   joined first, and the caption's own sentences are still read; a
+   joined first, the caption's own sentences are still read, and the
+   sentences before it on the earlier page remain its context; a
    superscript marker broken over two lines
    ("accumulation⁵⁹⁻" / "⁶¹") is read whole when the rest is printed small
    at the start of the next line; and a count in parentheses before a

@@ -561,6 +561,35 @@ class TestReferenceCheckRun(unittest.TestCase):
         ))
         self.assertIn("passages", publication)
 
+    def test_context_of_a_sentence_joined_across_a_page(self) -> None:
+        # Reproduced in issue 213: the citing sentence starts at the end
+        # of page 3 and goes on, after a figure caption, on page 4.
+        head = "I.-u. Tiunn et al.\n\nSoftwareX 35 (2026) 102791\n\n"
+        pages = (
+            chunk("p2", f"{head}Second page text here.\n\n"),
+            chunk("p3", f"{head}4.3. Standalone distribution\n\n"
+                        "The third case study builds the Memory Capacity "
+                        "distribution. The results of this study\n\n"),
+            chunk("p4", f"{head}Fig. 2. Standard distribution. All results "
+                        "can be reproduced.\n\nwere recently published "
+                        "[23]. Unlike the previous examples, this case "
+                        "differs."),
+        )
+        sentences = split_sentences(pages, min_words=1)
+        citing = next(
+            sentence for sentence in sentences
+            if "were recently published" in sentence.text
+        )
+        self.assertEqual(
+            citing.text,
+            "The results of this study were recently published [23].",
+        )
+        before, _ = _citation_context(sentences, {citing: []})
+        self.assertEqual(
+            before[citing],
+            "The third case study builds the Memory Capacity distribution.",
+        )
+
     def test_context_respects_paragraphs_and_word_budget(self) -> None:
         text = (
             "A previous paragraph discusses an unrelated experiment.\n\n"
