@@ -36,11 +36,16 @@ For "check the references of the Smith paper", the tool:
    and superscripts in PDFs, confirmed by the printed font size and
    raised position (exponents in formulas and subscripts are left out).
    Papers using only written-out numbered references are recognized.
-   A sentence broken by a page break (page number, footer, running head,
-   or a figure or table caption printed at the top of the next page) is
-   joined first, the caption's own sentences are still read, and the
-   sentences before it on the earlier page remain its context; a
-   superscript marker broken over two lines
+   A sentence broken by a page break (page number, footer, running head)
+   is joined first. A recognized figure or table caption at the start of
+   the next consecutive PDF page can also be separated from an interrupted
+   sentence, even across several contiguous indexed passages. Captions and
+   their links remain independent of the body sentence. Reconstruction
+   relies on physical page and line provenance, not on ranked adjacency;
+   ambiguous or missing boundaries are not treated as proof of continuity.
+   The original sentence start identifies its preceding paragraph context,
+   including short initial fragments. A superscript marker broken over two
+   lines
    ("accumulation⁵⁹⁻" / "⁶¹") is read whole when the rest is printed small
    at the start of the next line; and a count in parentheses before a
    superscript ("high (3)⁴⁵,⁴⁶") is not taken for a function argument.

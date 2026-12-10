@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
 from typing import Final
@@ -88,6 +88,9 @@ _CAPTION: Final[re.Pattern[str]] = re.compile(
 _PARAGRAPH: Final[re.Pattern[str]] = re.compile(
     r"\S.*?(?=\n\s*\n|\Z)", re.S
 )
+# PDF extraction uses one-based page labels and page-local line ranges.
+_PDF_PAGE: Final[re.Pattern[str]] = re.compile(r"Page ([1-9]\d*)")
+_NONSPACE: Final[re.Pattern[str]] = re.compile(r"\S")
 # A passage that ends a sentence: its last piece ends with ".", "!" or "?",
 # possibly followed by closing quotes or brackets.
 _ENDED: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'”’)\]]*\s*$")
@@ -111,7 +114,14 @@ class Sentence:
     text: str
         The sentence, with whitespace joined.
     chunk: Chunk
-        The passage it comes from, for citations.
+        The original passage where the sentence starts, for citations.
+    source_offset: int | None, optional
+        First character in the original passage, when known. Defaults to
+        None for independently constructed sentences.
+    continuation_chunks: tuple[Chunk, ...], optional
+        Original passages contributing text after the starting passage.
+        Defaults to an empty tuple. Positional metadata does not change
+        sentence identity (including citation-scan dictionary keys).
 
     """
 
@@ -119,20 +129,48 @@ class Sentence:
     line: int
     text: str
     chunk: Chunk
+    source_offset: int | None = field(default=None, compare=False, repr=False)
+    continuation_chunks: tuple[Chunk, ...] = field(
+        default=(), compare=False, repr=False,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Unfinished:
+    """An interrupted sentence and its optional position in the output.
+
+    Attributes
+    ----------
+    sentence: Sentence
+        Sentence accumulated so far, retaining the original anchor.
+    index: int | None
+        Output position, or None when the sentence is too short or repeated.
+
+    """
+
+    sentence: Sentence
+    index: int | None
 
 
 def split_sentences(
-    chunks: Sequence[Chunk], *, min_words: int = 4
+    chunks: Sequence[Chunk], *, min_words: int = 4,
+    join_across_chunks: bool = True,
 ) -> list[Sentence]:
     """Split passages into sentences, without repeats.
 
     Parameters
     ----------
     chunks: Sequence[Chunk]
-        Passages in file and line order.
+        Passages in physical file, page and line order when joining is
+        enabled. Ranked or independently selected passages must disable
+        joining.
 
     min_words: int, optional
         Minimum number of words. Defaults to ``4``.
+    join_across_chunks: bool, optional
+        Allow reconstruction between source passages. Defaults to True.
+        False treats each passage independently, while still deduplicating
+        sentences and joining pieces within a passage.
 
     Returns
     -------
@@ -145,10 +183,11 @@ def split_sentences(
         its broken start is otherwise left out. A sentence broken by a
         blank line or a page number ("of the\\n\\n13\\n\\nprotein",
         "accumulation\\n13\\n45,46 in") is joined, without the number.
-        A figure or table caption printed at the top of the next page,
-        between the halves of a sentence, does not break it: the sentence
-        is joined across the caption, and the caption's own sentences
-        follow it.
+        A recognized caption at the start of the next indexed PDF page
+        may interrupt a sentence. Join across it only with consecutive
+        page provenance and a recognizable continuation; retain the
+        caption separately, even when it occupies one or more chunks.
+        Missing or inconsistent PDF coordinates do not authorize a join.
 
     """
 
@@ -163,110 +202,137 @@ def split_sentences(
     }
     seen: set[tuple[Path, str]] = set()
     sentences: list[Sentence] = []
-    previous: Path | None = None
-    # The previous passage's unfinished last sentence: its text, and its
-    # index in ``sentences`` (None when it was too short to keep), with
-    # the line and passage it starts in.
-    unfinished: tuple[str, int | None, int, Chunk] | None = None
+    unfinished: _Unfinished | None = None
     last_chunk: Chunk | None = None
-    for chunk in chunks:
+    last_text = ""
+    last_body_chunk: Chunk | None = None
+    # Caption masks keep original offsets. Captions are published only
+    # after the interrupted body sentence, never as part of its state.
+    masked: dict[int, str] = {}
+    deferred: list[Sentence] = []
+
+    def publish_captions() -> None:
+        """Append independent caption sentences without duplicates."""
+
+        for caption in deferred:
+            key = (caption.path, caption.text.casefold())
+            if key not in seen:
+                seen.add(key)
+                sentences.append(caption)
+        deferred.clear()
+
+    for chunk_index, chunk in enumerate(chunks):
         lines = {line for path, line in running if path == chunk.path}
-        text = chunk.text
-        captions: list[tuple[int, str]] = []
-        if chunk.path == previous and unfinished is not None:
-            top = _page_top(
-                text, lines,
-                last_chunk.text if last_chunk is not None else "",
-            )
+        adjacent = join_across_chunks and _adjacent(last_chunk, chunk)
+        if not adjacent:
+            publish_captions()
+            unfinished = None
+        if (
+            adjacent and unfinished is not None
+            and _next_pdf_page(last_chunk, chunk)
+        ):
+            top = _caption_prefix(chunks, chunk_index, lines, min_words)
             if top is not None:
-                # Furniture and captions before the rest of the sentence:
-                # the captions are read on their own, after the sentence
-                # they interrupt; blanks keep offsets and line numbers.
-                start, end, rest = top
-                captions = _pieces(
-                    _blanked(text[:start]) + text[start:end]
-                    + _blanked(text[end:]),
-                    lines,
-                )
-                text = _blanked(text[:rest]) + text[rest:]
+                masks, captions = top
+                masked.update(masks)
+                deferred.extend(captions)
+        text = masked.pop(chunk_index, chunk.text)
+        if not text.strip() and text != chunk.text:
+            # A caption-only passage does not end the interrupted body.
+            # Keep its physical position for checking the next passage.
+            last_chunk = chunk
+            continue
         pieces = _pieces(text, lines)
-        if chunk.path == previous and unfinished is not None:
-            # Page furniture at the top of the passage, before the rest of
-            # a sentence the passage before left unfinished.
+        if adjacent and unfinished is not None:
             while pieces and _furniture(pieces[0][1], lines, blank=True):
                 pieces = pieces[1:]
             if pieces:
-                pieces[0] = (
-                    pieces[0][0], _without_furniture(pieces[0][1], lines)
-                )
+                offset, piece = pieces[0]
+                rest = _without_furniture(piece, lines)
+                if rest != piece and piece.endswith(rest):
+                    offset += len(piece) - len(rest)
+                pieces[0] = (offset, rest)
         starts_inside = bool(pieces) and (
             _FRAGMENT.match(pieces[0][1])
             or (unfinished is not None and _CONTINUES.match(pieces[0][1]))
         )
-        # A passage whose first piece the passage before already holds
-        # whole starts in their overlap, before the unfinished sentence: it
-        # repeats that sentence instead of going on from it.
+        # A first piece entirely in the preceding body can be an overlap,
+        # not a continuation. Across different PDF pages it cannot be a
+        # physical overlap, even when the words happen to be identical.
+        page = _pdf_page(chunk)
+        overlaps = unfinished is not None and page is None
+        if (
+            page is not None and last_body_chunk is not None
+            and _pdf_page(last_body_chunk) == page
+            and last_body_chunk.path == chunk.path
+            and _adjacent(last_body_chunk, chunk)
+        ):
+            # A zero-length physical overlap cannot be a repeated piece.
+            overlaps = _line_overlap(last_body_chunk, chunk) != 0
         earlier = (
-            unfinished is not None
-            and last_chunk is not None
-            and bool(pieces)
-            and _line_key(pieces[0][1]) in _line_key(last_chunk.text)
+            overlaps and bool(pieces)
+            and _line_key(pieces[0][1]) in _line_key(last_text)
         )
-        if chunk.path == previous and starts_inside:
-            # A passage that starts inside a sentence ("tion for deep
-            # learning ..."): the sentence started in the passage before.
-            # Its end is here when that passage stopped before it ended.
+        carried = None
+        if adjacent and starts_inside and (
+            unfinished is not None or earlier or page is None
+        ):
             if unfinished is not None and not earlier:
                 unfinished = _complete(
-                    sentences, seen, unfinished, pieces[0][1], min_words
+                    sentences, seen, unfinished, pieces[0][1], chunk,
+                    min_words,
                 )
-            # A passage inside one long sentence leaves it unfinished.
-            carried = (
-                unfinished if len(pieces) == 1 and not earlier else None
-            )
-            pieces = captions + pieces[1:] if captions else pieces[1:]
-        else:
-            carried = None
-            pieces = captions + pieces
-        # The unfinished sentence, when this passage repeats it whole.
-        repeated = unfinished if chunk.path == previous else None
-        previous = chunk.path
+                if len(pieces) == 1 and (
+                    _pdf_page(chunk) is None
+                    or not _ENDED.search(pieces[0][1])
+                ):
+                    carried = unfinished
+            pieces = pieces[1:]
+        # If the body is still open, captions wait until it closes. In
+        # particular, a DOI at the end of a caption cannot replace it.
+        if carried is None:
+            publish_captions()
+        repeated = unfinished if adjacent else None
         last_chunk = chunk
+        last_text = text
+        last_body_chunk = chunk
         unfinished = carried
 
         for index, (offset, piece) in enumerate(pieces):
-            text = " ".join(piece.split())
+            value = " ".join(piece.split())
             last = index == len(pieces) - 1
-            line = chunk.start_line + chunk.text[: max(0, offset)].count("\n")
-            open_end = last and bool(text) and not _ENDED.search(piece)
-            if len(text.split()) < min_words:
+            open_end = last and bool(value) and not _ENDED.search(piece)
+            if not value:
+                continue
+            sentence = _located_sentence(chunk, text, offset, value)
+            if len(value.split()) < min_words:
                 if open_end:
-                    unfinished = (text, None, line, chunk)
+                    unfinished = _Unfinished(sentence, None)
                 continue
 
-            key = (chunk.path, text.casefold())
+            key = (chunk.path, value.casefold())
             if key in seen:
                 continue
 
             seen.add(key)
             if (
-                repeated is not None
-                and repeated[1] is not None
-                and text.startswith(repeated[0])
+                repeated is not None and repeated.index is not None
+                and value.startswith(repeated.sentence.text)
             ):
                 # The whole of a sentence the passage before cut short.
-                seen.discard((chunk.path, repeated[0].casefold()))
-                sentences[repeated[1]] = Sentence(
-                    chunk.path, repeated[2], text, repeated[3]
-                )
+                old = repeated.sentence
+                seen.discard((chunk.path, old.text.casefold()))
+                sentence = _extended_sentence(old, value, chunk)
+                sentences[repeated.index] = sentence
                 if open_end:
-                    unfinished = (text, repeated[1], repeated[2], repeated[3])
+                    unfinished = _Unfinished(sentence, repeated.index)
                 repeated = None
                 continue
             if open_end:
-                unfinished = (text, len(sentences), line, chunk)
-            sentences.append(Sentence(chunk.path, line, text, chunk))
+                unfinished = _Unfinished(sentence, len(sentences))
+            sentences.append(sentence)
 
+    publish_captions()
     return sentences
 
 
@@ -342,37 +408,241 @@ def _pieces(text: str, running: set[str]) -> list[tuple[int, str]]:
     return joined
 
 
-def _page_top(
-    text: str, running: set[str], before: str = ""
-) -> tuple[int, int, int] | None:
-    """Find what a page prints before the rest of a sentence.
+def _pdf_page(chunk: Chunk | None) -> int | None:
+    """Return the extractor's page number, never an inferred page label.
+
+    Parameters
+    ----------
+    chunk: Chunk | None
+        Indexed source fragment.
+
+    Returns
+    -------
+    int | None
+        Positive PDF page number, when the provenance is available.
+
+    """
+
+    if chunk is None or chunk.kind != "pdf_page" or not chunk.section:
+        return None
+    match = _PDF_PAGE.fullmatch(chunk.section)
+    return int(match.group(1)) if match else None
+
+
+def _next_pdf_page(left: Chunk | None, right: Chunk) -> bool:
+    """Check consecutive PDF pages with the next page's opening chunk.
+
+    Parameters
+    ----------
+    left: Chunk | None
+        Preceding passage in physical index order.
+    right: Chunk
+        Next passage.
+
+    Returns
+    -------
+    bool
+        Whether the passages have consecutive page provenance.
+
+    """
+
+    page = _pdf_page(left)
+    return (
+        left is not None and left.path == right.path and page is not None
+        and _pdf_page(right) == page + 1 and right.start_line == 1
+    )
+
+
+def _line_overlap(left: Chunk, right: Chunk) -> int | None:
+    """Verify forward same-page line coverage and return overlap length.
+
+    Parameters
+    ----------
+    left: Chunk
+        Earlier fragment of one page.
+    right: Chunk
+        Following fragment of that page.
+
+    Returns
+    -------
+    int | None
+        Number of repeated characters at the start of the right passage.
+        None if the line ranges or repeated text cannot establish adjacency.
+        Character-split single lines lack sufficient line provenance.
+
+    """
+
+    if not (
+        left.start_line <= right.start_line <= left.end_line + 1
+        and right.end_line >= left.end_line
+    ):
+        return None
+    overlap = left.end_line - right.start_line + 1
+    if not overlap:
+        return 0
+    before = left.text.splitlines(keepends=True)
+    after = right.text.splitlines(keepends=True)
+    if (
+        len(before) != left.end_line - left.start_line + 1
+        or len(after) != right.end_line - right.start_line + 1
+    ):
+        return None
+    repeated = "".join(before[-overlap:])
+    # The last line can be truncated. Its exact prefix may reappear in
+    # the next passage, but contradictory overlapping text is not proof.
+    if not right.text.startswith(repeated) or len(right.text) <= len(repeated):
+        return None
+    return len(repeated)
+
+
+def _adjacent(left: Chunk | None, right: Chunk) -> bool:
+    """Check whether reconstruction may continue across a boundary.
+
+    Parameters
+    ----------
+    left: Chunk | None
+        Previous indexed passage, if any.
+    right: Chunk
+        Current indexed passage.
+
+    Returns
+    -------
+    bool
+        Same file, and for PDF passages, verified consecutive pages or
+        forward, contiguous/overlapping ranges on the same page. Other
+        source formats retain their existing same-file behavior.
+
+    """
+
+    if left is None or left.path != right.path:
+        return False
+    if left.kind != "pdf_page" and right.kind != "pdf_page":
+        return True
+    if _next_pdf_page(left, right):
+        return True
+    page = _pdf_page(left)
+    if page is None or _pdf_page(right) != page:
+        return False
+    if _line_overlap(left, right) is not None:
+        return True
+    # The chunker may split one very long line by character count, with
+    # no character offsets in Chunk. Require an exact shared word range
+    # before allowing the legacy overlap reconstruction in that case.
+    if left.start_line == left.end_line == right.start_line == right.end_line:
+        before, after = left.text.split(), right.text.split()
+        return any(
+            before[-size:] == after[:size]
+            for size in range(1, min(len(before), len(after)))
+        )
+    return False
+
+
+def _caption_prefix(
+    chunks: Sequence[Chunk], index: int, running: set[str], min_words: int,
+) -> tuple[dict[int, str], list[Sentence]] | None:
+    """Isolate captions across the verified opening chunks of a PDF page.
+
+    Parameters
+    ----------
+    chunks: Sequence[Chunk]
+        Passages in physical index order.
+    index: int
+        First passage of the next PDF page.
+    running: set[str]
+        Recognized running heads and footers in the file.
+    min_words: int
+        Minimum number of words retained per caption sentence.
+
+    Returns
+    -------
+    tuple[dict[int, str], list[Sentence]] | None
+        Per-passage masked body text, preserving original offsets, and
+        independent caption sentences anchored in the original passages.
+        None unless a caption and a body continuation are both identified.
+        No masks are committed when the page prefix is ambiguous.
+
+    """
+
+    first = chunks[index]
+    text = first.text
+    # The virtual page is used only for recognition. Each span maps back
+    # to an original indexed passage; no synthetic Chunk is exposed.
+    spans = [(index, 0, len(text))]
+    previous = first
+    for number in range(index + 1, len(chunks)):
+        chunk = chunks[number]
+        if chunk.path != first.path or _pdf_page(chunk) != _pdf_page(first):
+            break
+        overlap = _line_overlap(previous, chunk)
+        if overlap is None:
+            break
+        if not overlap and not text.endswith("\n"):
+            text += "\n"
+        start = len(text) - overlap
+        text += chunk.text[overlap:]
+        spans.append((number, start, len(text)))
+        previous = chunk
+
+    top = _page_top(text, running)
+    if top is None:
+        return None
+    start, rest = top
+    masks = {
+        number: _blanked(chunks[number].text[:rest - begin])
+        + chunks[number].text[rest - begin:]
+        for number, begin, _ in spans if begin < rest
+    }
+    captions = []
+    pieces = _pieces(text[start:rest], running)
+    for position, (offset, piece) in enumerate(pieces):
+        value = " ".join(piece.split())
+        if len(value.split()) < min_words:
+            continue
+        match = _NONSPACE.search(text, start + offset, rest)
+        if match is None:
+            continue
+        anchor = match.start()
+        stop = (
+            start + pieces[position + 1][0]
+            if position + 1 < len(pieces) else rest
+        )
+        while stop > anchor and text[stop - 1].isspace():
+            stop -= 1
+        # Retain the first passage holding the start and all passages
+        # needed for the remainder, not copies of already covered text.
+        parts = []
+        covered = anchor
+        for number, begin, end in spans:
+            if begin <= covered < end and covered < stop:
+                parts.append((chunks[number], begin))
+                covered = end
+        if not parts:
+            continue
+        chunk, begin = parts[0]
+        sentence = _located_sentence(chunk, chunk.text, anchor - begin, value)
+        captions.append(replace(
+            sentence, continuation_chunks=tuple(part for part, _ in parts[1:]),
+        ))
+    return masks, captions
+
+
+def _page_top(text: str, running: set[str]) -> tuple[int, int] | None:
+    """Recognize page furniture, captions and the body continuation.
 
     Parameters
     ----------
     text: str
-        A passage that starts a page after an unfinished sentence.
+        Verified contiguous prefix of the next PDF page.
     running: set[str]
-        The file's running heads and footers (``_line_key``).
-    before: str, optional
-        The passage before, to recognize an overlap. Defaults to ``""``.
+        Recognized running heads and footers.
 
     Returns
     -------
-    tuple[int, int, int] | None
-        For a passage that opens with paragraphs of page furniture (a
-        running head, a page number), if any, and figure or table
-        captions (with
-        the paragraphs a caption goes on into when a blank line breaks
-        it, and a lone link printed under it), and then a paragraph that
-        goes on from a sentence (a
-        lowercase word, or a citation marker and then one): the start
-        and end offsets of the captions and the offset where the sentence
-        goes on. None without a caption (page furniture alone is handled
-        by ``_pieces``), when the paragraph
-        after does not go on from a sentence, or when the first caption
-        line is already in the passage before: the passage then overlaps
-        it inside a caption, and the unfinished sentence is the
-        caption's own.
+    tuple[int, int] | None
+        Start of the captions and start of the continuing body paragraph.
+        A caption with an unfinished paragraph owns its following lowercase
+        paragraphs, and a standalone link immediately after it belongs to
+        the caption. None when no body continuation is identified.
 
     """
 
@@ -387,30 +657,79 @@ def _page_top(
     first = index
     while index < len(paragraphs) and _CAPTION.match(paragraphs[index][1]):
         index += 1
-        # A caption broken by a blank line goes on in the next paragraph
-        # ("... on the FA" and "results, which thickens ..."): that
-        # paragraph is the caption's, not the interrupted sentence's.
         while (
             index < len(paragraphs)
             and not _ENDED.search(paragraphs[index - 1][1])
             and _CONTINUES.match(paragraphs[index][1])
         ):
             index += 1
-        # The figure's own link printed under it (PLOS: a lone
-        # "https://doi.org/....g001") belongs to the caption too.
         while index < len(paragraphs) and _STANDALONE_LINK.fullmatch(
             paragraphs[index][1].strip()
         ):
             index += 1
-    # Page tops with furniture only are left to ``_pieces``.
     if first == index or index == len(paragraphs):
-        return None
-    opening = _line_key(paragraphs[first][1].splitlines()[0])
-    if opening and opening in _line_key(before):
         return None
     if not _CONTINUES.match(paragraphs[index][1]):
         return None
-    return paragraphs[first][0], paragraphs[index][0], paragraphs[index][0]
+    return paragraphs[first][0], paragraphs[index][0]
+
+
+def _located_sentence(
+    chunk: Chunk, text: str, offset: int, value: str,
+) -> Sentence:
+    """Anchor normalized sentence text at its first original character.
+
+    Parameters
+    ----------
+    chunk: Chunk
+        Original source fragment.
+    text: str
+        Equal-length source view, possibly with caption text masked.
+    offset: int
+        Position of the piece, including any leading whitespace.
+    value: str
+        Normalized sentence text.
+
+    Returns
+    -------
+    Sentence
+        Original chunk and line, with exact start offset when available.
+
+    """
+
+    match = _NONSPACE.search(text, max(0, offset))
+    start = match.start() if match else max(0, offset)
+    line_offset = start if _pdf_page(chunk) is not None else max(0, offset)
+    line = chunk.start_line + chunk.text[:line_offset].count("\n")
+    return Sentence(chunk.path, line, value, chunk, source_offset=start)
+
+
+def _extended_sentence(
+    sentence: Sentence, value: str, chunk: Chunk,
+) -> Sentence:
+    """Extend text while retaining its initial source and contributors.
+
+    Parameters
+    ----------
+    sentence: Sentence
+        Sentence accumulated before the current passage.
+    value: str
+        Reconstructed text with overlap removed.
+    chunk: Chunk
+        Original continuation passage.
+
+    Returns
+    -------
+    Sentence
+        Extended sentence with unchanged starting location.
+
+    """
+
+    contributors = sentence.continuation_chunks
+    if (value != sentence.text and chunk != sentence.chunk
+            and chunk not in contributors):
+        contributors += (chunk,)
+    return replace(sentence, text=value, continuation_chunks=contributors)
 
 
 def _blanked(text: str) -> str:
@@ -515,64 +834,70 @@ def _without_furniture(text: str, running: set[str]) -> str:
 def _complete(
     sentences: list[Sentence],
     seen: set[tuple[Path, str]],
-    unfinished: tuple[str, int | None, int, Chunk],
+    unfinished: _Unfinished,
     fragment: str,
+    chunk: Chunk,
     min_words: int,
-) -> tuple[str, int | None, int, Chunk]:
+) -> _Unfinished:
     """Join a sentence split by a passage boundary, in place.
 
     Parameters
     ----------
     sentences: list[Sentence]
-        The sentences so far; the unfinished one is replaced by the whole.
+        Sentences so far; the unfinished one is replaced by the whole.
     seen: set[tuple[pathlib.Path, str]]
         Sentences already taken, by file and case-folded text.
-    unfinished: tuple[str, int | None, int, Chunk]
-        The previous passage's unfinished last sentence: its text, its
-        index in ``sentences`` or None when too short to keep, its line,
-        and its passage.
+    unfinished: _Unfinished
+        Interrupted sentence and its output position.
     fragment: str
         The start of the next passage, up to its first sentence end.
+    chunk: Chunk
+        Original passage contributing the fragment.
     min_words: int
         Minimum number of words.
 
     Returns
     -------
-    tuple[str, int | None, int, Chunk]
-        The joined sentence in the form of ``unfinished``, for a sentence
-        that goes on into the passage after.
+    _Unfinished
+        Updated sentence and output position, for further continuation.
 
     Notes
     -----
-    Passages overlap, so the fragment usually repeats the end of the
-    unfinished part; the longest such repeat is dropped. Without one, the
-    two are simply joined.
+    Passages on the same page may overlap; the longest repeated word
+    range is dropped. Consecutive PDF pages cannot physically overlap.
 
     """
 
-    text, index, line, chunk = unfinished
-    head, tail = text.split(), fragment.split()
+    old, index = unfinished.sentence, unfinished.index
+    head, tail = old.text.split(), fragment.split()
+    limit = min(len(head), len(tail))
+    previous = (
+        old.continuation_chunks[-1] if old.continuation_chunks else old.chunk
+    )
+    if _pdf_page(previous) is not None and _pdf_page(chunk) is not None:
+        if _pdf_page(previous) != _pdf_page(chunk):
+            limit = 0
+        else:
+            characters = _line_overlap(previous, chunk)
+            if characters is not None:
+                limit = min(limit, len(chunk.text[:characters].split()))
     overlap = next(
-        (
-            size for size in range(min(len(head), len(tail)), 0, -1)
-            if head[-size:] == tail[:size]
-        ),
+        (size for size in range(limit, 0, -1) if head[-size:] == tail[:size]),
         0,
     )
     whole = " ".join([*head, *tail[overlap:]])
+    sentence = _extended_sentence(old, whole, chunk)
     if index is not None:
-        seen.discard((chunk.path, text.casefold()))
-    key = (chunk.path, whole.casefold())
+        seen.discard((old.path, old.text.casefold()))
+    key = (old.path, whole.casefold())
     if len(whole.split()) < min_words or key in seen:
         if index is not None:
             del sentences[index]
-        return whole, None, line, chunk
+        return _Unfinished(sentence, None)
     seen.add(key)
-    sentence = Sentence(chunk.path, line, whole, chunk)
     if index is None:
         index = len(sentences)
         sentences.append(sentence)
     else:
         sentences[index] = sentence
-    return whole, index, line, chunk
-
+    return _Unfinished(sentence, index)

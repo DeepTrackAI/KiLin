@@ -14,6 +14,7 @@ from __future__ import annotations
 import unittest
 
 from kilin.tools._shared.sentences import split_sentences
+from tests.kilin.tools._shared._pdf_support import pdf_chunk
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -226,6 +227,10 @@ class TestSplitSentences(unittest.TestCase):
                         "previous examples, this case differs.",
                   line=1),
         ]
+        pages = [
+            pdf_chunk(page.identifier, page.text, page=number)
+            for number, page in enumerate(pages, start=2)
+        ]
         sentences = split_sentences(pages)
         texts = [s.text for s in sentences]
         self.assertIn(
@@ -259,6 +264,10 @@ class TestSplitSentences(unittest.TestCase):
                        "connections are strong. Next sentence here.",
                   line=1),
         ]
+        pages = [
+            pdf_chunk(page.identifier, page.text, page=number)
+            for number, page in enumerate(pages, start=1)
+        ]
         texts = [s.text for s in split_sentences(pages)]
         self.assertIn(
             "Although fewer in number, the long-range connections are "
@@ -283,6 +292,10 @@ class TestSplitSentences(unittest.TestCase):
                        f"\n\n{footer}4 / 23\n\n",
                   line=1),
         ]
+        pages = [
+            pdf_chunk(page.identifier, page.text, page=number)
+            for number, page in enumerate(pages, start=2)
+        ]
         texts = [s.text for s in split_sentences(pages)]
         self.assertIn(
             "This atlas should contain the names and labels of the brain "
@@ -302,6 +315,10 @@ class TestSplitSentences(unittest.TestCase):
             chunk("b", f"{caption}\nfor multiple comparison.\n\n"
                        "schizophrenia and bipolar disorder share genes. "
                        "Next sentence here."),
+        ]
+        passages = [
+            pdf_chunk(p.identifier, p.text, page=4, line=line)
+            for p, line in zip(passages, (1, 3))
         ]
         texts = [s.text for s in split_sentences(passages)]
         self.assertFalse(

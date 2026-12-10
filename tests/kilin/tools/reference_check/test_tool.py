@@ -35,6 +35,7 @@ from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
     assert_registry_entry,
 )
+from tests.kilin.tools._shared._pdf_support import pdf_chunk
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 PAPER = """Introduction
@@ -575,6 +576,10 @@ class TestReferenceCheckRun(unittest.TestCase):
                         "[23]. Unlike the previous examples, this case "
                         "differs."),
         )
+        pages = [
+            pdf_chunk(page.identifier, page.text, page=number)
+            for number, page in enumerate(pages, start=2)
+        ]
         sentences = split_sentences(pages, min_words=1)
         citing = next(
             sentence for sentence in sentences
