@@ -49,6 +49,34 @@ class TestSourceCoverage(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(asks_for_all_sources(question))
 
+    def test_code_wording_is_not_exhaustive(self):
+        # Reproduced in issue 217, and in the paper's code example.
+        for question in (
+            "Explain which functions call newest_entry, and what each of "
+            "them does with the entry it returns.",
+            "Explain which functions in answering.py call strip_thinking, "
+            "and why each of them needs to remove the model's reasoning.",
+            "Explain how each function works.",
+            "Explain how all of these classes work.",
+            "How does every caller handle the source of the error?",
+            "List all the source files.",
+            "Which tests cover the parser, and what does each of them "
+            "check?",
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(asks_for_all_sources(question))
+
+    def test_them_can_still_mean_the_documents(self):
+        for question in (
+            "Read the five papers and summarize each of them.",
+            "Which papers use fMRI data? Summarize all of them.",
+            "Summarize each of the papers.",
+            "Summarize each paper.",
+            "Explain what each paper says about the method.",
+        ):
+            with self.subTest(question=question):
+                self.assertTrue(asks_for_all_sources(question))
+
 
 class TestRequestedSourceCount(unittest.TestCase):
 

@@ -64,12 +64,37 @@ _DOCUMENTS: Final[str] = (
 _PLURAL_DOCUMENTS: Final[str] = (
     r"(?:papers|articles|studies|documents|sources|pdfs|works)"
 )
+# After "all", "each" or "every", "work" is usually the verb ("how each
+# function works"), so it names documents only after "across".
+_QUANTIFIED_DOCUMENTS: Final[str] = (
+    r"(?:papers?|articles?|stud(?:y|ies)|documents?|sources?|pdfs?)"
+)
 _ALL_SOURCES: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:all|each|every)\b(?:\W+\w+){{0,3}}?\W+{_DOCUMENTS}\b"
-    r"|\b(?:all|each|every one) of (?:them|these|those)\b"
+    # "each study", "every selected document", "each of the papers".
+    r"\b(?:each|every)(?:\s+(?:single|one))?"
+    r"(?:\s+of\s+(?:the|these|those|my|our))?\s+(?:[\w-]+\s+)?"
+    rf"{_QUANTIFIED_DOCUMENTS}\b"
+    # "all five project papers", "all indexed sources".
+    r"|\ball\b(?:\W+\w+){0,3}?\W+"
+    r"(?:papers|articles|studies|documents|sources|pdfs)\b"
     rf"|\bacross (?:the |these |those )?{_DOCUMENTS}\b"
     r"|\b(?:two|three|four|five|six|seven|eight|nine|ten|[1-9]\d?)\W+"
     rf"(?:\w+\W+)?{_PLURAL_DOCUMENTS}\b",
+    re.IGNORECASE,
+)
+_ALL_OF_THEM: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:all|each|every one) of (?:them|these|those)\b", re.IGNORECASE
+)
+_ANY_DOCUMENT: Final[re.Pattern[str]] = re.compile(
+    rf"\b{_QUANTIFIED_DOCUMENTS}\b", re.IGNORECASE
+)
+# Things a code question is about; "each of them" then means them (#217).
+_CODE_THINGS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:functions?|methods?|class(?:es)?|callers?|callees?|modules?|"
+    r"scripts?|variables?|parameters?|arguments?|tests?|fields?|"
+    r"attributes?|commands?|objects?|cells?|notebooks?|calls?|"
+    r"exceptions?|endpoints?|components?|packages?|librar(?:y|ies)|"
+    r"dependenc(?:y|ies)|tools?|files?)\b",
     re.IGNORECASE,
 )
 _EXHAUSTIVE_WORDS: Final[re.Pattern[str]] = re.compile(
@@ -88,14 +113,25 @@ def asks_for_all_sources(question: str) -> bool:
     Returns
     -------
     bool
-        Whether the question asks for complete source coverage. Questions
-        about a specific number of papers without an all-source modifier
-        are not exhaustive.
+        Whether the question asks for complete source coverage: "each
+        study", "every document", "all five papers", "across these works",
+        or "all of them" when "them" can be the sources. Questions about a
+        specific number of papers without an all-source modifier are not
+        exhaustive. "Each of them" in a question about code ("which
+        functions call x, and what each of them does") refers to the code,
+        unless the question also names documents; "work" after "all",
+        "each" or "every" is the verb ("how each function works").
 
     """
 
+    if not _EXHAUSTIVE_WORDS.search(question):
+        return False
+    if _ALL_SOURCES.search(question):
+        return True
     return bool(
-        _ALL_SOURCES.search(question) and _EXHAUSTIVE_WORDS.search(question)
+        _ALL_OF_THEM.search(question)
+        and (_ANY_DOCUMENT.search(question)
+             or not _CODE_THINGS.search(question))
     )
 
 

@@ -368,8 +368,15 @@ Card text is never answer evidence: answers cite original source chunks.
 Explicit requests for all sources ("all five papers", "each study",
 "across the articles") are recognized independently of source ranking
 by `retrievals/source_coverage.py`. Such requests activate exhaustive
-coverage for source-first answers; simply mentioning "two papers" does
-not request the entire collection. A paper named in a question is
+coverage for source-first answers, and an answer from several sources
+then covers each in turn, under its own heading; simply mentioning "two
+papers" does not request the entire collection. "All of them" or "each of
+them" counts only when "them" can be the sources: in a question about code
+("which functions call `x`, and what each of them does") it refers to the
+code, unless the question also names documents (issue 217). After "all",
+"each" or "every", "work" is the verb ("how each function works"), and
+"each" or "every" must stand next to the document noun ("each study",
+"each of the papers"). A paper named in a question is
 searched, not appended in full: code-oriented full-file expansion
 applies only to code files.
 
