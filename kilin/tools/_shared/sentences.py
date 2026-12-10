@@ -77,6 +77,17 @@ _STANDALONE_LINK: Final[re.Pattern[str]] = re.compile(
 _RUNNING_REPEATS: Final[int] = 3
 # Most words of a running head or footer.
 _RUNNING_WORDS: Final[int] = 15
+# A figure or table caption printed at the top of a page, between the
+# halves of a sentence that runs onto it ("Fig. 2. Standard ...",
+# "Figure 3:", "Table 1.", "Supplementary Fig. S2 |").
+_CAPTION: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Table|Scheme|Box)\.?\s*"
+    r"[A-Z]?\d+[a-z]?\s*[.:|]"
+)
+# A paragraph of a passage: text up to a blank line.
+_PARAGRAPH: Final[re.Pattern[str]] = re.compile(
+    r"\S.*?(?=\n\s*\n|\Z)", re.S
+)
 # A passage that ends a sentence: its last piece ends with ".", "!" or "?",
 # possibly followed by closing quotes or brackets.
 _ENDED: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'”’)\]]*\s*$")
@@ -134,6 +145,10 @@ def split_sentences(
         its broken start is otherwise left out. A sentence broken by a
         blank line or a page number ("of the\\n\\n13\\n\\nprotein",
         "accumulation\\n13\\n45,46 in") is joined, without the number.
+        A figure or table caption printed at the top of the next page,
+        between the halves of a sentence, does not break it: the sentence
+        is joined across the caption, and the caption's own sentences
+        follow it.
 
     """
 
@@ -156,7 +171,25 @@ def split_sentences(
     last_chunk: Chunk | None = None
     for chunk in chunks:
         lines = {line for path, line in running if path == chunk.path}
-        pieces = _pieces(chunk.text, lines)
+        text = chunk.text
+        captions: list[tuple[int, str]] = []
+        if chunk.path == previous and unfinished is not None:
+            top = _page_top(
+                text, lines,
+                last_chunk.text if last_chunk is not None else "",
+            )
+            if top is not None:
+                # Furniture and captions before the rest of the sentence:
+                # the captions are read on their own, after the sentence
+                # they interrupt; blanks keep offsets and line numbers.
+                start, end, rest = top
+                captions = _pieces(
+                    _blanked(text[:start]) + text[start:end]
+                    + _blanked(text[end:]),
+                    lines,
+                )
+                text = _blanked(text[:rest]) + text[rest:]
+        pieces = _pieces(text, lines)
         if chunk.path == previous and unfinished is not None:
             # Page furniture at the top of the passage, before the rest of
             # a sentence the passage before left unfinished.
@@ -191,9 +224,10 @@ def split_sentences(
             carried = (
                 unfinished if len(pieces) == 1 and not earlier else None
             )
-            pieces = pieces[1:]
+            pieces = captions + pieces[1:] if captions else pieces[1:]
         else:
             carried = None
+            pieces = captions + pieces
         # The unfinished sentence, when this passage repeats it whole.
         repeated = unfinished if chunk.path == previous else None
         previous = chunk.path
@@ -306,6 +340,95 @@ def _pieces(text: str, running: set[str]) -> list[tuple[int, str]]:
     if end < len(joined) and not _ENDED.search(joined[end - 1][1]):
         joined = joined[:end]
     return joined
+
+
+def _page_top(
+    text: str, running: set[str], before: str = ""
+) -> tuple[int, int, int] | None:
+    """Find what a page prints before the rest of a sentence.
+
+    Parameters
+    ----------
+    text: str
+        A passage that starts a page after an unfinished sentence.
+    running: set[str]
+        The file's running heads and footers (``_line_key``).
+    before: str, optional
+        The passage before, to recognize an overlap. Defaults to ``""``.
+
+    Returns
+    -------
+    tuple[int, int, int] | None
+        For a passage that opens with paragraphs of page furniture (a
+        running head, a page number), if any, and figure or table
+        captions (with
+        the paragraphs a caption goes on into when a blank line breaks
+        it, and a lone link printed under it), and then a paragraph that
+        goes on from a sentence (a
+        lowercase word, or a citation marker and then one): the start
+        and end offsets of the captions and the offset where the sentence
+        goes on. None without a caption (page furniture alone is handled
+        by ``_pieces``), when the paragraph
+        after does not go on from a sentence, or when the first caption
+        line is already in the passage before: the passage then overlaps
+        it inside a caption, and the unfinished sentence is the
+        caption's own.
+
+    """
+
+    paragraphs = [
+        (match.start(), match.group()) for match in _PARAGRAPH.finditer(text)
+    ]
+    index = 0
+    while index < len(paragraphs) and _furniture(
+        paragraphs[index][1], running
+    ):
+        index += 1
+    first = index
+    while index < len(paragraphs) and _CAPTION.match(paragraphs[index][1]):
+        index += 1
+        # A caption broken by a blank line goes on in the next paragraph
+        # ("... on the FA" and "results, which thickens ..."): that
+        # paragraph is the caption's, not the interrupted sentence's.
+        while (
+            index < len(paragraphs)
+            and not _ENDED.search(paragraphs[index - 1][1])
+            and _CONTINUES.match(paragraphs[index][1])
+        ):
+            index += 1
+        # The figure's own link printed under it (PLOS: a lone
+        # "https://doi.org/....g001") belongs to the caption too.
+        while index < len(paragraphs) and _STANDALONE_LINK.fullmatch(
+            paragraphs[index][1].strip()
+        ):
+            index += 1
+    # Page tops with furniture only are left to ``_pieces``.
+    if first == index or index == len(paragraphs):
+        return None
+    opening = _line_key(paragraphs[first][1].splitlines()[0])
+    if opening and opening in _line_key(before):
+        return None
+    if not _CONTINUES.match(paragraphs[index][1]):
+        return None
+    return paragraphs[first][0], paragraphs[index][0], paragraphs[index][0]
+
+
+def _blanked(text: str) -> str:
+    """Return text as blanks, keeping its line breaks.
+
+    Parameters
+    ----------
+    text: str
+        Part of a passage.
+
+    Returns
+    -------
+    str
+        The same length of spaces, with ``text``'s line breaks.
+
+    """
+
+    return re.sub(r"[^\n]", " ", text)
 
 
 def _furniture(text: str, running: set[str], *, blank: bool = False) -> bool:

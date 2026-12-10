@@ -212,6 +212,102 @@ class TestSplitSentences(unittest.TestCase):
             "Software ran on Numpy90 for data handling and analysis91.",
             texts,
         )
+    def test_caption_between_the_halves_of_a_sentence(self) -> None:
+        # Reproduced in issue 213 (tiunn26braph2.pdf, pages 3 and 4).
+        head = "I.-u. Tiunn et al.\n\nSoftwareX 35 (2026) 102791\n\n"
+        pages = [
+            chunk("p2", f"{head}Second page text here.\n\n"),
+            chunk("p3", f"{head}The third case study builds a "
+                        "distribution. The results of this study\n\n"),
+            chunk("p4", f"{head}Fig. 2. Standard BRAPH 2 distribution. "
+                        "a An analysis pipeline. All results can be\n"
+                        "reproduced with the provided files.\n\n"
+                        "were recently published [23]. Unlike the "
+                        "previous examples, this case differs.",
+                  line=1),
+        ]
+        sentences = split_sentences(pages)
+        texts = [s.text for s in sentences]
+        self.assertIn(
+            "The results of this study were recently published [23].",
+            texts,
+        )
+        self.assertNotIn("were recently published [23].", texts)
+        # The caption's own sentences are kept, after the joined one.
+        self.assertIn(
+            "All results can be reproduced with the provided files.", texts
+        )
+        joined = texts.index(
+            "The results of this study were recently published [23]."
+        )
+        self.assertLess(
+            joined,
+            texts.index(
+                "All results can be reproduced with the provided files."
+            ),
+        )
+        self.assertEqual(sentences[joined].chunk.identifier, "p3")
+
+    def test_caption_broken_by_a_blank_line_keeps_its_end(self) -> None:
+        pages = [
+            chunk("a", "Article\n\nFirst page has text. Second page "
+                       "has text.\n\n"),
+            chunk("b", "Article\n\nAlthough fewer in number, the\n\n"),
+            chunk("c", "Article\n\nFig. 1 | Fitting the model. h Errors "
+                       "in model fit, grouped\n\nby whether the model "
+                       "predicts held-out scans.\n\nlong-range "
+                       "connections are strong. Next sentence here.",
+                  line=1),
+        ]
+        texts = [s.text for s in split_sentences(pages)]
+        self.assertIn(
+            "Although fewer in number, the long-range connections are "
+            "strong.",
+            texts,
+        )
+        # The caption's end stays with the caption.
+        self.assertTrue(any(
+            "grouped by whether the model predicts held-out scans." in text
+            for text in texts
+        ))
+
+    def test_figure_link_under_a_caption_is_the_caption_s(self) -> None:
+        footer = "PLOS ONE | https://doi.org/10.1371/x August 1, 2017\n\n"
+        pages = [
+            chunk("a", f"Some text here.\n\n{footer}2 / 23\n\n"),
+            chunk("b", "This atlas should contain the names and labels"
+                       f"\n\n{footer}3 / 23\n\n"),
+            chunk("c", "Fig 1. Overview of the software. It has layers."
+                       "\n\nhttps://doi.org/10.1371/x.g001\n\n"
+                       "of the brain regions as well. Next sentence here."
+                       f"\n\n{footer}4 / 23\n\n",
+                  line=1),
+        ]
+        texts = [s.text for s in split_sentences(pages)]
+        self.assertIn(
+            "This atlas should contain the names and labels of the brain "
+            "regions as well.",
+            texts,
+        )
+
+    def test_passage_overlapping_inside_a_caption_is_not_joined(
+        self,
+    ) -> None:
+        # The passage repeats the caption's start: the unfinished sentence
+        # is the caption's own, and the text after it is not its end.
+        caption = ("Supplementary Fig. 7. D-E tSNE plot of clusters. We "
+                   "calculated FDR to account")
+        passages = [
+            chunk("a", f"Body text here.\n\n{caption}\n"),
+            chunk("b", f"{caption}\nfor multiple comparison.\n\n"
+                       "schizophrenia and bipolar disorder share genes. "
+                       "Next sentence here."),
+        ]
+        texts = [s.text for s in split_sentences(passages)]
+        self.assertFalse(
+            any("to account schizophrenia" in text for text in texts)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

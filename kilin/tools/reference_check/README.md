@@ -36,8 +36,10 @@ For "check the references of the Smith paper", the tool:
    and superscripts in PDFs, confirmed by the printed font size and
    raised position (exponents in formulas and subscripts are left out).
    Papers using only written-out numbered references are recognized.
-   A sentence broken by a page break (page number, footer, running head)
-   is joined first; a superscript marker broken over two lines
+   A sentence broken by a page break (page number, footer, running head,
+   or a figure or table caption printed at the top of the next page) is
+   joined first, and the caption's own sentences are still read; a
+   superscript marker broken over two lines
    ("accumulation⁵⁹⁻" / "⁶¹") is read whole when the rest is printed small
    at the start of the next line; and a count in parentheses before a
    superscript ("high (3)⁴⁵,⁴⁶") is not taken for a function argument.
