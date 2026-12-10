@@ -210,6 +210,25 @@ TRACE_EVENT_LLM_CALL_OUTPUT: Final[str] = "llm.call.output"
 TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS: Final[str] = "llm.call.output.tokens"
 TRACE_EVENT_PROGRESS_UPDATED: Final[str] = "progress.updated"
 
+# Seconds between rewrites of progress and answer-activity events.
+_READABLE_INTERVAL: Final[float] = 0.5
+# The shared project trace keeps every session of the workspace, so a
+# rewrite reads and writes the whole file: rewriting it after every event
+# made each event cost more as the project aged (issue 223). It is
+# rewritten at these checkpoints, after each user action in the desktop
+# app (``gui.*`` events), on failures, and otherwise at most this often;
+# ``flush`` and ``close`` write whatever is pending.
+_PROJECT_REWRITE_INTERVAL: Final[float] = 2.0
+_PROJECT_CHECKPOINTS: Final[frozenset[str]] = frozenset({
+    "trace.started",
+    "trace.closed",
+    "session.ready",
+    "session.closed",
+    "indexing.completed",
+    "gui.project.open.completed",
+    "gui.project.closed",
+})
+
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _EXACT_CONTENT_SECTIONS = {
     "chunks_artifact": (
@@ -1259,10 +1278,15 @@ class TraceLogger:
         Notes
         -----
         Progress updates and answer-activity starts share one bounded
-        rewrite interval; other events rewrite immediately. The checkpoint
-        flushes all queued events. OSError propagates to emit, which applies
-        the configured failure policy. The event remains in memory when
-        writing fails.
+        rewrite interval; other events rewrite immediately, except in the
+        project trace, which is rewritten only at checkpoints (session
+        ready or closed, indexing completed, trace closed), after each
+        desktop-app action (``gui.*``), on failed events, and otherwise at
+        most every ``_PROJECT_REWRITE_INTERVAL``
+        seconds. Snapshot publications under a project lease are written
+        at once. The checkpoint flushes all queued events. OSError
+        propagates to emit, which applies the configured failure policy.
+        The event remains in memory when writing fails.
 
         """
 
@@ -1270,13 +1294,24 @@ class TraceLogger:
         self._pending_events = True
         now = perf_counter()
         event_type = str(event["event_type"])
-        if (
-            event_type not in (
-                TRACE_EVENT_PROGRESS_UPDATED,
-                TRACE_EVENT_ANSWER_ACTIVITY,
+        elapsed = now - self._last_readable_write
+        if self.scope == "project" and publish_project is None:
+            due = (
+                event_type in _PROJECT_CHECKPOINTS
+                or event_type.startswith("gui.")
+                or event.get("status") == "failed"
+                or event_type.endswith((".failed", ".error"))
+                or elapsed >= _PROJECT_REWRITE_INTERVAL
             )
-            or now - self._last_readable_write >= 0.5
-        ):
+        else:
+            due = publish_project is not None or (
+                event_type not in (
+                    TRACE_EVENT_PROGRESS_UPDATED,
+                    TRACE_EVENT_ANSWER_ACTIVITY,
+                )
+                or elapsed >= _READABLE_INTERVAL
+            )
+        if due:
             if publish_project is None:
                 self._write_readable_trace()
             else:

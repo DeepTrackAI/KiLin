@@ -299,10 +299,17 @@ completed, idle project, this writes `gui.project.closed` and the closing
 fails or the window must forcibly terminate an unresponsive engine, these
 closing events may be absent. The trace retains events already written
 before termination. A mid-turn exit can leave an operation without
-a completion/failure event; reopening numbers later turns above it. Events
-other than throttled progress and answer-activity updates rewrite the file
-as they are emitted,
-but unwritten events cannot be recovered. Do not infer a successful answer
+a completion/failure event; reopening numbers later turns above it. In a
+conversation trace, events other than throttled progress and answer-activity
+updates rewrite the file as they are emitted. The shared project trace
+(`project.json`) keeps every session of the workspace, so each rewrite reads
+and writes the whole file; it is rewritten at checkpoints instead
+(`trace.started`, `session.ready`, `indexing.completed`, `session.closed`,
+`trace.closed`), after each desktop-app action (`gui.*` events), on failed
+events, and otherwise at most every two seconds, so opening a project does
+not slow down as its trace grows (issue 223). A forced termination can
+therefore lose the last two seconds of project events. Unwritten events
+cannot be recovered. Do not infer a successful answer
 from the mere presence of a traced turn operation.
 
 An answer that **fails before its checkpoint** adds no turn; the GUI shows
