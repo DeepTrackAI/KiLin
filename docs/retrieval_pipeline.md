@@ -407,8 +407,14 @@ into it, does not name `configuration.md`, and "the config file" does not
 name `config.py`. An author-year citation or an author name ("Smith's
 paper") names only documents, never code or notebooks: code files are named
 after what they do, so "a tool's output" does not select `tool_runner.py`
-(issue 222). Explicit names affect final scope resolution, so weak
-matches could incorrectly narrow or prioritize the search.
+(issue 222). Questions for intents that prefer source code read no author
+names at all, so "a tool's output" does not select `docs/tool_packages.md`
+either. A word counts as an author name only when it has a year
+("lee25"), is a capitalized possessive ("Smith's"), or is followed by a
+document noun ("smith paper", "smith's review"); a lowercase possessive
+("a model's output") and a part of an identifier ("model" in
+`download_model`) do not. Explicit names affect final scope resolution,
+so weak matches could incorrectly narrow or prioritize the search.
 
 Which document a follow-up means (`document_scope` in
 `tools/_shared/choose_document.py`) is decided by its wording when that is

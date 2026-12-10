@@ -166,6 +166,21 @@ class TestDocumentPathMatching(unittest.TestCase):
                            authors=True),
             [code[2]],
         )
+        # Documentation named after what it covers is not selected by
+        # ordinary words either: these are the questions of the paper's
+        # code example, in KíLín's own repository.
+        docs = [Path("docs/tool_packages.md"),
+                Path("docs/model_management.md"), Path("kilin/rag.py")]
+        for question in (
+            "Explain how save_output_file writes a tool's output into the "
+            "project without overwriting an existing file.",
+            "Explain how download_model reports download progress to its "
+            "caller, and where the downloaded model files are stored.",
+        ):
+            with self.subTest(question=question[:40]):
+                self.assertEqual(
+                    dr.named_paths(question, docs, authors=True), []
+                )
         # In a mixed project, the author name selects only the document.
         mixed = code + [Path("papers/smith2020.pdf")]
         self.assertEqual(
@@ -262,6 +277,25 @@ class TestDocumentPathMatching(unittest.TestCase):
             ("What does the hinton paper claim?", [papers[3]]),
             ("Compare the configuration methods described across the "
              "papers.", []),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, papers, authors=True), expected
+                )
+
+    def test_author_use_needs_a_name_or_a_document_noun(self) -> None:
+        """Possessives and identifiers are read as names only when apt.
+
+        """
+        papers = [Path("papers/smith_review.pdf"),
+                  Path("papers/model_survey.pdf")]
+        for question, expected in (
+            ("Summarize Smith's findings.", [papers[0]]),
+            ("summarize smith\u2019s review", [papers[0]]),
+            ("What does the smith paper report?", [papers[0]]),
+            ("How does the smith model handle noise?", []),
+            ("How is a model's output checked?", []),
+            ("Why does load_model report errors?", []),
         ):
             with self.subTest(question=question):
                 self.assertEqual(

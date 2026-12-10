@@ -5108,7 +5108,11 @@ class RAGSession:
         ))))
         # Include unavailable selected operands (and known removed paths)
         # in naming, so an unavailable target does not become project-wide.
-        named = named_paths(request.question, known, authors=True)
+        # Code is named after what it does, so code questions read no
+        # author names ("a tool's output" is not a paper by Tool, #222).
+        named = named_paths(
+            request.question, known, authors=not intent.prefer_source_code
+        )
         if any(path not in selected for path in named):
             raise SourceViewConflict("Named source is no longer selected.")
         # An explicit physical operand may be a dependent file even in a
