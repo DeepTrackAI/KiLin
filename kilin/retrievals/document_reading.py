@@ -360,11 +360,13 @@ def named_paths(
         of file, see ``_names_stem``); otherwise,
         with ``authors``, by a name that starts an author-year file stem
         ("smith", "Smith's paper", or "smith20" for ``smith2020.pdf``;
-        "lee25" for ``lee25networks.pdf``). A stem without digits
-        (``smith_review.pdf``) is matched by an author name only when the
-        question uses the word as one: possessive, or followed by a
-        document noun ("Smith's", "smith paper"). Matching ignores case
-        and needs a boundary on both sides.
+        "lee25" for ``lee25networks.pdf``). Author names match only
+        documents (``.pdf``, ``.md``, ``.docx``, ...), never code or
+        notebooks: "a tool's output" does not select ``tool_runner.py``.
+        A stem without digits (``smith_review.pdf``) is matched by an
+        author name only when the question uses the word as one:
+        possessive, or followed by a document noun ("Smith's", "smith
+        paper"). Matching ignores case and needs a boundary on both sides.
 
     """
 
@@ -393,10 +395,13 @@ def named_paths(
     # used as an author name, so ordinary words ("the source folder") do
     # not select a file.
     cited = {word for word in words if _cites_author(text, word)}
+    # Code files are named after what they do, not who wrote them, so a
+    # word of the question ("tool's", "model") never names one (#222).
     return [
         path
         for path in paths
-        if _starts_stem(
+        if path.suffix.casefold() in _DOCUMENT_SUFFIXES
+        and _starts_stem(
             path.stem,
             words if any(c.isdigit() for c in path.stem) else cited,
         )

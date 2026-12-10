@@ -126,6 +126,53 @@ class TestDocumentPathMatching(unittest.TestCase):
             [Path("papers/smith2020.pdf")],
         )
 
+    def test_author_names_never_select_code_files(self) -> None:
+        """Words read as author names do not limit the search to code.
+
+        Reproduced in issue 222: "a tool's output" selected the
+        ``tool_*`` modules and "the downloaded model files" the
+        ``model_*`` modules, leaving out the functions asked about.
+
+        """
+        code = [
+            Path("mini_app/__init__.py"),
+            Path("mini_app/tool_registry.py"),
+            Path("mini_app/tool_runner.py"),
+            Path("mini_app/tool_settings.py"),
+            Path("mini_app/outputs.py"),
+            Path("mini_app/model_catalog.py"),
+            Path("mini_app/model_loader.py"),
+            Path("mini_app/hub.py"),
+            Path("notebooks/smith2020_analysis.ipynb"),
+            Path("scripts/lee25_fit.py"),
+        ]
+        for question in (
+            "Explain how save_output_file writes a tool's output into the "
+            "project without overwriting an existing file.",
+            "Explain how download_model reports download progress to its "
+            "caller, and where the downloaded model files are stored.",
+            "Explain how save_output_file writes an output file into the "
+            "project without overwriting an existing file.",
+            "What does Smith's analysis compute?",
+            "Run the lee25 fit.",
+        ):
+            with self.subTest(question=question[:40]):
+                self.assertEqual(
+                    dr.named_paths(question, code, authors=True), []
+                )
+        # Code is still named by its file name or a marked stem.
+        self.assertEqual(
+            dr.named_paths("What does tool_runner.py do?", code,
+                           authors=True),
+            [code[2]],
+        )
+        # In a mixed project, the author name selects only the document.
+        mixed = code + [Path("papers/smith2020.pdf")]
+        self.assertEqual(
+            dr.named_paths("Summarize Smith's paper", mixed, authors=True),
+            [Path("papers/smith2020.pdf")],
+        )
+
     def test_plain_word_stems_need_a_file_marker(self) -> None:
         """A plain-word stem names its file only when marked as one.
 

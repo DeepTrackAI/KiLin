@@ -404,7 +404,10 @@ documents ("the hinton paper", "the architecture document"), "notebook" for
 notebooks, "module" or "script" for other files ("the chat module"). "File"
 is not enough: "the configuration file" in a question, or in text pasted
 into it, does not name `configuration.md`, and "the config file" does not
-name `config.py`. Explicit names affect final scope resolution, so weak
+name `config.py`. An author-year citation or an author name ("Smith's
+paper") names only documents, never code or notebooks: code files are named
+after what they do, so "a tool's output" does not select `tool_runner.py`
+(issue 222). Explicit names affect final scope resolution, so weak
 matches could incorrectly narrow or prioritize the search.
 
 Which document a follow-up means (`document_scope` in
