@@ -368,10 +368,32 @@ Card text is never answer evidence: answers cite original source chunks.
 Explicit requests for all sources ("all five papers", "each study",
 "across the articles") are recognized independently of source ranking
 by `retrievals/source_coverage.py`. Such requests activate exhaustive
-coverage for source-first answers; simply mentioning "two papers" does
-not request the entire collection. A paper named in a question is
-searched, not appended in full: code-oriented full-file expansion
-applies only to code files.
+coverage for source-first answers. The quantifier must apply to the
+document noun, allowing common modifiers ("each relevant peer-reviewed
+paper", "all the works"). Quantified entities ("all functions in the
+sources", "each study participant") do not request exhaustive document
+coverage. "Two papers" or "across the five papers" specifies a bounded
+document count unless there is also a document quantifier. Non-document
+uses such as "two sources of error" do not count as documentary subsets.
+Filename tokens and backticked literals are not natural-language cues.
+
+For "all of them" or "each of them", a preceding explicit question
+target takes precedence over incidental mentions: "which functions read
+documents, and what each of them does" concerns functions, not documents.
+With no recognized antecedent, ordinary documentary follow-ups retain
+the implicit-document behavior; intents with `prefer_source_code = true`
+do not assume that an unresolved pronoun refers to documents. Explicit
+document requests remain valid for those intents. This is a conservative
+English wording heuristic, not general grammatical or cross-turn
+coreference resolution. It does not introduce another model call.
+
+The exhaustive-request decision is shared by scope widening, exhaustive
+coverage and ungrouped answer formatting. Numeric subsets still request
+per-document treatment without switching to exhaustive mode. For such
+documentary requests, an ungrouped answer with multiple represented sources
+receives an instruction to cite numbered evidence under each source heading.
+Headings are not citations. A paper named in a question is searched, not
+appended in full: code-oriented full-file expansion applies only to code files.
 
 A file is named in a question (`named_paths` in
 `retrievals/document_reading.py`) by its path, its file name, a stem that
