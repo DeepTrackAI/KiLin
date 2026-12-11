@@ -404,17 +404,28 @@ documents ("the hinton paper", "the architecture document"), "notebook" for
 notebooks, "module" or "script" for other files ("the chat module"). "File"
 is not enough: "the configuration file" in a question, or in text pasted
 into it, does not name `configuration.md`, and "the config file" does not
-name `config.py`. An author-year citation or an author name ("Smith's
-paper") names only documents, never code or notebooks: code files are named
-after what they do, so "a tool's output" does not select `tool_runner.py`
-(issue 222). Questions for intents that prefer source code read no author
-names at all, so "a tool's output" does not select `docs/tool_packages.md`
-either. A word counts as an author name only when it has a year
-("lee25"), is a capitalized possessive ("Smith's"), or is followed by a
-document noun ("smith paper", "smith's review"); a lowercase possessive
-("a model's output") and a part of an identifier ("model" in
-`download_model`) do not. Explicit names affect final scope resolution,
-so weak matches could incorrectly narrow or prioritize the search.
+name `config.py`. Author-prefix inference (issue 222) matches only
+documents, never code files or notebooks. For stems without digits, a
+candidate counts as an author name when it includes digits ("lee25"),
+starts with a capital letter in a possessive ("Smith's", "SMITH's",
+"McDonald's"), or precedes a document noun ("smith paper", "smith's
+review"). Existing bare-author matching for stems containing digits
+("smith" for `smith2020.pdf`) remains available when inference is enabled;
+it does not establish that a filename actually contains an author and year.
+Author candidates must be complete tokens, not parts of numeric,
+underscore-separated or dotted identifiers ("model" in `download_model`,
+`model2024_loader` or `package.model`).
+
+Ordinary RAG intents with `prefer_source_code = true` disable author-prefix
+inference throughout source-scope resolution, including earlier-turn
+questions and fallback search. This prevents incidental words such as
+"model" or "tool's" from selecting unrelated documentation with versioned
+filenames. Explicit paths, filenames, marked stems, source-card descriptions
+and earlier evidence remain available; the accepted source view still
+determines which files are eligible. Other intents and document-oriented
+tools retain the default author-matching behavior. Explicit names affect
+final scope resolution, so weak matches could incorrectly narrow or
+prioritize the search.
 
 Which document a follow-up means (`document_scope` in
 `tools/_shared/choose_document.py`) is decided by its wording when that is

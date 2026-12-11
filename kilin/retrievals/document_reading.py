@@ -363,7 +363,8 @@ def named_paths(
         "lee25" for ``lee25networks.pdf``). Author names match only
         documents (``.pdf``, ``.md``, ``.docx``, ...), never code or
         notebooks: "a tool's output" does not select ``tool_runner.py``.
-        Parts of identifiers are not names ("model" in ``download_model``).
+        Author candidates must be complete words, not identifier parts
+        ("model" in ``download_model`` or ``package.model``).
         A stem without digits (``smith_review.pdf``) is matched by an
         author name only when the question uses the word as one: see
         ``_cites_author``. Matching ignores case and needs a boundary on
@@ -391,9 +392,11 @@ def named_paths(
 
     # Candidate author names: words of three or more letters, optionally
     # followed by digits ("lee25"), that are not part of an identifier
-    # ("model" in download_model).
+    # ("model" in download_model). Include digits in the end boundary
+    # so backtracking cannot extract a shorter numeric identifier prefix.
+    # A dot followed by a word character is qualification, not punctuation.
     words = set(
-        re.findall(r"(?<![a-z0-9_])[a-z]{3,}\d*(?![a-z_])", text)
+        re.findall(r"(?<![\w.])[a-z]{3,}\d*(?!\w|\.\w)", text)
     )
     # A stem without a year ("source_pipeline") is matched only by a word
     # used as an author name, so ordinary words ("the source folder") do
@@ -480,23 +483,31 @@ def _cites_author(text: str, word: str, question: str = "") -> bool:
     -------
     bool
         True when the word has digits; is a capitalized possessive
-        ("Smith's"); or is followed, possibly after "'s" or "et al", by a
-        document noun such as "paper", "article", or "study" ("smith
-        paper", "smith's review", "lee et al. review"). A lowercase
-        possessive alone ("a tool's output") is an ordinary word.
+        ("Smith's", "SMITH's", "McDonald's"); or is followed, possibly
+        after "'s" or "et al", by a document noun such as "paper",
+        "article", or "study" ("smith paper", "smith's review",
+        "lee et al. review"). A lowercase possessive alone
+        ("a tool's output") is an ordinary word.
 
     """
 
     if any(character.isdigit() for character in word):
         return True
     possessive = r"(?:'s|\u2019s)"
-    capital = rf"(?<![A-Za-z0-9_]){re.escape(word.capitalize())}"
-    if re.search(rf"{capital}{possessive}(?![a-z])", question):
+    name = rf"(?<![\w.]){re.escape(word)}(?!\w|\.\w)"
+    # Inspect the original token instead of constructing a particular
+    # spelling of the author name (for example, McDonald or SMITH).
+    if any(
+        match.group(0)[0].isupper()
+        for match in re.finditer(
+            rf"{name}{possessive}(?!\w|\.\w)", question, re.IGNORECASE
+        )
+    ):
         return True
-    name = rf"(?<![a-z0-9_]){re.escape(word)}"
     return bool(
         re.search(
-            rf"{name}(?:{possessive}|\s+et\s+al\.?)?\s+{_DOCUMENT_NOUNS}",
+            rf"{name}(?:{possessive}|\s+et\s+al\.?)?\s+"
+            rf"{_DOCUMENT_NOUNS}(?!\w|\.\w)",
             text,
         )
     )
@@ -557,7 +568,7 @@ def _mentions(text: str, name: str) -> bool:
     """
 
     return bool(
-        re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", text)
+        re.search(rf"(?<![\w.]){re.escape(name)}(?!\w|\.\w)", text)
     )
 
 

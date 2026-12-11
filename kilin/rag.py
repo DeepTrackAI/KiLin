@@ -2445,6 +2445,7 @@ class RAGSession:
                             chunk.path for chunk in self.chunks
                         )),
                         self._card_metadata(),
+                        authors=not intent.prefer_source_code,
                     )
                     if (source_limits is not None
                             and source_limits.coverage == COVERAGE_EXHAUSTIVE
@@ -5131,6 +5132,7 @@ class RAGSession:
         scope, _ = document_scope(
             request, self._ask_router if route_scope else _all_documents,
             list(known), self._card_metadata(view=project_view),
+            authors=not intent.prefer_source_code,
         )
         if named and not set(named) <= set(scope):
             # An unresolved comparison target must not erase the known
