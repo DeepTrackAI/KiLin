@@ -2416,10 +2416,14 @@ class RAGSession:
                 source_report: dict[str, object] = {}
                 if intent.grouped and not live_workspace:
                     raise ValueError("Grouping requires a prepared workspace.")
+                all_sources = asks_for_all_sources(
+                    question,
+                    allow_implicit_documents=not intent.prefer_source_code,
+                )
                 if (intent.retrieval_strategy
                         == RETRIEVAL_STRATEGY_SOURCE_FIRST):
                     source_limits = intent.source_limits()
-                    if asks_for_all_sources(question):
+                    if all_sources:
                         source_limits = replace(
                             source_limits, coverage=COVERAGE_EXHAUSTIVE
                         )
@@ -2444,7 +2448,7 @@ class RAGSession:
                     )
                     if (source_limits is not None
                             and source_limits.coverage == COVERAGE_EXHAUSTIVE
-                            and asks_for_all_sources(question)
+                            and all_sources
                             and len(scope) == 1):
                         scope = ()
                     scope_mode = (
@@ -3027,6 +3031,7 @@ class RAGSession:
                     resolved_guidance,
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
+                    allow_implicit_documents=not intent.prefer_source_code,
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
                 trace.emit(
@@ -5127,7 +5132,10 @@ class RAGSession:
             # An unresolved comparison target must not erase the known
             # operand. Ineligible explicit documentary targets fail below.
             scope = named
-        if asks_for_all_sources(request.question) and not named:
+        if not named and asks_for_all_sources(
+            request.question,
+            allow_implicit_documents=not intent.prefer_source_code,
+        ):
             scope = ()
         if not scope:
             return project_view
@@ -8721,6 +8729,7 @@ def _answer_prompt(
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
     groups: Sequence[SourceGroupCoverage] = (),
+    allow_implicit_documents: bool = True,
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -8743,6 +8752,9 @@ def _answer_prompt(
     groups: Sequence[SourceGroupCoverage], optional
         Selected logical groups with actual physical evidence representation.
         Defaults to empty, preserving the ungrouped prompt.
+    allow_implicit_documents: bool, optional
+        Assume documents for otherwise unresolved plural pronouns.
+        Defaults to ``True``; disabled for source-code-oriented intents.
 
     Returns
     -------
@@ -8834,7 +8846,9 @@ def _answer_prompt(
     )
     if isinstance(guidance, str) and guidance.strip():
         sections[-1] += " " + guidance.strip()
-    per_source = "" if groups else _per_source_instruction(question, evidence)
+    per_source = "" if groups else _per_source_instruction(
+        question, evidence, allow_implicit_documents=allow_implicit_documents,
+    )
     if per_source:
         sections[-1] += " " + per_source
     if memory_hits:
@@ -8897,7 +8911,8 @@ def _group_answer_instruction(
 
 
 def _per_source_instruction(
-    question: str, evidence: Sequence[Evidence]
+    question: str, evidence: Sequence[Evidence], *,
+    allow_implicit_documents: bool = True,
 ) -> str:
     """Ask for each source in turn when the question is about several.
 
@@ -8907,6 +8922,9 @@ def _per_source_instruction(
         The user's question.
     evidence: Sequence[Evidence]
         The numbered evidence.
+    allow_implicit_documents: bool, optional
+        Assume documents for otherwise unresolved plural pronouns.
+        Defaults to ``True``.
 
     Returns
     -------
@@ -8914,14 +8932,18 @@ def _per_source_instruction(
         For a question about every source ("all the papers") or a number
         of them ("the five articles"), with evidence from at least two
         sources: an instruction naming those sources and asking for each in
-        turn, saying plainly when one is not relevant or not covered;
-        otherwise empty.
+        turn with numbered evidence citations, saying plainly when one
+        is not relevant or not covered; otherwise empty.
 
     """
 
     sources = list(dict.fromkeys(item.path for item in evidence))
     count = requested_source_count(question)
-    if len(sources) < 2 or not (count >= 2 or asks_for_all_sources(question)):
+    if len(sources) < 2 or not (
+        count >= 2 or asks_for_all_sources(
+            question, allow_implicit_documents=allow_implicit_documents,
+        )
+    ):
         return ""
     basenames = [path.name for path in sources]
     labels = [
@@ -8931,7 +8953,9 @@ def _per_source_instruction(
     return (
         f"The question is about several documents; the evidence comes from "
         f"{len(sources)}: {', '.join(labels)}. Cover each of them in turn, "
-        "under a short heading naming it, and say plainly when one is not "
+        "under a short heading naming it. Cite the numbered evidence "
+        "immediately after the claims it supports under each heading; "
+        "the heading is not a citation. Say plainly when a source is not "
         "relevant to the question or the evidence does not cover it."
     )
 
