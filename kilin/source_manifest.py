@@ -476,7 +476,7 @@ def _binding(project: QAProject) -> SourceRoot:
 
 
 def _selected(project: QAProject) -> tuple[str, ...]:
-    """Resolve the complete selected inventory without reading source bytes.
+    """Resolve the selected inventory without extracting source documents.
 
     Parameters
     ----------

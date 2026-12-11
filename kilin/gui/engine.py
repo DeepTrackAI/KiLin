@@ -165,6 +165,7 @@ from kilin.workspace import (
     default_workspace_path,
     find_source_changes,
     preview_project_sources,
+    _filter_source_formats,
     remove_workspace_sources,
     sync_project_sources,
 )
@@ -221,6 +222,7 @@ from kilin.repository_reason_codes import (
     SELECTION_REASON_CODES,
     SELECTION_REASON_EMPTY_FILE,
     SELECTION_REASON_FILE_TOO_LARGE,
+    SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
 )
 from kilin.runtime import (
     BACKEND_AUTO,
@@ -229,6 +231,7 @@ from kilin.runtime import (
     choose_backend,
 )
 from kilin.sources import read_repository_files
+from kilin.sources.sources import _unsupported_format_reason
 from kilin.tools import (
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_CHOICES,
@@ -1943,7 +1946,7 @@ class ChatEngine:
         or loading models. Oversized files are reported separately for frontend
         selection/limit adjustment. Directory selection uses the repository
         scanner. Direct files bypass name and suffix filters while retaining
-        size limits. Errors become frontend events.
+        size and source-format checks. Errors become frontend events.
 
         """
 
@@ -1965,8 +1968,11 @@ class ChatEngine:
                         reason = "larger than the file-size limit"
                         reason_code = SELECTION_REASON_FILE_TOO_LARGE
                     else:
-                        reason = None
-                        reason_code = None
+                        reason = _unsupported_format_reason(source)
+                        reason_code = (
+                            SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+                            if reason is not None else None
+                        )
                     files = [] if reason else [source.name]
                     skipped = (
                         []
@@ -1996,6 +2002,7 @@ class ChatEngine:
                         raise ValueError(
                             f"Could not scan every file in {source}"
                         )
+                    report = _filter_source_formats(report)
                     files = report["selected_files"]
                     skipped = [
                         {
@@ -2405,6 +2412,9 @@ class ChatEngine:
             preferences=_preference_payload(),
             usage=self._usage_totals(),
             index_status=session.index_status,
+            skipped_source_formats=list(getattr(
+                session, "skipped_source_formats", (),
+            )),
             turns=_turn_payloads(session.turns),
             workspace_files=list_project_files(project),
             retrieval_count=(

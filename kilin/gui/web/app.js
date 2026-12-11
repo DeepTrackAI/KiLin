@@ -60,6 +60,7 @@ const expandedFolders = new Set();
 const collapsedWorkspaceFolders = new Set();
 // Paths shown in the workspace tree, to warn before replacing files.
 let workspacePaths = new Set();
+let skippedSourceFormats = new Set();
 // The user's last show/hide choice for the side panels; null before any.
 let sidePanelChoice = null;
 // The Settings tab shown when Settings open; kept while KíLín runs.
@@ -3657,12 +3658,15 @@ function renderWorkspace(paths) {
   host.replaceChildren();
   // The core lists every file; the tree leaves out conversation locks.
   const root = fileTree(paths.filter(shownInWorkspace));
+  const reasons = Object.fromEntries([...skippedSourceFormats].map(
+    (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
+  ));
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
     const files = allFiles(node);
     // Plain rows: the delete button added below must not act as a label's
     // control, or clicking a file's name would also ask to delete it.
-    const item = branch(name, node, files, new Set(), 0, null, {}, false);
+    const item = branch(name, node, files, new Set(), 0, null, reasons, false);
     // Sources and outputs start open; the other folders stay folded.
     const key = `${name}|${files[0] || name}`;
     const startsOpen = name === "sources" || name === "outputs";
@@ -4402,6 +4406,7 @@ function sourceAddSummary(check) {
 function sourceAddReason(file) {
   if (file.reason_code === selectionReasonCodes?.FILE_TOO_LARGE) return "Too large";
   if (file.reason_code === selectionReasonCodes?.EMPTY_FILE) return "Empty file";
+  if (file.reason_code === selectionReasonCodes?.UNSUPPORTED_SOURCE_FORMAT) return "Unsupported source format";
   return "File type not included";
 }
 
@@ -7939,6 +7944,7 @@ function onEvent(raw) {
     // A renamed project keeps Settings open: show its new name.
     showProjectSettings();
     if (bridge) bridge.listSavedProjects("");
+    skippedSourceFormats = new Set(data.skipped_source_formats || []);
     renderWorkspace(data.workspace_files);
     // Open by default, unless the user closed the panel.
     showWorkspace(sidePanelChoice ?? true);

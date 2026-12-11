@@ -10,5 +10,6 @@
   "LINK_NOT_FOLLOWED": "link_not_followed",
   "EXCLUDED_DIRECTORY": "excluded_directory",
   "UNSUPPORTED_ENTRY": "unsupported_entry",
+  "UNSUPPORTED_SOURCE_FORMAT": "unsupported_source_format",
   "INSPECTION_FAILED": "inspection_failed"
 }

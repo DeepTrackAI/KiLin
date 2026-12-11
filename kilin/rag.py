@@ -250,6 +250,9 @@ from kilin.question_suggestions import (
     welcome_prompts,
 )
 from kilin.workspace import _source_records, include_explicit_imports
+from kilin.repository_reason_codes import (
+    SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
+)
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
     Intent,
@@ -1103,6 +1106,8 @@ class RAGSession:
     source_changes: dict[str, object]
         Selected-source manifest comparison, including configuration-change
         information when provided.
+    skipped_source_formats: tuple[str, ...]
+        Unsupported source-relative paths excluded by the current scan.
     router_model: str
         Chat model that classifies intents; it is loaded separately only when
         it differs from the answering model.
@@ -1163,6 +1168,7 @@ class RAGSession:
     project: QAProject
     backend: SelectedBackend
     index_status: str
+    skipped_source_formats: tuple[str, ...] = ()
     turns: list[ConversationTurn]
 
     def __init__(
@@ -3617,7 +3623,7 @@ class RAGSession:
         self._progress_last_trace_percent.clear()
         identity_fields = (
             "_current_index_source_state", "_prepared_index_metadata",
-            "_prepared_source_root",
+            "_prepared_source_root", "skipped_source_formats",
         )
         previous = {name: getattr(self, name, None)
                     for name in identity_fields}
@@ -4539,6 +4545,11 @@ class RAGSession:
             ),
         )
         report = include_explicit_imports(self.project, report)
+        self.skipped_source_formats = tuple(
+            row["path"] for row in report.get("entries", [])
+            if row.get("reason_code") ==
+            SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+        )
         report_data: dict[str, object] = {
             "repository": report.get("repository"),
             "complete": report.get("complete"),

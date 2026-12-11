@@ -41,9 +41,9 @@ inside the existing exclusive creation transaction, after copying sources
 and before publishing `profile.ini`. A failure rolls back the journaled
 manifest with the other newly created resources. Each selected file receives
 the accepted default role with origin `default`, including explicitly imported
-unsupported formats and tracked retained versions. Literal bibliography
-declarations are discovered under the accepted rules, without model calls
-or full-document extraction.
+UTF-8 text with unusual extensions and eligible tracked retained versions.
+Literal bibliography declarations are discovered under the accepted rules,
+without model calls or full-document extraction.
 
 Opening a project never initializes or reconciles metadata. For an existing
 workspace missing the semantic manifest, call
@@ -335,9 +335,11 @@ Retained historical copies are not candidates for automatic discovery.
 Creation (including an empty project), managed batch imports, mirror and
 managed synchronization, and managed removal reconcile the actual selected
 inventory. Every newly selected path receives its saved default once per
-batch, including explicitly selected formats with no reader. Same-path
-replacement retains accepted roles and manual links. Known missing paths
-become unresolved; a reappearing path needs an explicit `ResolveSourceEdit`.
+batch, including explicitly selected UTF-8 text files with no specialized
+reader. Unsupported binary copies are not selected, but their physical
+ownership records and bytes are preserved. Same-path replacement retains
+accepted roles and manual links. Known missing paths become unresolved;
+a reappearing path needs an explicit `ResolveSourceEdit`.
 An unobserved deletion and recreation between refreshes is indistinguishable
 from replacement at the same path.
 
