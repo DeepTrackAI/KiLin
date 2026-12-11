@@ -2445,6 +2445,7 @@ class RAGSession:
                             chunk.path for chunk in self.chunks
                         )),
                         self._card_metadata(),
+                        authors=not intent.prefer_source_code,
                     )
                     if (source_limits is not None
                             and source_limits.coverage == COVERAGE_EXHAUSTIVE
@@ -5108,7 +5109,11 @@ class RAGSession:
         ))))
         # Include unavailable selected operands (and known removed paths)
         # in naming, so an unavailable target does not become project-wide.
-        named = named_paths(request.question, known, authors=True)
+        # Code is named after what it does, so code questions read no
+        # author names ("a tool's output" is not a paper by Tool, #222).
+        named = named_paths(
+            request.question, known, authors=not intent.prefer_source_code
+        )
         if any(path not in selected for path in named):
             raise SourceViewConflict("Named source is no longer selected.")
         # An explicit physical operand may be a dependent file even in a
@@ -5127,6 +5132,7 @@ class RAGSession:
         scope, _ = document_scope(
             request, self._ask_router if route_scope else _all_documents,
             list(known), self._card_metadata(view=project_view),
+            authors=not intent.prefer_source_code,
         )
         if named and not set(named) <= set(scope):
             # An unresolved comparison target must not erase the known

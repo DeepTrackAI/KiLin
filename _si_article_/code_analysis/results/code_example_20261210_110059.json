@@ -1,0 +1,148 @@
+{
+  "date": "2026-12-10T09:59:33+00:00",
+  "environment": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "python": "3.12.8",
+    "os_version": "26.6.2",
+    "model": "Mac16,7",
+    "chip": "Apple M4 Pro",
+    "memory_gb": 48,
+    "mlx": "0.32.3"
+  },
+  "indexed_revision": {
+    "ref": "954314fd7",
+    "commit": "954314fd76a7ebc587a3a375086a18b0b2ac2b1f",
+    "excluded": [
+      "example_repos",
+      "assets",
+      "_si_article_",
+      "benchmarks",
+      "paper"
+    ]
+  },
+  "use_router": true,
+  "router_model": "Qwen/Qwen3-4B-MLX-4bit",
+  "temperature": 0.2,
+  "questions_run": 2,
+  "retrieval_count": null,
+  "corpus": {
+    "source_files": 877,
+    "chunks": 15538,
+    "graph_entities": 12258,
+    "graph_relations": 78702
+  },
+  "index_status": "reused",
+  "questions": [
+    {
+      "id": "download_progress",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 25.94,
+      "answer": "The `download_model` function reports download progress to its caller by using a `progress_callback` parameter, which is a callable that receives completed and expected byte counts. This callback is set up using a custom progress class `_progress_tqdm` that wraps the Hugging Face Hub's progress bar, ensuring that only the aggregate byte progress is reported to the callback [13]. The progress is further managed by a `heartbeat` function that periodically sends progress updates to the frontend [10]. \n\nThe downloaded model files are stored in the Hugging Face shared cache, determined by the Hugging Face client. The `download_model` function returns a `Path` object pointing to the directory containing the downloaded or reused model snapshot [1]. The actual storage location is managed by the Hugging Face Hub, and KíLín does not copy or take ownership of the model files [1].",
+      "trace_file": "conversation_2026-12-10T09-59-33.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "download_model"
+        ],
+        "lexical": [
+          "download_model"
+        ],
+        "code": [],
+        "hybrid": [
+          "download_model"
+        ],
+        "evidence": [
+          "download_model",
+          "_progress_tqdm"
+        ],
+        "cited": [
+          "download_model",
+          "_progress_tqdm"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 17,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/huggingface.py",
+          "symbol": "download_model",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/gui/engine.py",
+          "symbol": "ChatEngine._download_with_progress",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 13,
+          "path": "kilin/huggingface.py",
+          "symbol": "_progress_tqdm",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "output_saving",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 24.54,
+      "answer": "save_output_file writes a tool's output into the project without overwriting an existing file by using a staging file and a publishing process [1]. It first creates a temporary staging file in the project's outputs directory, where the generated text is written [1]. This staging file is exclusive to the current save operation, ensuring no conflicts with other processes [1]. Once the text is written to the staging file, the function attempts to publish the file by creating a hard link to the desired final name [1]. If a file with the same name already exists, it tries the next available name with a numbered suffix (e.g., -2, -3) to avoid overwriting [1]. If hard linking is not possible, it copies the content to a new file with a unique name [1]. This ensures that the output is saved under a unique name without replacing existing files, and the final file is only visible after the publishing process is complete [1].",
+      "trace_file": "conversation_2026-12-10T10-00-19.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "save_output_file",
+          "publish_output_file",
+          "staged_output_file"
+        ],
+        "lexical": [
+          "save_output_file"
+        ],
+        "code": [
+          "save_output_file"
+        ],
+        "hybrid": [
+          "save_output_file"
+        ],
+        "evidence": [
+          "save_output_file",
+          "publish_output_file",
+          "staged_output_file"
+        ],
+        "cited": [
+          "save_output_file"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 1,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/_shared/outputs.py",
+          "symbol": "save_output_file",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        }
+      ]
+    }
+  ],
+  "baseline": {}
+}
