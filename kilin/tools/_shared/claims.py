@@ -96,6 +96,7 @@ import re
 from typing import Final
 
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
+from kilin._evidence_provenance import _located_text
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.sentences import Sentence
@@ -569,7 +570,7 @@ def verification_prompt(
         f"Passage {index}:\n"
         + (f"Related source: {chunk.path.as_posix()}\n"
            if chunk.path != claim.cited else "")
-        + chunk.text.strip()
+        + _located_text(chunk).strip()
         for index, chunk in enumerate(passages, start=1)
     )
     preceding = (
@@ -659,7 +660,7 @@ def support_prompt(
         f"Passage {index}:\n"
         + (f"Related source: {chunk.path.as_posix()}\n"
            if chunk.path != cited else "")
-        + chunk.text.strip()
+        + _located_text(chunk).strip()
         for index, chunk in enumerate(passages, start=1)
     )
     user = f"""A writer needs a reference for this sentence:

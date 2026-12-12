@@ -161,6 +161,7 @@ from kilin.tools._shared.model_results import (
     partial_result,
 )
 from kilin._model_completion import IncompleteModelResponse
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import (
     estimate_tokens,
@@ -1797,6 +1798,7 @@ def run(
         ),
         failures=failures,
         paths=[c.path for c in passages],
+        passages=passages,
     )
     read_indices = {index for number, _ in notes for index in runs[number - 1]}
     read = len(read_indices)
@@ -2057,15 +2059,7 @@ def run(
     )
 
     evidence = tuple(
-        {
-            "citation": index + 1,
-            "path": chunk.path,
-            "start_line": chunk.start_line,
-            "end_line": chunk.end_line,
-            "symbol": chunk.symbol,
-            "text": chunk.text,
-            "cell": chunk.cell,
-        }
+        _chunk_evidence(chunk, index + 1)
         for index, chunk in enumerate(passages)
         if index in read_indices
     )

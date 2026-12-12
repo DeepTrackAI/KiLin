@@ -572,6 +572,37 @@ The GUI's citation previews are derived from saved exact evidence and source
 coordinates. They must not silently substitute a different file or invent
 supporting text if the source has changed since indexing.
 
+For PDFs, evidence stores the one-based physical page supplied by the index,
+when known. This is the page position in the file, not a printed page label
+or the citation number. The same saved location is rendered in the answer
+prompt, accounted for in evidence budgeting, and delivered to the GUI.
+Notebook cell identifiers are likewise rendered with cell-local line ranges.
+Evidence also retains the original source-unit `kind` and `section` when
+known. The same core location formatter supplies answer headers, evidence
+budgeting, and GUI labels. It preserves headings, JSON keys, bibliography
+entry types and code symbols without treating them as page numbers. Word
+and document-mode HTML use extracted-text lines; code-mode HTML uses source
+lines. Writing-check evidence records raw or continuous extracted text,
+not page-local coordinates inferred from a paragraph. The original passage
+text is unchanged. For a known PDF page, a preview
+checks the cited lines on that page instead of searching other pages. It
+shows the saved passage and an explanatory note if verification fails.
+
+Older conversations without page, kind or section metadata remain readable
+without rewriting their saved checkpoints. Reused evidence can acquire
+missing metadata only from a unique compatible indexed passage whose
+source identity has been verified. Known coordinates must still match.
+Without saved provenance, a preview's unique current-text match is not proof
+of its original page. Ambiguous matches fall back to the saved passage.
+Historical HTML with unknown reading mode stays saved-only: a changed
+project profile cannot determine the original interpretation. When the
+mode is known, the preview uses that mode and verifies the recorded lines.
+Source explanations spanning structural boundaries cite their contributing
+original passages rather than assigning the window a single arbitrary
+section. Project-summary citations still identify physical documents with
+representative passages; a representative page or heading is not proof of
+every statement about that document.
+
 ## Persistence and exactly one committed turn
 
 `_save_conversation()` writes resumable state using the active trace sink or

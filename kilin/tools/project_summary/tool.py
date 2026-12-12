@@ -72,6 +72,7 @@ import re
 from typing import Final
 
 from kilin._model_completion import strip_thinking
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools import (
@@ -1344,6 +1345,7 @@ def run(
             "path": passage.path.as_posix(),
             "start_line": passage.start_line, "end_line": passage.end_line,
             "section": passage.section, "cell": passage.cell,
+            "kind": passage.kind,
         } for n, passage in sorted(representatives.items())},
         "work": {**work,
                  "mapped_passages": sum(len(excerpts[n].passages)
@@ -1356,15 +1358,7 @@ def run(
     note = f"\n\n*Saved to `{saved.as_posix()}`.*"
     evidence_items: list[dict[str, object]] = []
     for number, passage in sorted(representatives.items()):
-        evidence_items.append({
-            "citation": number,
-            "path": passage.path,
-            "start_line": passage.start_line,
-            "end_line": passage.end_line,
-            "symbol": passage.symbol or passage.section,
-            "text": passage.text,
-            "cell": passage.cell,
-        })
+        evidence_items.append(_chunk_evidence(passage, number))
     evidence = tuple(evidence_items)
     context.done(
         f"Wrote the {template.title}", evidence_count=len(evidence)

@@ -23,6 +23,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Module | Responsibility (source docstring) | Primary owner | Test family |
 | --- | --- | --- | --- |
 | [`kilin/__init__.py`](../kilin/__init__.py) | Expose the package-level KíLín API. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
+| [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
 | [`kilin/_model_completion.py`](../kilin/_model_completion.py) | Validate completed model replies and diagnose incomplete output. | [Answering pipeline](answering_pipeline.md) | [Completion tests](../tests/kilin/test__model_completion.py) |
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
 | [`kilin/_latex_sources.py`](../kilin/_latex_sources.py) | Extract literal LaTeX bibliography names and resolve selected paths. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
@@ -55,6 +56,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/gui/_activation.py`](../kilin/gui/_activation.py) | Ask for KíLín's passkey before the desktop window first opens. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_paths.py`](../kilin/gui/_paths.py) | Resolve user-owned GUI data paths without importing Qt. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_plugin_management.py`](../kilin/gui/_plugin_management.py) | Translate application-level plugin management into correlated protocol replies. | [GUI architecture](gui_architecture.md) | [Plugin protocol tests](../tests/kilin/gui/test_engine__plugins.py) |
+| [`kilin/gui/_reference_preview.py`](../kilin/gui/_reference_preview.py) | Reuse verified extracted text for interactive reference previews. | [GUI architecture](gui_architecture.md) | [Reference preview tests](../tests/kilin/gui/test__reference_preview.py) |
 | [`kilin/gui/_report_pdf.py`](../kilin/gui/_report_pdf.py) | Render formatted report Markdown to PDF through optional Qt. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_source_organization.py`](../kilin/gui/_source_organization.py) | Adapt transactional semantic source operations to the headless engine and recording protocol. | [GUI architecture](gui_architecture.md) | [Source-organization engine tests](../tests/kilin/gui/test_engine__source_organization.py) |
 | [`kilin/gui/app.py`](../kilin/gui/app.py) | Create and run KíLín's Qt desktop application. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
@@ -285,12 +287,12 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 
 | Owner | Modules |
 | --- | ---: |
-| Answering pipeline | 4 |
+| Answering pipeline | 5 |
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
-| GUI architecture | 13 |
+| GUI architecture | 14 |
 | Model management | 20 |
 | Per-tool README | 59 |
 | Plugin API | 9 |
@@ -306,7 +308,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 258.**
+**Total production Python modules: 260.**
 
 ## Non-Python resources and UI assets
 

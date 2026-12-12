@@ -23,6 +23,9 @@ from kilin.conversation_format import conversation_state
 from kilin.conversations import ConversationStore
 from kilin.rag import Evidence
 from kilin.gui import engine as gui_engine
+from kilin.gui._reference_preview import (
+    _ReferencePreviewCache, _preview_saved_evidence,
+)
 from kilin.project import initialize_project
 from kilin.repository import _MANIFEST_VERSION
 from kilin.source_manifest import read_source_manifest
@@ -314,37 +317,33 @@ class TestEngineSourceOwnership(unittest.TestCase):
     def test_reference_preview_falls_back_to_saved_evidence_without_reading(
         self,
     ):
-        engine, events, session = self.active_engine()
+        cache = _ReferencePreviewCache()
         evidence = Evidence(1, Path("note.py"), 1, 1, None, "saved passage")
-        session.turns = [SimpleNamespace(evidence=(evidence,))]
-        session._reads_as_code = lambda: True
         for state in self.INVALID_STATES:
             with self.subTest(state=state):
                 self.ownership(state)
                 before = self.inventory(self.project.root)
-                with patch("kilin.gui.engine.read_repository_files",
-                           side_effect=AssertionError("Unexpected read")):
-                    engine.preview_reference(0, 1)
-                self.assertEqual(events[-1]["event"], "reference_preview")
-                self.assertIn("saved passage", events[-1]["note"])
-                self.assertEqual(events[-1]["lines"][0]["text"],
-                                 "saved passage")
+                reader = Mock(side_effect=AssertionError("Unexpected read"))
+                preview = _preview_saved_evidence(
+                    cache, self.project.root, evidence, reader=reader,
+                )
+                reader.assert_not_called()
+                self.assertIn("saved passage", preview["note"])
+                self.assertEqual(preview["lines"][0]["text"], "saved passage")
                 self.assertEqual(self.inventory(self.project.root), before)
-                self.assertEqual(engine.project_trace.mock_calls, [])
 
     def test_valid_modes_keep_current_reference_context_available(self):
-        engine, events, session = self.active_engine()
+        cache = _ReferencePreviewCache()
         evidence = Evidence(1, Path("note.py"), 1, 1, None, "current source")
-        session.turns = [SimpleNamespace(evidence=(evidence,))]
-        session._reads_as_code = lambda: True
         for state in ("manual", "imports", "mirror"):
             with self.subTest(state=state):
                 self.ownership(state)
                 before = self.inventory(self.project.root)
-                engine.preview_reference(0, 1)
-                self.assertEqual(events[-1]["event"], "reference_preview")
-                self.assertEqual(events[-1]["note"], "")
-                self.assertEqual(events[-1]["lines"][0]["text"],
+                preview = _preview_saved_evidence(
+                    cache, self.project.root, evidence,
+                )
+                self.assertEqual(preview["note"], "")
+                self.assertEqual(preview["lines"][0]["text"],
                                  "current source")
                 self.assertEqual(self.inventory(self.project.root), before)
 

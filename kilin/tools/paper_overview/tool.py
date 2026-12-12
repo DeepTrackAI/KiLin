@@ -71,6 +71,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.citations import inspect_citations
@@ -216,7 +217,8 @@ def overview_prompt(
         "results they do not state."
     )
     listed = "\n\n".join(
-        f"Source: {chunk.path.as_posix()}\n[{number}] {chunk.text.strip()}"
+        f"Source: {chunk.path.as_posix()}\n"
+        f"[{number}] {_located_text(chunk).strip()}"
         for number, chunk in passages
     )
     user = f"""Passages for {name}, in physical source order:
@@ -333,15 +335,7 @@ def run(
             "meant another one.*"
         )
     evidence = tuple(
-        {
-            "citation": number,
-            "path": chunk.path,
-            "start_line": chunk.start_line,
-            "end_line": chunk.end_line,
-            "symbol": chunk.symbol,
-            "text": chunk.text,
-            "cell": chunk.cell,
-        }
+        _chunk_evidence(chunk, number)
         for number, chunk in enumerate(chunks, start=1)
     )
     return ToolResult(answer, evidence, summary, streamed=True)

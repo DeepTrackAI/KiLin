@@ -110,6 +110,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens, named_paths
@@ -426,7 +427,12 @@ def run(
         )
     chunks = sorted(
         sources.chunks,
-        key=lambda chunk: (str(chunk.path), chunk.start_line),
+        # PDF line numbers are page-local. Stable sorting preserves the
+        # host's physical index order within each PDF.
+        key=lambda chunk: (
+            str(chunk.path), 0 if chunk.kind == "pdf_page"
+            else chunk.start_line,
+        ),
     )
     sentences = split_sentences(chunks, min_words=_config.MIN_WORDS)
     batches = _batches(sentences, settings.batch_tokens)
@@ -449,7 +455,7 @@ def run(
             if not scope or result.chunk.path in scope
         ]
     quick_sentences = split_sentences(
-        quick_chunks, min_words=_config.MIN_WORDS
+        quick_chunks, min_words=_config.MIN_WORDS, join_across_chunks=False,
     )
     quick = _batches(quick_sentences, settings.batch_tokens)
     patterns = [term_pattern(term, False, True) for term in terms]
@@ -763,23 +769,38 @@ def _evidence(
     citations: dict[str, int] = {}
     evidence: list[dict[str, object]] = []
     for sentence in found:
-        chunk = sentence.chunk
-        if chunk.identifier in citations:
-            continue
+        for chunk in (sentence.chunk, *sentence.continuation_chunks):
+            if chunk.identifier in citations:
+                continue
 
-        citations[chunk.identifier] = len(citations) + 1
-        evidence.append(
-            {
-                "citation": citations[chunk.identifier],
-                "path": chunk.path,
-                "start_line": chunk.start_line,
-                "end_line": chunk.end_line,
-                "symbol": chunk.symbol,
-                "text": chunk.text,
-                "cell": chunk.cell,
-            }
-        )
+            citations[chunk.identifier] = len(citations) + 1
+            evidence.append(
+                _chunk_evidence(chunk, citations[chunk.identifier])
+            )
     return citations, evidence
+
+
+def _sentence_citations(sentence: Sentence, citations: dict[str, int]) -> str:
+    """Format the original passage citations of a reconstructed sentence.
+
+    Parameters
+    ----------
+    sentence: Sentence
+        Sentence anchored in one or more original passages.
+    citations: dict[str, int]
+        Evidence numbers by original passage identifier.
+
+    Returns
+    -------
+    str
+        Space-separated citation markers in source contribution order.
+
+    """
+
+    return " ".join(
+        f"[{citations[chunk.identifier]}]"
+        for chunk in (sentence.chunk, *sentence.continuation_chunks)
+    )
 
 
 def _result(
@@ -872,14 +893,14 @@ def _result(
         ranked = sorted(per_file.items(), key=lambda item: -len(item[1]))
         for path, matches in ranked[:limit]:
             first = matches[0]
-            cite = citations[first.chunk.identifier]
+            cite = _sentence_citations(first, citations)
             count = (
                 "1 sentence"
                 if len(matches) == 1
                 else f"{len(matches)} sentences"
             )
             lines.append(
-                f"- **{names[path]}** ({count}): “{first.text}” [{cite}]"
+                f"- **{names[path]}** ({count}): “{first.text}” {cite}"
             )
         if not found:
             lines.append(
@@ -899,9 +920,9 @@ def _result(
         if sentence.path != current:
             current = sentence.path
             lines.append(f"\n**{names[current]}**\n")
-        cite = citations[sentence.chunk.identifier]
+        cite = _sentence_citations(sentence, citations)
         lines.append(
-            f"- “{sentence.text}” (line {sentence.line}) [{cite}]"
+            f"- “{sentence.text}” (line {sentence.line}) {cite}"
         )
     if len(found) > len(listed):
         lines.append(

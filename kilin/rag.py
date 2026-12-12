@@ -221,6 +221,10 @@ from kilin.chat import (
     ChatSession,
 )
 from kilin.chunking import Chunk, chunk_source_units
+from kilin._evidence_provenance import (
+    _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
+    _legacy_identity, _located_text, _page_number, _unique_indexed_match,
+)
 from kilin.embeddings import EmbeddingSession
 from kilin.conversation_format import (
     conversation_state,
@@ -250,6 +254,9 @@ from kilin.question_suggestions import (
     welcome_prompts,
 )
 from kilin.workspace import _source_records, include_explicit_imports
+from kilin.repository_reason_codes import (
+    SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
+)
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
     Intent,
@@ -856,6 +863,14 @@ class Evidence:
         unresolved name-match alternative. ``None`` denotes unclassified
         evidence. Persisted records explicitly store this field, including
         a null value for unclassified evidence. Defaults to ``None``.
+    page: int | None, optional
+        One-based physical PDF page. None when unavailable or not a PDF.
+        Defaults to ``None``.
+    kind: str | None, optional
+        Source-unit kind, including the reading mode where applicable.
+        Defaults to ``None`` when unknown.
+    section: str | None, optional
+        Original source-unit section or heading. Defaults to ``None``.
 
     Attributes
     ----------
@@ -884,14 +899,18 @@ class Evidence:
         start_line/end_line range.
     context_role: "direct" | "related" | "alternative" | None
         Retrieval provenance, not an assessment of factual correctness.
+    page: int | None
+        Physical PDF page, not a printed page label or citation number.
+    kind: str | None
+        Original unit kind or the coordinate kind of a raw-document tool.
+    section: str | None
+        Original section label, not a model-generated heading.
 
     Notes
     -----
-    Line numbers refer to extractor coordinates. Notebook lines are cell-local;
-    PDF lines are page-local. This record stores cell but has no section/page
-    field, so not all source-unit page provenance survives into Evidence. The
-    model prompt currently includes path/line/symbol but not the notebook cell
-    identifier.
+    Line numbers refer to extractor coordinates. Notebook lines are
+    cell-local; PDF lines are page-local. The page and cell fields identify
+    those coordinate systems independently of the answer citation number.
 
     """
 
@@ -903,6 +922,9 @@ class Evidence:
     text: str
     cell: int | None = None
     context_role: Literal["direct", "related", "alternative"] | None = None
+    page: int | None = None
+    kind: str | None = None
+    section: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1103,6 +1125,8 @@ class RAGSession:
     source_changes: dict[str, object]
         Selected-source manifest comparison, including configuration-change
         information when provided.
+    skipped_source_formats: tuple[str, ...]
+        Unsupported source-relative paths excluded by the current scan.
     router_model: str
         Chat model that classifies intents; it is loaded separately only when
         it differs from the answering model.
@@ -1163,6 +1187,7 @@ class RAGSession:
     project: QAProject
     backend: SelectedBackend
     index_status: str
+    skipped_source_formats: tuple[str, ...] = ()
     turns: list[ConversationTurn]
 
     def __init__(
@@ -1492,6 +1517,8 @@ class RAGSession:
                 100.0,
                 f"KíLín ready. Index {self.index_status}.",
             )
+            # The final progress observation follows session.ready.
+            self._flush_project_diagnostics()
         except BaseException as error:
             try:
                 self._project_diagnostics().exception(
@@ -1531,6 +1558,48 @@ class RAGSession:
         return getattr(
             self, "project_trace", getattr(self, "trace", NullTraceLogger())
         )
+
+    def _flush_project_diagnostics(self: RAGSession) -> None:
+        """Publish pending project events without changing conversation I/O.
+
+        The shared project sink may be caller-owned. Publication is not
+        closure. Standalone sessions may use a conversation-only sink;
+        leave its existing publication policy unchanged.
+
+        """
+
+        trace = self._project_diagnostics()
+        if isinstance(trace, TraceLogger) and trace.scope == "project":
+            trace.flush()
+
+    @contextmanager
+    def _flush_project_diagnostics_on_error(
+        self: RAGSession,
+    ) -> Iterator[None]:
+        """Publish pending project diagnostics if a turn fails.
+
+        Yields
+        ------
+        None
+            Control while the conversation turn executes.
+
+        Notes
+        -----
+        A secondary trace failure must not replace the initiating exception.
+        Successful turns publish after their completion notification.
+
+        """
+
+        try:
+            yield
+        except BaseException as error:
+            try:
+                self._flush_project_diagnostics()
+            except BaseException as trace_error:
+                error.add_note(
+                    f"Project trace flush failed: {trace_error!r}"
+                )
+            raise
 
     @contextmanager
     def _project_embedding_diagnostics(self: RAGSession) -> Iterator[None]:
@@ -1835,6 +1904,7 @@ class RAGSession:
         persistence fails, the previous chat-model history is restored.
         The final completed-phase callback runs after the turn span closes;
         its failure is traced separately and does not invalidate the answer.
+        Pending project diagnostics publish at the question boundary.
         Other callback errors and explicit strict diagnostic-write failures
         can still propagate after commit.
         Citation identifiers are checked once after generation against
@@ -1983,11 +2053,14 @@ class RAGSession:
         if trace.include_content:
             question_data["question"] = question
         usage = self.usage_mark()
-        with trace.span(
-            "turn",
-            component="rag",
-            data=question_data,
-            turn_id=turn_id,
+        with (
+            self._flush_project_diagnostics_on_error(),
+            trace.span(
+                "turn",
+                component="rag",
+                data=question_data,
+                turn_id=turn_id,
+            ),
         ):
             if generation_settings is not None:
                 before = {
@@ -2368,10 +2441,14 @@ class RAGSession:
                 source_report: dict[str, object] = {}
                 if intent.grouped and not live_workspace:
                     raise ValueError("Grouping requires a prepared workspace.")
+                all_sources = asks_for_all_sources(
+                    question,
+                    allow_implicit_documents=not intent.prefer_source_code,
+                )
                 if (intent.retrieval_strategy
                         == RETRIEVAL_STRATEGY_SOURCE_FIRST):
                     source_limits = intent.source_limits()
-                    if asks_for_all_sources(question):
+                    if all_sources:
                         source_limits = replace(
                             source_limits, coverage=COVERAGE_EXHAUSTIVE
                         )
@@ -2393,10 +2470,11 @@ class RAGSession:
                             chunk.path for chunk in self.chunks
                         )),
                         self._card_metadata(),
+                        authors=not intent.prefer_source_code,
                     )
                     if (source_limits is not None
                             and source_limits.coverage == COVERAGE_EXHAUSTIVE
-                            and asks_for_all_sources(question)
+                            and all_sources
                             and len(scope) == 1):
                         scope = ()
                     scope_mode = (
@@ -2472,7 +2550,7 @@ class RAGSession:
                     )
                     if next_count <= page * (searches + 1):
                         break
-                    texts = [item.text for item in evidence]
+                    texts = [_located_text(item) for item in evidence]
                     if (
                         passages_answer(
                             question,
@@ -2979,6 +3057,7 @@ class RAGSession:
                     resolved_guidance,
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
+                    allow_implicit_documents=not intent.prefer_source_code,
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
                 trace.emit(
@@ -3232,6 +3311,9 @@ class RAGSession:
                 data={"phase": ANSWER_PHASE_COMPLETED},
                 turn_id=turn_id,
             )
+        # The turn has already been committed and its span has closed.
+        # A strict project trace failure must not roll back saved history.
+        self._flush_project_diagnostics()
         return answer
 
     def switch_conversation(
@@ -3560,7 +3642,7 @@ class RAGSession:
         self._progress_last_trace_percent.clear()
         identity_fields = (
             "_current_index_source_state", "_prepared_index_metadata",
-            "_prepared_source_root",
+            "_prepared_source_root", "skipped_source_formats",
         )
         previous = {name: getattr(self, name, None)
                     for name in identity_fields}
@@ -4482,6 +4564,11 @@ class RAGSession:
             ),
         )
         report = include_explicit_imports(self.project, report)
+        self.skipped_source_formats = tuple(
+            row["path"] for row in report.get("entries", [])
+            if row.get("reason_code") ==
+            SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+        )
         report_data: dict[str, object] = {
             "repository": report.get("repository"),
             "complete": report.get("complete"),
@@ -5052,7 +5139,11 @@ class RAGSession:
         ))))
         # Include unavailable selected operands (and known removed paths)
         # in naming, so an unavailable target does not become project-wide.
-        named = named_paths(request.question, known, authors=True)
+        # Code is named after what it does, so code questions read no
+        # author names ("a tool's output" is not a paper by Tool, #222).
+        named = named_paths(
+            request.question, known, authors=not intent.prefer_source_code
+        )
         if any(path not in selected for path in named):
             raise SourceViewConflict("Named source is no longer selected.")
         # An explicit physical operand may be a dependent file even in a
@@ -5071,12 +5162,16 @@ class RAGSession:
         scope, _ = document_scope(
             request, self._ask_router if route_scope else _all_documents,
             list(known), self._card_metadata(view=project_view),
+            authors=not intent.prefer_source_code,
         )
         if named and not set(named) <= set(scope):
             # An unresolved comparison target must not erase the known
             # operand. Ineligible explicit documentary targets fail below.
             scope = named
-        if asks_for_all_sources(request.question) and not named:
+        if not named and asks_for_all_sources(
+            request.question,
+            allow_implicit_documents=not intent.prefer_source_code,
+        ):
             scope = ()
         if not scope:
             return project_view
@@ -5111,14 +5206,19 @@ class RAGSession:
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
             Old records without source-content identity are not reused.
+            Missing metadata is recovered only from a unique compatible
+            indexed passage with verified source identity. Saved turns are
+            unchanged. Unknown historical HTML reading modes are not guessed.
 
         """
         self._check_index_generation(view)
         allowed = set(rank_members(view))
         state = {item.path: item.sha256
                  for item in view.operation.inventory.files if item.indexed}
-        keys = {_evidence_identity(chunk) for chunk in self.chunks
-                if chunk.path in allowed}
+        indexed = [chunk for chunk in self.chunks if chunk.path in allowed]
+        candidates: dict[tuple, list[Chunk]] = {}
+        for chunk in indexed:
+            candidates.setdefault(_legacy_identity(chunk), []).append(chunk)
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
         copies = []
@@ -5130,9 +5230,17 @@ class RAGSession:
                 digest = state.get(path)
                 if (path not in allowed or not digest
                         or not isinstance(digests, Mapping)
-                        or digests.get(path.as_posix()) != digest
-                        or _evidence_identity(item) not in keys):
+                        or digests.get(path.as_posix()) != digest):
                     continue
+                chunk = _unique_indexed_match(
+                    item, candidates.get(_legacy_identity(item), ()),
+                )
+                if chunk is None:
+                    continue
+                item = replace(
+                    item, page=_page_number(chunk), kind=chunk.kind,
+                    section=chunk.section,
+                )
                 if path not in verified:
                     # Verify only the earlier files actually reused. No
                     # full-corpus hashing or second query embedding.
@@ -5795,13 +5903,7 @@ class RAGSession:
             expanded.sort(key=lambda chunk: priorities[context_role(chunk)])
         evidence = tuple(
             Evidence(
-                citation=index,
-                path=chunk.path,
-                start_line=chunk.start_line,
-                end_line=chunk.end_line,
-                symbol=chunk.symbol,
-                text=chunk.text,
-                cell=chunk.cell,
+                **_chunk_evidence(chunk, index),
                 context_role=context_role(chunk),
             )
             for index, chunk in enumerate(expanded, start=1)
@@ -5839,6 +5941,10 @@ class RAGSession:
                         "start_line": item.start_line,
                         "end_line": item.end_line,
                         "symbol": item.symbol,
+                        "page": item.page,
+                        "cell": item.cell,
+                        "kind": item.kind,
+                        "section": item.section,
                         "context_role": item.context_role,
                         "text_sha256": sha256(
                             item.text.encode("utf-8")
@@ -5987,27 +6093,10 @@ class RAGSession:
             )
         )
         evidence = final.items
-        keys = {
-            (
-                item.path,
-                item.start_line,
-                item.end_line,
-                item.text,
-                item.symbol,
-                item.cell,
-            ): item
-            for item in self.chunks
-        }
+        keys = {_evidence_identity(item): item for item in self.chunks}
         passages = []
         for item in evidence:
-            key = (
-                item.path,
-                item.start_line,
-                item.end_line,
-                item.text,
-                item.symbol,
-                item.cell,
-            )
+            key = _evidence_identity(item)
             if key not in keys:
                 raise RuntimeError(
                     "Retrieved evidence is absent from indexed chunks."
@@ -6550,6 +6639,12 @@ class RAGSession:
                     texts=tuple(item.text for item in turn.evidence),
                     lines=tuple(item.start_line for item in turn.evidence),
                     linked=number in linked,
+                    pages=tuple(item.page for item in turn.evidence),
+                    cells=tuple(item.cell for item in turn.evidence),
+                    end_lines=tuple(item.end_line for item in turn.evidence),
+                    kinds=tuple(item.kind for item in turn.evidence),
+                    sections=tuple(item.section for item in turn.evidence),
+                    symbols=tuple(item.symbol for item in turn.evidence),
                 )
             )
         return tuple(earlier)
@@ -8373,15 +8468,7 @@ def _document_evidence(selection: DocumentSelection) -> tuple[Evidence, ...]:
     """
 
     return tuple(
-        Evidence(
-            citation=number,
-            path=chunk.path,
-            start_line=chunk.start_line,
-            end_line=chunk.end_line,
-            symbol=chunk.symbol,
-            text=chunk.text,
-            cell=chunk.cell,
-        )
+        Evidence(**_chunk_evidence(chunk, number))
         for number, chunk in enumerate(selection.chunks, start=1)
     )
 
@@ -8499,8 +8586,7 @@ def _evidence_identity(item: Evidence | Chunk) -> tuple:
         Comparison key excluding citation number and context role.
 
     """
-    return (item.path, item.start_line, item.end_line, item.symbol,
-            item.cell, item.text)
+    return _exact_evidence_identity(item)
 
 
 def _add_related_evidence(
@@ -8518,7 +8604,8 @@ def _add_related_evidence(
         Earlier turns the router marked as related, oldest first.
     exact_identity: bool, optional
         Preserve distinct physical cells and exact text for grouped evidence.
-        False retains the existing ungrouped deduplication rule.
+        False retains coordinate-only deduplication for file-wide text.
+        Both modes preserve distinct PDF pages and notebook cells.
 
     Returns
     -------
@@ -8545,7 +8632,7 @@ def _add_related_evidence(
 
         """
         return (_evidence_identity(item) if exact_identity else
-                (str(item.path), item.start_line, item.end_line))
+                _coordinate_identity(item))
 
     seen = {identity(item) for item in fresh}
     extra: list[Evidence] = []
@@ -8601,11 +8688,11 @@ def _merge_evidence(
 
     """
 
-    seen: set[tuple[str, int, int]] = set()
+    seen: set[tuple] = set()
     ordered: list[Evidence] = []
     for group in groups:
         for item in group:
-            key = (str(item.path), item.start_line, item.end_line)
+            key = _coordinate_identity(item)
             if key not in seen:
                 seen.add(key)
                 ordered.append(item)
@@ -8670,6 +8757,7 @@ def _answer_prompt(
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
     groups: Sequence[SourceGroupCoverage] = (),
+    allow_implicit_documents: bool = True,
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -8692,6 +8780,9 @@ def _answer_prompt(
     groups: Sequence[SourceGroupCoverage], optional
         Selected logical groups with actual physical evidence representation.
         Defaults to empty, preserving the ungrouped prompt.
+    allow_implicit_documents: bool, optional
+        Assume documents for otherwise unresolved plural pronouns.
+        Defaults to ``True``; disabled for source-code-oriented intents.
 
     Returns
     -------
@@ -8706,11 +8797,10 @@ def _answer_prompt(
     citations. A question about several documents ("the five articles",
     "all the papers") also asks for each source of the evidence in turn
     (``_per_source_instruction``). Evidence text is inserted without
-    semantic validation. The current label
-    includes path, line range, optional symbol and context role, but not
-    notebook cell or PDF page metadata. This is prompt construction, not
-    instruction isolation
-    for untrusted source text.
+    semantic validation. Each label includes the original physical location,
+    including known PDF page or notebook cell coordinates, and optional
+    symbol and context role. This is prompt construction, not instruction
+    isolation for untrusted source text.
 
     """
 
@@ -8778,12 +8868,20 @@ def _answer_prompt(
         "Answer using the evidence above. Put [1], [2], and so on immediately "
         "after the claims they support. Cite only the evidence numbers "
         f"{cited}: numbers in brackets inside the evidence text are the "
-        "documents' own references, not evidence. Do not repeat the source "
-        "text or write a bibliography."
+        "documents' own references, not evidence. "
+        "Citation numbers are not PDF page or notebook cell numbers. Use "
+        "only the explicit page or cell in the evidence header; never infer "
+        "one from a citation or line number. If unavailable, cite the "
+        "passage without naming its page or cell. The source headers "
+        "describe locations, not quoted document text. Distinguish "
+        "extracted-text line numbers from original source lines. "
+        "Do not repeat the source text or write a bibliography."
     )
     if isinstance(guidance, str) and guidance.strip():
         sections[-1] += " " + guidance.strip()
-    per_source = "" if groups else _per_source_instruction(question, evidence)
+    per_source = "" if groups else _per_source_instruction(
+        question, evidence, allow_implicit_documents=allow_implicit_documents,
+    )
     if per_source:
         sections[-1] += " " + per_source
     if memory_hits:
@@ -8846,7 +8944,8 @@ def _group_answer_instruction(
 
 
 def _per_source_instruction(
-    question: str, evidence: Sequence[Evidence]
+    question: str, evidence: Sequence[Evidence], *,
+    allow_implicit_documents: bool = True,
 ) -> str:
     """Ask for each source in turn when the question is about several.
 
@@ -8856,6 +8955,9 @@ def _per_source_instruction(
         The user's question.
     evidence: Sequence[Evidence]
         The numbered evidence.
+    allow_implicit_documents: bool, optional
+        Assume documents for otherwise unresolved plural pronouns.
+        Defaults to ``True``.
 
     Returns
     -------
@@ -8863,14 +8965,18 @@ def _per_source_instruction(
         For a question about every source ("all the papers") or a number
         of them ("the five articles"), with evidence from at least two
         sources: an instruction naming those sources and asking for each in
-        turn, saying plainly when one is not relevant or not covered;
-        otherwise empty.
+        turn with numbered evidence citations, saying plainly when one
+        is not relevant or not covered; otherwise empty.
 
     """
 
     sources = list(dict.fromkeys(item.path for item in evidence))
     count = requested_source_count(question)
-    if len(sources) < 2 or not (count >= 2 or asks_for_all_sources(question)):
+    if len(sources) < 2 or not (
+        count >= 2 or asks_for_all_sources(
+            question, allow_implicit_documents=allow_implicit_documents,
+        )
+    ):
         return ""
     basenames = [path.name for path in sources]
     labels = [
@@ -8880,7 +8986,9 @@ def _per_source_instruction(
     return (
         f"The question is about several documents; the evidence comes from "
         f"{len(sources)}: {', '.join(labels)}. Cover each of them in turn, "
-        "under a short heading naming it, and say plainly when one is not "
+        "under a short heading naming it. Cite the numbered evidence "
+        "immediately after the claims it supports under each heading; "
+        "the heading is not a citation. Say plainly when a source is not "
         "relevant to the question or the evidence does not cover it."
     )
 
@@ -8911,7 +9019,9 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
         "answer": turn.answer,
         "evidence": [
             {
-                **asdict(item),
+                **{key: value for key, value in asdict(item).items()
+                   if key not in ("page", "kind", "section")
+                   or value is not None},
                 "path": item.path.as_posix(),
             }
             for item in turn.evidence
@@ -8959,6 +9069,9 @@ def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
             text=item["text"],
             cell=item["cell"],
             context_role=item["context_role"],
+            page=item.get("page"),
+            kind=item.get("kind"),
+            section=item.get("section"),
         )
         for item in data["evidence"]
     )

@@ -61,7 +61,8 @@ class TestRAGIndexProvenance(unittest.TestCase):
             "first", "physics diffusion", path="src/example.py"
         )
         self.graph = CodeGraph((), ())
-        self.selected = [Path("src/example.py")]
+        # Scan reports carry relative POSIX strings, not Path objects.
+        self.selected: list[str] = ["src/example.py"]
         self.manifest = {"selected_files": ["src/example.py"]}
 
     def _embedding(self) -> FakeEmbeddings:
@@ -207,7 +208,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         self.assertFalse(self.index_directory.exists())
         self.assertFalse(hasattr(embedding, "_retrieval_model_identity"))
 
-        self.selected = [Path("src/example.py")]
+        self.selected = ["src/example.py"]
         self.manifest = {"selected_files": ["src/example.py"]}
         _, _, status, _ = self._prepare(self._coordinator(), embedding)
         self.assertEqual(status, "rebuilt")
@@ -233,7 +234,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
             path.name: path.read_bytes()
             for path in self.index_directory.iterdir() if path.is_file()
         })
-        self.selected = [Path("src/example.py")]
+        self.selected = ["src/example.py"]
         self.manifest = {"selected_files": ["src/example.py"]}
         _, _, status, _ = self._prepare(self._coordinator(), fresh)
         self.assertEqual(status, "reused")
@@ -487,7 +488,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
 
         self._prepare(self._coordinator(), self._embedding())
         new_chunk = chunk("second", "chemistry", path="src/new.py")
-        self.selected.append(Path("src/new.py"))
+        self.selected.append("src/new.py")
         self.manifest = {"selected_files": [
             "src/example.py", "src/new.py",
         ]}
@@ -533,7 +534,9 @@ class TestRAGIndexProvenance(unittest.TestCase):
 
         embedding = self._embedding()
         del embedding.model_source
-        with self.assertRaisesRegex(ValueError, "source"):
+        with self.assertRaisesRegex(
+            ValueError, "The embedding model source is unavailable\\."
+        ):
             self._prepare(self._coordinator(), embedding)
 
 

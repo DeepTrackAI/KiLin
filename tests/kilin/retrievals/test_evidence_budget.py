@@ -90,7 +90,10 @@ class TestEvidenceLimits(unittest.TestCase):
     def test_headers_and_citation_numbers_are_included(self):
         items = (_item("research-long-name.pdf", 1, "x" * 24),)
         rendered = evidence_block(items[0], 1)
-        self.assertIn("research-long-name.pdf:1-1", rendered)
+        self.assertIn(
+            "[1] research-long-name.pdf | Page unknown | Lines 1-1\n",
+            rendered,
+        )
         self.assertIn("x" * 24, rendered)
         expected = evidence_tokens(items)
         with self.assertRaises(ValueError):

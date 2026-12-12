@@ -60,6 +60,7 @@ const expandedFolders = new Set();
 const collapsedWorkspaceFolders = new Set();
 // Paths shown in the workspace tree, to warn before replacing files.
 let workspacePaths = new Set();
+let skippedSourceFormats = new Set();
 // The user's last show/hide choice for the side panels; null before any.
 let sidePanelChoice = null;
 // The Settings tab shown when Settings open; kept while KíLín runs.
@@ -124,6 +125,7 @@ let applyingSourceCards = false;
 let downloadingModel = null;
 let selectedTurn = null;
 let activeReference = null;
+let referenceRequestId = 0;
 let installedBackends = {};
 let requiredModels = [];
 let readinessEnvironmentReady = false;
@@ -504,13 +506,28 @@ function makeReorderable(row, id, ids, save) {
 }
 
 /**
+ * Sort by the displayed title, ignoring case and treating numbers naturally.
+ * Equal titles retain their input order (normally most recent first).
+ *
+ * @param items Items in their default order.
+ * @param nameOf Returns an item's displayed title.
+ * @returns New list of the same items.
+ */
+function alphabeticalOrder(items, nameOf = (item) => item.name) {
+  const collator = new Intl.Collator(undefined, {
+    sensitivity: "accent", numeric: true,
+  });
+  return [...items].sort((a, b) => collator.compare(nameOf(a), nameOf(b)));
+}
+
+/**
  * Order the projects for the left panel.
  *
  * @param projects Saved projects ordered by recent use.
  * @param current Folder of the open project, listed first when it is not
  *   among the saved projects.
  * @param currentType Project type of the open project.
- * @param mode "updated" keeps recent use; "manual" uses ``saved``.
+ * @param mode "updated", "alphabetical", or "manual" (uses ``saved``).
  * @param saved Project folders in the user's dragged order.
  * @returns New list of projects to show.
  */
@@ -518,6 +535,7 @@ function sidebarProjectOrder(projects, current, currentType = "", mode = "update
   const listed = !current || projects.some((project) => project.project === current)
     ? [...projects]
     : [{ project: current, name: current.split(/[\\/]/).pop(), type_id: currentType }, ...projects];
+  if (mode === "alphabetical") return alphabeticalOrder(listed);
   return mode === "manual" ? manualOrder(listed, (project) => project.project, saved) : listed;
 }
 
@@ -525,21 +543,21 @@ function sidebarProjectOrder(projects, current, currentType = "", mode = "update
  * Order the conversations for the left panel.
  *
  * @param items Conversation records with ``updated_at_utc``.
- * @param mode "updated" puts the latest change first; "manual" uses
- *   ``saved``.
+ * @param mode "updated", "alphabetical", or "manual" (uses ``saved``).
  * @param saved Conversation identifiers in the user's dragged order.
+ * @param nameOf Returns the displayed title, including provisional titles.
  * @returns New list of conversations.
  */
-function sidebarConversationOrder(items, mode = "updated", saved = []) {
+function sidebarConversationOrder(items, mode = "updated", saved = [], nameOf = (item) => item.name) {
   const recent = [...items].sort((a, b) =>
     (Date.parse(b.updated_at_utc) || 0) - (Date.parse(a.updated_at_utc) || 0));
+  if (mode === "alphabetical") return alphabeticalOrder(recent, nameOf);
   return mode === "manual" ? manualOrder(recent, (item) => item.conversation_id, saved) : recent;
 }
 
 /**
- * List the most recent projects in the left panel, each with its type, the
- * open one highlighted; clicking another one switches to it, and More shows
- * the rest.
+ * List projects in the left panel, each with its type, with the open
+ * project highlighted. Clicking another project switches to it.
  *
  * @param projects Saved projects ordered by recent use.
  * @param current Folder of the open project.
@@ -551,7 +569,7 @@ function renderSidebarProjects(projects, current) {
   const ordered = sidebarProjectOrder(
     projects, current, activeProjectTypeId, mode, sidebarPref("projects-order", []));
   const ids = ordered.map((project) => project.project);
-  // Five projects show; the list scrolls for the rest (see styles.css).
+  // The list scrolls within its available height (see styles.css).
   for (const project of ordered) {
     const row = document.createElement("div");
     row.className = "project-row";
@@ -641,8 +659,8 @@ function renameProjectInSidebar(button, project) {
 }
 
 /**
- * Show the ⋯ menu of a left-panel section: sort by last update, or in the
- * user's own dragged order.
+ * Show the ⋯ menu of a left-panel section: sort by last update, title,
+ * or the user's own dragged order.
  *
  * @param anchor The ⋯ button.
  * @param section "projects" or "conversations".
@@ -653,7 +671,11 @@ function showSidebarSortMenu(anchor, section, refresh) {
   const heading = document.createElement("div");
   heading.className = "menu-heading";
   heading.textContent = "Sort by";
-  const options = [["updated", "Last updated"], ["manual", "Manual order"]].map(([value, label]) => {
+  const options = [
+    ["updated", "Last updated"],
+    ["alphabetical", "Alphabetical (A–Z)"],
+    ["manual", "Manual order"],
+  ].map(([value, label]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.setAttribute("role", "menuitemradio");
@@ -675,9 +697,12 @@ function showSidebarSortMenu(anchor, section, refresh) {
   sourceMenu.replaceChildren(heading, ...options);
   sourceMenu.classList.remove("hidden");
   const box = anchor.getBoundingClientRect();
-  const { width } = sourceMenu.getBoundingClientRect();
+  const { width, height } = sourceMenu.getBoundingClientRect();
   sourceMenu.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
-  sourceMenu.style.top = `${box.bottom + 4}px`;
+  // A low conversation header may need its menu above the anchor.
+  const top = box.bottom + 4;
+  sourceMenu.style.top = `${top + height <= window.innerHeight - 8
+    ? top : Math.max(8, box.top - height - 4)}px`;
 }
 
 /**
@@ -3657,12 +3682,15 @@ function renderWorkspace(paths) {
   host.replaceChildren();
   // The core lists every file; the tree leaves out conversation locks.
   const root = fileTree(paths.filter(shownInWorkspace));
+  const reasons = Object.fromEntries([...skippedSourceFormats].map(
+    (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
+  ));
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
     const files = allFiles(node);
     // Plain rows: the delete button added below must not act as a label's
     // control, or clicking a file's name would also ask to delete it.
-    const item = branch(name, node, files, new Set(), 0, null, {}, false);
+    const item = branch(name, node, files, new Set(), 0, null, reasons, false);
     // Sources and outputs start open; the other folders stay folded.
     const key = `${name}|${files[0] || name}`;
     const startsOpen = name === "sources" || name === "outputs";
@@ -4402,6 +4430,7 @@ function sourceAddSummary(check) {
 function sourceAddReason(file) {
   if (file.reason_code === selectionReasonCodes?.FILE_TOO_LARGE) return "Too large";
   if (file.reason_code === selectionReasonCodes?.EMPTY_FILE) return "Empty file";
+  if (file.reason_code === selectionReasonCodes?.UNSUPPORTED_SOURCE_FORMAT) return "Unsupported source format";
   return "File type not included";
 }
 
@@ -4759,18 +4788,24 @@ function makeSourcePreview() {
 }
 
 /**
- * Toggle a citation preview or request its source lines from the engine.
+ * Toggle a citation preview or request it from the read-only worker.
  *
  * @param item Conversation article containing the answer.
  * @param source Evidence record carrying a citation number and provenance.
  * @param button Reference button whose active state is updated.
  * @param holder Container in which to place the preview.
+ * @param turnUuid UUID of the committed turn owning the citation.
  */
-function openReference(item, source, button, holder) {
+function openReference(item, source, button, holder, turnUuid) {
+  const conversationId = item.dataset.conversationId;
+  if (conversationId !== (reading?.id || activeConversationId)) return;
   byId("references-section").open = true;
   const turnIndex = Number(item.dataset.turnIndex);
   const citation = Number(source.citation);
-  if (activeReference?.turnIndex === turnIndex && activeReference?.citation === citation) {
+  if (activeReference?.conversationId === conversationId
+      && activeReference?.turnUuid === turnUuid
+      && activeReference?.turnIndex === turnIndex
+      && activeReference?.citation === citation) {
     clearSourcePreview();
     return;
   }
@@ -4781,13 +4816,11 @@ function openReference(item, source, button, holder) {
   holder.append(nodes.preview);
   holder.classList.add("expanded");
   button.classList.add("active");
-  activeReference = { turnIndex, citation, button, holder, ...nodes };
-  if (reading) {
-    // The engine looks up lines in the chat it has open, not this one.
-    nodes.note.textContent = "Open this chat to see the source lines.";
-    return;
-  }
-  bridge?.previewReference(turnIndex, activeReference.citation);
+  const requestId = ++referenceRequestId;
+  activeReference = { project: openProjectPath, conversationId, turnUuid,
+    turnIndex, citation, requestId, button, holder, ...nodes };
+  bridge?.previewReference(conversationId, turnUuid, turnIndex,
+    citation, requestId);
   nodes.preview.scrollIntoView({ block: "nearest" });
 }
 
@@ -4841,18 +4874,39 @@ function selectTurn(item, turn, citation = null) {
     number.textContent = String(labels.get(Number(source.citation)));
     const path = document.createElement("span");
     path.className = "reference-path";
-    path.textContent = `${source.path}:${source.start_line}-${source.end_line}`;
+    path.textContent = source.location;
     button.append(number, path);
-    button.addEventListener("click", () => openReference(item, source, button, holder));
+    button.addEventListener("click", () => openReference(
+      item, source, button, holder, turn.conversation_turn_uuid));
     holder.append(button);
     list.append(holder);
   }
   if (citation !== null) {
     const source = (turn.evidence || []).find((entry) => Number(entry.citation) === citation);
     const button = list.querySelector(`[data-citation="${citation}"]`);
-    if (source && button) openReference(item, source, button, button.parentElement);
+    if (source && button) openReference(item, source, button,
+      button.parentElement, turn.conversation_turn_uuid);
   }
 }
+/**
+ * Reject late replies, including those from an earlier click on the same
+ * citation or a different conversation with identical citation numbers.
+ *
+ * @param data Correlated preview success or error event.
+ * @returns Whether this is still the exact displayed request.
+ */
+function matchesReference(data) {
+  return Boolean(activeReference
+    && activeReference.project === openProjectPath
+    && activeReference.conversationId === (reading?.id || activeConversationId)
+    && data.project === activeReference.project
+    && data.conversation_id === activeReference.conversationId
+    && data.turn_uuid === activeReference.turnUuid
+    && data.turn_index === activeReference.turnIndex
+    && data.citation === activeReference.citation
+    && data.request_id === activeReference.requestId);
+}
+
 /**
  * Render numbered source lines only for the currently active reference.
  *
@@ -4860,11 +4914,8 @@ function selectTurn(item, turn, citation = null) {
  *   and lines.
  */
 function renderSourcePreview(data) {
-  if (!activeReference || data.turn_index !== activeReference.turnIndex
-      || data.citation !== activeReference.citation) return;
-  const location = data.page
-    ? `Page ${data.page} · lines ${data.start_line}–${data.end_line}`
-    : `Lines ${data.start_line}–${data.end_line}`;
+  if (!matchesReference(data)) return;
+  const location = data.location;
   activeReference.note.textContent = data.note
     ? `${location} · ${data.note}` : location;
   const host = activeReference.lines;
@@ -6218,7 +6269,13 @@ function renderConversations(data) {
   let activeEmpty = false;
   const mode = sidebarPref("conversations-sort", "updated");
   const orderKey = `conversations-order:${openProjectPath}`;
-  const ordered = sidebarConversationOrder(data.conversations || [], mode, sidebarPref(orderKey, []));
+  // Until the generated title arrives, use the question for display and sort.
+  const isProvisional = (item) => askingConversation?.id === item.conversation_id
+    && /^Conversation \d+$/.test(item.name);
+  const nameOf = (item) => isProvisional(item)
+    ? provisionalTitle(askingConversation.question) : item.name;
+  const ordered = sidebarConversationOrder(
+    data.conversations || [], mode, sidebarPref(orderKey, []), nameOf);
   const rows = [];
   for (const item of ordered) {
     if (item.conversation_id === activeConversationId) {
@@ -6227,9 +6284,8 @@ function renderConversations(data) {
     }
     const asking = askingConversation?.id === item.conversation_id;
     if (item.empty && !asking) continue;
-    // Until the generated title arrives, label the chat with its question.
-    const provisional = asking && /^Conversation \d+$/.test(item.name);
-    const name = provisional ? provisionalTitle(askingConversation.question) : item.name;
+    const provisional = isProvisional(item);
+    const name = nameOf(item);
     const row = document.createElement("div");
     row.className = "conversation-row";
     const button = document.createElement("button");
@@ -6315,6 +6371,7 @@ function readConversation(item) {
   if (reading?.id !== id) {
     // The engine is busy answering, so Qt reads the saved file.
     reading = { ...reading, id, name: item.name };
+    clearReferences();
     bridge.viewConversation(id);
   }
   return true;
@@ -7939,6 +7996,7 @@ function onEvent(raw) {
     // A renamed project keeps Settings open: show its new name.
     showProjectSettings();
     if (bridge) bridge.listSavedProjects("");
+    skippedSourceFormats = new Set(data.skipped_source_formats || []);
     renderWorkspace(data.workspace_files);
     // Open by default, unless the user closed the panel.
     showWorkspace(sidePanelChoice ?? true);
@@ -8011,8 +8069,7 @@ function onEvent(raw) {
   } else if (data.event === "reference_preview") {
     renderSourcePreview(data);
   } else if (data.event === "reference_error") {
-    if (activeReference && data.turn_index === activeReference.turnIndex
-        && data.citation === activeReference.citation) {
+    if (matchesReference(data)) {
       activeReference.note.textContent = data.message;
     }
   } else if (data.event === "source_changes") {
@@ -9186,7 +9243,7 @@ panelObserver.observe(byId("conversations-panel"));
 panelObserver.observe(document.querySelector(".side-panels"));
 window.addEventListener("resize", positionPanelResizers);
 
-// Draggable border between the Workspace and References panels.
+// Draggable horizontal borders within the two side columns.
 const WORKSPACE_SHARE_LIMITS = [15, 85];
 const sideDivider = byId("side-divider");
 
@@ -9206,40 +9263,91 @@ function setWorkspaceShare(share) {
   panels.style.setProperty("--workspace-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
 }
 
-let sideDividerPress = 0;
-sideDivider.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  // Detect double-clicks here: pointer capture can suppress dblclick.
-  if (event.timeStamp - sideDividerPress < 400) {
-    sideDividerPress = 0;
-    setWorkspaceShare(null);
-    try { localStorage.removeItem("kilin-workspace-share"); } catch {}
+const PROJECTS_SHARE_LIMITS = [15, 85];
+
+/**
+ * Apply a remembered or dragged Projects height below the logo.
+ *
+ * @param share Requested percentage of the list area for Projects;
+ *   null restores the default five-project cap.
+ */
+function setProjectsShare(share) {
+  const panels = byId("sidebar-lists");
+  if (share === null) {
+    panels.style.removeProperty("--projects-share");
+    panels.classList.remove("resized");
     return;
   }
-  sideDividerPress = event.timeStamp;
-  sideDivider.setPointerCapture(event.pointerId);
-  sideDivider.classList.add("dragging");
-  document.body.classList.add("resizing-panels", "resizing-rows");
-});
-sideDivider.addEventListener("pointermove", (event) => {
-  if (!sideDivider.hasPointerCapture(event.pointerId)) return;
-  sideDividerPress = 0;  // A drag is not the first half of a double-click.
-  const box = document.querySelector(".side-panels").getBoundingClientRect();
-  setWorkspaceShare(((event.clientY - box.top) / box.height) * 100);
-});
-const finishSideDivider = (event) => {
-  if (!sideDivider.hasPointerCapture(event.pointerId)) return;
-  sideDivider.releasePointerCapture(event.pointerId);
-  sideDivider.classList.remove("dragging");
-  document.body.classList.remove("resizing-panels", "resizing-rows");
+  const [min, max] = PROJECTS_SHARE_LIMITS;
+  panels.style.setProperty("--projects-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
+  panels.classList.add("resized");
+}
+
+/**
+ * Bind a horizontal divider to its containing column and local preference.
+ *
+ * @param divider Draggable separator.
+ * @param panels Container whose usable height is split.
+ * @param property CSS property holding the current percentage.
+ * @param storageKey Local-storage key for the split.
+ * @param setShare Applies a percentage, or null to restore the default.
+ * @param onFinish Optional layout notification after dragging or resetting.
+ */
+function bindRowDivider(divider, panels, property, storageKey, setShare, onFinish = () => {}) {
+  let lastPress = null;
+  let activePointer = null;
+  let moved = false;
+  divider.addEventListener("pointerdown", (event) => {
+    if (activePointer !== null || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    // Detect double-clicks here: pointer capture can suppress dblclick.
+    if (lastPress !== null && event.timeStamp - lastPress < 400) {
+      lastPress = null;
+      setShare(null);
+      try { localStorage.removeItem(storageKey); } catch {}
+      onFinish();
+      return;
+    }
+    lastPress = event.timeStamp;
+    activePointer = event.pointerId;
+    moved = false;
+    divider.setPointerCapture(activePointer);
+    divider.classList.add("dragging");
+    document.body.classList.add("resizing-panels", "resizing-rows");
+  });
+  divider.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== activePointer || !divider.hasPointerCapture(activePointer)) return;
+    lastPress = null;
+    const box = panels.getBoundingClientRect();
+    if (box.height <= 0) return;
+    setShare(((event.clientY - box.top) / box.height) * 100);
+    moved = true;
+  });
+  const finish = (event) => {
+    if (event.pointerId !== activePointer) return;
+    activePointer = null;
+    if (divider.hasPointerCapture(event.pointerId)) {
+      divider.releasePointerCapture(event.pointerId);
+    }
+    divider.classList.remove("dragging");
+    document.body.classList.remove("resizing-panels", "resizing-rows");
+    if (event.type !== "pointerup") lastPress = null;
+    if (moved) {
+      try { localStorage.setItem(storageKey, panels.style.getPropertyValue(property)); } catch {}
+    }
+    onFinish();
+  };
+  divider.addEventListener("pointerup", finish);
+  divider.addEventListener("pointercancel", finish);
+  divider.addEventListener("lostpointercapture", finish);
   try {
-    localStorage.setItem("kilin-workspace-share", document.querySelector(".side-panels").style.getPropertyValue("--workspace-share"));
+    const saved = parseFloat(localStorage.getItem(storageKey));
+    if (Number.isFinite(saved)) setShare(saved);
   } catch {}
-  syncSourceDropTarget();
-};
-sideDivider.addEventListener("pointerup", finishSideDivider);
-sideDivider.addEventListener("pointercancel", finishSideDivider);
-try {
-  const saved = parseFloat(localStorage.getItem("kilin-workspace-share"));
-  if (Number.isFinite(saved)) setWorkspaceShare(saved);
-} catch {}
+}
+
+bindRowDivider(sideDivider, document.querySelector(".side-panels"),
+  "--workspace-share", "kilin-workspace-share", setWorkspaceShare,
+  syncSourceDropTarget);
+bindRowDivider(byId("sidebar-divider"), byId("sidebar-lists"),
+  "--projects-share", "kilin-projects-share", setProjectsShare);
