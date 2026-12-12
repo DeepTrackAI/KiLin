@@ -17,6 +17,9 @@ Module Structure
 
 - ``report_entries`` and ``sibling_report_entries``: inspect namespaces.
 - ``report_matches`` and ``select_report_matches``: resolve named requests.
+- ``ReportSelectionMessages``, ``choose_report_template``: select a
+  template using its owner's validation and diagnostic policy.
+- ``report_routing``: construct dynamic template cues and descriptions.
 - ``report_intent_override``: resolve explicit report routing cues.
 
 Examples
@@ -29,12 +32,15 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final, TypeAlias
 from unicodedata import normalize
 
 from kilin.source_eligibility import without_source_filenames
+from kilin.tools._contract import ToolRouting
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY,
     TOOL_PROJECT_SUMMARY,
@@ -58,6 +64,10 @@ __all__ = [
     "CHECK_TEMPLATE",
     "LIST_TEMPLATES",
     "ReportEntry",
+    "ReportSelectionMessages",
+    "TEMPLATE_CHOOSE",
+    "choose_report_template",
+    "report_routing",
     "OwnedReportEntry",
     "report_entries",
     "sibling_report_entries",
@@ -67,6 +77,8 @@ __all__ = [
     "select_report_matches",
     "report_intent_override",
 ]
+
+TEMPLATE_CHOOSE: Final[str] = "choose"
 
 ReportEntry: TypeAlias = tuple[str, ReportTemplate | None, str]
 OwnedReportEntry: TypeAlias = tuple[str, ReportEntry]
@@ -499,6 +511,219 @@ def select_report_matches(
     return [entry for _, entry in matches]
 
 
+@dataclass(frozen=True, slots=True)
+class ReportSelectionMessages:
+    """Owner-supplied diagnostics for the shared selection algorithm.
+
+    Attributes
+    ----------
+    ambiguous: str
+        Diagnostic format containing ``{options}`` for multiple matches.
+    invalid_named: str
+        Diagnostic format using ``{name}`` and/or ``{error}`` for an
+        explicitly named invalid template.
+    unreadable_default: str
+        Diagnostic format with ``{name}`` and ``{error}`` for a file that
+        cannot be read.
+    wrong_scope: str
+        Diagnostic format with ``{name}`` for a default of the wrong scope.
+    no_templates: Callable[[], str]
+        Diagnostic for an empty usable inventory, evaluated only on demand.
+    no_chooser: Callable[[list[ReportTemplate]], str]
+        Diagnostic when several usable templates exist but no user-choice
+        service is available.
+    choice_prompt: str
+        Question displayed with the selectable templates.
+
+    """
+
+    ambiguous: str
+    invalid_named: str
+    unreadable_default: str
+    wrong_scope: str
+    no_templates: Callable[[], str]
+    no_chooser: Callable[[list[ReportTemplate]], str]
+    choice_prompt: str
+
+
+def choose_report_template(
+    question: str, owner: str, found: list[ReportEntry],
+    other: list[ReportEntry] | None, default: str,
+    choose: Callable[[str, tuple[str, ...]], int | None] | None,
+    *, scope: TemplateScope,
+    load_default: Callable[[str], ReportTemplate],
+    messages: ReportSelectionMessages,
+) -> ReportTemplate | None:
+    """Select a report template without crossing the owner's namespace.
+
+    Parameters
+    ----------
+    question: str
+        User request, including any explicit template name.
+    owner: str
+        Executing report tool's registered identifier.
+    found: list[ReportEntry]
+        Its template inventory, validated with the owner's rules.
+    other: list[ReportEntry] or None
+        Sibling entries, validated with their owner's rules.
+    default: str
+        Fixed template name, or ``TEMPLATE_CHOOSE`` for selection.
+    choose: Callable[[str, tuple[str, ...]], int | None] or None
+        Optional user-choice service.
+    scope: TemplateScope
+        Scope required of the selected template.
+    load_default: Callable[[str], ReportTemplate]
+        Owner-bound loader for a fixed default, including its validation
+        rules. Called only when the question names no template.
+    messages: ReportSelectionMessages
+        Scope-specific diagnostics and choice prompt.
+
+    Returns
+    -------
+    ReportTemplate or None
+        Named, default, only usable, or user-selected template. None on
+        cancellation or an invalid choice index.
+
+    Raises
+    ------
+    ValueError
+        For invalid, ambiguous, missing or wrong-scope templates, or if
+        a choice is required but no chooser is available.
+
+    """
+
+    named = select_report_matches(question, owner, found, other or [])
+    if len(named) > 1:
+        options = ", ".join(f"`{name}.md`" for name, _, _ in named)
+        raise ValueError(messages.ambiguous.format(options=options))
+    if named:
+        name, template, error = named[0]
+        if template is None:
+            raise ValueError(messages.invalid_named.format(
+                name=name, error=error,
+            ))
+        return template
+
+    if default != TEMPLATE_CHOOSE:
+        try:
+            template = load_default(default)
+        except (UnicodeError, OSError) as error:
+            raise ValueError(messages.unreadable_default.format(
+                name=default, error=error,
+            )) from error
+        if template.scope != scope:
+            raise ValueError(messages.wrong_scope.format(name=template.name))
+        return template
+
+    usable = [template for _, template, _ in found if template is not None]
+    if not usable:
+        raise ValueError(messages.no_templates())
+    if len(usable) == 1:
+        return usable[0]
+    if choose is None:
+        raise ValueError(messages.no_chooser(usable))
+    index = choose(
+        messages.choice_prompt,
+        tuple(f"{t.title} ({t.name})" for t in usable),
+    )
+    if type(index) is not int or not 0 <= index < len(usable):
+        return None
+    return usable[index]
+
+
+def _short_description(text: str, limit: int, strip_punctuation: bool) -> str:
+    """Shorten a router description using the owning tool's policy.
+
+    Parameters
+    ----------
+    text: str
+        Template description.
+    limit: int
+        Character threshold before truncation.
+    strip_punctuation: bool
+        Whether to remove trailing commas, semicolons and colons from
+        truncated text before appending the ellipsis.
+
+    Returns
+    -------
+    str
+        Normalized description, with an ellipsis if truncated.
+
+    """
+
+    text = " ".join(text.split()).rstrip(". ")
+    if len(text) <= limit:
+        return text
+    shortened = text[:limit].rsplit(" ", 1)[0]
+    if strip_punctuation:
+        shortened = shortened.rstrip(",;:")
+    return shortened + "…"
+
+
+def report_routing(
+    found: list[ReportEntry], claimed: Collection[str], *,
+    write_words: str, for_words: str, description_prefix: str,
+    description_limit: int, template_limit: int | None = None,
+    strip_punctuation: bool = False,
+) -> ToolRouting | None:
+    """Build dynamic cues from an already validated template inventory.
+
+    Parameters
+    ----------
+    found: list[ReportEntry]
+        Entries from the executing report tool's own namespace.
+    claimed: Collection[str]
+        Template IDs reserved for other intents of the same tool.
+    write_words: str
+        Owner-specific regular expression preceding a template alias.
+    for_words: str
+        Owner-specific regular expression following a template alias.
+    description_prefix: str
+        Owner-specific introduction to the router's template list.
+    description_limit: int
+        Character threshold for each template description.
+    template_limit: int or None, optional
+        Maximum templates described to the router, independently of the
+        cues. None (the default) describes every usable template.
+    strip_punctuation: bool, optional
+        Strip punctuation before a truncation ellipsis. Defaults to False.
+
+    Returns
+    -------
+    ToolRouting or None
+        Cues for all usable unclaimed multiword aliases, and a description
+        of available templates; None when no usable template remains.
+
+    """
+
+    usable = [template for name, template, _ in found
+              if template is not None and name not in claimed]
+    if not usable:
+        return None
+    cues: list[str] = []
+    for template in usable:
+        phrases = {
+            " ".join(phrase.casefold().split())
+            for phrase in (template.title, template.name.replace("_", " "))
+            if len(phrase.replace("_", " ").split()) >= 2
+        }
+        if not phrases:
+            continue
+        alternatives = "|".join(
+            r"[\s_-]+".join(re.escape(word) for word in phrase.split())
+            for phrase in sorted(phrases)
+        )
+        cues.append(rf"{write_words}\b(?:{alternatives})\b")
+        cues.append(rf"\b(?:{alternatives})\b{for_words}")
+    described = "; ".join(
+        f"{t.title} ({t.name}): " + _short_description(
+            t.description, description_limit, strip_punctuation,
+        )
+        for t in usable[:template_limit]
+    )
+    return ToolRouting(tuple(cues), f"{description_prefix}: {described}.")
+
+
 def report_intent_override(
     project: ProjectType, question: str, matched: tuple[str, ...],
 ) -> str | None:
@@ -535,7 +760,7 @@ def report_intent_override(
                             by_owner[TOOL_GENERATE_PAPER_SUMMARY]):
             candidates = by_owner[TOOL_GENERATE_PAPER_SUMMARY]
             generic = [key for key, intent in candidates
-                       if intent.tool.settings.template == "choose"]
+                       if intent.tool.settings.template == TEMPLATE_CHOOSE]
             if generic:
                 return generic[0]
     if qualified:
@@ -548,7 +773,7 @@ def report_intent_override(
         fixed = [key for key, intent in candidates
                  if _fold_name(intent.tool.settings.template) == name]
         generic = [key for key, intent in candidates
-                   if intent.tool.settings.template == "choose"]
+                   if intent.tool.settings.template == TEMPLATE_CHOOSE]
         return (fixed or generic or [key for key, _ in candidates])[0]
     scope = _scope_owner(action)
     if scope and by_owner[scope] and any(
@@ -563,12 +788,12 @@ def report_intent_override(
         # sibling's cue must not override an explicit report scope.
         text = " ".join(_fold_name(action).split())
         fixed = [key for key, intent in candidates
-                 if intent.tool.settings.template != "choose"
+                 if intent.tool.settings.template != TEMPLATE_CHOOSE
                  and _alias_spans(intent.tool.settings.template, text)]
         if len(fixed) == 1:
             return fixed[0]
         generic = [key for key, intent in candidates
-                   if intent.tool.settings.template == "choose"]
+                   if intent.tool.settings.template == TEMPLATE_CHOOSE]
         if generic:
             return generic[0]
     return None

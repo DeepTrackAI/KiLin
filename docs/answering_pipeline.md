@@ -589,11 +589,13 @@ checks the cited lines on that page instead of searching other pages. It
 shows the saved passage and an explanatory note if verification fails.
 
 Older conversations without page, kind or section metadata remain readable
-without rewriting their saved checkpoints. Reused evidence can acquire
-missing metadata only from a unique compatible indexed passage whose
-source identity has been verified. Known coordinates must still match.
-Without saved provenance, a preview's unique current-text match is not proof
-of its original page. Ambiguous matches fall back to the saved passage.
+without rewriting their saved checkpoints. Reuse requires a unique exact
+indexed passage, including all recorded provenance fields, with verified
+source identity. Missing metadata is never reconstructed; optional fields
+may be absent when they are also absent from the indexed passage.
+Page-local PDF evidence without a recorded physical page shows only the
+saved passage, without extracting the current file or inferring a page.
+Continuous extracted-text PDF evidence retains its file-wide coordinates.
 Historical HTML with unknown reading mode stays saved-only: a changed
 project profile cannot determine the original interpretation. When the
 mode is known, the preview uses that mode and verifies the recorded lines.

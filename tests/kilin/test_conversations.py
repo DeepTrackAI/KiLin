@@ -190,6 +190,20 @@ class TestStoreConstruction(ConversationStoreFixture):
         with self.assertRaises(FrozenInstanceError):
             item.name = "changed"
 
+    def test_direct_metadata_requires_explicit_origin_turn_count(self):
+        item = self.store.create()
+        settings = asdict(item)
+        self.assertIsNone(settings.pop("origin_turn_count"))
+        self.assertIsNone(self._state(item)["origin_turn_count"])
+        with self.assertRaisesRegex(TypeError, "origin_turn_count"):
+            module.ConversationInfo(**settings)
+        for count in (None, 0, 2):
+            with self.subTest(count=count):
+                metadata = module.ConversationInfo(
+                    **settings, origin_turn_count=count,
+                )
+                self.assertEqual(metadata.origin_turn_count, count)
+
 
 class TestStoreDiscovery(ConversationStoreFixture):
     """Discover canonical records and skip obsolete or invalid files."""

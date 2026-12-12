@@ -22,7 +22,8 @@ from unittest.mock import Mock, patch
 from kilin.chunking import Chunk
 from kilin.project_type import project_type
 from kilin.tools._contract import ToolRequest
-from kilin.tools import TOOL_GENERATE_PAPER_SUMMARY, registered_tools
+from kilin.tools import registered_tools
+from kilin.tools._registry import TOOL_GENERATE_PAPER_SUMMARY
 from kilin.tools._shared.references import ReferenceLayout
 from kilin.tools.generate_paper_summary import (
     REFERENCE_LAYOUT,
@@ -38,7 +39,7 @@ from kilin.tools.generate_paper_summary import (
     workspace_resources,
 )
 from kilin.tools.generate_paper_summary import _configuration as config
-from kilin.tools.generate_paper_summary.tool import choose_paper
+from kilin.tools.generate_paper_summary.tool import _choose_paper
 from tests.kilin.tools._shared._support import bind_sources
 from kilin.workspace_resources import templates_folder
 
@@ -417,7 +418,10 @@ class TestChoosePaper(unittest.TestCase):
         """
 
         bind_sources(self.context)
-        return choose_paper(ToolRequest(question, question), self.context)
+        return _choose_paper(
+            ToolRequest(question, question), self.context,
+            "summary", SummarySettings(),
+        )
 
     def test_source_named_by_file_name_is_not_a_saved_report(self) -> None:
         """Never substitute a report sharing the original paper's stem.
@@ -427,7 +431,10 @@ class TestChoosePaper(unittest.TestCase):
         for question in ("Prepare a research briefing for smith20.pdf.",
                          "Summarize my paper smith20.pdf for the public."):
             with self.subTest(question=question):
-                path, passages, _, _ = self._choose(question)
+                reading = self._choose(question)
+                self.assertNotIsInstance(reading, str)
+                path = reading.anchor
+                passages = reading.chunks
                 self.assertEqual(path, Path("smith20.pdf"))
                 self.assertEqual(len(passages), 1)
 
@@ -436,9 +443,13 @@ class TestChoosePaper(unittest.TestCase):
 
         """
 
-        path, _, reason, guessed = self._choose(
+        reading = self._choose(
             "Write a briefing of smith20_reference_check.md."
         )
+        self.assertNotIsInstance(reading, str)
+        path = reading.anchor
+        reason = reading.reason
+        guessed = reading.guessed
         self.assertEqual(path.name, "smith20_reference_check.md")
         self.assertEqual((reason, guessed), ("named in the question", False))
         self.choose_document.assert_not_called()
@@ -452,10 +463,15 @@ class TestChoosePaper(unittest.TestCase):
 
         for question in ("Summarize my paper.", "Summarize outputs."):
             with self.subTest(question=question):
-                path, _, reason, _ = self._choose(question)
+                reading = self._choose(question)
+                self.assertNotIsInstance(reading, str)
+                path = reading.anchor
+                reason = reading.reason
                 self.assertEqual(path.name, "smith20_reference_check.md")
                 self.assertEqual(reason, "the only outputs file")
-        path, _, _, _ = self._choose("Summarize this paper.")
+        reading = self._choose("Summarize this paper.")
+        self.assertNotIsInstance(reading, str)
+        path = reading.anchor
         self.assertEqual(path, Path("smith20.pdf"))
 
     def test_nearby_file_names_do_not_select_a_report(self) -> None:
@@ -471,7 +487,9 @@ class TestChoosePaper(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.choose_document.reset_mock()
-                path, _, _, _ = self._choose(f"Summarize {name}.")
+                reading = self._choose(f"Summarize {name}.")
+                self.assertNotIsInstance(reading, str)
+                path = reading.anchor
                 self.assertEqual(path, Path("smith20.pdf"))
                 self.choose_document.assert_called_once()
 
@@ -487,9 +505,11 @@ class TestChoosePaper(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.choose_document.reset_mock()
-                path, _, _, _ = self._choose(
+                reading = self._choose(
                     f"Summarize my paper {name}."
                 )
+                self.assertNotIsInstance(reading, str)
+                path = reading.anchor
                 self.assertEqual(path, Path("smith20.pdf"))
                 self.choose_document.assert_called_once()
 
@@ -503,9 +523,11 @@ class TestChoosePaper(unittest.TestCase):
         (self.root / "outputs" / "other_report.md").write_text(
             "# Other\n\nAnother output.\n", encoding="utf-8"
         )
-        path, _, _, _ = self._choose(
+        reading = self._choose(
             "Summarize my paper smith20_reference_check."
         )
+        self.assertNotIsInstance(reading, str)
+        path = reading.anchor
         self.assertEqual(path, Path("smith20.pdf"))
         self.choose_document.assert_called_once()
 
@@ -516,9 +538,11 @@ class TestChoosePaper(unittest.TestCase):
 
         """
 
-        path, _, _, _ = self._choose(
+        reading = self._choose(
             "Summarize SMITH20_REFERENCE_CHECK.MD."
         )
+        self.assertNotIsInstance(reading, str)
+        path = reading.anchor
         self.assertEqual(path, Path("outputs/smith20_reference_check.md"))
         self.choose_document.assert_not_called()
 
@@ -542,9 +566,13 @@ class TestChoosePaper(unittest.TestCase):
 
         for name in ("drafts/report.md", "outputs/completed/report.md"):
             with self.subTest(name=name):
-                path, _, reason, guessed = self._choose(
+                reading = self._choose(
                     f"Summarize {name}."
                 )
+                self.assertNotIsInstance(reading, str)
+                path = reading.anchor
+                reason = reading.reason
+                guessed = reading.guessed
                 expected = Path("outputs") / name.removeprefix("outputs/")
                 self.assertEqual(path, expected)
                 self.assertEqual(
@@ -572,7 +600,9 @@ class TestChoosePaper(unittest.TestCase):
              Path("outputs/archive/smith20_reference_check.md")),
         ):
             with self.subTest(name=name):
-                path, _, _, _ = self._choose(f"Summarize {name}.")
+                reading = self._choose(f"Summarize {name}.")
+                self.assertNotIsInstance(reading, str)
+                path = reading.anchor
                 self.assertEqual(path, expected)
 
     def test_multiple_output_files_in_question_are_ambiguous(self) -> None:
@@ -601,9 +631,14 @@ class TestChoosePaper(unittest.TestCase):
             "kilin.tools._shared.group_reading.choose_document",
             choose_document,
         ):
-            path, passages, reason, guessed = self._choose(
+            reading = self._choose(
                 "Summarize smith20.pdf."
             )
+            self.assertNotIsInstance(reading, str)
+            path = reading.anchor
+            passages = reading.chunks
+            reason = reading.reason
+            guessed = reading.guessed
         self.assertEqual(path, Path("smith20.pdf"))
         self.assertEqual(len(passages), 1)
         self.assertEqual((reason, guessed),
@@ -621,9 +656,14 @@ class TestChoosePaper(unittest.TestCase):
             "kilin.tools.generate_paper_summary.tool.load_output",
             return_value=fake,
         ) as loader:
-            path, passages, reason, guessed = self._choose(
+            reading = self._choose(
                 "Summarize this PDF."
             )
+            self.assertNotIsInstance(reading, str)
+            path = reading.anchor
+            passages = reading.chunks
+            reason = reading.reason
+            guessed = reading.guessed
         self.assertEqual(path, Path("outputs/paper.pdf"))
         self.assertEqual(passages, ())
         self.assertEqual((reason, guessed), ("the only outputs PDF", False))
@@ -636,7 +676,9 @@ class TestChoosePaper(unittest.TestCase):
         """
 
         (self.root / "outputs" / "paper.pdf").write_bytes(b"placeholder")
-        path, _, _, _ = self._choose("Summarize this PDF.")
+        reading = self._choose("Summarize this PDF.")
+        self.assertNotIsInstance(reading, str)
+        path = reading.anchor
         self.assertEqual(path, Path("smith20.pdf"))
         self.choose_document.assert_called_once()
 

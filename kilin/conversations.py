@@ -75,6 +75,7 @@ from kilin.conversation_ownership import (
 )
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
+    _parse_utc_timestamp,
     decode_conversation_json,
     new_conversation_session,
     validate_conversation_metadata,
@@ -89,20 +90,14 @@ _LOGGER = logging.getLogger(__name__)
 # A branch's name, "Branch: <name>" or "Branch 2: <name>", starts with this.
 _BRANCH_PREFIX_PATTERN = re.compile(r"Branch(?: \d+)?: ")
 
-# Saved metadata uses UTC ISO 8601 timestamps, with optional fractions.
-# Both the current ``Z`` spelling and historical ``+00:00`` are accepted.
-_UTC_TIMESTAMP_PATTERN = re.compile(
-    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
-    r"(?:\.\d{1,6})?(?:Z|\+00:00)"
-)
-
 
 @dataclass(frozen=True, slots=True)
 class ConversationInfo:
     """Immutable metadata identifying one named conversation.
 
     The store serializes these fields alongside resumable state. Dataclass
-    construction does not independently validate timestamp syntax or identifier
+    construction requires every field, including nullable branch metadata,
+    but does not independently validate timestamp syntax or identifier
     uniqueness.
 
     Parameters
@@ -157,7 +152,7 @@ class ConversationInfo:
     origin_checkpoint_id: str | None
     created_at_utc: str
     updated_at_utc: str
-    origin_turn_count: int | None = None
+    origin_turn_count: int | None
 
 
 class ConversationStore:
@@ -280,7 +275,8 @@ class ConversationStore:
         newest = max(
             self._items.values(),
             key=lambda item: (
-                _utc_datetime(item.updated_at_utc), item.conversation_id
+                _parse_utc_timestamp(item.updated_at_utc),
+                item.conversation_id,
             ),
         )
         self._active_id = newest.conversation_id
@@ -319,7 +315,8 @@ class ConversationStore:
         return sorted(
             self._items.values(),
             key=lambda item: (
-                _utc_datetime(item.created_at_utc), item.conversation_id
+                _parse_utc_timestamp(item.created_at_utc),
+                item.conversation_id,
             ),
         )
 
@@ -419,6 +416,7 @@ class ConversationStore:
             origin_checkpoint_id=checkpoint,
             created_at_utc=now,
             updated_at_utc=now,
+            origin_turn_count=None,
         )
         path = self._new_path()
         copied_state: dict[str, object] = {}
@@ -679,7 +677,7 @@ class ConversationStore:
             replacement = max(
                 self._items.values(),
                 key=lambda candidate: (
-                    _utc_datetime(candidate.updated_at_utc),
+                    _parse_utc_timestamp(candidate.updated_at_utc),
                     candidate.conversation_id,
                 ),
             )
@@ -1003,40 +1001,6 @@ class ConversationStore:
 
         record = validate_conversation_payload(_read_json(path))
         return record.get("checkpoint_id")
-
-
-def _utc_datetime(value: object) -> datetime:
-    """Parse a valid persisted UTC timestamp for chronological ordering.
-
-    Parameters
-    ----------
-    value: object
-        Candidate ISO 8601 timestamp from saved metadata.
-
-    Returns
-    -------
-    datetime.datetime
-        Timezone-aware UTC datetime for comparing saved records.
-
-    Raises
-    ------
-    ValueError
-        If the timestamp is not a valid UTC date and time.
-
-    """
-
-    if (
-        not isinstance(value, str)
-        or _UTC_TIMESTAMP_PATTERN.fullmatch(value) is None
-    ):
-        raise ValueError("The saved conversation timestamp is invalid.")
-
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as error:
-        raise ValueError(
-            "The saved conversation timestamp is invalid."
-        ) from error
 
 
 def _validated_metadata(record: dict[str, object]) -> ConversationInfo:

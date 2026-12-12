@@ -142,7 +142,6 @@ from .project_behavior import (
 )
 from .answering import (
     MACHINE_STATE_ANSWERING,
-    MACHINE_STATE_CHOICES,
     MachineState,
 )
 from .source_views import (
@@ -239,9 +238,7 @@ from .tools import (
     PLAN_CHOICE_CHOICES,
     PLAN_CHOICE_CONTINUE,
     PLAN_CHOICE_QUICK,
-    TOOL_BATCH_CLASSIFY,
     tool_choices,
-    TOOL_SCAN_AND_LIST,
     ConfirmationPolicy,
     PlanChoice,
     ToolContext,
@@ -277,7 +274,6 @@ from .repository import (
     build_repository_manifest,
     compare_repository_manifests,
     detect_repository_changes,
-    repository_has_changed,
     scan_repository,
 )
 from .retrievals.requests import SourceGroupCoverage, group_coverage
@@ -536,7 +532,6 @@ __all__ = [
     "remove_project_files",
     "list_project_files",
     "read_repository_files",
-    "repository_has_changed",
     "resolve_code_entities",
     "save_indexes",
     "scan_repository",
@@ -546,7 +541,6 @@ __all__ = [
     "ANSWER_PHASE_ROUTED",
     "ANSWER_PHASE_ROUTING",
     "MACHINE_STATE_ANSWERING",
-    "MACHINE_STATE_CHOICES",
     "MachineState",
     "DOCUMENT_MAX_TOKENS",
     "CONFIRMATION_ALWAYS",
@@ -557,8 +551,6 @@ __all__ = [
     "PLAN_CHOICE_CHOICES",
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
-    "TOOL_BATCH_CLASSIFY",
-    "TOOL_SCAN_AND_LIST",
     "ConfirmationPolicy",
     "PlanChoice",
     "ToolContext",

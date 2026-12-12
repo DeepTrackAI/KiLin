@@ -947,9 +947,10 @@ are deduplicated. See the [project-summary guide](../kilin/tools/project_summary
 
 Ordinary turns record `evidence_source_sha256` in saved parameters.
 Current reuse or related-turn merging retains only evidence in the active
-view with matching captured source hashes, exact indexed chunk text and
-coordinates, and unchanged on-disk source bytes. Only files actually reused
-are hashed, not the full corpus. Unverifiable evidence is not reused as
+view with matching captured source hashes, a unique exact indexed passage
+(including page, cell, kind and section), and unchanged on-disk source bytes.
+Missing provenance is not inferred from the current index. Only files
+actually reused are hashed, not the full corpus. Unverifiable evidence is not reused as
 current support; historical citations remain unchanged.
 
 ### Logical-group retrieval

@@ -708,10 +708,13 @@ versioned and each currently uses format 1.
 - `kilin.system_testing.analysis` presents comparison snapshots as escaped
   HTML and Markdown. It includes answer and operation explorers, batch
   summaries, event inventories, and optional exact local trace text
-  verified against its recorded hashes. Optional local event details and
-  exact-text lookups use the same trace decoder and reference verification
-  as validation and replay. Each workspace is decoded once per render,
-  across conversations. Local decoding issues remain visible, including
+  verified against its recorded hashes. Use `discover_reports(directory)`
+  to load existing direct `*_comparison.json` reports without replaying
+  experiments. It returns separate mappings of validated snapshots and
+  read or validation errors, keyed by experiment stem. Optional local event
+  details and exact-text lookups use the same trace decoder and reference
+  verification as validation and replay. Each workspace is decoded once per
+  render, across conversations. Local decoding issues remain visible, including
   issues in incomplete standalone recordings. Event details with decoding
   failures are labelled unverified; they may contain independently expanded
   fields and are not claimed to be either raw or fully verified data.

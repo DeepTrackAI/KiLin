@@ -8,7 +8,7 @@ current file content. The ordinary source reader remains authoritative.
 Key Features
 ------------
 - Lazy, bounded least-recently-used cache of extracted source text.
-- Physical PDF page and notebook cell access without relocating evidence.
+- Verification of recorded page, cell and file-wide line coordinates.
 - Content-based invalidation, including edits that preserve file size and
   modification time. No persistent cache files or model calls.
 
@@ -391,7 +391,8 @@ def _preview_saved_evidence(
     Notes
     -----
     This operation does not open a RAG session, modify a project, or call
-    a model. Expected source/ownership failures use the saved passage.
+    a model. Unverified coordinates and expected source/ownership failures
+    use the saved passage.
 
     """
 
@@ -400,6 +401,8 @@ def _preview_saved_evidence(
         source_root = validate_project_sources(current.root, current.source)
         _source_records(current.root, allow_mirror=True)
         suffix = evidence.path.suffix.lower()
+        # Writing checks use continuous extracted lines, not PDF pages.
+        extracted = evidence.kind == _EXTRACTED_TEXT_KIND
         # HTML is the only adapter with distinct code and document readers.
         # Use the saved mode, not the current project's indexing policy.
         as_code = _html_as_code(evidence.kind) if suffix == ".html" else False
@@ -408,6 +411,11 @@ def _preview_saved_evidence(
             preview = _saved_reference_context(
                 evidence.text, evidence.start_line,
                 "HTML reading mode unknown; showing the saved passage.",
+            )
+        elif suffix == ".pdf" and not extracted and evidence.page is None:
+            preview = _saved_reference_context(
+                evidence.text, evidence.start_line,
+                "Physical page not recorded; showing the saved passage.",
             )
         elif (suffix == ".ipynb" and evidence.cell is None
               and evidence.kind != _RAW_TEXT_KIND):
@@ -431,16 +439,11 @@ def _preview_saved_evidence(
                     and evidence.kind in (None, unit.kind)
                     and evidence.section in (None, unit.section)):
                 cell_text = unit.text
-            # Raw-document writing checks use continuous extracted lines
-            # rather than the index's page-local PDF coordinates.
-            extracted = evidence.kind == _EXTRACTED_TEXT_KIND
             preview = _reference_context(
                 source.text, evidence.text,
                 evidence.start_line, evidence.end_line,
                 suffix == ".pdf" and not extracted,
                 evidence.cell, page=evidence.page,
-                exact_lines=(extracted or suffix in
-                             (".doc", ".docx", ".html")),
                 pages=source.pages, cell_text=cell_text,
             )
     except (OSError, ValueError, IndexError):
@@ -468,11 +471,10 @@ def _reference_context(
     cell: int | None = None,
     *,
     page: int | None = None,
-    exact_lines: bool = False,
     pages: tuple[str, ...] | None = None,
     cell_text: str | None = None,
 ) -> dict[str, object]:
-    """Find the retrieved text and return a small, numbered line window.
+    """Verify recorded coordinates and return a numbered line window.
 
     PDF line numbers restart on each extracted page. When a physical
     page is saved, check only that page at the original line coordinates.
@@ -500,10 +502,6 @@ def _reference_context(
         Optional one-based notebook cell number. Defaults to ``None``.
     page: int | None, optional
         Saved one-based physical PDF page. Defaults to ``None``.
-    exact_lines: bool, optional
-        Require the recorded file-wide line range to match. Used when a
-        reader has transformed the source, or when HTML has two modes.
-        Defaults to False; page-local previews retain their own check.
     pages: tuple[str, ...] | None, optional
         Already separated physical PDF pages, from the same extracted text.
         Avoids splitting the whole document for each citation. Defaults to
@@ -520,22 +518,22 @@ def _reference_context(
 
     Notes
     -----
-    For older PDF evidence without a page, a unique current text match
-    can be shown but is not historical page provenance. Never choose the
-    first of multiple matching pages. Plain text retains its line-range
-    fallback. Notebook previews preserve cell-local coordinates.
+    PDF page-local evidence must identify its recorded physical page.
+    Missing or unverified coordinates use only the saved passage. All
+    file-wide previews verify the recorded line range, never relocating
+    excerpts. Line endings are normalized consistently with the split
+    source lines; partial-line excerpts remain valid.
 
     """
 
-    needle = excerpt.strip("\r\n")
+    needle = "\n".join(excerpt.strip("\r\n").splitlines())
     if cell is not None:
         note = (f"Notebook cell {cell}; line numbers are local to this cell, "
                 "not the file.")
         if cell_text is not None:
             lines = cell_text.splitlines()
-            cell_needle = "\n".join(needle.splitlines())
-            if (cell_needle and 1 <= start_line <= end_line <= len(lines)
-                    and cell_needle in
+            if (needle and 1 <= start_line <= end_line <= len(lines)
+                    and needle in
                     "\n".join(lines[start_line - 1:end_line])):
                 return _numbered_reference_lines(
                     lines, start_line, end_line, None, note,
@@ -546,22 +544,14 @@ def _reference_context(
             "range could not be verified.",
         )
 
-    if exact_lines and not pdf:
-        lines = text.splitlines()
-        if (needle and 1 <= start_line <= end_line <= len(lines)
-                and needle in "\n".join(lines[start_line - 1:end_line])):
-            return _numbered_reference_lines(
-                lines, start_line, end_line, None, "",
+    if pdf:
+        if page is None:
+            return _saved_reference_context(
+                excerpt, start_line,
+                "Physical page not recorded; showing the saved passage.",
             )
-        return _saved_reference_context(
-            excerpt, start_line,
-            "Saved passage; its original line range could not be verified.",
-        )
-    if not pdf:
-        pages = (text,)
-    elif pages is None:
-        pages = tuple(text.split("\f"))
-    if pdf and page is not None:
+        if pages is None:
+            pages = tuple(text.split("\f"))
         if 1 <= page <= len(pages):
             lines = pages[page - 1].splitlines()
             if (
@@ -577,39 +567,15 @@ def _reference_context(
             page=page,
         )
 
-    matches = []
-    for page_number, page_text in enumerate(pages, start=1):
-        position = page_text.find(needle) if needle else -1
-        if position < 0:
-            continue
-        first = page_text[:position].count("\n") + 1
-        last = first + needle.count("\n")
-        matches.append((page_number, first, last))
-        if not pdf or len(matches) > 1:
-            break
-    if len(matches) == 1:
-        page_number, first, last = matches[0]
+    lines = text.splitlines()
+    if (needle and 1 <= start_line <= end_line <= len(lines)
+            and needle in "\n".join(lines[start_line - 1:end_line])):
         return _numbered_reference_lines(
-            pages[page_number - 1].splitlines(), first, last,
-            page_number if pdf else None,
-            ("Current text match; original PDF page was not recorded."
-             if pdf else ""),
-        )
-
-    # Plain text keeps stable file-wide line numbers even if a reader has
-    # normalized whitespace since the index was built.
-    if not pdf and 1 <= start_line <= end_line <= len(pages[0].splitlines()):
-        return _numbered_reference_lines(
-            pages[0].splitlines(),
-            start_line,
-            end_line,
-            None,
-            "",
+            lines, start_line, end_line, None, "",
         )
     return _saved_reference_context(
-        excerpt,
-        start_line,
-        "Showing the saved passage; surrounding file lines are unavailable.",
+        excerpt, start_line,
+        "Saved passage; its original line range could not be verified.",
     )
 
 

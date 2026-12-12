@@ -31,10 +31,6 @@ Module Structure
 
     Group passages, construct prompts, and validate notes.
 
-- ``answer_citations``
-
-    Find invalid passage citations in a generated answer.
-
 - ``quote_citations``
 
     Move the citation of a quoted phrase to the passage that contains it.
@@ -71,7 +67,6 @@ from kilin.tools._shared.citations import inspect_citations
 
 __all__ = [
     "NOTHING",
-    "answer_citations",
     "clean_notes",
     "notes_prompt",
     "plan_parts",
@@ -202,27 +197,6 @@ def clean_notes(reply: str, numbers: Sequence[int]) -> list[str]:
         ):
             kept.append(f"- {line}")
     return kept
-
-
-
-def answer_citations(answer: str, passages: int) -> list[int]:
-    """Return citation numbers in an answer that match no passage.
-
-    Parameters
-    ----------
-    answer: str
-        The final answer.
-    passages: int
-        Number of passages in the document.
-
-    Returns
-    -------
-    list[int]
-        Sorted invalid citation numbers; empty when all are valid.
-
-    """
-
-    return list(inspect_citations(answer, passages).invalid_numbers)
 
 
 

@@ -50,11 +50,16 @@ Every registered conversation contains `conversation_id`, `name`,
 `origin_checkpoint_id`, and `origin_turn_count`. Identifiers remain safe,
 opaque strings; they need not follow the generated identifier's spelling.
 Names are nonblank strings of at most 80 characters. Metadata timestamps
-are valid UTC dates and times, accepting both `Z` and `+00:00`.
+are valid UTC dates and times, accepting both `Z` and `+00:00`. Validation
+and chronological ordering use the same parser. New metadata timestamps use
+`Z`; reading existing records does not rewrite their timestamp spelling.
 
 Parent and origin checkpoint identifiers are explicitly nullable.
 `origin_turn_count` is an exact nonnegative integer or `null`; a Boolean is
 not an integer here. Absence of this field is not interpreted as `null`.
+Direct construction of `ConversationInfo` requires all registration fields,
+including nullable ones. The store explicitly assigns `None` when creating
+an independent conversation and records the retained turn count for a branch.
 
 ### Completed turns and evidence
 

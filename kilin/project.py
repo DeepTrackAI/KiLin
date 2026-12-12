@@ -674,7 +674,7 @@ class ProjectProfile:
     temperature: float
     max_new_tokens: int | None
     block_unrequested_cjk: bool
-    thinking_temperature: float = _PROFILE_THINKING_TEMPERATURE
+    thinking_temperature: float
 
     def __post_init__(self) -> None:
         """Reject noncanonical source names in directly constructed profiles.

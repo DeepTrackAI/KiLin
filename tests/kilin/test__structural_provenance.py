@@ -24,7 +24,6 @@ from kilin import rag
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
     _html_as_code, _located_text, _source_location,
-    _unique_indexed_match,
 )
 from kilin.chunking import Chunk
 from kilin.gui.engine import _turn_payloads
@@ -168,19 +167,27 @@ class TestStructuralPersistence(unittest.TestCase):
         with self.assertRaises(ValueError):
             rag._turn_from_data(data)
 
-    def test_reuse_matches_known_metadata_and_rejects_ambiguity(self):
+    def test_exact_identity_requires_recorded_metadata(self):
         first = _chunk(section="Methods")
         other = _chunk(section="Results")
         item = rag.Evidence(**_chunk_evidence(first, 1))
-        legacy = replace(item, kind=None, section=None)
-        self.assertNotEqual(_exact_evidence_identity(first),
-                            _exact_evidence_identity(other))
-        self.assertIs(_unique_indexed_match(item, (first, other)), first)
-        self.assertIsNone(_unique_indexed_match(item, (other,)))
-        self.assertIsNone(_unique_indexed_match(legacy, (first, other)))
-        self.assertIs(_unique_indexed_match(legacy, (first,)), first)
-        self.assertIsNone(legacy.kind)
-        self.assertIsNone(legacy.section)
+        identity = _exact_evidence_identity(item)
+        self.assertEqual(identity, _exact_evidence_identity(first))
+        self.assertNotEqual(identity, _exact_evidence_identity(other))
+        for fields in ({"kind": None}, {"section": None},
+                       {"kind": None, "section": None}):
+            with self.subTest(fields=fields):
+                incomplete = replace(item, **fields)
+                self.assertNotEqual(_exact_evidence_identity(incomplete),
+                                    identity)
+        # Citation renumbering does not change passage identity.
+        self.assertEqual(_exact_evidence_identity(replace(item, citation=9)),
+                         identity)
+        pdf = rag.Evidence(**_chunk_evidence(
+            _chunk("paper.pdf", "pdf_page", "Page 7"), 1,
+        ))
+        self.assertNotEqual(_exact_evidence_identity(replace(pdf, page=None)),
+                            _exact_evidence_identity(pdf))
 
     def test_html_reading_mode_is_not_inferred_from_current_index(self):
         markup = _chunk("site.html", "html_element", "main")
@@ -192,9 +199,11 @@ class TestStructuralPersistence(unittest.TestCase):
         self.assertIsNone(_html_as_code(None))
         self.assertNotEqual(_coordinate_identity(raw),
                             _coordinate_identity(visible))
-        self.assertIsNone(_unique_indexed_match(raw, (extracted,)))
+        self.assertNotEqual(_exact_evidence_identity(raw),
+                            _exact_evidence_identity(extracted))
         old = replace(raw, kind=None, section=None)
-        self.assertIsNone(_unique_indexed_match(old, (markup,)))
+        self.assertNotEqual(_exact_evidence_identity(old),
+                            _exact_evidence_identity(markup))
 
 
 class TestStructuralTools(unittest.TestCase):
@@ -253,13 +262,11 @@ class TestStructuralPreviews(unittest.TestCase):
 
     def test_extracted_file_lines_are_not_relocated(self):
         text = "Repeated\nSecond line\nChanged"
-        preview = _reference_context(text, "Repeated", 3, 3, False,
-                                     exact_lines=True)
+        preview = _reference_context(text, "Repeated", 3, 3, False)
         self.assertEqual(preview["start_line"], 3)
         self.assertEqual(preview["lines"][0]["text"], "Repeated")
         self.assertIn("could not be verified", preview["note"])
-        preview = _reference_context(text, "Second line", 2, 2, False,
-                                     exact_lines=True)
+        preview = _reference_context(text, "Second line", 2, 2, False)
         self.assertFalse(preview["note"])
 
     def test_html_preview_uses_saved_mode_not_current_profile(self):

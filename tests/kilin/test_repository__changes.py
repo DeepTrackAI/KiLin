@@ -73,9 +73,6 @@ class TestRepositoryChangeDetection(unittest.TestCase):
              "modified": []},
         )
         self.assertEqual(self.baseline, before)
-        self.assertFalse(
-            repository.repository_has_changed(self.root, self.baseline)
-        )
 
     def test_new_selected_files_are_added(self) -> None:
         """List new matching files in lexicographic order."""
@@ -87,9 +84,6 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         self.assertEqual(report["added"], ["a-new.py", "z-new.py"])
         self.assertEqual(report["removed"], [])
         self.assertEqual(report["modified"], [])
-        self.assertTrue(
-            repository.repository_has_changed(self.root, self.baseline)
-        )
 
     def test_deleted_files_are_removed(self) -> None:
         """Detect selected files missing from the current scan."""
@@ -184,7 +178,6 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         ))
         self.assertEqual(report["removed"], [])
         self.assertEqual(report["modified"], [])
-        self.assertTrue(repository.repository_has_changed(self.root, None))
 
     def test_missing_baseline_is_not_a_match_for_empty_selection(self) -> None:
         """Flag a missing baseline even when there are no selected files."""
@@ -197,13 +190,11 @@ class TestRepositoryChangeDetection(unittest.TestCase):
             result, {"matches": False, "added": [], "removed": [],
                      "modified": []}
         )
-        self.assertTrue(
-            repository.repository_has_changed(self.root, None, **options)
-        )
         empty = {"format_version": 1, "files": {}}
-        self.assertFalse(repository.repository_has_changed(
-            self.root, empty, **options
-        ))
+        self.assertEqual(
+            repository.detect_repository_changes(self.root, empty, **options),
+            {"matches": True, "added": [], "removed": [], "modified": []},
+        )
 
     def test_missing_manifest_file_behaves_like_none(self) -> None:
         """Do not create a missing saved-manifest file during detection."""
@@ -221,8 +212,9 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         path.write_text(json.dumps(self.baseline), encoding="utf-8")
         self.assertEqual(self._changes(path), self._changes(self.baseline))
         self._write("src/main.py", "x = 9\n")
-        self.assertEqual(self._changes(path)["modified"], ["src/main.py"])
-        self.assertTrue(repository.repository_has_changed(self.root, path))
+        report = self._changes(path)
+        self.assertEqual(report["modified"], ["src/main.py"])
+        self.assertFalse(report["matches"])
 
     def test_relative_saved_manifest_path_uses_working_directory(
         self,
@@ -278,14 +270,12 @@ class TestRepositoryChangeDetection(unittest.TestCase):
             self._changes(invalid)
 
     def test_invalid_scan_settings_propagate(self) -> None:
-        """Do not hide selection validation errors in convenience wrappers."""
+        """Propagate invalid selection settings during change detection."""
 
         with self.assertRaises(ValueError):
             self._changes(include_paths=["../unsafe"])
         with self.assertRaises(ValueError):
-            repository.repository_has_changed(
-                self.root, self.baseline, max_entries=0
-            )
+            self._changes(max_entries=0)
 
     def test_detect_wrapper_forwards_all_selection_arguments(self) -> None:
         """Pass selection limits to scan and compare the resulting manifest."""
@@ -328,31 +318,6 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         load.assert_called_once_with(self.baseline)
         compare.assert_called_once_with(manifest, manifest)
 
-    def test_boolean_wrapper_negates_detection_match(self) -> None:
-        """Forward options and negate only the matches field."""
-
-        options = {"extensions": [".py"], "max_file_bytes": 10}
-        for matches in (True, False):
-            with self.subTest(matches=matches):
-                with patch.object(
-                    repository, "detect_repository_changes",
-                    return_value={"matches": matches},
-                ) as detect:
-                    changed = repository.repository_has_changed(
-                        self.root, self.baseline, **options
-                    )
-                self.assertEqual(changed, not matches)
-                detect.assert_called_once_with(
-                    self.root,
-                    self.baseline,
-                    extensions=[".py"],
-                    include_paths=(),
-                    exclude_paths=(),
-                    max_file_bytes=10,
-                    max_entries=10_000,
-                )
-
-
     def test_incomplete_scan_prevents_change_reporting(self) -> None:
         """Never classify inaccessible source files as removed."""
 
@@ -363,10 +328,6 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 self._changes()
-            with self.assertRaisesRegex(ValueError, "incomplete"):
-                repository.repository_has_changed(
-                    self.root, self.baseline
-                )
 
 
 if __name__ == "__main__":

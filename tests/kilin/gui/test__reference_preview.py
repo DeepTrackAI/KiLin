@@ -1,4 +1,4 @@
-"""Exercise bounded GUI preview reuse and original source coordinates.
+"""Exercise GUI preview authorization, reuse and source coordinates.
 
 No model, Qt application, or external source is required. Mock readers count
 expensive extractions; notebook readers exercise physical cell positions.
@@ -11,6 +11,7 @@ expensive extractions; notebook readers exercise physical cell positions.
 
 from __future__ import annotations
 
+from configparser import ConfigParser
 from dataclasses import asdict, replace
 from hashlib import file_digest, sha256
 import json
@@ -326,7 +327,206 @@ class TestReferencePreviewCache(unittest.TestCase):
         reader.assert_called_once()
 
 
+class TestReferencePreview(unittest.TestCase):
+    """Source previews use saved evidence and show nearby lines."""
+
+    def test_text_preview_highlights_only_the_cited_lines(self) -> None:
+        """Highlight exactly the cited lines in a text preview."""
+        preview = _reference_context(
+            "first\nbefore\nmemory\ncapacity\nafter\n",
+            "memory\ncapacity",
+            3,
+            4,
+            False,
+        )
+
+        self.assertEqual(preview["start_line"], 3)
+        self.assertEqual(preview["end_line"], 4)
+        self.assertEqual(
+            [
+                line["number"]
+                for line in preview["lines"]
+                if line["highlighted"]
+            ],
+            [3, 4],
+        )
+        self.assertEqual(preview["lines"][1]["text"], "before")
+
+    def test_pdf_preview_uses_the_recorded_page(self) -> None:
+        """Keep saved PDF page and line highlighting together."""
+        preview = _reference_context(
+            "First page\n\fSecond page\nmemory\ncapacity\nlast\n",
+            "memory\ncapacity",
+            2,
+            3,
+            True,
+            page=2,
+        )
+
+        self.assertEqual(preview["page"], 2)
+        self.assertEqual(
+            [
+                line["number"]
+                for line in preview["lines"]
+                if line["highlighted"]
+            ],
+            [2, 3],
+        )
+
+    def test_preview_opens_only_saved_evidence(self) -> None:
+        """Reject unknown citations and fall back to saved evidence."""
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            project = initialize_project(root / "project", "code")
+            source = project.source
+            file = source / "notes.md"
+            file.write_text(
+                "before\nmemory\ncapacity\nafter\n", encoding="utf-8"
+            )
+            evidence = Evidence(
+                1,
+                Path("notes.md"),
+                2,
+                3,
+                None,
+                "memory\ncapacity",
+            )
+            turns = _PreviewTurns()
+            turns.set_active("chat", [{
+                "conversation_turn_uuid": "a" * 32,
+                "evidence": [dict(asdict(evidence), path="notes.md")],
+            }])
+            cache = _ReferencePreviewCache()
+            item = turns.evidence("chat", "a" * 32, 0, 1)
+            preview = _preview_saved_evidence(cache, project.root, item)
+            self.assertEqual(preview["path"], "notes.md")
+            self.assertEqual(preview["lines"][0]["text"], "before")
+            with self.assertRaises(ValueError):
+                turns.evidence("chat", "a" * 32, 0, 2)
+
+            file.unlink()
+            preview = _preview_saved_evidence(cache, project.root, item)
+            self.assertIn("saved passage", preview["note"])
+            self.assertTrue(
+                all(line["highlighted"] for line in preview["lines"])
+            )
+
+    def test_invalid_source_root_uses_saved_passage_without_reading(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            project = initialize_project(root / "project", "code")
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "notes.md").write_text("unrelated", encoding="utf-8")
+            evidence = Evidence(1, Path("notes.md"), 1, 1, None, "saved")
+            cache = _ReferencePreviewCache()
+            original = project.source.with_name("original_sources")
+            project.source.rename(original)
+            project.source.symlink_to(outside, target_is_directory=True)
+            for changed_profile in (False, True):
+                with self.subTest(changed_profile=changed_profile):
+                    if changed_profile:
+                        project.source.unlink()
+                        original.rename(project.source)
+                        profile = project.root / "profile.ini"
+                        config = ConfigParser()
+                        config.read(profile, encoding="utf-8")
+                        config.set("project", "source", str(outside))
+                        with profile.open("w", encoding="utf-8") as stream:
+                            config.write(stream)
+                    with patch.object(cache, "read",
+                                      side_effect=AssertionError(
+                                          "Unexpected read")) as reader:
+                        preview = _preview_saved_evidence(
+                            cache, project.root, evidence,
+                        )
+                    reader.assert_not_called()
+                    self.assertIn("saved passage", preview["note"])
+                    self.assertEqual(preview["lines"][0]["text"], "saved")
+
+
 class TestReferencePreviewCoordinates(unittest.TestCase):
+
+    def test_repeated_text_uses_recorded_lines(self):
+        text = "repeat\nbetween\nrepeat\nafter"
+        preview = _reference_context(text, "repeat", 3, 3, False)
+        self.assertEqual(preview["start_line"], 3)
+        self.assertEqual(preview["end_line"], 3)
+        self.assertFalse(preview["note"])
+        self.assertEqual([line["text"] for line in preview["lines"]],
+                         text.splitlines())
+        self.assertEqual([line["number"] for line in preview["lines"]
+                          if line["highlighted"]], [3])
+
+    def test_changed_text_uses_saved_passage(self):
+        preview = _reference_context("before\nchanged\nafter", "original",
+                                     2, 2, False)
+        self.assertEqual(preview["start_line"], 2)
+        self.assertEqual(preview["end_line"], 2)
+        self.assertIn("could not be verified", preview["note"])
+        self.assertEqual(preview["lines"], [
+            {"number": 2, "text": "original", "highlighted": True},
+        ])
+
+    def test_moved_text_uses_saved_passage(self):
+        preview = _reference_context("before\nchanged\noriginal", "original",
+                                     2, 2, False)
+        self.assertEqual(preview["start_line"], 2)
+        self.assertEqual(preview["end_line"], 2)
+        self.assertIn("could not be verified", preview["note"])
+        self.assertEqual(preview["lines"], [
+            {"number": 2, "text": "original", "highlighted": True},
+        ])
+
+    def test_partial_line_excerpt_keeps_its_recorded_coordinates(self):
+        text = "value = 100 + 200\nvalue = 300 + 200"
+        preview = _reference_context(text, "+ 200", 2, 2, False)
+        self.assertFalse(preview["note"])
+        self.assertEqual(preview["start_line"], 2)
+        self.assertEqual(preview["end_line"], 2)
+        self.assertEqual(preview["lines"], [
+            {"number": 1, "text": "value = 100 + 200", "highlighted": False},
+            {"number": 2, "text": "value = 300 + 200", "highlighted": True},
+        ])
+
+    def test_equivalent_line_endings_verify_in_all_coordinate_systems(self):
+        for source_ending in ("\n", "\r\n", "\r"):
+            text = source_ending.join(("before", "first", "second", "after"))
+            for excerpt_ending in ("\n", "\r\n", "\r"):
+                excerpt = excerpt_ending.join(("first", "second"))
+                for pdf, kwargs in (
+                    (False, {}),
+                    (True, {"page": 2, "pages": ("page one", text)}),
+                    (False, {"cell": 3, "cell_text": text}),
+                ):
+                    with self.subTest(source_ending=source_ending,
+                                      excerpt_ending=excerpt_ending,
+                                      pdf=pdf, kwargs=kwargs):
+                        preview = _reference_context(
+                            text, excerpt, 2, 3, pdf, **kwargs,
+                        )
+                        self.assertNotIn("saved passage", preview["note"])
+                        self.assertEqual(preview["start_line"], 2)
+                        self.assertEqual(preview["end_line"], 3)
+                        self.assertEqual(
+                            [line["text"] for line in preview["lines"]],
+                            ["before", "first", "second", "after"],
+                        )
+                        self.assertEqual(
+                            [line["number"] for line in preview["lines"]
+                             if line["highlighted"]], [2, 3],
+                        )
+
+    def test_empty_excerpt_or_invalid_range_uses_saved_passage(self):
+        for excerpt, start, end in (("", 2, 2), ("target", 3, 3),
+                                    ("target", 2, 1)):
+            with self.subTest(excerpt=excerpt, start=start, end=end):
+                preview = _reference_context("before\ntarget", excerpt,
+                                             start, end, False)
+                self.assertIn("could not be verified", preview["note"])
+                self.assertEqual(preview["lines"], [
+                    {"number": start, "text": excerpt, "highlighted": True},
+                ])
 
     def test_cached_pdf_pages_are_equivalent_to_uncached_extraction(self):
         text = "Before\nrepeat\f\fSecond\nrepeat\nLast"
@@ -345,10 +545,8 @@ class TestReferencePreviewCoordinates(unittest.TestCase):
 
     def test_continuous_extracted_pdf_lines_ignore_page_lookup(self):
         text = "Before\nA\fSecond\nB"
-        expected = _reference_context(text, "Second", 3, 3, False,
-                                      exact_lines=True)
+        expected = _reference_context(text, "Second", 3, 3, False)
         actual = _reference_context(text, "Second", 3, 3, False,
-                                    exact_lines=True,
                                     pages=tuple(text.split("\f")))
         self.assertEqual(actual, expected)
         self.assertIsNone(actual["page"])
@@ -371,6 +569,45 @@ class TestReferencePreviewCoordinates(unittest.TestCase):
 
 
 class TestSavedReferencePreviewCache(unittest.TestCase):
+
+    def test_plain_text_and_code_verify_saved_coordinates_after_edits(self):
+        with TemporaryDirectory() as temporary:
+            project = initialize_project(Path(temporary) / "project", "code")
+            cache = _ReferencePreviewCache()
+            for name in ("notes.md", "module.py"):
+                with self.subTest(name=name):
+                    path = project.source / name
+                    path.write_text("x = 1\n# before\nx = 1\n# after\n",
+                                    encoding="utf-8")
+                    evidence = Evidence(1, Path(name), 3, 3, None, "x = 1")
+                    preview = _preview_saved_evidence(
+                        cache, project.root, evidence,
+                    )
+                    self.assertFalse(preview["note"])
+                    self.assertEqual(preview["start_line"], 3)
+                    self.assertEqual(preview["end_line"], 3)
+                    self.assertEqual(
+                        [line["text"] for line in preview["lines"]],
+                        ["x = 1", "# before", "x = 1", "# after"],
+                    )
+                    self.assertEqual(
+                        [line["number"] for line in preview["lines"]
+                         if line["highlighted"]], [3],
+                    )
+                    location = preview["location"]
+
+                    # The other occurrence remains, but cannot authorize
+                    # current context for the original cited line.
+                    path.write_text("x = 1\n# before\nx = 2\n# after\n",
+                                    encoding="utf-8")
+                    preview = _preview_saved_evidence(
+                        cache, project.root, evidence,
+                    )
+                    self.assertIn("could not be verified", preview["note"])
+                    self.assertEqual(preview["location"], location)
+                    self.assertEqual(preview["lines"], [
+                        {"number": 3, "text": "x = 1", "highlighted": True},
+                    ])
 
     def test_two_pdf_references_share_reader_but_verify_each_page(self):
         with TemporaryDirectory() as temporary:
@@ -410,6 +647,53 @@ class TestSavedReferencePreviewCache(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preview(99)
             self.assertEqual(reader.call_count, 2)
+
+    def test_unknown_pdf_page_does_not_read_current_source(self):
+        with TemporaryDirectory() as temporary:
+            project = initialize_project(Path(temporary) / "project", "code")
+            (project.source / "a.pdf").write_bytes(b"PDF bytes")
+            item = Evidence(1, Path("a.pdf"), 2, 2, None, "repeat")
+            cache = _ReferencePreviewCache()
+            reader = Mock(return_value=[SourceFile(
+                Path("a.pdf"), "first\frepeat\nlast",
+            )])
+            for kind, section in ((None, None), ("pdf_page", None),
+                                  ("pdf_page", "Page 7")):
+                with self.subTest(kind=kind, section=section):
+                    preview = _preview_saved_evidence(
+                        cache, project.root,
+                        replace(item, kind=kind, section=section),
+                        reader=reader,
+                    )
+                    self.assertIsNone(preview["page"])
+                    self.assertIn("Page unknown", preview["location"])
+                    self.assertIn("Physical page not recorded",
+                                  preview["note"])
+                    self.assertEqual(preview["lines"], [
+                        {"number": 2, "text": "repeat", "highlighted": True},
+                    ])
+            reader.assert_not_called()
+
+    def test_continuous_pdf_evidence_without_page_still_reads_source(self):
+        with TemporaryDirectory() as temporary:
+            project = initialize_project(Path(temporary) / "project", "code")
+            (project.source / "a.pdf").write_bytes(b"PDF bytes")
+            item = Evidence(1, Path("a.pdf"), 3, 3, None, "Second",
+                            kind="extracted_text")
+            reader = Mock(return_value=[SourceFile(
+                Path("a.pdf"), "Before\nA\fSecond\nB",
+            )])
+            preview = _preview_saved_evidence(
+                _ReferencePreviewCache(), project.root, item, reader=reader,
+            )
+            reader.assert_called_once()
+            self.assertIsNone(preview["page"])
+            self.assertIn("Extracted lines", preview["location"])
+            self.assertFalse(preview["note"])
+            self.assertEqual([line["text"] for line in preview["lines"]],
+                             ["Before", "A", "Second", "B"])
+            self.assertEqual([line["number"] for line in preview["lines"]
+                              if line["highlighted"]], [3])
 
     def test_notebook_checks_cell_kind_heading_and_saved_range(self):
         with TemporaryDirectory() as temporary:

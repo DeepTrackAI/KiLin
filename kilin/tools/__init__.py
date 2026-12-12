@@ -148,11 +148,9 @@ Module Structure
 
     Tell whether a plan must be confirmed before it runs.
 
-- ``TOOL_BATCH_CLASSIFY``, ``TOOL_BATCH_REVIEW``,
-  ``TOOL_GENERATE_PAPER_SUMMARY``, ``TOOL_PROJECT_INVENTORY``,
-  ``TOOL_SCAN_AND_LIST`` and ``ToolName``
+- ``ToolName``, ``registered_tools`` and ``tool_choices``
 
-    Registered tool names (from ``_registry``).
+    Registered tool identifiers and discovery of bundled and external tools.
 
 - ``Tool`` and ``ToolUse``
 
@@ -164,8 +162,8 @@ Module Structure
 
 Examples
 --------
->>> from kilin.tools import registered_tools, TOOL_SCAN_AND_LIST
->>> print(registered_tools()[TOOL_SCAN_AND_LIST].summary)
+>>> from kilin.tools import registered_tools
+>>> print(registered_tools()["scan_and_list"].summary)
 List and count every exact mention of the question's terms.
 
 """
@@ -246,11 +244,6 @@ from kilin.tools._shared.planning import (
     needs_confirmation,
 )
 from kilin.tools._registry import (
-    TOOL_BATCH_CLASSIFY,
-    TOOL_BATCH_REVIEW,
-    TOOL_GENERATE_PAPER_SUMMARY,
-    TOOL_PROJECT_INVENTORY,
-    TOOL_SCAN_AND_LIST,
     parse_tool,
     registered_tools,
     run_tool,
@@ -312,11 +305,6 @@ __all__ = [
     "PLAN_CHOICE_CHOICES",
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
-    "TOOL_BATCH_CLASSIFY",
-    "TOOL_BATCH_REVIEW",
-    "TOOL_GENERATE_PAPER_SUMMARY",
-    "TOOL_PROJECT_INVENTORY",
-    "TOOL_SCAN_AND_LIST",
     "ConfirmationPolicy",
     "EarlierTurn",
     "PlanChoice",
