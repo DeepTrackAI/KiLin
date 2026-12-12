@@ -136,13 +136,14 @@ def _file_state(stat: os.stat_result) -> tuple[int, ...]:
     Parameters
     ----------
     stat: os.stat_result
-        File metadata from the open handle or its current path.
+        File metadata obtained from an open file descriptor.
 
     Returns
     -------
     tuple[int, ...]
-        Device, inode, size, modification and change time. These checks
-        supplement content hashing; timestamps alone never authorize reuse.
+        Device, inode, size, modification time and descriptor ctime.
+        These checks supplement content hashing; timestamps alone never
+        authorize reuse.
 
     """
 
@@ -172,6 +173,11 @@ def _source_digest(target: Path) -> str:
 
     Notes
     -----
+    File-state comparisons use only descriptor metadata, because Windows
+    path-based stat and fstat may report different ctime values. Reopening
+    the current path while the original handle is open also checks file
+    identity without comparing metadata from different APIs.
+
     This is not a filesystem sandbox or a lock against another process.
     Source readers and path validation retain their existing race limits.
 
@@ -181,7 +187,11 @@ def _source_digest(target: Path) -> str:
         before = _file_state(os.fstat(stream.fileno()))
         digest = file_digest(stream, "sha256").hexdigest()
         after = _file_state(os.fstat(stream.fileno()))
-    if before != after or after != _file_state(target.stat()):
+        # Reopen the current path using the same metadata API. On Windows,
+        # stat() and fstat() may disagree on ctime for an unchanged file.
+        with target.open("rb") as current:
+            current_state = _file_state(os.fstat(current.fileno()))
+    if before != after or after != current_state:
         raise ValueError("Source file changed during preview.")
     return digest
 

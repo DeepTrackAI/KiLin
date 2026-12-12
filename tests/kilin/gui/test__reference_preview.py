@@ -12,16 +12,18 @@ expensive extractions; notebook readers exercise physical cell positions.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
 from kilin.gui._reference_preview import (
     _PreviewTurns, _ReferencePreviewCache, _preview_saved_evidence,
-    _reference_context,
+    _reference_context, _source_digest,
 )
 from kilin.project import initialize_project
 from kilin.rag import Evidence
@@ -48,6 +50,87 @@ def _notebook_text() -> str:
         {"cell_type": "markdown", "source": "  "},
         {"cell_type": "markdown", "source": "# Heading\ntarget\nlast"},
     ]})
+
+
+class TestSourceDigest(unittest.TestCase):
+    """Verify consistent file-descriptor metadata during hashing."""
+
+    def setUp(self) -> None:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "source.pdf"
+        self.path.write_bytes(b"unchanged")
+        self.state = SimpleNamespace(
+            st_dev=1, st_ino=2, st_size=9,
+            st_mtime_ns=100, st_ctime_ns=200,
+        )
+
+    def test_path_and_descriptor_ctime_can_differ(self):
+        target = Mock(wraps=self.path)
+        target.stat.return_value = SimpleNamespace(
+            **dict(vars(self.state), st_ctime_ns=50),
+        )
+        with (
+            patch("kilin.gui._reference_preview.os.fstat",
+                  return_value=self.state) as fstat,
+            patch("kilin.gui._reference_preview.file_digest",
+                  wraps=file_digest) as digest,
+        ):
+            self.assertEqual(_source_digest(target),
+                             sha256(b"unchanged").hexdigest())
+
+        target.stat.assert_not_called()
+        target.open.assert_has_calls([call("rb"), call("rb")])
+        self.assertEqual(target.open.call_count, 2)
+        self.assertEqual(fstat.call_count, 3)
+        digest.assert_called_once()
+
+    def test_all_detectable_state_changes_are_rejected(self):
+        for field, value in vars(self.state).items():
+            changed = SimpleNamespace(
+                **dict(vars(self.state), **{field: value + 1}),
+            )
+            for states in (
+                (self.state, changed, changed),
+                (self.state, self.state, changed),
+            ):
+                with (
+                    self.subTest(field=field, states=states),
+                    patch("kilin.gui._reference_preview.os.fstat",
+                          side_effect=states),
+                    self.assertRaisesRegex(ValueError,
+                                           "changed during preview"),
+                ):
+                    _source_digest(self.path)
+
+    def test_current_path_must_still_be_available(self):
+        target = Mock(wraps=self.path)
+        with self.path.open("rb") as stream:
+            target.open.side_effect = [
+                stream, FileNotFoundError("Source removed"),
+            ]
+            with self.assertRaisesRegex(FileNotFoundError, "Source removed"):
+                _source_digest(target)
+            self.assertTrue(stream.closed)
+
+    def test_reopened_path_must_identify_the_hashed_file(self):
+        replacement = self.path.with_name("replacement.pdf")
+        replacement.write_bytes(b"different length")
+        target = Mock(wraps=self.path)
+        with self.path.open("rb") as original:
+            def open_current(mode):
+                """Model replacement while the original handle is open."""
+
+                if target.open.call_count == 1:
+                    return original
+                self.assertFalse(original.closed)
+                return replacement.open(mode)
+
+            # Avoid relying on platform-specific sharing or rename behavior.
+            target.open.side_effect = open_current
+            with self.assertRaisesRegex(ValueError, "changed during preview"):
+                _source_digest(target)
+            self.assertTrue(original.closed)
 
 
 class TestReferencePreviewCache(unittest.TestCase):
