@@ -690,13 +690,31 @@ saved parameters.
 A reference preview identifies a citation by zero-based `turn_index` and
 its saved numeric `citation` within the active turn. The response echoes
 these identifiers, the source-relative `path`, nullable one-based `page`,
-`start_line`, `end_line`, `note`, and `lines` containing `number`, `text` and
-`highlighted`. It attempts to match the saved excerpt in current extracted
-source text, with up to five surrounding lines on either side. Plain-text
-previews may instead use the saved line range in the current file;
-unavailable context and notebook cells use the saved passage. A preview is
-not necessarily a historical source snapshot. Invalid citation identities
-produce `reference_error` with the two identifiers and `message`.
+`start_line`, `end_line`, `location`, `note`, and `lines` containing
+`number`, `text` and `highlighted`. It attempts to match the saved excerpt
+in current extracted source text, with up to five surrounding lines on
+either side. A known PDF page or notebook cell is checked at its recorded
+local lines; surrounding lines never cross the page or cell boundary.
+Plain-text previews may instead use the saved line range in the current
+file. Missing, ambiguous or unverified local context uses the saved
+passage. Unknown historical HTML reading modes and unknown notebook cells
+are not guessed. A preview is not necessarily a historical source snapshot.
+Invalid citation identities produce `reference_error` with the two
+identifiers and `message`.
+
+The GUI engine lazily caches expensive PDF, Word, converted HTML and parsed
+notebook preview text in memory, independently of the index. The private
+cache retains up to 32 source/mode pairs within an estimated 16 MiB text
+and metadata budget, evicting least-recently-used entries. Oversized entries
+are not retained. Each access still validates current project ownership,
+file containment and the saved citation. Cached sources require a matching
+current SHA-256 digest; on a miss, the source is checked again after reading.
+Detected source changes invalidate cached text; unavailable files use saved
+excerpts. Project activation, refresh and close clear the cache. Physical
+pages and
+cells use the same extractors as indexing; blank positions are not renumbered.
+No cache is persisted, no additional model call is made, and the first PDF
+preview still uses the existing complete-document extraction path.
 
 Deleting a conversation moves its JSON into `logs/traces/.deleted/`; the
 hidden `.conversation_*.json.lock` sidecar stays at its original path.

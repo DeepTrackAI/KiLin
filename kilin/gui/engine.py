@@ -33,7 +33,8 @@ Key Features
 - **Reference previews**
 
     Locate evidence in current source text where possible, otherwise display
-    saved excerpts.
+    saved excerpts. Reuse verified, bounded in-memory source extractions for
+    expensive document previews and access the recorded PDF page or cell.
 
 - **Event protocol**
 
@@ -87,7 +88,7 @@ from typing import Callable, Final
 from uuid import uuid4
 
 from kilin._evidence_provenance import (
-    _EXTRACTED_TEXT_KIND, _html_as_code, _source_location,
+    _EXTRACTED_TEXT_KIND, _RAW_TEXT_KIND, _html_as_code, _source_location,
 )
 from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
@@ -110,6 +111,7 @@ from kilin.source_card_policy import (
     write_source_card_policy,
 )
 from kilin.atomic_writes import atomic_write_text
+from kilin.gui._reference_preview import _ReferencePreviewCache
 from kilin.gui._paths import (
     default_workspace_directory,
     gui_install_command,
@@ -550,6 +552,7 @@ class ChatEngine:
         self._answer_stop = Event()
         self._answering = False
         self._source_organization_commands = SourceOrganizationCommands()
+        self._reference_preview_cache = _ReferencePreviewCache()
         self.project_trace: TraceSink = NullTraceLogger()
         self._creation_defaults: tuple[str, dict[str, object]] | None = None
         self.conversation_trace: TraceSink = NullTraceLogger()
@@ -2362,6 +2365,7 @@ class ChatEngine:
             conversation
         )
         self._source_organization_commands.clear()
+        self._reference_preview_cache.clear()
         session = RAGSession(project.root, **options)
         # RAGSession resolves the same saved router setting in the core.
         self.session = session
@@ -3985,6 +3989,7 @@ class ChatEngine:
         """
         _source_records(project.root, allow_mirror=True)
         self._source_organization_commands.clear()
+        self._reference_preview_cache.clear()
         self.session.refresh_sources(
             project, on_organization=self._organization_observer(
                 project, reason),
@@ -4620,9 +4625,10 @@ class ChatEngine:
         Notes
         -----
         Attempts to read current source context, falling back to saved evidence
-        when unavailable. Notebook previews always retain saved cell-local
-        excerpts. A source file modified since retrieval may no longer match
-        the saved line range.
+        when unavailable. Expensive extractions are reused only after checking
+        current file bytes and containment. A known notebook cell is checked
+        at its recorded cell-local lines. A source file modified since
+        retrieval may no longer match the saved line range.
 
         """
 
@@ -4667,10 +4673,6 @@ class ChatEngine:
             )
             current = open_project(self.session.project.root)
             _source_records(current.root, allow_mirror=True)
-            report = {
-                "repository": str(source_root),
-                "selected_files": [evidence.path.as_posix()],
-            }
             suffix = evidence.path.suffix.lower()
             as_code = self.session._reads_as_code()
             if suffix == ".html":
@@ -4681,8 +4683,28 @@ class ChatEngine:
                     evidence.text, evidence.start_line,
                     "HTML reading mode unknown; showing the saved passage.",
                 )
+            elif (suffix == ".ipynb" and evidence.cell is None
+                  and evidence.kind != _RAW_TEXT_KIND):
+                preview = _saved_reference_context(
+                    evidence.text, evidence.start_line,
+                    "Notebook cell unknown; showing the saved passage.",
+                )
             else:
-                source = read_repository_files(report, as_code=as_code)[0]
+                source = self._reference_preview_cache.read(
+                    current.root, source_root, evidence.path,
+                    as_code=as_code,
+                    notebook_cells=(suffix == ".ipynb"
+                                    and evidence.cell is not None),
+                    reader=read_repository_files,
+                )
+                # Cell lookup is independent of raw notebook JSON lines.
+                # Known structural metadata must still match that cell.
+                unit = (source.cells or {}).get(evidence.cell)
+                cell_text = None
+                if (unit is not None
+                        and evidence.kind in (None, unit.kind)
+                        and evidence.section in (None, unit.section)):
+                    cell_text = unit.text
                 # Raw-document writing checks use continuous extracted lines
                 # rather than the index's page-local PDF coordinates.
                 extracted = evidence.kind == _EXTRACTED_TEXT_KIND
@@ -4693,6 +4715,7 @@ class ChatEngine:
                     evidence.cell, page=evidence.page,
                     exact_lines=(extracted or suffix in
                                  (".doc", ".docx", ".html")),
+                    pages=source.pages, cell_text=cell_text,
                 )
         except (OSError, ValueError, IndexError):
             preview = _saved_reference_context(
@@ -5526,6 +5549,7 @@ class ChatEngine:
         """
 
         self._source_organization_commands.clear()
+        self._reference_preview_cache.clear()
         if self.session is not None:
             self.session.close()
             self.session = None
@@ -5551,18 +5575,18 @@ def _reference_context(
     *,
     page: int | None = None,
     exact_lines: bool = False,
+    pages: tuple[str, ...] | None = None,
+    cell_text: str | None = None,
 ) -> dict[str, object]:
     """Find the retrieved text and return a small, numbered line window.
 
     PDF line numbers restart on each extracted page. When a physical
     page is saved, check only that page at the original line coordinates.
 
-    A notebook cell (``cell`` is not None) is never searched for in the raw
-    ``.ipynb`` file: its JSON encoding has no line numbering a person would
-    recognize, and ``start_line``/``end_line`` are local to that cell (every
-    cell starts at line 1), so slicing the raw file's lines would show
-    unrelated JSON structure or the wrong cell entirely. The saved excerpt is
-    shown directly instead.
+    A notebook cell (``cell`` is not None) is never searched for in raw
+    ``.ipynb`` JSON. Its lines are local to the recorded cell. When the
+    current cell text is supplied by the notebook extractor, verify the
+    recorded range within that cell; otherwise show the saved excerpt.
 
     Parameters
     ----------
@@ -5579,14 +5603,20 @@ def _reference_context(
     pdf: bool
         Whether source text represents page-separated PDF extraction.
     cell: int | None, optional
-        Optional one-based notebook cell number. Notebook previews use the
-        saved excerpt and cell-local line numbers. Defaults to ``None``.
+        Optional one-based notebook cell number. Defaults to ``None``.
     page: int | None, optional
         Saved one-based physical PDF page. Defaults to ``None``.
     exact_lines: bool, optional
         Require the recorded file-wide line range to match. Used when a
         reader has transformed the source, or when HTML has two modes.
         Defaults to False; page-local previews retain their own check.
+    pages: tuple[str, ...] | None, optional
+        Already separated physical PDF pages, from the same extracted text.
+        Avoids splitting the whole document for each citation. Defaults to
+        ``None``; ignored when ``pdf`` is False.
+    cell_text: str | None, optional
+        Current text of the verified notebook cell, from its original unit.
+        Defaults to ``None``; ignored when ``cell`` is None.
 
     Returns
     -------
@@ -5603,15 +5633,25 @@ def _reference_context(
 
     """
 
+    needle = excerpt.strip("\r\n")
     if cell is not None:
+        note = (f"Notebook cell {cell}; line numbers are local to this cell, "
+                "not the file.")
+        if cell_text is not None:
+            lines = cell_text.splitlines()
+            cell_needle = "\n".join(needle.splitlines())
+            if (cell_needle and 1 <= start_line <= end_line <= len(lines)
+                    and cell_needle in
+                    "\n".join(lines[start_line - 1:end_line])):
+                return _numbered_reference_lines(
+                    lines, start_line, end_line, None, note,
+                )
         return _saved_reference_context(
-            excerpt,
-            start_line,
-            f"Notebook cell {cell}; line numbers are local to this cell, "
-            "not the file.",
+            excerpt, start_line,
+            f"{note} Showing the saved passage; its original cell or line "
+            "range could not be verified.",
         )
 
-    needle = excerpt.strip("\r\n")
     if exact_lines and not pdf:
         lines = text.splitlines()
         if (needle and 1 <= start_line <= end_line <= len(lines)
@@ -5623,7 +5663,10 @@ def _reference_context(
             excerpt, start_line,
             "Saved passage; its original line range could not be verified.",
         )
-    pages = text.split("\f") if pdf else [text]
+    if not pdf:
+        pages = (text,)
+    elif pages is None:
+        pages = tuple(text.split("\f"))
     if pdf and page is not None:
         if 1 <= page <= len(pages):
             lines = pages[page - 1].splitlines()
