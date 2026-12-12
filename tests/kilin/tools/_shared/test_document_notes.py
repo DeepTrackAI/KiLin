@@ -20,7 +20,6 @@ from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
 from kilin.tools._shared.document_notes import (
     NOTHING,
-    answer_citations,
     clean_notes,
     notes_prompt,
     plan_parts,
@@ -101,15 +100,6 @@ class TestDocumentNotes(unittest.TestCase):
 
         reply = "- Supported [1-2]\n- Wrong [1, 3-9]"
         self.assertEqual(clean_notes(reply, [1, 2]), ["- Supported [1-2]"])
-
-    def test_invalid_answer_citations(self) -> None:
-        """Report only citation numbers outside the available range.
-
-        """
-
-        self.assertEqual(answer_citations("Found [2], [3, 9]", 3), [9])
-        self.assertEqual(answer_citations("No citations", 2), [])
-        self.assertEqual(answer_citations("Found [3-9]", 3), [])
 
     def test_quote_citations_move_to_the_passage_with_the_quote(self) -> None:
         """Cite the one given passage that contains a quoted phrase.

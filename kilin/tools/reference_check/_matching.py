@@ -60,7 +60,7 @@ Module Structure
 
     The first author's surname as an entry prints it.
 
-- ``ReferenceMatch``, ``match_reference`` and ``match_references``
+- ``ReferenceMatch`` and ``match_reference``
 
     Match entries to files, with a status and a reason.
 
@@ -116,7 +116,6 @@ __all__ = [
     "ReferenceMatch",
     "first_author",
     "match_reference",
-    "match_references",
     "settle_duplicates",
     "paper_identity",
 ]
@@ -406,35 +405,6 @@ def match_reference(
         position, entry, status, path, round(score, 3), reason,
         tuple(c[3] for c in candidates[1:]),
     )
-
-
-def match_references(
-    entries: Sequence[str],
-    papers: Sequence[PaperIdentity],
-    rules: MatchRules,
-) -> list[ReferenceMatch]:
-    """Match every reference entry to the project's files.
-
-    Parameters
-    ----------
-    entries: Sequence[str]
-        The paper's reference entries, in order (``reference_entries``).
-    papers: Sequence[PaperIdentity]
-        The candidate files (the citing paper itself excluded).
-    rules: MatchRules
-        The caller's thresholds.
-
-    Returns
-    -------
-    list[ReferenceMatch]
-        One match per entry, in order, positions from one.
-
-    """
-
-    return [
-        match_reference(entry, position, papers, rules)
-        for position, entry in enumerate(entries, start=1)
-    ]
 
 
 def settle_duplicates(

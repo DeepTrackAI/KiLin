@@ -48,9 +48,9 @@ from kilin.tools import (
     batch_review, find_fact, find_passages, paper_overview, project_summary,
     reference_check, scan_and_list, suggest_reference,
 )
-from kilin.tools._contract import ToolRequest
+from kilin.tools._contract import ToolRequest, require_source_services
 from kilin.tools._shared.choose_document import choose_document
-from kilin.tools.project_summary._documents import project_documents
+from kilin.tools.project_summary._documents import group_documents
 from kilin.tools.suggest_reference.tool import candidate_files
 from tests.kilin.test_rag__source_first import _session
 from tests.kilin.tools._shared._support import bind_sources, chunk
@@ -268,7 +268,13 @@ class TestBibliographyEligibility(unittest.TestCase):
             self.ranked, max_tokens=1000, top=1,
         )
         self.assertEqual(chosen.path, self.paper.path)
-        documents = project_documents(self.chunks, context.card)
+        bind_sources(context)
+        policy = project_summary.source_policies(
+            project_summary.parse_settings({}, "test")
+        )[0]
+        documents = group_documents(
+            require_source_services(context, policy), card_limit=10,
+        )
         self.assertEqual([item.path for item in documents], [self.paper.path])
         context.card.assert_called_once_with(self.paper.path)
 

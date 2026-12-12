@@ -73,9 +73,9 @@ Module Structure
 
     Validate the settings from a project type.
 
-- ``choose_paper``
+- ``_choose_paper``
 
-    Choose the paper to summarize and return its passages.
+    Choose the paper and its authorized reading group.
 
 - ``choose_template``
 
@@ -281,7 +281,6 @@ __all__ = [
     "REFERENCE_LAYOUT",
     "TEMPLATE_CHOOSE",
     "SummarySettings",
-    "choose_paper",
     "choose_template",
     "fix_prompt",
     "headline_prompt",
@@ -572,59 +571,6 @@ def _mentions_output_name(text: str, name: str) -> bool:
             text,
         )
     )
-
-
-def choose_paper(
-    request: ToolRequest, context: ToolContext, what: str = "summary",
-    *, settings: SummarySettings = SummarySettings(),
-) -> tuple[Path, tuple[Chunk, ...], str, bool] | str:
-    """Choose the paper to summarize and return its passages.
-
-    Parameters
-    ----------
-    request: ToolRequest
-        The question, with the earlier turns it points back to.
-    context: ToolContext
-        KíLín's services.
-    what: str, optional
-        What will be made, for the question to the user, such as
-        "research briefing". Defaults to ``"summary"``.
-    settings: SummarySettings, optional
-        Effective anchor and related evidence policy.
-
-    Returns
-    -------
-    tuple[pathlib.Path, tuple[Chunk, ...], str, bool] | str
-        The paper's path (``outputs/...`` or the indexed source path), its
-        passages in order, why it was chosen, and whether it is a guess the
-        user should confirm; or a message to answer with when no paper fits
-        or the user cancelled.
-
-    Raises
-    ------
-    FileNotFoundError
-        If a chosen ``outputs/`` file is missing (from ``load_output``).
-    ValueError
-        If a chosen ``outputs/`` file cannot be read (from ``load_output``).
-
-    Notes
-    -----
-    An explicitly named ``outputs/`` filename or relative path comes
-    first. Names must match completely; ambiguous basenames require a
-    relative path. Without a filename, "my paper" or "outputs" can use
-    the only output when no indexed source is named. "This PDF" may use
-    the sole saved PDF only if the project has no indexed sources.
-    Otherwise the shared group selector decides from the question and earlier
-    turns, asking the user when the paper is unclear. Stem or author
-    matching never silently chooses a generated report for an indexed
-    source.
-
-    """
-
-    reading = _choose_paper(request, context, what, settings)
-    if isinstance(reading, str):
-        return reading
-    return reading.anchor, reading.chunks, reading.reason, reading.guessed
 
 
 def _choose_paper(

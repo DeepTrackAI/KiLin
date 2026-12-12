@@ -30,8 +30,8 @@ Key Features
 
 - **Checked answer**
 
-    ``answer_prompt`` writes the final answer; ``answer_citations`` reports
-    citations to passages that do not exist.
+    ``answer_prompt`` writes the final answer; ``inspect_citations`` checks
+    citation numbers and ranges against available passages.
 
 Module Structure
 ----------------
@@ -44,7 +44,7 @@ Module Structure
 - ``notes_prompt``
 - ``clean_notes``
 - ``answer_prompt``
-- ``kilin.tools._shared.document_notes.answer_citations``
+- ``kilin.tools._shared.citations.inspect_citations``
 
 Examples
 --------
