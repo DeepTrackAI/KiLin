@@ -11,20 +11,31 @@ expensive extractions; notebook readers exercise physical cell positions.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from kilin.gui._reference_preview import _ReferencePreviewCache
-from kilin.gui.engine import ChatEngine, _reference_context
+from kilin.gui._reference_preview import (
+    _PreviewTurns, _ReferencePreviewCache, _preview_saved_evidence,
+    _reference_context,
+)
 from kilin.project import initialize_project
 from kilin.rag import Evidence
 from kilin.sources import SourceFile, read_repository_files
+
+
+def _turn(identifier: str, *items: Evidence) -> dict:
+    """Return the serialized identity and evidence of one committed turn."""
+
+    return {
+        "conversation_turn_uuid": identifier * 32,
+        "evidence": [dict(asdict(item), path=item.path.as_posix())
+                     for item in items],
+    }
 
 
 def _notebook_text() -> str:
@@ -191,10 +202,10 @@ class TestReferencePreviewCache(unittest.TestCase):
         ])
         self.assertEqual(self.reader.call_count, 2)
 
-    def test_clear_releases_extraction(self):
+    def test_cache_replacement_releases_extraction(self):
         path = self._write("a.docx", "one")
         first = self._read(path)
-        self.cache.clear()
+        self.cache = _ReferencePreviewCache()
         self.assertEqual(self.cache._bytes, 0)
         self.assertIsNot(self._read(path), first)
         self.assertEqual(self.reader.call_count, 2)
@@ -276,7 +287,7 @@ class TestReferencePreviewCoordinates(unittest.TestCase):
         self.assertIsNone(preview["page"])
 
 
-class TestEngineReferencePreviewCache(unittest.TestCase):
+class TestSavedReferencePreviewCache(unittest.TestCase):
 
     def test_two_pdf_references_share_reader_but_verify_each_page(self):
         with TemporaryDirectory() as temporary:
@@ -286,38 +297,38 @@ class TestEngineReferencePreviewCache(unittest.TestCase):
             first = Evidence(1, Path("a.pdf"), 2, 2, None, "repeat",
                              page=1, kind="pdf_page", section="Page 1")
             second = replace(first, citation=2, page=3, section="Page 3")
-            events = []
-            engine = ChatEngine(project.source, events.append)
-            engine.session = SimpleNamespace(
-                project=project,
-                turns=[SimpleNamespace(evidence=(first, second))],
-                _reads_as_code=lambda: False,
-            )
+            cache = _ReferencePreviewCache()
+            turns = _PreviewTurns()
+            turns.set_active("chat", [_turn("a", first, second)])
             reader = Mock(return_value=[SourceFile(
                 Path("a.pdf"), "first\nrepeat\f\fthird\nrepeat",
             )])
-            with patch("kilin.gui.engine.read_repository_files", reader):
-                engine.preview_reference(0, 1)
-                self.assertEqual(events[-1]["page"], 1)
-                engine.preview_reference(0, 2)
-                self.assertEqual(events[-1]["page"], 3)
-                self.assertEqual(events[-1]["lines"][0]["text"], "third")
-                reader.assert_called_once()
-                path.write_bytes(b"changed PDF bytes")
-                reader.return_value = [SourceFile(Path("a.pdf"), "new")]
-                engine.preview_reference(0, 2)
-                self.assertEqual(events[-1]["page"], 3)
-                self.assertIn("could not be verified", events[-1]["note"])
-                self.assertEqual(reader.call_count, 2)
-                path.unlink()
-                engine.preview_reference(0, 2)
-                self.assertIn("saved passage", events[-1]["note"])
-                self.assertEqual(reader.call_count, 2)
-                engine.preview_reference(0, 99)
-                self.assertEqual(events[-1]["event"], "reference_error")
-                self.assertEqual(reader.call_count, 2)
 
-    def test_notebook_engine_checks_cell_kind_heading_and_saved_range(self):
+            def preview(citation):
+                item = turns.evidence("chat", "a" * 32, 0, citation)
+                return _preview_saved_evidence(
+                    cache, project.root, item, reader=reader,
+                )
+
+            self.assertEqual(preview(1)["page"], 1)
+            result = preview(2)
+            self.assertEqual(result["page"], 3)
+            self.assertEqual(result["lines"][0]["text"], "third")
+            reader.assert_called_once()
+            path.write_bytes(b"changed PDF bytes")
+            reader.return_value = [SourceFile(Path("a.pdf"), "new")]
+            result = preview(2)
+            self.assertEqual(result["page"], 3)
+            self.assertIn("could not be verified", result["note"])
+            self.assertEqual(reader.call_count, 2)
+            path.unlink()
+            self.assertIn("saved passage", preview(2)["note"])
+            self.assertEqual(reader.call_count, 2)
+            with self.assertRaises(ValueError):
+                preview(99)
+            self.assertEqual(reader.call_count, 2)
+
+    def test_notebook_checks_cell_kind_heading_and_saved_range(self):
         with TemporaryDirectory() as temporary:
             project = initialize_project(Path(temporary) / "project", "code")
             path = project.source / "a.ipynb"
@@ -325,44 +336,93 @@ class TestEngineReferencePreviewCache(unittest.TestCase):
             item = Evidence(1, Path("a.ipynb"), 2, 2, None, "target",
                             cell=4, kind="notebook_markdown",
                             section="Heading")
-            events = []
-            engine = ChatEngine(project.source, events.append)
-            engine.session = SimpleNamespace(
-                project=project,
-                turns=[SimpleNamespace(evidence=(item,))],
-                _reads_as_code=lambda: False,
-            )
-            engine.preview_reference(0, 1)
-            self.assertIn("Cell 4", events[-1]["location"])
-            self.assertEqual(events[-1]["lines"][0]["text"], "# Heading")
-            self.assertEqual(events[-1]["lines"][-1]["text"], "last")
-            engine.session.turns[0].evidence = (
+            cache = _ReferencePreviewCache()
+            preview = _preview_saved_evidence(cache, project.root, item)
+            self.assertIn("Cell 4", preview["location"])
+            self.assertEqual(preview["lines"][0]["text"], "# Heading")
+            self.assertEqual(preview["lines"][-1]["text"], "last")
+            preview = _preview_saved_evidence(
+                cache, project.root,
                 replace(item, section="Different heading"),
             )
-            engine.preview_reference(0, 1)
-            self.assertIn("could not be verified", events[-1]["note"])
+            self.assertIn("could not be verified", preview["note"])
             data = json.loads(_notebook_text())
             data["cells"][3]["source"] = "# Heading\nchanged\nlast"
             path.write_text(json.dumps(data), encoding="utf-8")
-            engine.session.turns[0].evidence = (item,)
-            engine.preview_reference(0, 1)
-            self.assertIn("could not be verified", events[-1]["note"])
-            self.assertEqual(events[-1]["lines"][0]["text"], "target")
+            preview = _preview_saved_evidence(cache, project.root, item)
+            self.assertIn("could not be verified", preview["note"])
+            self.assertEqual(preview["lines"][0]["text"], "target")
 
     def test_unknown_notebook_cell_does_not_read_raw_json(self):
         with TemporaryDirectory() as temporary:
             project = initialize_project(Path(temporary) / "project", "code")
             (project.source / "a.ipynb").write_text(_notebook_text())
             item = Evidence(1, Path("a.ipynb"), 2, 2, None, "target")
-            events = []
-            engine = ChatEngine(project.source, events.append)
-            engine.session = SimpleNamespace(
-                project=project,
-                turns=[SimpleNamespace(evidence=(item,))],
-                _reads_as_code=lambda: True,
+            reader = Mock()
+            preview = _preview_saved_evidence(
+                _ReferencePreviewCache(), project.root, item, reader=reader,
             )
-            with patch("kilin.gui.engine.read_repository_files") as reader:
-                engine.preview_reference(0, 1)
-                self.assertIn("cell unknown", events[-1]["note"])
-                self.assertEqual(events[-1]["lines"][0]["text"], "target")
-                reader.assert_not_called()
+            self.assertIn("cell unknown", preview["note"])
+            self.assertEqual(preview["lines"][0]["text"], "target")
+            reader.assert_not_called()
+
+
+class TestPreviewTurns(unittest.TestCase):
+
+    def setUp(self):
+        self.turns = _PreviewTurns()
+        self.a = Evidence(1, Path("a.pdf"), 2, 2, None, "A", page=2,
+                          kind="pdf_page", section="Page 2")
+        self.b = Evidence(1, Path("b.pdf"), 2, 2, None, "B", page=7,
+                          kind="pdf_page", section="Page 7")
+        self.turns.set_active("active", [_turn("a", self.a)])
+        self.turns.set_viewed("viewed", [_turn("b", self.b)])
+
+    def test_same_citation_and_turn_index_in_two_chats(self):
+        self.assertEqual(self.turns.evidence("active", "a" * 32, 0, 1),
+                         self.a)
+        self.assertEqual(self.turns.evidence("viewed", "b" * 32, 0, 1),
+                         self.b)
+        for chat, uuid, index, citation in (
+            ("active", "b", 0, 1), ("viewed", "a", 0, 1),
+            ("unknown", "a", 0, 1), ("active", "a", 1, 1),
+            ("viewed", "b", 0, 2), ("active", "a", -1, 1),
+        ):
+            with self.subTest(chat=chat, uuid=uuid, index=index):
+                with self.assertRaises(ValueError):
+                    self.turns.evidence(chat, uuid * 32, index, citation)
+
+    def test_completion_updates_active_not_viewed_chat(self):
+        self.turns.append_active(_turn("c", self.b))
+        self.assertEqual(self.turns.evidence("active", "c" * 32, 1, 1),
+                         self.b)
+        self.assertEqual(self.turns.evidence("viewed", "b" * 32, 0, 1),
+                         self.b)
+        with self.assertRaises(ValueError):
+            self.turns.evidence("viewed", "c" * 32, 1, 1)
+
+    def test_new_view_replaces_old_snapshot_and_formats_locations(self):
+        saved = _turn("c", self.b)
+        self.turns.set_viewed("third", [saved])
+        self.assertIn("Page 7", saved["evidence"][0]["location"])
+        self.assertEqual(self.turns.evidence("third", "c" * 32, 0, 1),
+                         self.b)
+        with self.assertRaises(ValueError):
+            self.turns.evidence("viewed", "b" * 32, 0, 1)
+        self.turns.set_active("third", [saved])
+        with self.assertRaises(ValueError):
+            self.turns.evidence("active", "a" * 32, 0, 1)
+
+    def test_missing_metadata_is_displayed_without_inventing_a_page(self):
+        record = _turn("c", replace(self.b, page=None, kind=None,
+                                    section=None))
+        for name in ("page", "kind", "section"):
+            record["evidence"][0].pop(name)
+        self.turns.set_viewed("old", [record])
+        self.assertIn("Page unknown", record["evidence"][0]["location"])
+        self.assertIsNone(self.turns.evidence("old", "c" * 32, 0, 1).page)
+
+    def test_duplicate_citations_are_not_authorized(self):
+        self.turns.set_viewed("third", [_turn("c", self.a, self.b)])
+        with self.assertRaises(ValueError):
+            self.turns.evidence("third", "c" * 32, 0, 1)

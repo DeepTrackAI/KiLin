@@ -19,7 +19,9 @@ import unittest
 from kilin import rag
 from kilin._evidence_provenance import _chunk_evidence, _page_from_section
 from kilin.chunking import Chunk
-from kilin.gui.engine import _reference_context, _saved_reference_context
+from kilin.gui._reference_preview import (
+    _reference_context, _saved_reference_context,
+)
 from kilin.retrievals.evidence_budget import evidence_block
 from kilin.tools._shared.sentences import Sentence
 from kilin.tools.find_passages.tool import _evidence

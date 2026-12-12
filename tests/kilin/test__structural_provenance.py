@@ -18,7 +18,7 @@ import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from kilin import rag
 from kilin._evidence_provenance import (
@@ -27,7 +27,10 @@ from kilin._evidence_provenance import (
     _unique_indexed_match,
 )
 from kilin.chunking import Chunk
-from kilin.gui.engine import ChatEngine, _reference_context, _turn_payloads
+from kilin.gui.engine import _turn_payloads
+from kilin.gui._reference_preview import (
+    _ReferencePreviewCache, _preview_saved_evidence, _reference_context,
+)
 from kilin.project import initialize_project
 from kilin.retrievals.evidence_budget import evidence_block, evidence_tokens
 from kilin.tools._shared.document_notes import plan_parts, take_notes
@@ -265,23 +268,20 @@ class TestStructuralPreviews(unittest.TestCase):
             (project.source / "site.html").write_text("<main>x</main>")
             chunk = _chunk("site.html")
             item = rag.Evidence(**_chunk_evidence(chunk, 1))
-            events = []
-            engine = ChatEngine(project.source, events.append)
-            engine.session = SimpleNamespace(
-                project=project, turns=[SimpleNamespace(evidence=(item,))],
-                _reads_as_code=lambda: True,
-            )
-            with patch("kilin.gui.engine.read_repository_files", return_value=[
+            cache = _ReferencePreviewCache()
+            reader = Mock(return_value=[
                 SimpleNamespace(text="Before\n" + chunk.text),
-            ]) as reader:
-                engine.preview_reference(0, 1)
-                self.assertIs(reader.call_args.kwargs["as_code"], False)
-                self.assertEqual(events[-1]["location"],
-                                 _source_location(item))
-                self.assertFalse(events[-1]["note"])
-                reader.reset_mock()
-                legacy = replace(item, kind=None, section=None)
-                engine.session.turns[0].evidence = (legacy,)
-                engine.preview_reference(0, 1)
-                reader.assert_not_called()
-                self.assertIn("reading mode unknown", events[-1]["note"])
+            ])
+            preview = _preview_saved_evidence(
+                cache, project.root, item, reader=reader,
+            )
+            self.assertIs(reader.call_args.kwargs["as_code"], False)
+            self.assertEqual(preview["location"], _source_location(item))
+            self.assertFalse(preview["note"])
+            reader.reset_mock()
+            unknown = replace(item, kind=None, section=None)
+            preview = _preview_saved_evidence(
+                cache, project.root, unknown, reader=reader,
+            )
+            reader.assert_not_called()
+            self.assertIn("reading mode unknown", preview["note"])

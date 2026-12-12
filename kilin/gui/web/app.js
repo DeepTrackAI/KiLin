@@ -125,6 +125,7 @@ let applyingSourceCards = false;
 let downloadingModel = null;
 let selectedTurn = null;
 let activeReference = null;
+let referenceRequestId = 0;
 let installedBackends = {};
 let requiredModels = [];
 let readinessEnvironmentReady = false;
@@ -4764,18 +4765,24 @@ function makeSourcePreview() {
 }
 
 /**
- * Toggle a citation preview or request its source lines from the engine.
+ * Toggle a citation preview or request it from the read-only worker.
  *
  * @param item Conversation article containing the answer.
  * @param source Evidence record carrying a citation number and provenance.
  * @param button Reference button whose active state is updated.
  * @param holder Container in which to place the preview.
+ * @param turnUuid UUID of the committed turn owning the citation.
  */
-function openReference(item, source, button, holder) {
+function openReference(item, source, button, holder, turnUuid) {
+  const conversationId = item.dataset.conversationId;
+  if (conversationId !== (reading?.id || activeConversationId)) return;
   byId("references-section").open = true;
   const turnIndex = Number(item.dataset.turnIndex);
   const citation = Number(source.citation);
-  if (activeReference?.turnIndex === turnIndex && activeReference?.citation === citation) {
+  if (activeReference?.conversationId === conversationId
+      && activeReference?.turnUuid === turnUuid
+      && activeReference?.turnIndex === turnIndex
+      && activeReference?.citation === citation) {
     clearSourcePreview();
     return;
   }
@@ -4786,13 +4793,11 @@ function openReference(item, source, button, holder) {
   holder.append(nodes.preview);
   holder.classList.add("expanded");
   button.classList.add("active");
-  activeReference = { turnIndex, citation, button, holder, ...nodes };
-  if (reading) {
-    // The engine looks up lines in the chat it has open, not this one.
-    nodes.note.textContent = "Open this chat to see the source lines.";
-    return;
-  }
-  bridge?.previewReference(turnIndex, activeReference.citation);
+  const requestId = ++referenceRequestId;
+  activeReference = { project: openProjectPath, conversationId, turnUuid,
+    turnIndex, citation, requestId, button, holder, ...nodes };
+  bridge?.previewReference(conversationId, turnUuid, turnIndex,
+    citation, requestId);
   nodes.preview.scrollIntoView({ block: "nearest" });
 }
 
@@ -4846,18 +4851,39 @@ function selectTurn(item, turn, citation = null) {
     number.textContent = String(labels.get(Number(source.citation)));
     const path = document.createElement("span");
     path.className = "reference-path";
-    path.textContent = source.location ?? `${source.path}:${source.start_line}-${source.end_line}`;
+    path.textContent = source.location;
     button.append(number, path);
-    button.addEventListener("click", () => openReference(item, source, button, holder));
+    button.addEventListener("click", () => openReference(
+      item, source, button, holder, turn.conversation_turn_uuid));
     holder.append(button);
     list.append(holder);
   }
   if (citation !== null) {
     const source = (turn.evidence || []).find((entry) => Number(entry.citation) === citation);
     const button = list.querySelector(`[data-citation="${citation}"]`);
-    if (source && button) openReference(item, source, button, button.parentElement);
+    if (source && button) openReference(item, source, button,
+      button.parentElement, turn.conversation_turn_uuid);
   }
 }
+/**
+ * Reject late replies, including those from an earlier click on the same
+ * citation or a different conversation with identical citation numbers.
+ *
+ * @param data Correlated preview success or error event.
+ * @returns Whether this is still the exact displayed request.
+ */
+function matchesReference(data) {
+  return Boolean(activeReference
+    && activeReference.project === openProjectPath
+    && activeReference.conversationId === (reading?.id || activeConversationId)
+    && data.project === activeReference.project
+    && data.conversation_id === activeReference.conversationId
+    && data.turn_uuid === activeReference.turnUuid
+    && data.turn_index === activeReference.turnIndex
+    && data.citation === activeReference.citation
+    && data.request_id === activeReference.requestId);
+}
+
 /**
  * Render numbered source lines only for the currently active reference.
  *
@@ -4865,9 +4891,8 @@ function selectTurn(item, turn, citation = null) {
  *   and lines.
  */
 function renderSourcePreview(data) {
-  if (!activeReference || data.turn_index !== activeReference.turnIndex
-      || data.citation !== activeReference.citation) return;
-  const location = data.location ?? `Lines ${data.start_line}–${data.end_line}`;
+  if (!matchesReference(data)) return;
+  const location = data.location;
   activeReference.note.textContent = data.note
     ? `${location} · ${data.note}` : location;
   const host = activeReference.lines;
@@ -6318,6 +6343,7 @@ function readConversation(item) {
   if (reading?.id !== id) {
     // The engine is busy answering, so Qt reads the saved file.
     reading = { ...reading, id, name: item.name };
+    clearReferences();
     bridge.viewConversation(id);
   }
   return true;
@@ -8015,8 +8041,7 @@ function onEvent(raw) {
   } else if (data.event === "reference_preview") {
     renderSourcePreview(data);
   } else if (data.event === "reference_error") {
-    if (activeReference && data.turn_index === activeReference.turnIndex
-        && data.citation === activeReference.citation) {
+    if (matchesReference(data)) {
       activeReference.note.textContent = data.message;
     }
   } else if (data.event === "source_changes") {

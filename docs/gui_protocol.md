@@ -132,7 +132,6 @@ paths and source paths remain subject to downstream core validation.
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
-| `preview_reference` | `turn_index`, `citation` | Look up one citation of a saved turn |
 | `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None` |
 | `cancel_answer` | None | **Special:** applied by the input thread as soon as it arrives, so it stops a running `ask` at the model's next token; ends a wait for a tool plan or option; otherwise ignored |
 | `new_conversation` | None | Create an empty conversation or reuse an unused empty one |
@@ -653,7 +652,7 @@ can accompany an event.
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (project, request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (project, request ID, `summaries` or error); `memory_exclusion` (project, request ID, turn UUID/role, revision/entries or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
 | Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `reset` (`archived: null`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
 | Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`); `answer_cancelled` (`usage`); `progress` (core progress record) |
-| Evidence | `reference_preview` (`turn_index`, `citation`, `path`, `page`, `start_line`, `end_line`, `note`, `lines`); `reference_error` (`turn_index`, `citation`, `message`) |
+| Evidence (Qt worker) | `reference_preview` (`project`, `conversation_id`, `turn_uuid`, `turn_index`, `citation`, `request_id`, `path`, `page`, `start_line`, `end_line`, `location`, `note`, `lines`); `reference_error` (same request identity and `message`) |
 | Creation conflict | `workspace_conflict` (`workspace`, `existing_project`, `message`); current session remains active and destination is unchanged |
 | Diagnostics | `trace_ready` (`trace_path`, `scope`, `conversation_id`); `error` (`message`, optionally `trace_path`, `pending_choice`; `resume_released` for saved-project opening failures); `backend_failed` (`message`) |
 | Process recovery | `stopped` (optional `removed_projects`: empty creation claims removed; `preserved_projects`: known workspaces left intact); `backend_restarted` (`message`, `exit_code`, `diagnostic`) |
@@ -687,9 +686,22 @@ The frontend displays the summary
 unchanged; if that field is absent, it reconstructs the line from available
 saved parameters.
 
-A reference preview identifies a citation by zero-based `turn_index` and
-its saved numeric `citation` within the active turn. The response echoes
-these identifiers, the source-relative `path`, nullable one-based `page`,
+The browser calls the Qt slot `previewReference(conversation_id,
+turn_uuid, turn_index, citation, request_id)`, using the actual saved citation
+number and zero-based turn index. The bridge authorizes the request against
+the committed evidence of the active or separately viewed chat. It does not
+accept source paths from the browser. The independent single-worker pool
+performs source I/O and extraction off the UI thread; the engine's generation
+queue is not involved. A newer click discards queued older jobs and ignores
+any running job's late response. The browser also matches `project`,
+`conversation_id`, `turn_uuid`, `turn_index`, `citation` and `request_id`
+before rendering a preview or error. These events cannot finish an answer.
+Project replacement, closure or engine recovery invalidates the desktop
+snapshots and pending requests. On application shutdown the worker finishes
+its current read before the bridge is destroyed.
+
+There is no reference-preview command in the answering engine. A successful
+response includes the source-relative `path`, nullable page,
 `start_line`, `end_line`, `location`, `note`, and `lines` containing
 `number`, `text` and `highlighted`. It attempts to match the saved excerpt
 in current extracted source text, with up to five surrounding lines on
@@ -699,20 +711,21 @@ Plain-text previews may instead use the saved line range in the current
 file. Missing, ambiguous or unverified local context uses the saved
 passage. Unknown historical HTML reading modes and unknown notebook cells
 are not guessed. A preview is not necessarily a historical source snapshot.
-Invalid citation identities produce `reference_error` with the two
-identifiers and `message`.
+Invalid citation identities produce `reference_error` with the same
+correlation fields and `message`.
 
-The GUI engine lazily caches expensive PDF, Word, converted HTML and parsed
-notebook preview text in memory, independently of the index. The private
+The desktop preview worker lazily caches expensive PDF, Word, converted
+HTML and parsed notebook preview text in memory, independently of the
+index. The private
 cache retains up to 32 source/mode pairs within an estimated 16 MiB text
 and metadata budget, evicting least-recently-used entries. Oversized entries
 are not retained. Each access still validates current project ownership,
 file containment and the saved citation. Cached sources require a matching
 current SHA-256 digest; on a miss, the source is checked again after reading.
 Detected source changes invalidate cached text; unavailable files use saved
-excerpts. Project activation, refresh and close clear the cache. Physical
-pages and
-cells use the same extractors as indexing; blank positions are not renumbered.
+excerpts. Project opening, refresh, closure and backend recovery replace the
+cache. Physical pages and cells use the same extractors as indexing; blank
+positions are not renumbered.
 No cache is persisted, no additional model call is made, and the first PDF
 preview still uses the existing complete-document extraction path.
 

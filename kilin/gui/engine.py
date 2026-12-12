@@ -30,12 +30,6 @@ Key Features
 
     Reuse loaded sessions when switching or branching stored conversations.
 
-- **Reference previews**
-
-    Locate evidence in current source text where possible, otherwise display
-    saved excerpts. Reuse verified, bounded in-memory source extractions for
-    expensive document previews and access the recorded PDF page or cell.
-
 - **Event protocol**
 
     Report operations through an injected event sink or the JSON-line process
@@ -87,9 +81,7 @@ from time import perf_counter
 from typing import Callable, Final
 from uuid import uuid4
 
-from kilin._evidence_provenance import (
-    _EXTRACTED_TEXT_KIND, _RAW_TEXT_KIND, _html_as_code, _source_location,
-)
+from kilin._evidence_provenance import _source_location
 from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.llm import (
@@ -111,7 +103,6 @@ from kilin.source_card_policy import (
     write_source_card_policy,
 )
 from kilin.atomic_writes import atomic_write_text
-from kilin.gui._reference_preview import _ReferencePreviewCache
 from kilin.gui._paths import (
     default_workspace_directory,
     gui_install_command,
@@ -235,7 +226,6 @@ from kilin.runtime import (
     BACKEND_TORCH,
     choose_backend,
 )
-from kilin.sources import read_repository_files
 from kilin.sources.sources import _unsupported_format_reason
 from kilin.tools import (
     PLAN_CHOICE_CANCEL,
@@ -444,8 +434,6 @@ class ChatEngine:
         Emit progress, saved answer, and evidence events.
     cancel_answer()
         Stop the running answer at its next generated token.
-    preview_reference(turn_index, citation)
-        Show nearby source lines for one saved answer citation.
 
     **Application plugins and project tools.**
 
@@ -552,7 +540,6 @@ class ChatEngine:
         self._answer_stop = Event()
         self._answering = False
         self._source_organization_commands = SourceOrganizationCommands()
-        self._reference_preview_cache = _ReferencePreviewCache()
         self.project_trace: TraceSink = NullTraceLogger()
         self._creation_defaults: tuple[str, dict[str, object]] | None = None
         self.conversation_trace: TraceSink = NullTraceLogger()
@@ -2365,7 +2352,6 @@ class ChatEngine:
             conversation
         )
         self._source_organization_commands.clear()
-        self._reference_preview_cache.clear()
         session = RAGSession(project.root, **options)
         # RAGSession resolves the same saved router setting in the core.
         self.session = session
@@ -3989,7 +3975,6 @@ class ChatEngine:
         """
         _source_records(project.root, allow_mirror=True)
         self._source_organization_commands.clear()
-        self._reference_preview_cache.clear()
         self.session.refresh_sources(
             project, on_organization=self._organization_observer(
                 project, reason),
@@ -4607,135 +4592,6 @@ class ChatEngine:
                 message=f"Answer the question first: {question}",
                 pending_choice=True,
             )
-
-    def preview_reference(self, turn_index: int, citation: int) -> None:
-        """Show nearby source lines for one saved answer citation.
-
-        Only a citation already attached to the active conversation can be
-        opened. The reader rechecks that the file stays inside the copied
-        project source folder.
-
-        Parameters
-        ----------
-        turn_index: int
-            Zero-based position of a stored turn in the current RAG session.
-        citation: int
-            One-based evidence citation number within the selected turn.
-
-        Notes
-        -----
-        Attempts to read current source context, falling back to saved evidence
-        when unavailable. Expensive extractions are reused only after checking
-        current file bytes and containment. A known notebook cell is checked
-        at its recorded cell-local lines. A source file modified since
-        retrieval may no longer match the saved line range.
-
-        """
-
-        if self.session is None:
-            self._send(
-                "reference_error",
-                turn_index=turn_index,
-                citation=citation,
-                message="Open a project first.",
-            )
-            return
-        if (
-            type(turn_index) is not int
-            or not 0 <= turn_index < len(self.session.turns)
-            or type(citation) is not int
-        ):
-            self._send(
-                "reference_error",
-                turn_index=turn_index,
-                citation=citation,
-                message="Reference not found.",
-            )
-            return
-
-        turn = self.session.turns[turn_index]
-        evidence = next(
-            (item for item in turn.evidence if item.citation == citation),
-            None,
-        )
-        if evidence is None:
-            self._send(
-                "reference_error",
-                turn_index=turn_index,
-                citation=citation,
-                message="Reference not found.",
-            )
-            return
-
-        try:
-            source_root = validate_project_sources(
-                self.session.project.root, self.session.project.source,
-            )
-            current = open_project(self.session.project.root)
-            _source_records(current.root, allow_mirror=True)
-            suffix = evidence.path.suffix.lower()
-            as_code = self.session._reads_as_code()
-            if suffix == ".html":
-                as_code = _html_as_code(evidence.kind)
-            if as_code is None:
-                # A changed profile cannot determine the old reading mode.
-                preview = _saved_reference_context(
-                    evidence.text, evidence.start_line,
-                    "HTML reading mode unknown; showing the saved passage.",
-                )
-            elif (suffix == ".ipynb" and evidence.cell is None
-                  and evidence.kind != _RAW_TEXT_KIND):
-                preview = _saved_reference_context(
-                    evidence.text, evidence.start_line,
-                    "Notebook cell unknown; showing the saved passage.",
-                )
-            else:
-                source = self._reference_preview_cache.read(
-                    current.root, source_root, evidence.path,
-                    as_code=as_code,
-                    notebook_cells=(suffix == ".ipynb"
-                                    and evidence.cell is not None),
-                    reader=read_repository_files,
-                )
-                # Cell lookup is independent of raw notebook JSON lines.
-                # Known structural metadata must still match that cell.
-                unit = (source.cells or {}).get(evidence.cell)
-                cell_text = None
-                if (unit is not None
-                        and evidence.kind in (None, unit.kind)
-                        and evidence.section in (None, unit.section)):
-                    cell_text = unit.text
-                # Raw-document writing checks use continuous extracted lines
-                # rather than the index's page-local PDF coordinates.
-                extracted = evidence.kind == _EXTRACTED_TEXT_KIND
-                preview = _reference_context(
-                    source.text, evidence.text,
-                    evidence.start_line, evidence.end_line,
-                    suffix == ".pdf" and not extracted,
-                    evidence.cell, page=evidence.page,
-                    exact_lines=(extracted or suffix in
-                                 (".doc", ".docx", ".html")),
-                    pages=source.pages, cell_text=cell_text,
-                )
-        except (OSError, ValueError, IndexError):
-            preview = _saved_reference_context(
-                evidence.text,
-                evidence.start_line,
-                "Source file unavailable; showing the saved passage.",
-                page=evidence.page,
-            )
-        location = _source_location(replace(
-            evidence, page=preview["page"],
-            start_line=preview["start_line"], end_line=preview["end_line"],
-        ))
-        self._send(
-            "reference_preview",
-            turn_index=turn_index,
-            citation=citation,
-            path=evidence.path.as_posix(),
-            location=location,
-            **preview,
-        )
 
     def create_conversation(
         self, *, branch: bool = False, turn_count: int | None = None
@@ -5549,7 +5405,6 @@ class ChatEngine:
         """
 
         self._source_organization_commands.clear()
-        self._reference_preview_cache.clear()
         if self.session is not None:
             self.session.close()
             self.session = None
@@ -5563,263 +5418,6 @@ class ChatEngine:
         self._close_traces()
         self.conversation_store = None
         self.active_conversation = None
-
-
-def _reference_context(
-    text: str,
-    excerpt: str,
-    start_line: int,
-    end_line: int,
-    pdf: bool,
-    cell: int | None = None,
-    *,
-    page: int | None = None,
-    exact_lines: bool = False,
-    pages: tuple[str, ...] | None = None,
-    cell_text: str | None = None,
-) -> dict[str, object]:
-    """Find the retrieved text and return a small, numbered line window.
-
-    PDF line numbers restart on each extracted page. When a physical
-    page is saved, check only that page at the original line coordinates.
-
-    A notebook cell (``cell`` is not None) is never searched for in raw
-    ``.ipynb`` JSON. Its lines are local to the recorded cell. When the
-    current cell text is supplied by the notebook extractor, verify the
-    recorded range within that cell; otherwise show the saved excerpt.
-
-    Parameters
-    ----------
-    text: str
-        Current extracted source text, with form-feed-separated pages for a
-        PDF.
-    excerpt: str
-        Exact excerpt saved with the original evidence record.
-    start_line: int
-        Inclusive one-based first evidence line in its source coordinate
-        system.
-    end_line: int
-        Inclusive one-based last evidence line in its source coordinate system.
-    pdf: bool
-        Whether source text represents page-separated PDF extraction.
-    cell: int | None, optional
-        Optional one-based notebook cell number. Defaults to ``None``.
-    page: int | None, optional
-        Saved one-based physical PDF page. Defaults to ``None``.
-    exact_lines: bool, optional
-        Require the recorded file-wide line range to match. Used when a
-        reader has transformed the source, or when HTML has two modes.
-        Defaults to False; page-local previews retain their own check.
-    pages: tuple[str, ...] | None, optional
-        Already separated physical PDF pages, from the same extracted text.
-        Avoids splitting the whole document for each citation. Defaults to
-        ``None``; ignored when ``pdf`` is False.
-    cell_text: str | None, optional
-        Current text of the verified notebook cell, from its original unit.
-        Defaults to ``None``; ignored when ``cell`` is None.
-
-    Returns
-    -------
-    dict[str, object]
-        Dictionary describing numbered surrounding lines, highlighted evidence,
-        optional page, and an explanatory note.
-
-    Notes
-    -----
-    For older PDF evidence without a page, a unique current text match
-    can be shown but is not historical page provenance. Never choose the
-    first of multiple matching pages. Plain text retains its line-range
-    fallback. Notebook previews preserve cell-local coordinates.
-
-    """
-
-    needle = excerpt.strip("\r\n")
-    if cell is not None:
-        note = (f"Notebook cell {cell}; line numbers are local to this cell, "
-                "not the file.")
-        if cell_text is not None:
-            lines = cell_text.splitlines()
-            cell_needle = "\n".join(needle.splitlines())
-            if (cell_needle and 1 <= start_line <= end_line <= len(lines)
-                    and cell_needle in
-                    "\n".join(lines[start_line - 1:end_line])):
-                return _numbered_reference_lines(
-                    lines, start_line, end_line, None, note,
-                )
-        return _saved_reference_context(
-            excerpt, start_line,
-            f"{note} Showing the saved passage; its original cell or line "
-            "range could not be verified.",
-        )
-
-    if exact_lines and not pdf:
-        lines = text.splitlines()
-        if (needle and 1 <= start_line <= end_line <= len(lines)
-                and needle in "\n".join(lines[start_line - 1:end_line])):
-            return _numbered_reference_lines(
-                lines, start_line, end_line, None, "",
-            )
-        return _saved_reference_context(
-            excerpt, start_line,
-            "Saved passage; its original line range could not be verified.",
-        )
-    if not pdf:
-        pages = (text,)
-    elif pages is None:
-        pages = tuple(text.split("\f"))
-    if pdf and page is not None:
-        if 1 <= page <= len(pages):
-            lines = pages[page - 1].splitlines()
-            if (
-                needle and 1 <= start_line <= end_line <= len(lines)
-                and needle in "\n".join(lines[start_line - 1:end_line])
-            ):
-                return _numbered_reference_lines(
-                    lines, start_line, end_line, page, "",
-                )
-        return _saved_reference_context(
-            excerpt, start_line,
-            "Saved passage; its original PDF page could not be verified.",
-            page=page,
-        )
-
-    matches = []
-    for page_number, page_text in enumerate(pages, start=1):
-        position = page_text.find(needle) if needle else -1
-        if position < 0:
-            continue
-        first = page_text[:position].count("\n") + 1
-        last = first + needle.count("\n")
-        matches.append((page_number, first, last))
-        if not pdf or len(matches) > 1:
-            break
-    if len(matches) == 1:
-        page_number, first, last = matches[0]
-        return _numbered_reference_lines(
-            pages[page_number - 1].splitlines(), first, last,
-            page_number if pdf else None,
-            ("Current text match; original PDF page was not recorded."
-             if pdf else ""),
-        )
-
-    # Plain text keeps stable file-wide line numbers even if a reader has
-    # normalized whitespace since the index was built.
-    if not pdf and 1 <= start_line <= end_line <= len(pages[0].splitlines()):
-        return _numbered_reference_lines(
-            pages[0].splitlines(),
-            start_line,
-            end_line,
-            None,
-            "",
-        )
-    return _saved_reference_context(
-        excerpt,
-        start_line,
-        "Showing the saved passage; surrounding file lines are unavailable.",
-    )
-
-
-def _numbered_reference_lines(
-    lines: list[str],
-    start_line: int,
-    end_line: int,
-    page: int | None,
-    note: str,
-) -> dict[str, object]:
-    """Keep a little context around the cited range.
-
-    Parameters
-    ----------
-    lines: list[str]
-        Current source-file or PDF-page text split into lines.
-    start_line: int
-        Inclusive one-based first evidence line in its source coordinate
-        system.
-    end_line: int
-        Inclusive one-based last evidence line in its source coordinate system.
-    page: int | None
-        Optional one-based PDF page number displayed with the preview.
-    note: str
-        Explanation shown with the preview when original source context is
-        unavailable or uses special coordinates.
-
-    Returns
-    -------
-    dict[str, object]
-        Preview dictionary containing page, start_line, end_line, note, and
-        numbered lines with highlighted flags.
-
-    Notes
-    -----
-    Includes up to five surrounding lines on either side, clipped to the
-    current text bounds.
-
-    """
-
-    first = max(1, start_line - 5)
-    last = min(len(lines), end_line + 5)
-    return {
-        "page": page,
-        "start_line": start_line,
-        "end_line": end_line,
-        "note": note,
-        "lines": [
-            {
-                "number": number,
-                "text": lines[number - 1],
-                "highlighted": start_line <= number <= end_line,
-            }
-            for number in range(first, last + 1)
-        ],
-    }
-
-
-def _saved_reference_context(
-    excerpt: str,
-    start_line: int,
-    note: str,
-    *,
-    page: int | None = None,
-) -> dict[str, object]:
-    """Preserve a usable preview when the copied source cannot be read.
-
-    Parameters
-    ----------
-    excerpt: str
-        Exact excerpt saved with the original evidence record.
-    start_line: int
-        Inclusive one-based first evidence line in its source coordinate
-        system.
-    note: str
-        Explanation shown with the preview when original source context is
-        unavailable or uses special coordinates.
-    page: int | None, optional
-        Original saved PDF page, even if current source text is unavailable.
-        Defaults to ``None``.
-
-    Returns
-    -------
-    dict[str, object]
-        Preview of the saved excerpt with line numbering beginning at
-        start_line and the supplied explanatory note.
-
-    """
-
-    lines = excerpt.splitlines() or [excerpt]
-    return {
-        "page": page,
-        "start_line": start_line,
-        "end_line": start_line + len(lines) - 1,
-        "note": note,
-        "lines": [
-            {
-                "number": start_line + offset,
-                "text": text,
-                "highlighted": True,
-            }
-            for offset, text in enumerate(lines)
-        ],
-    }
 
 
 def _model_size(model_id: str) -> float:
@@ -6357,11 +5955,6 @@ def main() -> None:
                             command["extensions"],
                             command["max_file_bytes"],
                             command.get("workspace", ""),
-                        )
-                    elif action == "preview_reference":
-                        engine.preview_reference(
-                            command["turn_index"],
-                            command["citation"],
                         )
                     elif action == "ask":
                         engine.ask(

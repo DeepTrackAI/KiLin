@@ -3,7 +3,9 @@
 ``ChatWindow`` connects a local HTML page to ``ChatBridge`` through Qt's web
 channel and routes bridge commands to a separate Python engine process.
 ``SourceDropView`` forwards local drag-and-drop paths to the page. The engine
-owns repository access, model loading, generation, and conversation storage.
+owns repository access for inference, model loading, generation, and
+conversation storage. A separate read-only worker serves saved references
+without blocking the engine's command queue or the Qt event thread.
 
 The page's local-content access to remote URLs is disabled. This setting is
 not a network prohibition for the engine, which may download model files.
@@ -25,6 +27,10 @@ Key Features
 
     Support native file dialogs and drag-and-drop of local paths.
 
+- **Reference previews**
+
+    Resolve committed citations and read source context on a single worker.
+
 - **Process lifecycle**
 
     Buffer JSON-line responses and manage launch, stop, restart, and shutdown.
@@ -35,6 +41,10 @@ Module Structure
 - ``ChatBridge``
 
     Expose Qt signals and slots connecting the page to backend commands.
+
+- ``_ReferencePreviewJob``
+
+    Read one authorized citation away from the Qt event thread.
 
 - ``SourceDropView``
 
@@ -56,6 +66,7 @@ Qt widgets without an application:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from pathlib import Path
 import sys
@@ -65,7 +76,9 @@ from PySide6.QtCore import (
     QProcess,
     QProcessEnvironment,
     QRectF,
+    QRunnable,
     Qt,
+    QThreadPool,
     QTimer,
     QUrl,
     Signal,
@@ -98,6 +111,10 @@ from kilin.gui._paths import (
     saved_workspace_folder,
     standard_workspace_directory,
 )
+from kilin.gui._reference_preview import (
+    _PreviewTurns, _ReferencePreviewCache, _preview_saved_evidence,
+)
+from kilin.rag import Evidence
 from kilin.gui.preferences import (
     BACKEND_CHOICES,
     TERMS_VERSION,
@@ -121,6 +138,68 @@ SHUTDOWN_GRACE_MS = 3000
 ICONS = Path(__file__).resolve().parent / "icons"
 
 
+class _ReferencePreviewJob(QRunnable):
+    """Read a saved citation on the dedicated single preview worker.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Captured active project root.
+    evidence: Evidence
+        Validated evidence selected on the desktop thread.
+    cache: _ReferencePreviewCache
+        Project-local cache used only by the sequential worker.
+    identity: dict[str, object]
+        Project, conversation, turn, citation and request identity.
+    complete: callable
+        Qt signal emitter; delivery to the bridge is queued.
+
+    """
+
+    def __init__(
+        self, root: Path, evidence: Evidence,
+        cache: _ReferencePreviewCache, identity: dict[str, object],
+        complete: Callable[[dict], None],
+    ) -> None:
+        """Capture the authorized request without reading on the UI thread.
+
+        Parameters
+        ----------
+        root: pathlib.Path
+            Captured active workspace.
+        evidence: Evidence
+            Immutable saved evidence selected by the bridge.
+        cache: _ReferencePreviewCache
+            Sequential worker's project-local source cache.
+        identity: dict[str, object]
+            Correlation fields echoed on success and failure.
+        complete: callable
+            Queued completion signal emitter.
+
+        """
+
+        super().__init__()
+        self._root = root
+        self._evidence = evidence
+        self._cache = cache
+        self._identity = dict(identity)
+        self._complete = complete
+
+    def run(self) -> None:
+        """Return a correlated preview result without touching GUI state."""
+
+        try:
+            preview = _preview_saved_evidence(
+                self._cache, self._root, self._evidence,
+            )
+            result = {"event": "reference_preview", **preview}
+        except Exception:
+            # Reader-specific failures must not abort the running answer.
+            result = {"event": "reference_error",
+                      "message": "Could not load reference preview."}
+        self._complete({**result, **self._identity})
+
+
 class ChatBridge(QObject):
     """Expose Qt signals and slots connecting the page to backend commands.
 
@@ -132,7 +211,9 @@ class ChatBridge(QObject):
     Attributes
     ----------
     event: Signal(str)
-        Serialized engine event sent back to the web page.
+        Serialized engine or desktop event sent back to the web page.
+    _reference_ready: Signal(dict)
+        Internal queued completion from the single preview worker.
     pathsSelected: Signal(list)
         Local source paths chosen using native dialogs.
     attachmentsSelected: Signal(list)
@@ -261,8 +342,9 @@ class ChatBridge(QObject):
         Request one answer with the current conversation settings.
     choosePlan(choice)
         Answer a tool plan that waits for the user's choice.
-    previewReference(turn_index, citation)
-        Request source context for one saved answer citation.
+    previewReference(conversation_id, turn_uuid, turn_index, citation,
+                          request_id)
+        Request an authorized saved citation on the independent worker.
     resetConversation()
         Open a new empty conversation, retaining the previous one.
     newConversation()
@@ -333,6 +415,7 @@ class ChatBridge(QObject):
     """
 
     event = Signal(str)
+    _reference_ready = Signal(dict)
     pathsSelected = Signal(list)
     attachmentsSelected = Signal(list)
     folderFilesSelected = Signal(str, str, list)
@@ -345,7 +428,7 @@ class ChatBridge(QObject):
     projectsFolderChosen = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
-        """Keep only the currently opened project path on the UI side.
+        """Keep the project identity and its displayed evidence snapshots.
 
         Parameters
         ----------
@@ -356,6 +439,85 @@ class ChatBridge(QObject):
 
         super().__init__(parent)
         self.project_root: Path | None = None
+        self._preview_turns = _PreviewTurns()
+        self._preview_cache = _ReferencePreviewCache()
+        self._preview_pool = QThreadPool(self)
+        self._preview_pool.setMaxThreadCount(1)
+        self._preview_request: dict[str, object] | None = None
+        self._reference_ready.connect(
+            self._deliver_reference, Qt.ConnectionType.QueuedConnection,
+        )
+
+    def _invalidate_reference(self) -> None:
+        """Discard queued requests and ignore any running request's reply."""
+
+        self._preview_request = None
+        self._preview_pool.clear()
+
+    def _clear_reference_project(self) -> None:
+        """Release displayed evidence and detach the old project cache."""
+
+        self._invalidate_reference()
+        self._preview_turns = _PreviewTurns()
+        # A running job keeps its old cache; never clear it across threads.
+        self._preview_cache = _ReferencePreviewCache()
+        self.project_root = None
+
+    def _shutdown_reference_previews(self) -> None:
+        """Join the current reader after invalidating the project."""
+
+        self._preview_pool.waitForDone()
+
+    def _capture_reference_event(self, event: dict) -> None:
+        """Retain committed evidence already delivered to the desktop.
+
+        Parameters
+        ----------
+        event: dict
+            Trusted engine event, before forwarding it to the browser.
+
+        """
+
+        name = event.get("event")
+        if name == "opened":
+            self._clear_reference_project()
+            self.project_root = Path(event["project"])
+        if name in ("opened", "conversation_opened"):
+            self._invalidate_reference()
+            self._preview_turns = _PreviewTurns()
+            self._preview_turns.set_active(
+                event["active_conversation_id"], event["turns"],
+            )
+        elif name == "answered":
+            self._preview_turns.append_active(event["turn"])
+        elif name == "conversations":
+            # Catalog-only events must not silently rebind old turns.
+            if (event.get("active_conversation_id")
+                    != self._preview_turns.active_id):
+                self._invalidate_reference()
+                self._preview_turns = _PreviewTurns()
+        elif name == "conversation_delete_started":
+            if event.get("conversation_id") == self._preview_turns.viewed_id:
+                self._invalidate_reference()
+                self._preview_turns.set_viewed("", None)
+
+    @Slot(dict)
+    def _deliver_reference(self, result: dict) -> None:
+        """Forward only the latest request's correlated result.
+
+        Parameters
+        ----------
+        result: dict
+            Worker result or preview-local error with request identity.
+
+        """
+
+        request = self._preview_request
+        if request is None or any(result.get(key) != value
+                                  for key, value in request.items()):
+            return
+        self._preview_request = None
+        self.event.emit(json.dumps(result))
 
     @Slot()
     def chooseSources(self) -> None:
@@ -810,29 +972,53 @@ class ChatBridge(QObject):
 
         self.commandRequested.emit({"action": "plan_choice", "choice": choice})
 
-    @Slot(int, int)
-    def previewReference(self, turn_index: int, citation: int) -> None:
-        """Request source context for one saved answer citation.
-
-        The GUI sends numbers rather than a file path, so the backend can
-        resolve only evidence attached to the open project.
+    @Slot(str, str, int, int, int)
+    def previewReference(
+        self, conversation_id: str, turn_uuid: str, turn_index: int,
+        citation: int, request_id: int,
+    ) -> None:
+        """Request a source preview without entering the engine queue.
 
         Parameters
         ----------
+        conversation_id: str
+            Active or separately viewed registered conversation ID.
+        turn_uuid: str
+            UUID of the committed turn shown in that conversation.
         turn_index: int
-            Zero-based saved turn position used for a reference preview.
+            Zero-based position of that exact saved turn.
         citation: int
-            One-based evidence number within the selected turn.
+            Original one-based citation number in the saved evidence.
+        request_id: int
+            Browser-generated correlation ID for this particular click.
 
         """
 
-        self.commandRequested.emit(
-            {
-                "action": "preview_reference",
-                "turn_index": turn_index,
-                "citation": citation,
-            }
-        )
+        self._invalidate_reference()
+        root = self.project_root
+        identity = {
+            "project": str(root) if root is not None else "",
+            "conversation_id": conversation_id, "turn_uuid": turn_uuid,
+            "turn_index": turn_index, "citation": citation,
+            "request_id": request_id,
+        }
+        self._preview_request = identity
+        try:
+            if root is None or type(request_id) is not int or request_id < 1:
+                raise ValueError("Reference not found.")
+            evidence = self._preview_turns.evidence(
+                conversation_id, turn_uuid, turn_index, citation,
+            )
+        except (KeyError, TypeError, ValueError):
+            self._deliver_reference({
+                "event": "reference_error", "message": "Reference not found.",
+                **identity,
+            })
+            return
+        self._preview_pool.start(_ReferencePreviewJob(
+            root, evidence, self._preview_cache, identity,
+            self._reference_ready.emit,
+        ))
 
     @Slot()
     def resetConversation(self) -> None:
@@ -889,6 +1075,12 @@ class ChatBridge(QObject):
             None if self.project_root is None
             else saved_conversation_turns(self.project_root, conversation_id)
         )
+        self._invalidate_reference()
+        try:
+            self._preview_turns.set_viewed(conversation_id, turns)
+        except (KeyError, TypeError, ValueError):
+            turns = None
+            self._preview_turns.set_viewed("", None)
         # Not an ``error`` event, which would end the running answer.
         self.event.emit(
             json.dumps(
@@ -1543,6 +1735,7 @@ class ChatBridge(QObject):
     def closeProject(self) -> None:
         """Release models when the user chooses a different project."""
 
+        self._clear_reference_project()
         self.commandRequested.emit({"action": "close"})
 
     @Slot(str)
@@ -1677,7 +1870,12 @@ def saved_conversation_turns(
 
     """
 
-    for path in sorted((root / "logs" / "traces").glob("conversation_*.json")):
+    logs = root / "logs"
+    traces = logs / "traces"
+    if any(folder.is_symlink() or folder.is_junction()
+           or not folder.is_dir() for folder in (logs, traces)):
+        return None
+    for path in sorted(traces.glob("conversation_*.json")):
         if path.is_symlink() or not path.is_file():
             continue
         try:
@@ -2136,10 +2334,11 @@ class ChatWindow(QMainWindow):
                         # The answer ended, so a pending Stop needs no
                         # restart.
                         self._cancel_timer.stop()
-                    if event["event"] == "opened" and isinstance(
-                        event.get("project"), str
-                    ):
-                        self.bridge.project_root = Path(event["project"])
+                    try:
+                        self.bridge._capture_reference_event(event)
+                    except (KeyError, TypeError, ValueError):
+                        self.bridge._invalidate_reference()
+                        self.bridge._preview_turns = _PreviewTurns()
                     if event["event"] == "project_created" and isinstance(
                         event.get("workspace"), str
                     ):
@@ -2225,6 +2424,7 @@ class ChatWindow(QMainWindow):
 
         if self._closing:
             return
+        self.bridge._clear_reference_project()
         if self._switching_folder:
             self._switching_folder = False
             self._start_engine()
@@ -2302,6 +2502,7 @@ class ChatWindow(QMainWindow):
         if self._closing:
             return
         self._closing = True
+        self.bridge._clear_reference_project()
         self._cancel_timer.stop()
         self._pending.clear()
         if self.process.state() != QProcess.ProcessState.NotRunning:
@@ -2310,6 +2511,7 @@ class ChatWindow(QMainWindow):
                 if self.process.state() != QProcess.ProcessState.NotRunning:
                     self.process.kill()
                     self.process.waitForFinished(SHUTDOWN_GRACE_MS)
+        self.bridge._shutdown_reference_previews()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Gracefully shut down the backend and close the window.
