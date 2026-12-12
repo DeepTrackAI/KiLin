@@ -81,9 +81,7 @@ __all__ = [
 TEMPLATE_CHOOSE: Final[str] = "choose"
 
 ReportEntry: TypeAlias = tuple[str, ReportTemplate | None, str]
-OwnedTEMPLATE_CHOOSE: Final[str] = "choose"
-
-ReportEntry: TypeAlias = tuple[str, ReportEntry]
+OwnedReportEntry: TypeAlias = tuple[str, ReportEntry]
 _OWNERS: Final[tuple[str, str]] = (
     TOOL_GENERATE_PAPER_SUMMARY, TOOL_PROJECT_SUMMARY,
 )
