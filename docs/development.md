@@ -7,10 +7,10 @@ ownership, compatibility, and contributor obligations.
 
 This guide applies to developers working with the current KíLín codebase,
 not a separately distributed deployment procedure. KíLín declares
-`requires-python = ">=3.12,<3.13"` in `pyproject.toml`. A test run under
-Python 3.13 may be useful for early review but **does not establish**
-compatibility on the target Python 3.12. Model backends and Qt/PDF behavior
-add native/platform requirements that unit-test substitutes cannot cover.
+`requires-python = ">=3.12,<3.13"` in `pyproject.toml`. Required CI checks
+on Python 3.13 and 3.14 do not replace validation on the target Python 3.12.
+Model backends and Qt/PDF behavior add native/platform requirements that
+unit-test substitutes cannot cover.
 
 The root [README](../README.md) intentionally remains the short setup and
 entry-point guide. This document explains development contracts, the test
@@ -307,19 +307,19 @@ five branch/PR workflows and a tag-triggered release workflow under
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
-| `tests.yml` | Core tests, newer Python probes, isolated Qt/PDF tests | Python 3.12 on Ubuntu and macOS; Qt/PDF on the same systems (Windows runs but does not block yet) |
+| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF tests; all on Ubuntu, macOS and Windows |
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
 | `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, failed reinstall recovery, uninstall | Windows x64, unsigned installer smoke |
 | `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
-Windows is a target platform, but support is not fully verified yet.
-Its Python 3.12 and Qt/PDF jobs run on every change and report their
-results, but `continue-on-error` keeps them non-blocking until the
-remaining Windows differences (open-file deletion, home-directory lookup,
-and native Qt/PDF behavior) are checked or corrected. Windows then becomes
-a required platform.
+All twelve jobs in `tests.yml` are required for the workflow to succeed.
+Core tests on Python 3.12, 3.13 and 3.14 and the dedicated Python 3.12
+Qt/PDF checks run on Ubuntu, macOS and Windows. Installation or test
+failures on any of these configurations fail the workflow. This CI policy
+does not by itself establish full Windows support for all runtime backends
+and user workflows; Windows x64 setup support remains experimental.
 
 The five branch/PR workflows run on pull requests and pushes to `main` or
 `develop` (with path filters where configured) and can also be launched
@@ -333,24 +333,25 @@ A newer push to a pull request cancels that pull request's runs still in
 progress; pushes to `main` are never cancelled, so each keeps a complete
 result.
 
-**Python 3.13 and 3.14 are experimental**, each tested on Ubuntu, macOS
-and Windows. These six jobs use `pip --ignore-requires-python` to
-probe the current pinned core dependencies without changing the supported
-range or `uv.lock`. They install the same test dependency group using
-pip's `--group test` support, but resolve its versions for the experimental
-interpreter. They require binary distributions rather than building native
-dependencies from source. They do not use the Python 3.12 lock file
-and are non-blocking, but installation failures, skips and test failures
-remain visible in each GitHub Actions job and its summary. Passing such a
-probe does not establish support for optional MLX, PyTorch or Qt backends.
-Python 3.15 can enter the experimental matrix once the pinned core
+**Python 3.13 and 3.14 remain experimental installation targets, but their
+core compatibility checks are required**, each on Ubuntu, macOS and
+Windows. These six jobs use `pip --ignore-requires-python` to test the
+current pinned core dependencies without changing the supported range or
+`uv.lock`. They install the same test dependency group using pip's
+`--group test` support, but resolve its versions for the newer interpreter.
+They require binary distributions rather than building native dependencies
+from source. They do not use the Python 3.12 lock file. Installation,
+pytest and independent unittest failures fail the workflow, and results
+remain visible in each GitHub Actions job and its summary. Passing these
+checks does not establish support for optional MLX, PyTorch or Qt backends.
+Python 3.15 can enter the compatibility matrix once the pinned core
 dependencies install reproducibly from binary distributions on all three
 platforms; its optional backends require separate validation.
 
-To promote a newer Python version, first verify core and optional backend
-compatibility, update the package metadata and dependency constraints where
-justified, regenerate the lock file for the new range, and make that
-version's matrix jobs required. Do not conceal incompatibilities through
+To promote a newer Python version to a supported installation target,
+first verify core and optional backend compatibility, update the package
+metadata and dependency constraints where justified, and regenerate the
+lock file for the new range. Do not conceal incompatibilities through
 unconditional skips or unreviewed dependency upgrades.
 
 The Qt job installs the `gui` extra together with the locked test group
@@ -385,9 +386,10 @@ uv build
 ```
 
 The CI service provides the macOS and Windows environments; a local Linux
-run cannot establish compatibility on those platforms. Failures in
-experimental Python environments should be assessed as dependency or
-runtime incompatibilities before expanding the supported range.
+run cannot establish compatibility on those platforms. Failures in the
+newer-Python compatibility checks must be investigated as dependency or
+runtime incompatibilities without automatically expanding the supported
+range.
 
 ## Focused test map
 
