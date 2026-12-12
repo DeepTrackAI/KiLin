@@ -506,13 +506,28 @@ function makeReorderable(row, id, ids, save) {
 }
 
 /**
+ * Sort by the displayed title, ignoring case and treating numbers naturally.
+ * Equal titles retain their input order (normally most recent first).
+ *
+ * @param items Items in their default order.
+ * @param nameOf Returns an item's displayed title.
+ * @returns New list of the same items.
+ */
+function alphabeticalOrder(items, nameOf = (item) => item.name) {
+  const collator = new Intl.Collator(undefined, {
+    sensitivity: "accent", numeric: true,
+  });
+  return [...items].sort((a, b) => collator.compare(nameOf(a), nameOf(b)));
+}
+
+/**
  * Order the projects for the left panel.
  *
  * @param projects Saved projects ordered by recent use.
  * @param current Folder of the open project, listed first when it is not
  *   among the saved projects.
  * @param currentType Project type of the open project.
- * @param mode "updated" keeps recent use; "manual" uses ``saved``.
+ * @param mode "updated", "alphabetical", or "manual" (uses ``saved``).
  * @param saved Project folders in the user's dragged order.
  * @returns New list of projects to show.
  */
@@ -520,6 +535,7 @@ function sidebarProjectOrder(projects, current, currentType = "", mode = "update
   const listed = !current || projects.some((project) => project.project === current)
     ? [...projects]
     : [{ project: current, name: current.split(/[\\/]/).pop(), type_id: currentType }, ...projects];
+  if (mode === "alphabetical") return alphabeticalOrder(listed);
   return mode === "manual" ? manualOrder(listed, (project) => project.project, saved) : listed;
 }
 
@@ -527,21 +543,21 @@ function sidebarProjectOrder(projects, current, currentType = "", mode = "update
  * Order the conversations for the left panel.
  *
  * @param items Conversation records with ``updated_at_utc``.
- * @param mode "updated" puts the latest change first; "manual" uses
- *   ``saved``.
+ * @param mode "updated", "alphabetical", or "manual" (uses ``saved``).
  * @param saved Conversation identifiers in the user's dragged order.
+ * @param nameOf Returns the displayed title, including provisional titles.
  * @returns New list of conversations.
  */
-function sidebarConversationOrder(items, mode = "updated", saved = []) {
+function sidebarConversationOrder(items, mode = "updated", saved = [], nameOf = (item) => item.name) {
   const recent = [...items].sort((a, b) =>
     (Date.parse(b.updated_at_utc) || 0) - (Date.parse(a.updated_at_utc) || 0));
+  if (mode === "alphabetical") return alphabeticalOrder(recent, nameOf);
   return mode === "manual" ? manualOrder(recent, (item) => item.conversation_id, saved) : recent;
 }
 
 /**
- * List the most recent projects in the left panel, each with its type, the
- * open one highlighted; clicking another one switches to it, and More shows
- * the rest.
+ * List projects in the left panel, each with its type, with the open
+ * project highlighted. Clicking another project switches to it.
  *
  * @param projects Saved projects ordered by recent use.
  * @param current Folder of the open project.
@@ -553,7 +569,7 @@ function renderSidebarProjects(projects, current) {
   const ordered = sidebarProjectOrder(
     projects, current, activeProjectTypeId, mode, sidebarPref("projects-order", []));
   const ids = ordered.map((project) => project.project);
-  // Five projects show; the list scrolls for the rest (see styles.css).
+  // The list scrolls within its available height (see styles.css).
   for (const project of ordered) {
     const row = document.createElement("div");
     row.className = "project-row";
@@ -643,8 +659,8 @@ function renameProjectInSidebar(button, project) {
 }
 
 /**
- * Show the ⋯ menu of a left-panel section: sort by last update, or in the
- * user's own dragged order.
+ * Show the ⋯ menu of a left-panel section: sort by last update, title,
+ * or the user's own dragged order.
  *
  * @param anchor The ⋯ button.
  * @param section "projects" or "conversations".
@@ -655,7 +671,11 @@ function showSidebarSortMenu(anchor, section, refresh) {
   const heading = document.createElement("div");
   heading.className = "menu-heading";
   heading.textContent = "Sort by";
-  const options = [["updated", "Last updated"], ["manual", "Manual order"]].map(([value, label]) => {
+  const options = [
+    ["updated", "Last updated"],
+    ["alphabetical", "Alphabetical (A–Z)"],
+    ["manual", "Manual order"],
+  ].map(([value, label]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.setAttribute("role", "menuitemradio");
@@ -677,9 +697,12 @@ function showSidebarSortMenu(anchor, section, refresh) {
   sourceMenu.replaceChildren(heading, ...options);
   sourceMenu.classList.remove("hidden");
   const box = anchor.getBoundingClientRect();
-  const { width } = sourceMenu.getBoundingClientRect();
+  const { width, height } = sourceMenu.getBoundingClientRect();
   sourceMenu.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
-  sourceMenu.style.top = `${box.bottom + 4}px`;
+  // A low conversation header may need its menu above the anchor.
+  const top = box.bottom + 4;
+  sourceMenu.style.top = `${top + height <= window.innerHeight - 8
+    ? top : Math.max(8, box.top - height - 4)}px`;
 }
 
 /**
@@ -6246,7 +6269,13 @@ function renderConversations(data) {
   let activeEmpty = false;
   const mode = sidebarPref("conversations-sort", "updated");
   const orderKey = `conversations-order:${openProjectPath}`;
-  const ordered = sidebarConversationOrder(data.conversations || [], mode, sidebarPref(orderKey, []));
+  // Until the generated title arrives, use the question for display and sort.
+  const isProvisional = (item) => askingConversation?.id === item.conversation_id
+    && /^Conversation \d+$/.test(item.name);
+  const nameOf = (item) => isProvisional(item)
+    ? provisionalTitle(askingConversation.question) : item.name;
+  const ordered = sidebarConversationOrder(
+    data.conversations || [], mode, sidebarPref(orderKey, []), nameOf);
   const rows = [];
   for (const item of ordered) {
     if (item.conversation_id === activeConversationId) {
@@ -6255,9 +6284,8 @@ function renderConversations(data) {
     }
     const asking = askingConversation?.id === item.conversation_id;
     if (item.empty && !asking) continue;
-    // Until the generated title arrives, label the chat with its question.
-    const provisional = asking && /^Conversation \d+$/.test(item.name);
-    const name = provisional ? provisionalTitle(askingConversation.question) : item.name;
+    const provisional = isProvisional(item);
+    const name = nameOf(item);
     const row = document.createElement("div");
     row.className = "conversation-row";
     const button = document.createElement("button");
@@ -9215,7 +9243,7 @@ panelObserver.observe(byId("conversations-panel"));
 panelObserver.observe(document.querySelector(".side-panels"));
 window.addEventListener("resize", positionPanelResizers);
 
-// Draggable border between the Workspace and References panels.
+// Draggable horizontal borders within the two side columns.
 const WORKSPACE_SHARE_LIMITS = [15, 85];
 const sideDivider = byId("side-divider");
 
@@ -9235,40 +9263,91 @@ function setWorkspaceShare(share) {
   panels.style.setProperty("--workspace-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
 }
 
-let sideDividerPress = 0;
-sideDivider.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  // Detect double-clicks here: pointer capture can suppress dblclick.
-  if (event.timeStamp - sideDividerPress < 400) {
-    sideDividerPress = 0;
-    setWorkspaceShare(null);
-    try { localStorage.removeItem("kilin-workspace-share"); } catch {}
+const PROJECTS_SHARE_LIMITS = [15, 85];
+
+/**
+ * Apply a remembered or dragged Projects height below the logo.
+ *
+ * @param share Requested percentage of the list area for Projects;
+ *   null restores the default five-project cap.
+ */
+function setProjectsShare(share) {
+  const panels = byId("sidebar-lists");
+  if (share === null) {
+    panels.style.removeProperty("--projects-share");
+    panels.classList.remove("resized");
     return;
   }
-  sideDividerPress = event.timeStamp;
-  sideDivider.setPointerCapture(event.pointerId);
-  sideDivider.classList.add("dragging");
-  document.body.classList.add("resizing-panels", "resizing-rows");
-});
-sideDivider.addEventListener("pointermove", (event) => {
-  if (!sideDivider.hasPointerCapture(event.pointerId)) return;
-  sideDividerPress = 0;  // A drag is not the first half of a double-click.
-  const box = document.querySelector(".side-panels").getBoundingClientRect();
-  setWorkspaceShare(((event.clientY - box.top) / box.height) * 100);
-});
-const finishSideDivider = (event) => {
-  if (!sideDivider.hasPointerCapture(event.pointerId)) return;
-  sideDivider.releasePointerCapture(event.pointerId);
-  sideDivider.classList.remove("dragging");
-  document.body.classList.remove("resizing-panels", "resizing-rows");
+  const [min, max] = PROJECTS_SHARE_LIMITS;
+  panels.style.setProperty("--projects-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
+  panels.classList.add("resized");
+}
+
+/**
+ * Bind a horizontal divider to its containing column and local preference.
+ *
+ * @param divider Draggable separator.
+ * @param panels Container whose usable height is split.
+ * @param property CSS property holding the current percentage.
+ * @param storageKey Local-storage key for the split.
+ * @param setShare Applies a percentage, or null to restore the default.
+ * @param onFinish Optional layout notification after dragging or resetting.
+ */
+function bindRowDivider(divider, panels, property, storageKey, setShare, onFinish = () => {}) {
+  let lastPress = null;
+  let activePointer = null;
+  let moved = false;
+  divider.addEventListener("pointerdown", (event) => {
+    if (activePointer !== null || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    // Detect double-clicks here: pointer capture can suppress dblclick.
+    if (lastPress !== null && event.timeStamp - lastPress < 400) {
+      lastPress = null;
+      setShare(null);
+      try { localStorage.removeItem(storageKey); } catch {}
+      onFinish();
+      return;
+    }
+    lastPress = event.timeStamp;
+    activePointer = event.pointerId;
+    moved = false;
+    divider.setPointerCapture(activePointer);
+    divider.classList.add("dragging");
+    document.body.classList.add("resizing-panels", "resizing-rows");
+  });
+  divider.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== activePointer || !divider.hasPointerCapture(activePointer)) return;
+    lastPress = null;
+    const box = panels.getBoundingClientRect();
+    if (box.height <= 0) return;
+    setShare(((event.clientY - box.top) / box.height) * 100);
+    moved = true;
+  });
+  const finish = (event) => {
+    if (event.pointerId !== activePointer) return;
+    activePointer = null;
+    if (divider.hasPointerCapture(event.pointerId)) {
+      divider.releasePointerCapture(event.pointerId);
+    }
+    divider.classList.remove("dragging");
+    document.body.classList.remove("resizing-panels", "resizing-rows");
+    if (event.type !== "pointerup") lastPress = null;
+    if (moved) {
+      try { localStorage.setItem(storageKey, panels.style.getPropertyValue(property)); } catch {}
+    }
+    onFinish();
+  };
+  divider.addEventListener("pointerup", finish);
+  divider.addEventListener("pointercancel", finish);
+  divider.addEventListener("lostpointercapture", finish);
   try {
-    localStorage.setItem("kilin-workspace-share", document.querySelector(".side-panels").style.getPropertyValue("--workspace-share"));
+    const saved = parseFloat(localStorage.getItem(storageKey));
+    if (Number.isFinite(saved)) setShare(saved);
   } catch {}
-  syncSourceDropTarget();
-};
-sideDivider.addEventListener("pointerup", finishSideDivider);
-sideDivider.addEventListener("pointercancel", finishSideDivider);
-try {
-  const saved = parseFloat(localStorage.getItem("kilin-workspace-share"));
-  if (Number.isFinite(saved)) setWorkspaceShare(saved);
-} catch {}
+}
+
+bindRowDivider(sideDivider, document.querySelector(".side-panels"),
+  "--workspace-share", "kilin-workspace-share", setWorkspaceShare,
+  syncSourceDropTarget);
+bindRowDivider(byId("sidebar-divider"), byId("sidebar-lists"),
+  "--projects-share", "kilin-projects-share", setProjectsShare);

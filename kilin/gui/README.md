@@ -725,6 +725,20 @@ floating top bar show only the open chat's name and turn count. The left
 panel lists projects; right-click the open project to rename it, and its
 settings icon opens its Settings. Other projects have no settings icon,
 because Settings save into the open project.
+
+Drag the horizontal divider between Projects and Conversations to adjust
+their heights. Both lists scroll independently. Double-click the divider
+to restore the default (up to five projects, with the remaining space for
+conversations). Folding either section gives the other the available space;
+unfolding restores the remembered split.
+
+The two section menus offer Last updated, Alphabetical (A–Z), and Manual
+order. Alphabetical sorting uses the displayed title, ignores case, and
+orders numbers naturally (for example, Project 2 before Project 10).
+Manual ordering enables dragging rows; switching modes retains the manual
+order. The two sort choices and the split are remembered locally, with
+manual conversation order kept separately for each project.
+
 Renaming a project moves
 its workspace folder, reloads the conversation registry, and restores the
 selected chat. If reopening fails, KíLín attempts to restore the old folder. Changing conversation retains already loaded

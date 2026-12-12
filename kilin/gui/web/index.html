@@ -17,22 +17,25 @@
     <div class="app-shell">
       <aside id="conversations-panel" class="conversations-panel hidden" aria-label="Conversations">
         <button id="home-logo" type="button" class="sidebar-logo" aria-label="Back to the start screen" title="Back to the start screen"><span class="sidebar-logo-mark" aria-hidden="true"></span><span class="application-version" data-kilin-version></span></button>
-        <section class="sidebar-section" data-section="projects">
-          <div class="sidebar-section-head">
-            <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="project-list">Projects<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
-            <button id="sort-projects" type="button" class="sidebar-section-action" aria-label="Sort projects" title="Sort projects"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
-            <button id="new-project" type="button" class="sidebar-section-action" aria-label="New project" title="New project"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-          </div>
-          <nav id="project-list" class="project-list" aria-label="Saved projects"></nav>
-        </section>
-        <section class="sidebar-section" data-section="conversations">
-          <div class="sidebar-section-head">
-            <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="conversation-list">Conversations<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
-            <button id="sort-conversations" type="button" class="sidebar-section-action" aria-label="Sort conversations" title="Sort conversations"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
-            <button id="new-chat" type="button" class="sidebar-section-action" aria-label="New chat" title="New chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-          </div>
-          <nav id="conversation-list" class="conversation-list" aria-label="Saved conversations"></nav>
-        </section>
+        <div id="sidebar-lists" class="sidebar-lists">
+          <section class="sidebar-section" data-section="projects">
+            <div class="sidebar-section-head">
+              <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="project-list">Projects<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+              <button id="sort-projects" type="button" class="sidebar-section-action" aria-label="Sort projects" title="Sort projects"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
+              <button id="new-project" type="button" class="sidebar-section-action" aria-label="New project" title="New project"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>
+            <nav id="project-list" class="project-list" aria-label="Saved projects"></nav>
+          </section>
+          <div id="sidebar-divider" class="side-divider" role="separator" aria-orientation="horizontal" aria-label="Resize Projects and Conversations" title="Drag to resize; double-click to reset"></div>
+          <section class="sidebar-section" data-section="conversations">
+            <div class="sidebar-section-head">
+              <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="conversation-list">Conversations<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+              <button id="sort-conversations" type="button" class="sidebar-section-action" aria-label="Sort conversations" title="Sort conversations"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
+              <button id="new-chat" type="button" class="sidebar-section-action" aria-label="New chat" title="New chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>
+            <nav id="conversation-list" class="conversation-list" aria-label="Saved conversations"></nav>
+          </section>
+        </div>
       </aside>
       <main class="workspace">
       <header class="topbar">
