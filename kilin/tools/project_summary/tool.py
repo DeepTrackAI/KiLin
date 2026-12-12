@@ -1345,6 +1345,7 @@ def run(
             "path": passage.path.as_posix(),
             "start_line": passage.start_line, "end_line": passage.end_line,
             "section": passage.section, "cell": passage.cell,
+            "kind": passage.kind,
         } for n, passage in sorted(representatives.items())},
         "work": {**work,
                  "mapped_passages": sum(len(excerpts[n].passages)
@@ -1357,9 +1358,7 @@ def run(
     note = f"\n\n*Saved to `{saved.as_posix()}`.*"
     evidence_items: list[dict[str, object]] = []
     for number, passage in sorted(representatives.items()):
-        item = _chunk_evidence(passage, number)
-        item["symbol"] = passage.symbol or passage.section
-        evidence_items.append(item)
+        evidence_items.append(_chunk_evidence(passage, number))
     evidence = tuple(evidence_items)
     context.done(
         f"Wrote the {template.title}", evidence_count=len(evidence)

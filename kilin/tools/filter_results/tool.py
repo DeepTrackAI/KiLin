@@ -69,6 +69,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from kilin._evidence_provenance import _format_location
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
@@ -261,12 +262,16 @@ def run(
         line = turn.lines[index] if turn.lines else 0
         page = turn.pages[index] if turn.pages else None
         cell = turn.cells[index] if turn.cells else None
-        location = (
-            f"page {page}, " if page is not None else
-            f"cell {cell}, " if cell is not None else ""
+        last = turn.end_lines[index] if turn.end_lines else line
+        kind = turn.kinds[index] if turn.kinds else None
+        section = turn.sections[index] if turn.sections else None
+        symbol = turn.symbols[index] if turn.symbols else None
+        location = _format_location(
+            path, line, last, name=path.name, page=page, cell=cell,
+            kind=kind, section=section, symbol=symbol,
         )
         lines.append(
-            f"{citation}. {path.name}, {location}line {line}: "
+            f"{citation}. {location}: "
             f"“{items[number - 1][1]}” "
             f"[{citation}]"
         )
@@ -275,11 +280,13 @@ def run(
                 "citation": citation,
                 "path": path,
                 "start_line": line,
-                "end_line": turn.end_lines[index] if turn.end_lines else line,
-                "symbol": None,
+                "end_line": last,
+                "symbol": symbol,
                 "text": turn.texts[index],
                 "cell": cell,
                 **({"page": page} if page is not None else {}),
+                **({"kind": kind} if kind is not None else {}),
+                **({"section": section} if section is not None else {}),
             }
         )
     if not picked:

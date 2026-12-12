@@ -4846,12 +4846,7 @@ function selectTurn(item, turn, citation = null) {
     number.textContent = String(labels.get(Number(source.citation)));
     const path = document.createElement("span");
     path.className = "reference-path";
-    const location = source.page != null
-      ? ` · Page ${source.page} · Lines ${source.start_line}–${source.end_line}`
-      : source.cell != null
-        ? ` · Cell ${source.cell} · Lines ${source.start_line}–${source.end_line}`
-        : `:${source.start_line}-${source.end_line}`;
-    path.textContent = `${source.path}${location}`;
+    path.textContent = source.location ?? `${source.path}:${source.start_line}-${source.end_line}`;
     button.append(number, path);
     button.addEventListener("click", () => openReference(item, source, button, holder));
     holder.append(button);
@@ -4872,9 +4867,7 @@ function selectTurn(item, turn, citation = null) {
 function renderSourcePreview(data) {
   if (!activeReference || data.turn_index !== activeReference.turnIndex
       || data.citation !== activeReference.citation) return;
-  const location = data.page
-    ? `Page ${data.page} · lines ${data.start_line}–${data.end_line}`
-    : `Lines ${data.start_line}–${data.end_line}`;
+  const location = data.location ?? `Lines ${data.start_line}–${data.end_line}`;
   activeReference.note.textContent = data.note
     ? `${location} · ${data.note}` : location;
   const host = activeReference.lines;

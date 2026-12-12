@@ -109,6 +109,10 @@ class _EvidenceItem(Protocol):
         Notebook cell, when known.
     page: int | None
         Physical PDF page, when known.
+    kind: str | None
+        Source-unit kind, when known.
+    section: str | None
+        Source-unit section, when known.
     context_role: str | None
         Role shown in the prompt when present.
     text: str
@@ -124,6 +128,8 @@ class _EvidenceItem(Protocol):
     text: str
     cell: int | None
     page: int | None
+    kind: str | None
+    section: str | None
 
 
 _EvidenceT = TypeVar("_EvidenceT", bound=_EvidenceItem)
@@ -222,12 +228,11 @@ def evidence_block(item: _EvidenceItem, citation: int) -> str:
     """
 
     location = _source_location(item)
-    symbol = f" ({item.symbol})" if item.symbol else ""
     role = (
         f" [context: {item.context_role}]"
         if item.context_role else ""
     )
-    return f"[{citation}] {location}{symbol}{role}\n{item.text}"
+    return f"[{citation}] {location}{role}\n{item.text}"
 
 
 def evidence_tokens(items: Sequence[_EvidenceItem]) -> int:

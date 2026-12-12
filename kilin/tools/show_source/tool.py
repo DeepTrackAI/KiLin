@@ -86,7 +86,8 @@ from typing import Final
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import (
-    _chunk_evidence, _page_number, _source_location,
+    _chunk_evidence, _format_location, _has_structural_location,
+    _html_as_code, _page_number, _source_location,
 )
 from kilin.chunking import Chunk
 from kilin.source_views import SourcePolicy, SourceScope
@@ -279,21 +280,27 @@ def run(
         path = turn.paths[index]
         page = turn.pages[index] if turn.pages else None
         cell = turn.cells[index] if turn.cells else None
+        kind = turn.kinds[index] if turn.kinds else None
+        section = turn.sections[index] if turn.sections else None
+        symbol = turn.symbols[index] if turn.symbols else None
         first = turn.lines[index] if turn.lines else 0
         sentences, focus, matched = _window(
             services.chunks, path, first, turn.texts[index], clue,
             settings.context_sentences, page=page, cell=cell,
+            kind=kind, section=section,
         )
-        paginated = path.suffix.lower() in (".pdf", ".ipynb")
         numbers = []
-        label = path.name
-        if matched and paginated:
-            # Cite original chunks, including each contributing page of a
-            # reconstructed sentence. A window is not a physical passage.
-            chunks = {
-                chunk.identifier: chunk for sentence in sentences
-                for chunk in (sentence.chunk, *sentence.continuation_chunks)
-            }
+        chunks = {
+            chunk.identifier: chunk for sentence in sentences
+            for chunk in (sentence.chunk, *sentence.continuation_chunks)
+        }
+        if matched and any(
+            _has_structural_location(chunk) or chunk.symbol
+            for chunk in chunks.values()
+        ):
+            # A context window can span sections, symbols or pages. Cite
+            # the original contributors instead of giving the whole window
+            # an arbitrary section or symbol.
             places = []
             for chunk in chunks.values():
                 number = len(evidence) + 1
@@ -302,13 +309,8 @@ def run(
                 windows.append(
                     (number, _source_location(chunk), chunk.text)
                 )
-                origin = _page_number(chunk)
-                if origin is not None:
-                    places.append(f"page {origin}")
-                elif chunk.cell is not None:
-                    places.append(f"cell {chunk.cell}")
-            if places:
-                label += ", " + ", ".join(dict.fromkeys(places))
+                places.append(_source_location(chunk, name=path.name))
+            label = "; ".join(dict.fromkeys(places))
             cites = ", ".join(map(str, numbers))
             focus_windows.append(
                 f"[{cites}] " + _join(sentences, focus, ">>", "<<")
@@ -316,27 +318,34 @@ def run(
         else:
             number = len(evidence) + 1
             numbers.append(number)
-            if paginated:
-                # Preserve saved coordinates, not those of another page.
+            if not matched:
+                # Preserve the original saved excerpt and coordinates.
                 text = turn.texts[index]
                 first = max(1, first)
                 last = (turn.end_lines[index] if turn.end_lines else
                         first + max(0, len(text.splitlines()) - 1))
-                if page is not None:
-                    label += f", page {page}"
-                elif cell is not None:
-                    label += f", cell {cell}"
             else:
-                first = sentences[0].line if sentences else 0
+                first = sentences[0].line if sentences else max(1, first)
                 last = sentences[-1].line if sentences else first
                 text = " ".join(sentence.text for sentence in sentences)
+                # A plain-text window has file lines; keep a unit kind only
+                # if all contributing chunks have the same kind.
+                kinds = {chunk.kind for chunk in chunks.values()}
+                kind = next(iter(kinds)) if len(kinds) == 1 else None
+                section = None
+                symbol = None
+            label = _format_location(
+                path, first, last, name=path.name, page=page, cell=cell,
+                kind=kind, section=section, symbol=symbol,
+            )
             prompt_label = label
-            label += f", line {first}"
             evidence.append({
                 "citation": number, "path": path,
-                "start_line": first, "end_line": last, "symbol": None,
+                "start_line": first, "end_line": last, "symbol": symbol,
                 "text": text, "cell": cell,
                 **({"page": page} if page is not None else {}),
+                **({"kind": kind} if kind is not None else {}),
+                **({"section": section} if section is not None else {}),
             })
             if not matched:
                 historical.append(number)
@@ -476,6 +485,8 @@ def _window(
     *,
     page: int | None = None,
     cell: int | None = None,
+    kind: str | None = None,
+    section: str | None = None,
 ) -> tuple[list[Sentence], int | None, bool]:
     """Return sentences, focus and whether current text matched.
 
@@ -502,6 +513,9 @@ def _window(
         Saved physical PDF page, when known.
     cell: int | None, optional
         Saved notebook cell, when known.
+    kind, section: str | None, optional
+        Original source-unit metadata used to disambiguate the match.
+        Historical HTML without a known reading mode stays saved-only.
 
     Returns
     -------
@@ -518,6 +532,10 @@ def _window(
         if (not line or chunk.start_line <= line <= chunk.end_line)
         and (page is None or _page_number(chunk) == page)
         and (cell is None or chunk.cell == cell)
+        and (kind is None or chunk.kind == kind)
+        and (section is None or chunk.section == section)
+        and not (path.suffix.lower() == ".html"
+                 and _html_as_code(kind) is None)
         and normalized and normalized in " ".join(chunk.text.split())
     ]
     found = matches[0] if len(matches) == 1 else None

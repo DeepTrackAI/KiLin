@@ -8,6 +8,7 @@ location metadata used for prompts, identity comparisons and citations.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 import re
 from typing import Protocol
@@ -15,6 +16,16 @@ from typing import Protocol
 from kilin.chunking import Chunk
 
 __all__ = []
+
+# Raw-document tools can use coordinates other than indexed chunk units.
+_RAW_TEXT_KIND = "raw_text"
+_EXTRACTED_TEXT_KIND = "extracted_text"
+_HTML_CODE_KINDS = frozenset({
+    "html_file", "html_context", "html_element", _RAW_TEXT_KIND,
+})
+_HTML_DOCUMENT_KINDS = frozenset({
+    "markdown_section", "markdown_preamble", _EXTRACTED_TEXT_KIND,
+})
 
 
 class _Passage(Protocol):
@@ -34,6 +45,10 @@ class _Passage(Protocol):
         Original source text.
     cell: int | None
         Notebook cell, when known.
+    kind: str | None
+        Original source-unit kind, when known.
+    section: str | None
+        Original source-unit section, when known.
 
     """
 
@@ -43,6 +58,8 @@ class _Passage(Protocol):
     symbol: str | None
     text: str
     cell: int | None
+    kind: str | None
+    section: str | None
 
 
 def _page_from_section(path: Path, section: str | None) -> int | None:
@@ -103,7 +120,7 @@ def _chunk_evidence(chunk: Chunk, citation: int) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        Exact evidence fields, with the physical page when known.
+        Exact evidence fields, with the original source-unit metadata.
 
     """
 
@@ -115,39 +132,146 @@ def _chunk_evidence(chunk: Chunk, citation: int) -> dict[str, object]:
         "symbol": chunk.symbol,
         "text": chunk.text,
         "cell": chunk.cell,
+        "kind": chunk.kind,
     }
+    if chunk.section is not None:
+        fields["section"] = chunk.section
     page = _page_number(chunk)
     if page is not None:
         fields["page"] = page
     return fields
 
 
-def _source_location(item: _Passage) -> str:
-    """Render a source location without confusing local and file lines.
+def _html_as_code(kind: str | None) -> bool | None:
+    """Recover the HTML reading mode from recorded source-unit metadata.
+
+    Parameters
+    ----------
+    kind: str | None
+        Recorded source-unit kind, not the current project setting.
+
+    Returns
+    -------
+    bool | None
+        True for raw markup, False for extracted document text, or None
+        when the original mode is not established.
+
+    """
+
+    if kind in _HTML_CODE_KINDS:
+        return True
+    if kind in _HTML_DOCUMENT_KINDS:
+        return False
+    return None
+
+
+def _format_location(
+    path: Path, start_line: int, end_line: int, *,
+    page: int | None = None, cell: int | None = None,
+    kind: str | None = None, section: str | None = None,
+    symbol: str | None = None, name: str | None = None,
+) -> str:
+    """Render authoritative source coordinates for prompts and the GUI.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Original source-relative path.
+    start_line, end_line: int
+        Inclusive one-based lines in their recorded coordinate system.
+    page, cell: int | None, optional
+        Physical PDF page or notebook cell, when known.
+    kind, section, symbol: str | None, optional
+        Source-unit metadata, not inferred from the passage text.
+    name: str | None, optional
+        Alternative display name, for example a disambiguated short path.
+
+    Returns
+    -------
+    str
+        A location label distinguishing file, extracted, page, and cell
+        lines. A section named "Page 7" is not itself a page citation.
+
+    """
+
+    path_label = (name if name is not None else
+                  PureWindowsPath(str(path)).as_posix())
+    suffix = path.suffix.lower()
+    labels = []
+    line_label = "Lines"
+    if page is not None:
+        labels.append(f"Page {page}")
+    elif cell is not None:
+        labels.append(f"Cell {cell}")
+    elif kind == _EXTRACTED_TEXT_KIND or suffix in (".doc", ".docx"):
+        line_label = "Extracted lines"
+    elif suffix == ".pdf":
+        labels.append("Page unknown")
+    elif suffix == ".ipynb" and kind != _RAW_TEXT_KIND:
+        labels.append("Cell unknown")
+    elif suffix == ".html":
+        mode = _html_as_code(kind)
+        if mode is True:
+            line_label = "Source lines"
+        elif mode is False:
+            line_label = "Extracted lines"
+        else:
+            line_label = "Lines (reading mode unknown)"
+
+    # A PDF section is its extractor page label. Display it only through
+    # the explicit page coordinate; other formats may have real headings.
+    pdf_page_section = (
+        suffix == ".pdf" and _page_from_section(path, section) is not None
+    )
+    if section and not pdf_page_section:
+        label = "Section"
+        if suffix == ".json":
+            label = "Key"
+        elif suffix == ".bib":
+            label = "Entry type"
+        elif suffix == ".html" and _html_as_code(kind) is True:
+            label = "Element"
+        labels.append(f"{label}: {' '.join(section.split())}")
+
+    lines = f"{start_line}-{end_line}"
+    if labels or line_label != "Lines":
+        labels.append(f"{line_label} {lines}")
+        location = " | ".join((path_label, *labels))
+    else:
+        location = f"{path_label}:{lines}"
+    # Some earlier tools used section labels as the symbol. Do not display
+    # these twice. Real code symbols retain their existing representation.
+    if (symbol and symbol != section
+            and not (suffix == ".pdf" and
+                     _page_from_section(path, symbol) is not None)):
+        location += f" ({symbol})"
+    return location
+
+
+def _source_location(item: _Passage, *, name: str | None = None) -> str:
+    """Render an indexed or saved passage using the common formatter.
 
     Parameters
     ----------
     item: _Passage
         Indexed or saved passage.
+    name: str | None, optional
+        Alternative display name. Defaults to the original source path.
 
     Returns
     -------
     str
-        Portable path and physical coordinates, with unknown pages explicit.
+        Portable source location with the recorded coordinates and metadata.
 
     """
 
-    path = PureWindowsPath(str(item.path)).as_posix()
-    lines = f"{item.start_line}-{item.end_line}"
-    page = _page_number(item)
-    cell = getattr(item, "cell", None)
-    if page is not None:
-        return f"{path} | Page {page} | Lines {lines}"
-    if cell is not None:
-        return f"{path} | Cell {cell} | Lines {lines}"
-    if item.path.suffix.lower() == ".pdf":
-        return f"{path} | Page unknown | Lines {lines}"
-    return f"{path}:{lines}"
+    return _format_location(
+        item.path, item.start_line, item.end_line,
+        page=_page_number(item), cell=getattr(item, "cell", None),
+        kind=getattr(item, "kind", None),
+        section=getattr(item, "section", None), symbol=item.symbol,
+        name=name,
+    )
 
 
 def _located_text(item: _Passage) -> str:
@@ -161,13 +285,39 @@ def _located_text(item: _Passage) -> str:
     Returns
     -------
     str
-        Exact text with a separate location header for paginated sources.
+        Exact text with a separate header when structural or non-file
+        coordinates need to be conveyed.
 
     """
 
-    if item.path.suffix.lower() == ".pdf" or item.cell is not None:
+    if _has_structural_location(item):
         return f"Source: {_source_location(item)}\n{item.text}"
     return item.text
+
+
+def _has_structural_location(item: _Passage) -> bool:
+    """Identify passages needing additional structural location labels.
+
+    Parameters
+    ----------
+    item: _Passage
+        Indexed or saved passage.
+
+    Returns
+    -------
+    bool
+        Whether a section, local coordinate or extracted-text mode matters
+        beyond ordinary file lines. Simple text keeps its existing format.
+
+    """
+
+    return (
+        item.path.suffix.lower() in (".pdf", ".ipynb", ".doc", ".docx",
+                                     ".html")
+        or getattr(item, "cell", None) is not None
+        or getattr(item, "section", None) is not None
+        or getattr(item, "kind", None) == _EXTRACTED_TEXT_KIND
+    )
 
 
 def _legacy_identity(item: _Passage) -> tuple:
@@ -204,7 +354,50 @@ def _exact_evidence_identity(item: _Passage) -> tuple:
 
     """
 
-    return (*_legacy_identity(item), _page_number(item))
+    return (*_legacy_identity(item), _page_number(item),
+            getattr(item, "kind", None), getattr(item, "section", None))
+
+
+def _unique_indexed_match(
+    item: _Passage, candidates: Sequence[Chunk],
+) -> Chunk | None:
+    """Resolve older evidence against compatible exact indexed passages.
+
+    Parameters
+    ----------
+    item: _Passage
+        Saved passage, possibly missing structural metadata.
+    candidates: Sequence[Chunk]
+        Indexed candidates sharing the original text and coordinates.
+
+    Returns
+    -------
+    Chunk | None
+        A unique compatible original chunk, or None. Known metadata must
+        match; callers must separately verify source identity and scope.
+
+    Notes
+    -----
+    For historical HTML without a known reading mode, a current index
+    cannot establish whether the same bytes were read as markup or text.
+    Do not promote those historical references to current evidence.
+
+    """
+
+    kind = getattr(item, "kind", None)
+    if item.path.suffix.lower() == ".html" and _html_as_code(kind) is None:
+        return None
+    page = _page_number(item)
+    section = getattr(item, "section", None)
+    identity = _legacy_identity(item)
+    matches = [
+        chunk for chunk in candidates
+        if _legacy_identity(chunk) == identity
+        and (page is None or _page_number(chunk) == page)
+        and (kind is None or chunk.kind == kind)
+        and (section is None or chunk.section == section)
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _coordinate_identity(item: _Passage) -> tuple:
@@ -228,6 +421,7 @@ def _coordinate_identity(item: _Passage) -> tuple:
 
     """
 
-    if item.path.suffix.lower() == ".pdf" or item.cell is not None:
+    if (item.path.suffix.lower() in (".pdf", ".ipynb", ".html")
+            or getattr(item, "cell", None) is not None):
         return _exact_evidence_identity(item)
     return (str(item.path), item.start_line, item.end_line)

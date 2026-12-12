@@ -61,7 +61,9 @@ from time import perf_counter
 from typing import Final
 
 from kilin._model_completion import IncompleteModelResponse
-from kilin._evidence_provenance import _located_text, _page_number
+from kilin._evidence_provenance import (
+    _has_structural_location, _located_text, _source_location,
+)
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._contract import ToolContext
@@ -110,7 +112,7 @@ def plan_parts(chunks: Sequence[Chunk], part_tokens: int) -> list[list[int]]:
     parts: list[list[int]] = []
     used = 0
     for index, chunk in enumerate(chunks):
-        size = estimate_tokens(chunk.text)
+        size = estimate_tokens(_located_text(chunk))
         if parts and used + size <= part_tokens:
             parts[-1].append(index)
             used += size
@@ -368,8 +370,8 @@ def take_notes(
         Physical identity for each passage. Group-reading callers plan
         parts within a single member and retain global citation numbers.
     passages: Sequence[Chunk] | None, optional
-        Original passages in citation order. Their physical PDF pages or
-        notebook cells are supplied to reading and synthesis when known.
+        Original passages in citation order. Their structural coordinates
+        are supplied to reading and synthesis when known.
 
     Returns
     -------
@@ -452,11 +454,10 @@ def take_notes(
                 labels = []
                 for n in sorted(cited):
                     chunk = passages[n - 1]
-                    page = _page_number(chunk)
-                    if page is not None:
-                        labels.append(f"citation {n}: page {page}")
-                    elif chunk.cell is not None:
-                        labels.append(f"citation {n}: cell {chunk.cell}")
+                    if _has_structural_location(chunk):
+                        labels.append(
+                            f"citation {n}: {_source_location(chunk)}"
+                        )
                 located.append(
                     f"{line} (source coordinates: {'; '.join(labels)})"
                     if labels else line

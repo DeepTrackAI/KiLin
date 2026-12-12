@@ -223,7 +223,7 @@ from kilin.chat import (
 from kilin.chunking import Chunk, chunk_source_units
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
-    _legacy_identity, _located_text, _page_number,
+    _legacy_identity, _located_text, _page_number, _unique_indexed_match,
 )
 from kilin.embeddings import EmbeddingSession
 from kilin.conversation_format import (
@@ -866,6 +866,11 @@ class Evidence:
     page: int | None, optional
         One-based physical PDF page. None when unavailable or not a PDF.
         Defaults to ``None``.
+    kind: str | None, optional
+        Source-unit kind, including the reading mode where applicable.
+        Defaults to ``None`` when unknown.
+    section: str | None, optional
+        Original source-unit section or heading. Defaults to ``None``.
 
     Attributes
     ----------
@@ -896,6 +901,10 @@ class Evidence:
         Retrieval provenance, not an assessment of factual correctness.
     page: int | None
         Physical PDF page, not a printed page label or citation number.
+    kind: str | None
+        Original unit kind or the coordinate kind of a raw-document tool.
+    section: str | None
+        Original section label, not a model-generated heading.
 
     Notes
     -----
@@ -914,6 +923,8 @@ class Evidence:
     cell: int | None = None
     context_role: Literal["direct", "related", "alternative"] | None = None
     page: int | None = None
+    kind: str | None = None
+    section: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -5195,8 +5206,9 @@ class RAGSession:
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
             Old records without source-content identity are not reused.
-            Missing PDF pages are recovered only from a unique indexed
-            passage with verified source identity. Saved turns are unchanged.
+            Missing metadata is recovered only from a unique compatible
+            indexed passage with verified source identity. Saved turns are
+            unchanged. Unknown historical HTML reading modes are not guessed.
 
         """
         self._check_index_generation(view)
@@ -5204,13 +5216,9 @@ class RAGSession:
         state = {item.path: item.sha256
                  for item in view.operation.inventory.files if item.indexed}
         indexed = [chunk for chunk in self.chunks if chunk.path in allowed]
-        keys = {_evidence_identity(chunk) for chunk in indexed}
-        legacy_pages: dict[tuple, list[int | None]] = {}
+        candidates: dict[tuple, list[Chunk]] = {}
         for chunk in indexed:
-            if chunk.path.suffix.lower() == ".pdf":
-                legacy_pages.setdefault(_legacy_identity(chunk), []).append(
-                    _page_number(chunk)
-                )
+            candidates.setdefault(_legacy_identity(chunk), []).append(chunk)
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
         copies = []
@@ -5224,13 +5232,15 @@ class RAGSession:
                         or not isinstance(digests, Mapping)
                         or digests.get(path.as_posix()) != digest):
                     continue
-                if item.page is None and path.suffix.lower() == ".pdf":
-                    pages = legacy_pages.get(_legacy_identity(item), [])
-                    if len(pages) != 1:
-                        continue
-                    item = replace(item, page=pages[0])
-                if _evidence_identity(item) not in keys:
+                chunk = _unique_indexed_match(
+                    item, candidates.get(_legacy_identity(item), ()),
+                )
+                if chunk is None:
                     continue
+                item = replace(
+                    item, page=_page_number(chunk), kind=chunk.kind,
+                    section=chunk.section,
+                )
                 if path not in verified:
                     # Verify only the earlier files actually reused. No
                     # full-corpus hashing or second query embedding.
@@ -5933,6 +5943,8 @@ class RAGSession:
                         "symbol": item.symbol,
                         "page": item.page,
                         "cell": item.cell,
+                        "kind": item.kind,
+                        "section": item.section,
                         "context_role": item.context_role,
                         "text_sha256": sha256(
                             item.text.encode("utf-8")
@@ -6630,6 +6642,9 @@ class RAGSession:
                     pages=tuple(item.page for item in turn.evidence),
                     cells=tuple(item.cell for item in turn.evidence),
                     end_lines=tuple(item.end_line for item in turn.evidence),
+                    kinds=tuple(item.kind for item in turn.evidence),
+                    sections=tuple(item.section for item in turn.evidence),
+                    symbols=tuple(item.symbol for item in turn.evidence),
                 )
             )
         return tuple(earlier)
@@ -8857,7 +8872,9 @@ def _answer_prompt(
         "Citation numbers are not PDF page or notebook cell numbers. Use "
         "only the explicit page or cell in the evidence header; never infer "
         "one from a citation or line number. If unavailable, cite the "
-        "passage without naming its page or cell. "
+        "passage without naming its page or cell. The source headers "
+        "describe locations, not quoted document text. Distinguish "
+        "extracted-text line numbers from original source lines. "
         "Do not repeat the source text or write a bibliography."
     )
     if isinstance(guidance, str) and guidance.strip():
@@ -9003,7 +9020,8 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
         "evidence": [
             {
                 **{key: value for key, value in asdict(item).items()
-                   if key != "page" or value is not None},
+                   if key not in ("page", "kind", "section")
+                   or value is not None},
                 "path": item.path.as_posix(),
             }
             for item in turn.evidence
@@ -9052,6 +9070,8 @@ def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
             cell=item["cell"],
             context_role=item["context_role"],
             page=item.get("page"),
+            kind=item.get("kind"),
+            section=item.get("section"),
         )
         for item in data["evidence"]
     )

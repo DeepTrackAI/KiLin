@@ -99,6 +99,7 @@ from kilin.tools import (
     ToolSourceServices,
     require_source_services,
 )
+from kilin._evidence_provenance import _EXTRACTED_TEXT_KIND, _RAW_TEXT_KIND
 from . import _configuration as _config
 from ._checks import (
     LEVEL_CONSISTENCY,
@@ -111,6 +112,7 @@ from ._document import (
     LATEX_SUFFIXES,
     MARKDOWN_SUFFIXES,
     Document,
+    Paragraph,
     read_document,
 )
 from ._followup import (
@@ -597,15 +599,7 @@ def run(
     # so a follow-up ("suggest a better phrasing for line 75") can reuse
     # them. Text from the question is not in the file: no evidence.
     evidence = () if from_question else tuple(
-        {
-            "citation": number,
-            "path": document.path,
-            "start_line": document.paragraphs[index].start_line,
-            "end_line": document.paragraphs[index].end_line,
-            "symbol": None,
-            "text": document.paragraphs[index].source,
-            "cell": None,
-        }
+        _paragraph_evidence(document, document.paragraphs[index], number)
         for number, index in enumerate(cited, start=1)
     )
     if choice == PLAN_CHOICE_CANCEL:
@@ -756,16 +750,47 @@ def _rewrite(
     raw.validate()
     raw.read_bytes(path)
     context.done(completion, evidence_count=1)
-    evidence = ({
-        "citation": 1,
-        "path": path,
-        "start_line": paragraph.start_line,
-        "end_line": paragraph.end_line,
-        "symbol": None,
-        "text": paragraph.source,
-        "cell": None,
-    },)
+    evidence = (_paragraph_evidence(document, paragraph, 1),)
     return ToolResult("\n".join(lines), evidence, summary)
+
+
+def _paragraph_evidence(
+    document: Document, paragraph: Paragraph, citation: int,
+) -> dict[str, object]:
+    """Return the writing tool's exact raw-document paragraph evidence.
+
+    Parameters
+    ----------
+    document: Document
+        Parsed document with the original physical file path.
+    paragraph: Paragraph
+        Original paragraph and its continuous source coordinates.
+    citation: int
+        One-based answer citation number.
+
+    Returns
+    -------
+    dict[str, object]
+        Evidence labelled as raw or extracted text, with its own heading
+        when the parser recognized one. Never infer a physical PDF page.
+
+    """
+
+    kind = (
+        _EXTRACTED_TEXT_KIND
+        if document.path.suffix.lower() in _READ_BY_EXTENSION
+        else _RAW_TEXT_KIND
+    )
+    result: dict[str, object] = {
+        "citation": citation, "path": document.path,
+        "start_line": paragraph.start_line, "end_line": paragraph.end_line,
+        "symbol": None, "text": paragraph.source, "cell": None,
+        "kind": kind,
+    }
+    if paragraph.section is not None:
+        heading = document.sections[paragraph.section]
+        result["section"] = heading.title
+    return result
 
 
 def _choose_physical(

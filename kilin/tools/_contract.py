@@ -197,6 +197,9 @@ class EarlierTurn:
         Notebook cells of the saved passages, in the same order.
     end_lines: tuple[int, ...], optional
         Inclusive last lines of the saved passages, in the same order.
+    kinds, sections, symbols: tuple[str | None, ...], optional
+        Recorded source-unit metadata for each saved passage, in the same
+        order. Empty tuples mean that the metadata was not supplied.
 
     """
 
@@ -210,6 +213,9 @@ class EarlierTurn:
     pages: tuple[int | None, ...] = ()
     cells: tuple[int | None, ...] = ()
     end_lines: tuple[int, ...] = ()
+    kinds: tuple[str | None, ...] = ()
+    sections: tuple[str | None, ...] = ()
+    symbols: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -562,8 +568,9 @@ class ToolResult:
     evidence: tuple[dict[str, object], ...]
         Evidence fields (``citation``, ``path``, ``start_line``,
         ``end_line``, ``symbol``, ``text``, ``cell``), numbered from one.
-        Include the optional ``page`` field for known physical PDF pages.
-        ``text`` must be exact source lines so previews can locate it.
+        Include optional ``page``, ``kind`` and ``section`` metadata when
+        available. ``text`` must retain the original source excerpt so that
+        previews can verify its location.
     summary: dict[str, object]
         JSON-compatible facts saved with the turn under ``"tool"``.
         Partial operations set ``status="partial"`` and ``incomplete_items``;

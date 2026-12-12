@@ -86,6 +86,9 @@ from time import perf_counter
 from typing import Callable, Final
 from uuid import uuid4
 
+from kilin._evidence_provenance import (
+    _EXTRACTED_TEXT_KIND, _html_as_code, _source_location,
+)
 from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.llm import (
@@ -4330,7 +4333,7 @@ class ChatEngine:
                 # conversation log), so the workspace tree is refreshed too.
                 self._send(
                     "answered",
-                    turn=asdict(self.session.turns[-1]),
+                    turn=_turn_payloads(self.session.turns[-1:])[0],
                     usage=self._usage_totals(),
                     workspace_files=list_project_files(self.session.project),
                 )
@@ -4668,19 +4671,29 @@ class ChatEngine:
                 "repository": str(source_root),
                 "selected_files": [evidence.path.as_posix()],
             }
-            # Read as the index read it, so line numbers match.
-            source = read_repository_files(
-                report, as_code=self.session._reads_as_code()
-            )[0]
-            preview = _reference_context(
-                source.text,
-                evidence.text,
-                evidence.start_line,
-                evidence.end_line,
-                evidence.path.suffix.lower() == ".pdf",
-                evidence.cell,
-                page=evidence.page,
-            )
+            suffix = evidence.path.suffix.lower()
+            as_code = self.session._reads_as_code()
+            if suffix == ".html":
+                as_code = _html_as_code(evidence.kind)
+            if as_code is None:
+                # A changed profile cannot determine the old reading mode.
+                preview = _saved_reference_context(
+                    evidence.text, evidence.start_line,
+                    "HTML reading mode unknown; showing the saved passage.",
+                )
+            else:
+                source = read_repository_files(report, as_code=as_code)[0]
+                # Raw-document writing checks use continuous extracted lines
+                # rather than the index's page-local PDF coordinates.
+                extracted = evidence.kind == _EXTRACTED_TEXT_KIND
+                preview = _reference_context(
+                    source.text, evidence.text,
+                    evidence.start_line, evidence.end_line,
+                    suffix == ".pdf" and not extracted,
+                    evidence.cell, page=evidence.page,
+                    exact_lines=(extracted or suffix in
+                                 (".doc", ".docx", ".html")),
+                )
         except (OSError, ValueError, IndexError):
             preview = _saved_reference_context(
                 evidence.text,
@@ -4688,11 +4701,16 @@ class ChatEngine:
                 "Source file unavailable; showing the saved passage.",
                 page=evidence.page,
             )
+        location = _source_location(replace(
+            evidence, page=preview["page"],
+            start_line=preview["start_line"], end_line=preview["end_line"],
+        ))
         self._send(
             "reference_preview",
             turn_index=turn_index,
             citation=citation,
             path=evidence.path.as_posix(),
+            location=location,
             **preview,
         )
 
@@ -5532,6 +5550,7 @@ def _reference_context(
     cell: int | None = None,
     *,
     page: int | None = None,
+    exact_lines: bool = False,
 ) -> dict[str, object]:
     """Find the retrieved text and return a small, numbered line window.
 
@@ -5564,6 +5583,10 @@ def _reference_context(
         saved excerpt and cell-local line numbers. Defaults to ``None``.
     page: int | None, optional
         Saved one-based physical PDF page. Defaults to ``None``.
+    exact_lines: bool, optional
+        Require the recorded file-wide line range to match. Used when a
+        reader has transformed the source, or when HTML has two modes.
+        Defaults to False; page-local previews retain their own check.
 
     Returns
     -------
@@ -5589,6 +5612,17 @@ def _reference_context(
         )
 
     needle = excerpt.strip("\r\n")
+    if exact_lines and not pdf:
+        lines = text.splitlines()
+        if (needle and 1 <= start_line <= end_line <= len(lines)
+                and needle in "\n".join(lines[start_line - 1:end_line])):
+            return _numbered_reference_lines(
+                lines, start_line, end_line, None, "",
+            )
+        return _saved_reference_context(
+            excerpt, start_line,
+            "Saved passage; its original line range could not be verified.",
+        )
     pages = text.split("\f") if pdf else [text]
     if pdf and page is not None:
         if 1 <= page <= len(pages):
@@ -5871,10 +5905,18 @@ def _turn_payloads(turns: list) -> list[dict]:
     list[dict]
         Conversation turns for the page. Each includes ``timeline``
         from its authoritative conversation record, or None when absent.
+        Each evidence record also has a derived display location. This
+        label is a GUI payload field, not part of saved checkpoints.
 
     """
 
-    return [asdict(turn) for turn in turns]
+    payloads = []
+    for turn in turns:
+        payload = asdict(turn)
+        for item, record in zip(turn.evidence, payload["evidence"]):
+            record["location"] = _source_location(item)
+        payloads.append(payload)
+    return payloads
 
 
 def _path_list(value: object) -> list[str]:

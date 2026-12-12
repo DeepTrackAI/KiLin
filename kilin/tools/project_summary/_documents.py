@@ -59,6 +59,7 @@ import re
 from typing import Final
 
 from kilin.source_eligibility import document_candidate
+from kilin._evidence_provenance import _located_text, _source_location
 from kilin.chunking import Chunk
 from kilin.source_views import UnavailableMember
 from kilin.tools import ToolSourceServices
@@ -385,11 +386,17 @@ def prepare_excerpt(
         rest = sorted(
             document.passages[_OPENING_PASSAGES:], key=score, reverse=True
         )
+    def rendered(chunk: Chunk) -> str:
+        """Use identical source labels in budgeting and the map input."""
+
+        if grouped:
+            number = citations[chunk.path.as_posix()]
+            return f"Source [{number}] {_source_location(chunk)}\n{chunk.text}"
+        return _located_text(chunk)
+
     chosen: list[Chunk] = []
     for chunk in [*opening, *(c for c in rest if score(c))]:
-        label = (f"Source [{citations[chunk.path.as_posix()]}] "
-                 f"{chunk.path.as_posix()}\n" if grouped else "")
-        cost = estimate_tokens(label + chunk.text)
+        cost = estimate_tokens(rendered(chunk))
         if used + cost > tokens and (chosen or grouped):
             continue
         chosen.append(chunk)
@@ -398,8 +405,6 @@ def prepare_excerpt(
              enumerate(document.passages)}
     chosen.sort(key=lambda chunk: order[id(chunk)])
     for chunk in chosen:
-        label = (f"Source [{citations[chunk.path.as_posix()]}] "
-                 f"{chunk.path.as_posix()}\n" if grouped else "")
-        parts.append(label + chunk.text.strip())
+        parts.append(rendered(chunk).strip())
     return DocumentExcerpt("\n\n".join(part for part in parts if part),
                            tuple(chosen))

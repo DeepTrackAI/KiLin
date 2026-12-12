@@ -235,6 +235,12 @@ a single physical file-wide line number. Notebook positions are cell-local;
 PDF text is page-local with section provenance. Word (`.docx` and `.doc`)
 line numbers refer to the extracted Markdown-style text, not to Word
 pages. Citations and source previews must preserve these distinctions.
+`Evidence` retains the source-unit `kind`, `section`, symbol, cell and
+physical PDF page where available. `kind` distinguishes raw HTML units
+from extracted Markdown-style units; unknown historical modes are not
+inferred from current project settings. Raw-document tools can record
+`raw_text` or `extracted_text` for their actual file-wide coordinate system.
+These are evidence metadata, not changes to index formats or chunk identity.
 Altering a reader's coordinate convention is a compatibility-sensitive
 change; update tests and evidence consumers.
 
