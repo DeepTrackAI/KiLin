@@ -13,6 +13,7 @@ registration metadata, completed turns, and checkpoints have fixed shapes.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -48,6 +49,45 @@ def _payload(state: dict[str, object]) -> dict[str, object]:
     return {"sessions": {
         fmt.CONVERSATION_SESSION_KEY: fmt.new_conversation_session(state),
     }}
+
+
+class TestConversationTimestamp(unittest.TestCase):
+    """Exercise the shared timestamp parser used by all metadata readers."""
+
+    def test_utc_spellings_and_fractional_precisions_are_equivalent(self):
+        for suffix in ("Z", "+00:00"):
+            for digits in ("", "1", "12", "123", "1234", "12345",
+                           "123456"):
+                fraction = f".{digits}" if digits else ""
+                value = f"2026-01-01T10:00:00{fraction}{suffix}"
+                with self.subTest(value=value):
+                    expected = datetime(
+                        2026, 1, 1, 10, 0, 0,
+                        int(digits.ljust(6, "0")), tzinfo=timezone.utc,
+                    )
+                    self.assertEqual(fmt._parse_utc_timestamp(value),
+                                     expected)
+                    state = conversation_metadata(created_at_utc=value,
+                                                  updated_at_utc=value)
+                    self.assertEqual(
+                        fmt.validate_conversation_metadata(state), state,
+                    )
+
+    def test_invalid_utc_timestamps_are_rejected(self):
+        for value in (
+            None, False, 5, [], {}, "", "not-a-date",
+            "2026-10-10", "2026-10-10T10:00:00",
+            "2026-10-10T10:00:00+01:00", "2026-10-10T10:00:00-00:00",
+            "2026-10-10T10:00:00.1234567Z", "2026-13-10T10:00:00Z",
+            "2026-02-30T10:00:00Z", "2026-10-10T25:00:00Z",
+            " 2026-10-10T10:00:00Z", "2026-10-10 10:00:00Z",
+            "2026-10-10T10:00Z", "2026-10-10T10:00:00+0000",
+            "2026-10-10T10:00:00,1Z", "2026-10-10T10:00:00z",
+            "2026-10-10T10:00:00Z\n",
+        ):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "timestamp"):
+                    fmt._parse_utc_timestamp(value)
 
 
 class TestConversationStateSchema(unittest.TestCase):

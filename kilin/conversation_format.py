@@ -291,6 +291,45 @@ def _require_fields(
     return value
 
 
+def _parse_utc_timestamp(value: object) -> datetime:
+    """Validate and parse a persisted UTC conversation timestamp.
+
+    Parameters
+    ----------
+    value: object
+        Candidate ISO 8601 timestamp from saved metadata.
+
+    Returns
+    -------
+    datetime.datetime
+        Timezone-aware UTC datetime; the saved string is not modified.
+
+    Raises
+    ------
+    ValueError
+        If the timestamp is not a valid UTC date and time.
+
+    Notes
+    -----
+    Both ``Z`` and ``+00:00`` are accepted. New metadata uses ``Z``.
+    Validation and chronological ordering share this parser.
+
+    """
+
+    if (
+        not isinstance(value, str)
+        or _UTC_TIMESTAMP_PATTERN.fullmatch(value) is None
+    ):
+        raise ValueError("The saved conversation timestamp is invalid.")
+
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError(
+            "The saved conversation timestamp is invalid."
+        ) from error
+
+
 def validate_conversation_metadata(
     state: dict[str, object],
 ) -> dict[str, object]:
@@ -341,18 +380,7 @@ def validate_conversation_metadata(
     if count is not None and (type(count) is not int or count < 0):
         raise ValueError("The saved conversation branch point is invalid.")
     for field in ("created_at_utc", "updated_at_utc"):
-        value = metadata[field]
-        if (
-            not isinstance(value, str)
-            or _UTC_TIMESTAMP_PATTERN.fullmatch(value) is None
-        ):
-            raise ValueError("The saved conversation timestamp is invalid.")
-        try:
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError as error:
-            raise ValueError(
-                "The saved conversation timestamp is invalid."
-            ) from error
+        _parse_utc_timestamp(metadata[field])
     return metadata
 
 
