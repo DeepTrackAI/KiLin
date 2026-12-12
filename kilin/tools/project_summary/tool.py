@@ -100,8 +100,11 @@ from kilin.tools._registry import TOOL_PROJECT_SUMMARY
 from kilin.tools._shared.group_reading import reading_policy
 from kilin.tools._shared.report_selection import (
     ReportEntry,
+    ReportSelectionMessages,
+    TEMPLATE_CHOOSE,
+    choose_report_template,
     report_entries,
-    select_report_matches,
+    report_routing,
     sibling_report_entries,
 )
 from kilin.tools._shared.report_templates import (
@@ -180,8 +183,6 @@ __all__ = [
 
 # Project templates shipped with KíLín.
 SHIPPED_TEMPLATES_DIR: Final[Path] = Path(__file__).parent / "templates"
-# The ``template`` value using any project template of the project.
-TEMPLATE_CHOOSE: Final[str] = "choose"
 _TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _WRITE_WORDS: Final[str] = (
     r"\b(?:write|prepare|make|generate|create|produce|draft|fill(?:\s+in)?|"
@@ -369,30 +370,6 @@ def project_templates(folder: Path) -> list[ReportEntry]:
     return report_entries(folder, _config.TEMPLATE_RULES, SCOPE_PROJECT)
 
 
-def _ambiguous_templates(
-    named: list[tuple[str, ReportTemplate | None, str]],
-) -> str:
-    """Explain a request naming more than one project template.
-
-    Parameters
-    ----------
-    named: list[tuple[str, ReportTemplate | None, str]]
-        Matching templates.
-
-    Returns
-    -------
-    str
-        Instructions to identify exactly one template by filename.
-
-    """
-
-    options = ", ".join(f"`{name}.md`" for name, _, _ in named)
-    return (
-        f"Several project report templates match this question: {options}. "
-        "Name exactly one template by its filename."
-    )
-
-
 def choose_template(
     question: str,
     folder: Path,
@@ -433,53 +410,41 @@ def choose_template(
 
     """
 
-    found = project_templates(folder)
-    named = select_report_matches(
-        question, TOOL_PROJECT_SUMMARY, found, other or []
-    )
-    if len(named) > 1:
-        raise ValueError(_ambiguous_templates(named))
-    if named:
-        name, template, error = named[0]
-        if template is None:
-            raise ValueError(f"`{name}.md` cannot be used: {error}")
-        return template
-    if default != TEMPLATE_CHOOSE:
-        try:
-            template = load_template(default, folder, _config.TEMPLATE_RULES)
-        except (UnicodeError, OSError) as error:
-            raise ValueError(
-                f"Cannot read project report template {default!r}: {error}"
-            ) from error
-        if template.scope != SCOPE_PROJECT:
-            raise ValueError(
-                f"Template {template.name!r} is for individual documents, "
-                "not a report on the whole project."
-            )
-        return template
-    usable = [template for _, template, _ in found if template is not None]
-    if not usable:
-        raise ValueError(
+    # Share selection mechanics, not the owning tool's diagnostics.
+    messages = ReportSelectionMessages(
+        ambiguous=(
+            "Several project report templates match this question: "
+            "{options}. Name exactly one template by its filename."
+        ),
+        invalid_named="`{name}.md` cannot be used: {error}",
+        unreadable_default=(
+            "Cannot read project report template {name!r}: {error}"
+        ),
+        wrong_scope=(
+            "Template {name!r} is for individual documents, not a report "
+            "on the whole project."
+        ),
+        no_templates=lambda: (
             "This project has no project report template. A project "
             "template is a Markdown file in "
             "`templates/project_summary/` with `scope: project` in its "
             "front matter; see that tool's template guide."
-        )
-    if len(usable) == 1:
-        return usable[0]
-    if choose is None:
-        raise ValueError(
+        ),
+        no_chooser=lambda usable: (
             "Which project report? Name one in the question, for example "
             f"“write a {usable[0].title.lower()} of the project”: "
             + ", ".join(f"{t.title} (`{t.name}.md`)" for t in usable) + "."
-        )
-    index = choose(
-        "Which report on the whole project?",
-        tuple(f"{t.title} ({t.name})" for t in usable),
+        ),
+        choice_prompt="Which report on the whole project?",
     )
-    if type(index) is not int or not 0 <= index < len(usable):
-        return None
-    return usable[index]
+    return choose_report_template(
+        question, TOOL_PROJECT_SUMMARY, project_templates(folder),
+        other, default, choose, scope=SCOPE_PROJECT,
+        load_default=partial(
+            load_template, directory=folder, rules=_config.TEMPLATE_RULES,
+        ),
+        messages=messages,
+    )
 
 
 def routing(
@@ -513,55 +478,12 @@ def routing(
     if settings.template != TEMPLATE_CHOOSE:
         return None
     claimed = {other.template for other in others}
-    usable = [
-        template for name, template, _ in
-        project_templates(templates_folder(root, TOOL_PROJECT_SUMMARY))
-        if template is not None and name not in claimed
-    ]
-    if not usable:
-        return None
-    cues: list[str] = []
-    for template in usable:
-        phrases = {
-            " ".join(phrase.casefold().split())
-            for phrase in (template.title, template.name.replace("_", " "))
-            if len(phrase.replace("_", " ").split()) >= 2
-        }
-        if not phrases:
-            continue
-        alternatives = "|".join(
-            r"[\s_-]+".join(re.escape(word) for word in phrase.split())
-            for phrase in sorted(phrases)
-        )
-        cues.append(rf"{_WRITE_WORDS}\b(?:{alternatives})\b")
-        cues.append(rf"\b(?:{alternatives})\b{_FOR_WORDS}")
-
-    def short(text: str) -> str:
-        """Return a description cut for the router.
-
-        Parameters
-        ----------
-        text: str
-            A template's description.
-
-        Returns
-        -------
-        str
-            Without its final full stop, cut at a word with "…" when long.
-
-        """
-
-        text = " ".join(text.split()).rstrip(". ")
-        if len(text) <= _ROUTED_DESCRIPTION:
-            return text
-        return text[:_ROUTED_DESCRIPTION].rsplit(" ", 1)[0] + "…"
-
-    described = "; ".join(
-        f"{t.title} ({t.name}): {short(t.description)}" for t in usable
-    )
-    return ToolRouting(
-        tuple(cues),
-        f"Project report templates in this project: {described}.",
+    return report_routing(
+        project_templates(templates_folder(root, TOOL_PROJECT_SUMMARY)),
+        claimed,
+        write_words=_WRITE_WORDS, for_words=_FOR_WORDS,
+        description_prefix="Project report templates in this project",
+        description_limit=_ROUTED_DESCRIPTION,
     )
 
 
