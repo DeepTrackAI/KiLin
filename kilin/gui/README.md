@@ -791,6 +791,10 @@ Pressing Enter or Space on
 a focused answer also explicitly opens its references. Reference responses
 are matched to the currently selected turn and citation before being
 displayed, so a late response does not overwrite a newer selection.
+Surrounding source lines are shown only when the saved excerpt can be
+verified at its recorded coordinates. If the passage has moved or can
+no longer be verified, the preview shows the saved passage with a note
+instead of highlighting unrelated current text.
 
 The interface displays backend phases as they happen: loading a model,
 identifying intent, retrieving or reusing references, and reading the
