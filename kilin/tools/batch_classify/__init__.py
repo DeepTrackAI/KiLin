@@ -37,10 +37,7 @@ True
 from kilin.tools import Tool
 
 from .tool import (
-    CANDIDATES_MENTIONS,
-    CANDIDATE_CHOICES,
     UNCLEAR,
-    CandidateSource,
     ClassifySettings,
     parse_settings,
     run,
@@ -58,10 +55,7 @@ from .tool import (
 
 __all__ = [
     "PLUGIN",
-    "CANDIDATES_MENTIONS",
-    "CANDIDATE_CHOICES",
     "UNCLEAR",
-    "CandidateSource",
     "ClassifySettings",
     "parse_settings",
     "run",

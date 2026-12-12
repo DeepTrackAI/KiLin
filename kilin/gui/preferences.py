@@ -65,17 +65,13 @@ from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
 from kilin.model_settings import validate_model_id
-from kilin.gui._paths import (
-    PREFERENCES_ENVIRONMENT,
-    preferences_path,
-)
+from kilin.gui._paths import preferences_path
 from kilin.runtime import BACKEND_MLX, BACKEND_TORCH
 
 __all__ = [
     "APPEARANCE_CHOICES",
     "BACKEND_CHOICES",
     "COPYRIGHT_YEAR",
-    "DEFAULTS_ENVIRONMENT",
     "DEFAULTS_FILE",
     "LEVEL_COUNT",
     "MAX_LEVEL_NAME",
@@ -107,8 +103,6 @@ __all__ = [
 
 # Shipped configuration is read-only and has no runtime write path.
 DEFAULTS_FILE: Final[Path] = Path(__file__).with_name("defaults.json")
-# An explicit override selects a writable user-preferences file.
-DEFAULTS_ENVIRONMENT: Final[str] = PREFERENCES_ENVIRONMENT
 # The page's appearance choices; "system" follows the operating system.
 APPEARANCE_CHOICES: Final[tuple[str, ...]] = ("system", "light", "dark")
 # Backends a new project can be made with; "auto" picks MLX or PyTorch.

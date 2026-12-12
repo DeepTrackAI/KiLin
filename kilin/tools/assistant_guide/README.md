@@ -15,7 +15,5 @@ The answer is composed deterministically, so answering-model output
 allowances do not apply. On-demand suggestion-pool generation can use the
 router with its own bounded settings.
 
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"inherit"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls,
-which this tool does not make. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence.
+The tool does not declare an internal model-call policy because it does
+not call the answering model.

@@ -430,7 +430,6 @@
       },
       "tool": {
         "name": "batch_classify",
-        "candidates": "mentions",
         "case_sensitive": false,
         "whole_words": true,
         "context_lines": 2,

@@ -15,7 +15,7 @@ from unittest.mock import patch
 from kilin import rag
 from kilin._trace_snapshots import SOURCE_SNAPSHOT_FIELDS
 from kilin.gui.engine import ChatEngine
-from kilin.gui.preferences import DEFAULTS_ENVIRONMENT
+from kilin.gui._paths import PREFERENCES_ENVIRONMENT
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.system_testing.reference import inspect_receipt, publish_receipt
 from kilin.system_testing.traces import read_recording
@@ -145,7 +145,7 @@ class TestSourceSnapshotInspection(unittest.TestCase):
         self.events = []
         for patcher in (
             patch.dict(os.environ, {
-                DEFAULTS_ENVIRONMENT: str(self.root / "preferences.json"),
+                PREFERENCES_ENVIRONMENT: str(self.root / "preferences.json"),
             }),
             patch.object(rag, "choose_backend", return_value="mlx"),
             patch.object(rag, "create_llm", side_effect=models.fake_llm),

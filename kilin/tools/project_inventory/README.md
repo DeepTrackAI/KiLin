@@ -16,7 +16,5 @@ The tool derives counts and file listings deterministically from the
 selected source inventory and indexed chunks. It calls neither the
 answering model nor the router, so model-generation limits do not apply.
 
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"inherit"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls,
-which this tool does not make. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence and configuration validation.
+The tool does not declare an internal model-call policy because it does
+not call the answering model.
