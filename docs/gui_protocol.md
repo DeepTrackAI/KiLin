@@ -703,14 +703,16 @@ its current read before the bridge is destroyed.
 There is no reference-preview command in the answering engine. A successful
 response includes the source-relative `path`, nullable page,
 `start_line`, `end_line`, `location`, `note`, and `lines` containing
-`number`, `text` and `highlighted`. It attempts to match the saved excerpt
-in current extracted source text, with up to five surrounding lines on
-either side. A known PDF page or notebook cell is checked at its recorded
-local lines; surrounding lines never cross the page or cell boundary.
-Plain-text previews may instead use the saved line range in the current
-file. Missing, ambiguous or unverified local context uses the saved
-passage. Unknown historical HTML reading modes, unknown notebook cells and
-missing physical PDF pages are not guessed. Page-local PDF evidence without
+`number`, `text` and `highlighted`. It verifies the saved excerpt within
+its recorded line range in current source text, with up to five
+surrounding lines on either side. A known PDF page or notebook cell is
+checked at its recorded local lines; surrounding lines never cross the
+page or cell boundary. File-wide previews use the same verification,
+including ordinary text and code. Excerpts are never relocated to a
+different line range, and unverified current lines are never highlighted.
+Missing, ambiguous or unverified local context uses the saved passage.
+Unknown historical HTML reading modes, unknown notebook cells and missing
+physical PDF pages are not guessed. Page-local PDF evidence without
 a recorded page uses the saved passage without reading the current file;
 continuous extracted-text evidence retains its file-wide coordinates.
 A preview is not necessarily a historical source snapshot.

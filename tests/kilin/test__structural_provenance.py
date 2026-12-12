@@ -262,13 +262,11 @@ class TestStructuralPreviews(unittest.TestCase):
 
     def test_extracted_file_lines_are_not_relocated(self):
         text = "Repeated\nSecond line\nChanged"
-        preview = _reference_context(text, "Repeated", 3, 3, False,
-                                     exact_lines=True)
+        preview = _reference_context(text, "Repeated", 3, 3, False)
         self.assertEqual(preview["start_line"], 3)
         self.assertEqual(preview["lines"][0]["text"], "Repeated")
         self.assertIn("could not be verified", preview["note"])
-        preview = _reference_context(text, "Second line", 2, 2, False,
-                                     exact_lines=True)
+        preview = _reference_context(text, "Second line", 2, 2, False)
         self.assertFalse(preview["note"])
 
     def test_html_preview_uses_saved_mode_not_current_profile(self):
