@@ -123,7 +123,12 @@ class TestReferencePagePreview(unittest.TestCase):
         self.assertEqual(preview["page"], 7)
         self.assertEqual(preview["start_line"], 12)
 
-    def test_legacy_unique_current_match_is_labelled(self) -> None:
-        preview = _reference_context("A\fB", "B", 1, 1, True)
-        self.assertEqual(preview["page"], 2)
-        self.assertIn("was not recorded", preview["note"])
+    def test_unknown_page_uses_saved_passage_even_for_unique_match(self):
+        preview = _reference_context("A\fBefore\nB\nAfter", "B", 9, 9,
+                                     True)
+        self.assertIsNone(preview["page"])
+        self.assertIn("Physical page not recorded", preview["note"])
+        self.assertEqual(preview["start_line"], 9)
+        self.assertEqual(preview["lines"], [
+            {"number": 9, "text": "B", "highlighted": True},
+        ])

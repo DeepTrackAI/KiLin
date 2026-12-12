@@ -709,8 +709,11 @@ either side. A known PDF page or notebook cell is checked at its recorded
 local lines; surrounding lines never cross the page or cell boundary.
 Plain-text previews may instead use the saved line range in the current
 file. Missing, ambiguous or unverified local context uses the saved
-passage. Unknown historical HTML reading modes and unknown notebook cells
-are not guessed. A preview is not necessarily a historical source snapshot.
+passage. Unknown historical HTML reading modes, unknown notebook cells and
+missing physical PDF pages are not guessed. Page-local PDF evidence without
+a recorded page uses the saved passage without reading the current file;
+continuous extracted-text evidence retains its file-wide coordinates.
+A preview is not necessarily a historical source snapshot.
 Invalid citation identities produce `reference_error` with the same
 correlation fields and `message`.
 

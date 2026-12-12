@@ -411,6 +411,53 @@ class TestSavedReferencePreviewCache(unittest.TestCase):
                 preview(99)
             self.assertEqual(reader.call_count, 2)
 
+    def test_unknown_pdf_page_does_not_read_current_source(self):
+        with TemporaryDirectory() as temporary:
+            project = initialize_project(Path(temporary) / "project", "code")
+            (project.source / "a.pdf").write_bytes(b"PDF bytes")
+            item = Evidence(1, Path("a.pdf"), 2, 2, None, "repeat")
+            cache = _ReferencePreviewCache()
+            reader = Mock(return_value=[SourceFile(
+                Path("a.pdf"), "first\frepeat\nlast",
+            )])
+            for kind, section in ((None, None), ("pdf_page", None),
+                                  ("pdf_page", "Page 7")):
+                with self.subTest(kind=kind, section=section):
+                    preview = _preview_saved_evidence(
+                        cache, project.root,
+                        replace(item, kind=kind, section=section),
+                        reader=reader,
+                    )
+                    self.assertIsNone(preview["page"])
+                    self.assertIn("Page unknown", preview["location"])
+                    self.assertIn("Physical page not recorded",
+                                  preview["note"])
+                    self.assertEqual(preview["lines"], [
+                        {"number": 2, "text": "repeat", "highlighted": True},
+                    ])
+            reader.assert_not_called()
+
+    def test_continuous_pdf_evidence_without_page_still_reads_source(self):
+        with TemporaryDirectory() as temporary:
+            project = initialize_project(Path(temporary) / "project", "code")
+            (project.source / "a.pdf").write_bytes(b"PDF bytes")
+            item = Evidence(1, Path("a.pdf"), 3, 3, None, "Second",
+                            kind="extracted_text")
+            reader = Mock(return_value=[SourceFile(
+                Path("a.pdf"), "Before\nA\fSecond\nB",
+            )])
+            preview = _preview_saved_evidence(
+                _ReferencePreviewCache(), project.root, item, reader=reader,
+            )
+            reader.assert_called_once()
+            self.assertIsNone(preview["page"])
+            self.assertIn("Extracted lines", preview["location"])
+            self.assertFalse(preview["note"])
+            self.assertEqual([line["text"] for line in preview["lines"]],
+                             ["Before", "A", "Second", "B"])
+            self.assertEqual([line["number"] for line in preview["lines"]
+                              if line["highlighted"]], [3])
+
     def test_notebook_checks_cell_kind_heading_and_saved_range(self):
         with TemporaryDirectory() as temporary:
             project = initialize_project(Path(temporary) / "project", "code")

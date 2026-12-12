@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 
 import kilin
 from kilin import rag
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.answering import RouteDecision
 from kilin.repository import build_repository_manifest
 from kilin.retrievals import build_lexical_index
@@ -842,9 +843,10 @@ class TestLiveSourceScope(unittest.TestCase):
             )
 
     def earlier_turn(self):
-        evidence = tuple(rag.Evidence(
-            n, c.path, c.start_line, c.end_line, c.symbol, c.text, c.cell,
-        ) for n, c in enumerate(self.session.chunks, 1))
+        evidence = tuple(
+            rag.Evidence(**_chunk_evidence(item, number))
+            for number, item in enumerate(self.session.chunks, 1)
+        )
         return _turn(evidence=evidence, parameters={
             "evidence_source_sha256": {
                 path: item["sha256"] for path, item in
@@ -871,6 +873,36 @@ class TestLiveSourceScope(unittest.TestCase):
                                                text="incorrect"),))
         result, = self.session._current_evidence_turns((bad,), view)
         self.assertEqual(result.evidence, ())
+
+    def test_current_reuse_requires_complete_recorded_identity(self):
+        # A heading is part of the original evidence identity; absence is
+        # valid only if the corresponding indexed field is also absent.
+        self.session.chunks[0] = replace(self.session.chunks[0],
+                                         section="Methods")
+        prior = self.earlier_turn()
+        original = prior.evidence[0]
+        view = self.view(self.a)
+        for fields in ({"kind": None}, {"section": None},
+                       {"section": "Results"}, {"kind": "text_file"}):
+            with self.subTest(fields=fields):
+                incomplete = replace(original, **fields)
+                turn = replace(prior, evidence=(incomplete,))
+                result, = self.session._current_evidence_turns((turn,), view)
+                self.assertEqual(result.evidence, ())
+                self.assertEqual(turn.evidence, (incomplete,))
+        turn = replace(prior, evidence=(original, prior.evidence[2]))
+        result, = self.session._current_evidence_turns((turn,), view)
+        self.assertEqual(result.evidence, turn.evidence)
+        self.assertIsNone(result.evidence[1].section)
+
+    def test_current_reuse_rejects_duplicate_exact_identity(self):
+        prior = self.earlier_turn()
+        view = self.view(self.a)
+        duplicate = replace(self.session.chunks[0], identifier="duplicate")
+        self.session.chunks.append(duplicate)
+        result, = self.session._current_evidence_turns((prior,), view)
+        self.assertEqual(result.evidence, (prior.evidence[2],))
+        self.assertEqual(len(prior.evidence), 4)
 
     def test_answer_search_reuse_and_related_turns_use_same_view(self):
         session = self.session

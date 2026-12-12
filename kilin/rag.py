@@ -150,6 +150,7 @@ dependencies must already be suitable for its profile.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from contextlib import contextmanager, nullcontext
@@ -223,7 +224,7 @@ from kilin.chat import (
 from kilin.chunking import Chunk, chunk_source_units
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
-    _legacy_identity, _located_text, _page_number, _unique_indexed_match,
+    _html_as_code, _located_text,
 )
 from kilin.embeddings import EmbeddingSession
 from kilin.conversation_format import (
@@ -5206,19 +5207,22 @@ class RAGSession:
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
             Old records without source-content identity are not reused.
-            Missing metadata is recovered only from a unique compatible
-            indexed passage with verified source identity. Saved turns are
-            unchanged. Unknown historical HTML reading modes are not guessed.
+            Only a unique exact indexed passage with matching recorded
+            provenance and verified source identity is eligible. Saved
+            turns are unchanged; missing provenance is never reconstructed.
+            Unknown HTML reading modes are not reused.
 
         """
         self._check_index_generation(view)
         allowed = set(rank_members(view))
         state = {item.path: item.sha256
                  for item in view.operation.inventory.files if item.indexed}
-        indexed = [chunk for chunk in self.chunks if chunk.path in allowed]
-        candidates: dict[tuple, list[Chunk]] = {}
-        for chunk in indexed:
-            candidates.setdefault(_legacy_identity(chunk), []).append(chunk)
+        # Count exact identities rather than inferring missing metadata.
+        # Duplicate indexed identities remain ambiguous.
+        identities = Counter(
+            _exact_evidence_identity(chunk)
+            for chunk in self.chunks if chunk.path in allowed
+        )
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
         copies = []
@@ -5232,15 +5236,11 @@ class RAGSession:
                         or not isinstance(digests, Mapping)
                         or digests.get(path.as_posix()) != digest):
                     continue
-                chunk = _unique_indexed_match(
-                    item, candidates.get(_legacy_identity(item), ()),
-                )
-                if chunk is None:
+                if (path.suffix.lower() == ".html"
+                        and _html_as_code(item.kind) is None):
                     continue
-                item = replace(
-                    item, page=_page_number(chunk), kind=chunk.kind,
-                    section=chunk.section,
-                )
+                if identities[_exact_evidence_identity(item)] != 1:
+                    continue
                 if path not in verified:
                     # Verify only the earlier files actually reused. No
                     # full-corpus hashing or second query embedding.

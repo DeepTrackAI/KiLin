@@ -53,7 +53,7 @@ class TestReferencePreview(unittest.TestCase):
         )
         self.assertEqual(preview["lines"][1]["text"], "before")
 
-    def test_pdf_preview_finds_the_matching_page(self) -> None:
+    def test_pdf_preview_uses_the_recorded_page(self) -> None:
         """Keep saved PDF page and line highlighting together."""
         preview = _reference_context(
             "First page\n\fSecond page\nmemory\ncapacity\nlast\n",
@@ -61,6 +61,7 @@ class TestReferencePreview(unittest.TestCase):
             2,
             3,
             True,
+            page=2,
         )
 
         self.assertEqual(preview["page"], 2)
