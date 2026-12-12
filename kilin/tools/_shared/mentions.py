@@ -34,6 +34,7 @@ from pathlib import Path
 import re
 from typing import Protocol
 
+from kilin._evidence_provenance import _page_from_section
 from kilin.chunking import Chunk
 from kilin.tools._shared.search_sources import (
     restrict_sources, search_sources, unindexed_sources,
@@ -157,11 +158,11 @@ class Mention:
         dict[str, object]
             ``citation``, ``path``, ``start_line``, ``end_line``,
             ``symbol``, ``text`` (the exact context lines, so a preview can
-            locate them), and ``cell``.
+            locate them), ``cell``, and physical PDF page when known.
 
         """
 
-        return {
+        fields: dict[str, object] = {
             "citation": citation,
             "path": self.path,
             "start_line": self.context_start,
@@ -170,6 +171,10 @@ class Mention:
             "text": self.context,
             "cell": self.cell,
         }
+        page = _page_from_section(self.path, self.section)
+        if page is not None:
+            fields["page"] = page
+        return fields
 
 
 @dataclass(frozen=True, slots=True)

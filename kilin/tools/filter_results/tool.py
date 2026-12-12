@@ -257,9 +257,16 @@ def run(
     evidence = []
     for citation, number in enumerate(picked, start=1):
         path = turn.paths[number - 1]
-        line = turn.lines[number - 1] if turn.lines else 0
+        index = number - 1
+        line = turn.lines[index] if turn.lines else 0
+        page = turn.pages[index] if turn.pages else None
+        cell = turn.cells[index] if turn.cells else None
+        location = (
+            f"page {page}, " if page is not None else
+            f"cell {cell}, " if cell is not None else ""
+        )
         lines.append(
-            f"{citation}. {path.name}, line {line}: "
+            f"{citation}. {path.name}, {location}line {line}: "
             f"“{items[number - 1][1]}” "
             f"[{citation}]"
         )
@@ -268,10 +275,11 @@ def run(
                 "citation": citation,
                 "path": path,
                 "start_line": line,
-                "end_line": line,
+                "end_line": turn.end_lines[index] if turn.end_lines else line,
                 "symbol": None,
-                "text": turn.texts[number - 1],
-                "cell": None,
+                "text": turn.texts[index],
+                "cell": cell,
+                **({"page": page} if page is not None else {}),
             }
         )
     if not picked:

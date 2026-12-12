@@ -110,6 +110,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens, named_paths
@@ -774,15 +775,7 @@ def _evidence(
 
             citations[chunk.identifier] = len(citations) + 1
             evidence.append(
-                {
-                    "citation": citations[chunk.identifier],
-                    "path": chunk.path,
-                    "start_line": chunk.start_line,
-                    "end_line": chunk.end_line,
-                    "symbol": chunk.symbol,
-                    "text": chunk.text,
-                    "cell": chunk.cell,
-                }
+                _chunk_evidence(chunk, citations[chunk.identifier])
             )
     return citations, evidence
 

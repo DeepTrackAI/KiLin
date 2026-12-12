@@ -4679,12 +4679,14 @@ class ChatEngine:
                 evidence.end_line,
                 evidence.path.suffix.lower() == ".pdf",
                 evidence.cell,
+                page=evidence.page,
             )
         except (OSError, ValueError, IndexError):
             preview = _saved_reference_context(
                 evidence.text,
                 evidence.start_line,
                 "Source file unavailable; showing the saved passage.",
+                page=evidence.page,
             )
         self._send(
             "reference_preview",
@@ -5528,12 +5530,13 @@ def _reference_context(
     end_line: int,
     pdf: bool,
     cell: int | None = None,
+    *,
+    page: int | None = None,
 ) -> dict[str, object]:
     """Find the retrieved text and return a small, numbered line window.
 
-    PDF line numbers restart on each extracted page. Matching the saved excerpt
-    also tells us which page to show without changing KíLín's stored evidence
-    format.
+    PDF line numbers restart on each extracted page. When a physical
+    page is saved, check only that page at the original line coordinates.
 
     A notebook cell (``cell`` is not None) is never searched for in the raw
     ``.ipynb`` file: its JSON encoding has no line numbering a person would
@@ -5559,6 +5562,8 @@ def _reference_context(
     cell: int | None, optional
         Optional one-based notebook cell number. Notebook previews use the
         saved excerpt and cell-local line numbers. Defaults to ``None``.
+    page: int | None, optional
+        Saved one-based physical PDF page. Defaults to ``None``.
 
     Returns
     -------
@@ -5568,10 +5573,10 @@ def _reference_context(
 
     Notes
     -----
-    For PDFs, the first page containing the saved excerpt is used. Plain text
-    falls back to the saved line range when it remains within the current file,
-    even if the excerpt no longer matches. Notebook inputs use saved excerpts
-    to preserve cell-local coordinates.
+    For older PDF evidence without a page, a unique current text match
+    can be shown but is not historical page provenance. Never choose the
+    first of multiple matching pages. Plain text retains its line-range
+    fallback. Notebook previews preserve cell-local coordinates.
 
     """
 
@@ -5585,18 +5590,39 @@ def _reference_context(
 
     needle = excerpt.strip("\r\n")
     pages = text.split("\f") if pdf else [text]
-    for page_number, page in enumerate(pages, start=1):
-        position = page.find(needle) if needle else -1
+    if pdf and page is not None:
+        if 1 <= page <= len(pages):
+            lines = pages[page - 1].splitlines()
+            if (
+                needle and 1 <= start_line <= end_line <= len(lines)
+                and needle in "\n".join(lines[start_line - 1:end_line])
+            ):
+                return _numbered_reference_lines(
+                    lines, start_line, end_line, page, "",
+                )
+        return _saved_reference_context(
+            excerpt, start_line,
+            "Saved passage; its original PDF page could not be verified.",
+            page=page,
+        )
+
+    matches = []
+    for page_number, page_text in enumerate(pages, start=1):
+        position = page_text.find(needle) if needle else -1
         if position < 0:
             continue
-        first = page[:position].count("\n") + 1
+        first = page_text[:position].count("\n") + 1
         last = first + needle.count("\n")
+        matches.append((page_number, first, last))
+        if not pdf or len(matches) > 1:
+            break
+    if len(matches) == 1:
+        page_number, first, last = matches[0]
         return _numbered_reference_lines(
-            page.splitlines(),
-            first,
-            last,
+            pages[page_number - 1].splitlines(), first, last,
             page_number if pdf else None,
-            "",
+            ("Current text match; original PDF page was not recorded."
+             if pdf else ""),
         )
 
     # Plain text keeps stable file-wide line numbers even if a reader has
@@ -5675,6 +5701,8 @@ def _saved_reference_context(
     excerpt: str,
     start_line: int,
     note: str,
+    *,
+    page: int | None = None,
 ) -> dict[str, object]:
     """Preserve a usable preview when the copied source cannot be read.
 
@@ -5688,6 +5716,9 @@ def _saved_reference_context(
     note: str
         Explanation shown with the preview when original source context is
         unavailable or uses special coordinates.
+    page: int | None, optional
+        Original saved PDF page, even if current source text is unavailable.
+        Defaults to ``None``.
 
     Returns
     -------
@@ -5699,7 +5730,7 @@ def _saved_reference_context(
 
     lines = excerpt.splitlines() or [excerpt]
     return {
-        "page": None,
+        "page": page,
         "start_line": start_line,
         "end_line": start_line + len(lines) - 1,
         "note": note,

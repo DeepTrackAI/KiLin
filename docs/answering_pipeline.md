@@ -572,6 +572,21 @@ The GUI's citation previews are derived from saved exact evidence and source
 coordinates. They must not silently substitute a different file or invent
 supporting text if the source has changed since indexing.
 
+For PDFs, evidence stores the one-based physical page supplied by the index,
+when known. This is the page position in the file, not a printed page label
+or the citation number. The same saved location is rendered in the answer
+prompt, accounted for in evidence budgeting, and delivered to the GUI.
+Notebook cell identifiers are likewise rendered with cell-local line ranges.
+The original passage text is unchanged. For a known PDF page, a preview
+checks the cited lines on that page instead of searching other pages. It
+shows the saved passage and an explanatory note if verification fails.
+
+Older conversations without page metadata remain readable without rewriting
+their saved checkpoints. Reused evidence can acquire a page only from a
+unique original indexed passage whose source identity has been verified.
+Without saved provenance, a preview's unique current-text match is not proof
+of its original page. Ambiguous matches fall back to the saved passage.
+
 ## Persistence and exactly one committed turn
 
 `_save_conversation()` writes resumable state using the active trace sink or

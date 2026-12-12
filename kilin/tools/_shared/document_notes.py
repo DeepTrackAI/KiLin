@@ -61,6 +61,7 @@ from time import perf_counter
 from typing import Final
 
 from kilin._model_completion import IncompleteModelResponse
+from kilin._evidence_provenance import _located_text, _page_number
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._contract import ToolContext
@@ -336,6 +337,7 @@ def take_notes(
     whole: bool = True,
     failures: list[dict[str, object]] | None = None,
     paths: Sequence[Path] | None = None,
+    passages: Sequence[Chunk] | None = None,
 ) -> list[tuple[int, list[str]]]:
     """Take checked notes on each part of a document with the model.
 
@@ -365,6 +367,9 @@ def take_notes(
     paths: Sequence[Path] | None, optional
         Physical identity for each passage. Group-reading callers plan
         parts within a single member and retain global citation numbers.
+    passages: Sequence[Chunk] | None, optional
+        Original passages in citation order. Their physical PDF pages or
+        notebook cells are supplied to reading and synthesis when known.
 
     Returns
     -------
@@ -402,7 +407,8 @@ def take_notes(
             member,
             number,
             len(parts),
-            [(index + 1, texts[index]) for index in part],
+            [(index + 1, _located_text(passages[index])
+              if passages is not None else texts[index]) for index in part],
         )
         try:
             reply = context.ask_model(system, prompt, None)
@@ -437,6 +443,25 @@ def take_notes(
                 f"Document reading failed in part {number}: {error}",
                 reason="model_error",
             ) from error
+        if passages is not None:
+            # Attach locations to checked notes deterministically. Keep
+            # model-generated facts and their original citation IDs intact.
+            located = []
+            for line in lines:
+                cited = inspect_citations(line, len(passages)).valid
+                labels = []
+                for n in sorted(cited):
+                    chunk = passages[n - 1]
+                    page = _page_number(chunk)
+                    if page is not None:
+                        labels.append(f"citation {n}: page {page}")
+                    elif chunk.cell is not None:
+                        labels.append(f"citation {n}: cell {chunk.cell}")
+                located.append(
+                    f"{line} (source coordinates: {'; '.join(labels)})"
+                    if labels else line
+                )
+            lines = located
         notes.append((number, lines))
         data: dict[str, object] = {
             "part": number,

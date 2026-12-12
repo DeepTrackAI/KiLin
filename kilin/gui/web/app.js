@@ -4846,7 +4846,12 @@ function selectTurn(item, turn, citation = null) {
     number.textContent = String(labels.get(Number(source.citation)));
     const path = document.createElement("span");
     path.className = "reference-path";
-    path.textContent = `${source.path}:${source.start_line}-${source.end_line}`;
+    const location = source.page != null
+      ? ` · Page ${source.page} · Lines ${source.start_line}–${source.end_line}`
+      : source.cell != null
+        ? ` · Cell ${source.cell} · Lines ${source.start_line}–${source.end_line}`
+        : `:${source.start_line}-${source.end_line}`;
+    path.textContent = `${source.path}${location}`;
     button.append(number, path);
     button.addEventListener("click", () => openReference(item, source, button, holder));
     holder.append(button);

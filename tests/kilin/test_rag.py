@@ -194,7 +194,9 @@ class TestRAGEvidenceHelpers(unittest.TestCase):
         )
         prompt = rag._answer_prompt("Explain this", evidence, "  Short. ")
         self.assertIn("[1] src/a.py:1-3 (func)\nFirst excerpt", prompt)
-        self.assertIn("[2] src/a.py:1-3\nsource text", prompt)
+        self.assertIn(
+            "[2] src/a.py | Cell 3 | Lines 1-3\nsource text", prompt,
+        )
         self.assertIn("bibliography. Short.", prompt)
         self.assertIn(
             "Cite only the evidence numbers [1] to [2]: numbers in brackets "

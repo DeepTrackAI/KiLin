@@ -191,6 +191,12 @@ class EarlierTurn:
         ``True``.
     answer: str, optional
         The answer given in that turn. Defaults to ``""``.
+    pages: tuple[int | None, ...], optional
+        Physical PDF pages of the saved passages, in the same order.
+    cells: tuple[int | None, ...], optional
+        Notebook cells of the saved passages, in the same order.
+    end_lines: tuple[int, ...], optional
+        Inclusive last lines of the saved passages, in the same order.
 
     """
 
@@ -201,6 +207,9 @@ class EarlierTurn:
     lines: tuple[int, ...] = ()
     linked: bool = True
     answer: str = ""
+    pages: tuple[int | None, ...] = ()
+    cells: tuple[int | None, ...] = ()
+    end_lines: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -553,6 +562,7 @@ class ToolResult:
     evidence: tuple[dict[str, object], ...]
         Evidence fields (``citation``, ``path``, ``start_line``,
         ``end_line``, ``symbol``, ``text``, ``cell``), numbered from one.
+        Include the optional ``page`` field for known physical PDF pages.
         ``text`` must be exact source lines so previews can locate it.
     summary: dict[str, object]
         JSON-compatible facts saved with the turn under ``"tool"``.

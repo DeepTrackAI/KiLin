@@ -221,6 +221,10 @@ from kilin.chat import (
     ChatSession,
 )
 from kilin.chunking import Chunk, chunk_source_units
+from kilin._evidence_provenance import (
+    _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
+    _legacy_identity, _located_text, _page_number,
+)
 from kilin.embeddings import EmbeddingSession
 from kilin.conversation_format import (
     conversation_state,
@@ -859,6 +863,9 @@ class Evidence:
         unresolved name-match alternative. ``None`` denotes unclassified
         evidence. Persisted records explicitly store this field, including
         a null value for unclassified evidence. Defaults to ``None``.
+    page: int | None, optional
+        One-based physical PDF page. None when unavailable or not a PDF.
+        Defaults to ``None``.
 
     Attributes
     ----------
@@ -887,14 +894,14 @@ class Evidence:
         start_line/end_line range.
     context_role: "direct" | "related" | "alternative" | None
         Retrieval provenance, not an assessment of factual correctness.
+    page: int | None
+        Physical PDF page, not a printed page label or citation number.
 
     Notes
     -----
-    Line numbers refer to extractor coordinates. Notebook lines are cell-local;
-    PDF lines are page-local. This record stores cell but has no section/page
-    field, so not all source-unit page provenance survives into Evidence. The
-    model prompt currently includes path/line/symbol but not the notebook cell
-    identifier.
+    Line numbers refer to extractor coordinates. Notebook lines are
+    cell-local; PDF lines are page-local. The page and cell fields identify
+    those coordinate systems independently of the answer citation number.
 
     """
 
@@ -906,6 +913,7 @@ class Evidence:
     text: str
     cell: int | None = None
     context_role: Literal["direct", "related", "alternative"] | None = None
+    page: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2531,7 +2539,7 @@ class RAGSession:
                     )
                     if next_count <= page * (searches + 1):
                         break
-                    texts = [item.text for item in evidence]
+                    texts = [_located_text(item) for item in evidence]
                     if (
                         passages_answer(
                             question,
@@ -5187,14 +5195,22 @@ class RAGSession:
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
             Old records without source-content identity are not reused.
+            Missing PDF pages are recovered only from a unique indexed
+            passage with verified source identity. Saved turns are unchanged.
 
         """
         self._check_index_generation(view)
         allowed = set(rank_members(view))
         state = {item.path: item.sha256
                  for item in view.operation.inventory.files if item.indexed}
-        keys = {_evidence_identity(chunk) for chunk in self.chunks
-                if chunk.path in allowed}
+        indexed = [chunk for chunk in self.chunks if chunk.path in allowed]
+        keys = {_evidence_identity(chunk) for chunk in indexed}
+        legacy_pages: dict[tuple, list[int | None]] = {}
+        for chunk in indexed:
+            if chunk.path.suffix.lower() == ".pdf":
+                legacy_pages.setdefault(_legacy_identity(chunk), []).append(
+                    _page_number(chunk)
+                )
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
         copies = []
@@ -5206,8 +5222,14 @@ class RAGSession:
                 digest = state.get(path)
                 if (path not in allowed or not digest
                         or not isinstance(digests, Mapping)
-                        or digests.get(path.as_posix()) != digest
-                        or _evidence_identity(item) not in keys):
+                        or digests.get(path.as_posix()) != digest):
+                    continue
+                if item.page is None and path.suffix.lower() == ".pdf":
+                    pages = legacy_pages.get(_legacy_identity(item), [])
+                    if len(pages) != 1:
+                        continue
+                    item = replace(item, page=pages[0])
+                if _evidence_identity(item) not in keys:
                     continue
                 if path not in verified:
                     # Verify only the earlier files actually reused. No
@@ -5871,13 +5893,7 @@ class RAGSession:
             expanded.sort(key=lambda chunk: priorities[context_role(chunk)])
         evidence = tuple(
             Evidence(
-                citation=index,
-                path=chunk.path,
-                start_line=chunk.start_line,
-                end_line=chunk.end_line,
-                symbol=chunk.symbol,
-                text=chunk.text,
-                cell=chunk.cell,
+                **_chunk_evidence(chunk, index),
                 context_role=context_role(chunk),
             )
             for index, chunk in enumerate(expanded, start=1)
@@ -5915,6 +5931,8 @@ class RAGSession:
                         "start_line": item.start_line,
                         "end_line": item.end_line,
                         "symbol": item.symbol,
+                        "page": item.page,
+                        "cell": item.cell,
                         "context_role": item.context_role,
                         "text_sha256": sha256(
                             item.text.encode("utf-8")
@@ -6063,27 +6081,10 @@ class RAGSession:
             )
         )
         evidence = final.items
-        keys = {
-            (
-                item.path,
-                item.start_line,
-                item.end_line,
-                item.text,
-                item.symbol,
-                item.cell,
-            ): item
-            for item in self.chunks
-        }
+        keys = {_evidence_identity(item): item for item in self.chunks}
         passages = []
         for item in evidence:
-            key = (
-                item.path,
-                item.start_line,
-                item.end_line,
-                item.text,
-                item.symbol,
-                item.cell,
-            )
+            key = _evidence_identity(item)
             if key not in keys:
                 raise RuntimeError(
                     "Retrieved evidence is absent from indexed chunks."
@@ -6626,6 +6627,9 @@ class RAGSession:
                     texts=tuple(item.text for item in turn.evidence),
                     lines=tuple(item.start_line for item in turn.evidence),
                     linked=number in linked,
+                    pages=tuple(item.page for item in turn.evidence),
+                    cells=tuple(item.cell for item in turn.evidence),
+                    end_lines=tuple(item.end_line for item in turn.evidence),
                 )
             )
         return tuple(earlier)
@@ -8449,15 +8453,7 @@ def _document_evidence(selection: DocumentSelection) -> tuple[Evidence, ...]:
     """
 
     return tuple(
-        Evidence(
-            citation=number,
-            path=chunk.path,
-            start_line=chunk.start_line,
-            end_line=chunk.end_line,
-            symbol=chunk.symbol,
-            text=chunk.text,
-            cell=chunk.cell,
-        )
+        Evidence(**_chunk_evidence(chunk, number))
         for number, chunk in enumerate(selection.chunks, start=1)
     )
 
@@ -8575,8 +8571,7 @@ def _evidence_identity(item: Evidence | Chunk) -> tuple:
         Comparison key excluding citation number and context role.
 
     """
-    return (item.path, item.start_line, item.end_line, item.symbol,
-            item.cell, item.text)
+    return _exact_evidence_identity(item)
 
 
 def _add_related_evidence(
@@ -8594,7 +8589,8 @@ def _add_related_evidence(
         Earlier turns the router marked as related, oldest first.
     exact_identity: bool, optional
         Preserve distinct physical cells and exact text for grouped evidence.
-        False retains the existing ungrouped deduplication rule.
+        False retains coordinate-only deduplication for file-wide text.
+        Both modes preserve distinct PDF pages and notebook cells.
 
     Returns
     -------
@@ -8621,7 +8617,7 @@ def _add_related_evidence(
 
         """
         return (_evidence_identity(item) if exact_identity else
-                (str(item.path), item.start_line, item.end_line))
+                _coordinate_identity(item))
 
     seen = {identity(item) for item in fresh}
     extra: list[Evidence] = []
@@ -8677,11 +8673,11 @@ def _merge_evidence(
 
     """
 
-    seen: set[tuple[str, int, int]] = set()
+    seen: set[tuple] = set()
     ordered: list[Evidence] = []
     for group in groups:
         for item in group:
-            key = (str(item.path), item.start_line, item.end_line)
+            key = _coordinate_identity(item)
             if key not in seen:
                 seen.add(key)
                 ordered.append(item)
@@ -8786,11 +8782,10 @@ def _answer_prompt(
     citations. A question about several documents ("the five articles",
     "all the papers") also asks for each source of the evidence in turn
     (``_per_source_instruction``). Evidence text is inserted without
-    semantic validation. The current label
-    includes path, line range, optional symbol and context role, but not
-    notebook cell or PDF page metadata. This is prompt construction, not
-    instruction isolation
-    for untrusted source text.
+    semantic validation. Each label includes the original physical location,
+    including known PDF page or notebook cell coordinates, and optional
+    symbol and context role. This is prompt construction, not instruction
+    isolation for untrusted source text.
 
     """
 
@@ -8858,8 +8853,12 @@ def _answer_prompt(
         "Answer using the evidence above. Put [1], [2], and so on immediately "
         "after the claims they support. Cite only the evidence numbers "
         f"{cited}: numbers in brackets inside the evidence text are the "
-        "documents' own references, not evidence. Do not repeat the source "
-        "text or write a bibliography."
+        "documents' own references, not evidence. "
+        "Citation numbers are not PDF page or notebook cell numbers. Use "
+        "only the explicit page or cell in the evidence header; never infer "
+        "one from a citation or line number. If unavailable, cite the "
+        "passage without naming its page or cell. "
+        "Do not repeat the source text or write a bibliography."
     )
     if isinstance(guidance, str) and guidance.strip():
         sections[-1] += " " + guidance.strip()
@@ -9003,7 +9002,8 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
         "answer": turn.answer,
         "evidence": [
             {
-                **asdict(item),
+                **{key: value for key, value in asdict(item).items()
+                   if key != "page" or value is not None},
                 "path": item.path.as_posix(),
             }
             for item in turn.evidence
@@ -9051,6 +9051,7 @@ def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
             text=item["text"],
             cell=item["cell"],
             context_role=item["context_role"],
+            page=item.get("page"),
         )
         for item in data["evidence"]
     )

@@ -85,6 +85,9 @@ from typing import Final
 
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
+from kilin._evidence_provenance import (
+    _chunk_evidence, _page_number, _source_location,
+)
 from kilin.chunking import Chunk
 from kilin.source_views import SourcePolicy, SourceScope
 from . import _configuration as _config
@@ -195,7 +198,8 @@ def explain_prompt(
     system = (
         "You explain source text for KíLín. Use only the text shown, cite "
         "it like [1], and say plainly when the text does not make "
-        "something clear."
+        "something clear. Citation numbers are not PDF page or notebook "
+        "cell numbers; use only explicit source coordinates."
     )
     shown = "\n\n".join(
         f"[{number}] {name}:\n{text}" for number, name, text in windows
@@ -266,34 +270,99 @@ def run(
         context, SourcePolicy(purpose="lookup"),
         SourceScope("restricted", operands),
     )
-    shown: list[tuple[Path, list[Sentence], int | None]] = []
-    historical = []
+    windows: list[tuple[int, str, str]] = []
+    lines: list[str] = []
+    evidence: list[dict[str, object]] = []
+    focus_windows: list[str] = []
+    historical: list[int] = []
     for index in items:
+        path = turn.paths[index]
+        page = turn.pages[index] if turn.pages else None
+        cell = turn.cells[index] if turn.cells else None
+        first = turn.lines[index] if turn.lines else 0
         sentences, focus, matched = _window(
-            services.chunks,
-            turn.paths[index],
-            turn.lines[index] if turn.lines else 0,
-            turn.texts[index],
-            clue,
-            settings.context_sentences,
+            services.chunks, path, first, turn.texts[index], clue,
+            settings.context_sentences, page=page, cell=cell,
         )
-        shown.append((turn.paths[index], sentences, focus))
-        if not matched:
-            historical.append(len(shown))
+        paginated = path.suffix.lower() in (".pdf", ".ipynb")
+        numbers = []
+        label = path.name
+        if matched and paginated:
+            # Cite original chunks, including each contributing page of a
+            # reconstructed sentence. A window is not a physical passage.
+            chunks = {
+                chunk.identifier: chunk for sentence in sentences
+                for chunk in (sentence.chunk, *sentence.continuation_chunks)
+            }
+            places = []
+            for chunk in chunks.values():
+                number = len(evidence) + 1
+                numbers.append(number)
+                evidence.append(_chunk_evidence(chunk, number))
+                windows.append(
+                    (number, _source_location(chunk), chunk.text)
+                )
+                origin = _page_number(chunk)
+                if origin is not None:
+                    places.append(f"page {origin}")
+                elif chunk.cell is not None:
+                    places.append(f"cell {chunk.cell}")
+            if places:
+                label += ", " + ", ".join(dict.fromkeys(places))
+            cites = ", ".join(map(str, numbers))
+            focus_windows.append(
+                f"[{cites}] " + _join(sentences, focus, ">>", "<<")
+            )
+        else:
+            number = len(evidence) + 1
+            numbers.append(number)
+            if paginated:
+                # Preserve saved coordinates, not those of another page.
+                text = turn.texts[index]
+                first = max(1, first)
+                last = (turn.end_lines[index] if turn.end_lines else
+                        first + max(0, len(text.splitlines()) - 1))
+                if page is not None:
+                    label += f", page {page}"
+                elif cell is not None:
+                    label += f", cell {cell}"
+            else:
+                first = sentences[0].line if sentences else 0
+                last = sentences[-1].line if sentences else first
+                text = " ".join(sentence.text for sentence in sentences)
+            prompt_label = label
+            label += f", line {first}"
+            evidence.append({
+                "citation": number, "path": path,
+                "start_line": first, "end_line": last, "symbol": None,
+                "text": text, "cell": cell,
+                **({"page": page} if page is not None else {}),
+            })
+            if not matched:
+                historical.append(number)
+                prompt_label += " (saved earlier evidence)"
+                label += "; saved earlier evidence, not verified current text"
+            windows.append(
+                (number, prompt_label, _join(sentences, focus, ">>", "<<"))
+            )
+        cites = ", ".join(map(str, numbers))
+        lines.append(f"**{label}** [{cites}]")
+        lines.append("> " + _join(sentences, focus, "**", "**"))
+        lines.append("")
+
     services.validate()
     context.done(
-        f"Read {len(shown)} cited "
-        f"{'passage' if len(shown) == 1 else 'passages'}",
-        evidence_count=len(shown),
+        f"Read {len(items)} cited "
+        f"{'passage' if len(items) == 1 else 'passages'}",
+        evidence_count=len(evidence),
     )
-
-    windows = [
-        (number, path.name + (" (saved earlier evidence)"
-                              if number in historical else ""),
-         _join(sentences, focus, ">>", "<<"))
-        for number, (path, sentences, focus) in enumerate(shown, start=1)
-    ]
     system, prompt = explain_prompt(request.question, windows)
+    if focus_windows:
+        prompt += (
+            "\n\nSelected sentence windows (focus between >> and <<):\n"
+            + "\n".join(focus_windows)
+            + "\nUse their original numbered source passages as citations."
+        )
     failures: list[dict[str, object]] = []
     try:
         explanation = context.ask_model(system, prompt, None)
@@ -302,27 +371,7 @@ def run(
         failures.append({"item": "Source explanation", **error.to_dict()})
 
     services.validate()
-    lines: list[str] = []
-    evidence: list[dict[str, object]] = []
-    for number, (path, sentences, focus) in enumerate(shown, start=1):
-        first = sentences[0].line if sentences else 0
-        label = ("; saved earlier evidence, not verified current text"
-                 if number in historical else "")
-        lines.append(f"**{path.name}, line {first}{label}** [{number}]")
-        lines.append("> " + _join(sentences, focus, "**", "**"))
-        lines.append("")
-        evidence.append(
-            {
-                "citation": number,
-                "path": path,
-                "start_line": first,
-                "end_line": sentences[-1].line if sentences else first,
-                "symbol": None,
-                "text": " ".join(sentence.text for sentence in sentences),
-                "cell": None,
-            }
-        )
-    summary.update({"turn": turn.number, "passages": len(shown),
+    summary.update({"turn": turn.number, "passages": len(items),
                     "historical_passages": historical})
     answer = "\n".join(lines) + explanation.strip()
     return partial_result(
@@ -424,6 +473,9 @@ def _window(
     text: str,
     clue: set[str],
     around: int,
+    *,
+    page: int | None = None,
+    cell: int | None = None,
 ) -> tuple[list[Sentence], int | None, bool]:
     """Return sentences, focus and whether current text matched.
 
@@ -446,6 +498,10 @@ def _window(
         Words used to locate the requested passage.
     around: int
         Number of neighboring sentences to include.
+    page: int | None, optional
+        Saved physical PDF page, when known.
+    cell: int | None, optional
+        Saved notebook cell, when known.
 
     Returns
     -------
@@ -460,6 +516,8 @@ def _window(
     matches = [
         index for index, chunk in enumerate(paper)
         if (not line or chunk.start_line <= line <= chunk.end_line)
+        and (page is None or _page_number(chunk) == page)
+        and (cell is None or chunk.cell == cell)
         and normalized and normalized in " ".join(chunk.text.split())
     ]
     found = matches[0] if len(matches) == 1 else None
@@ -482,6 +540,8 @@ def _window(
 
     # The passages before and after give the surrounding sentences.
     nearby = paper[max(0, found - 1) : found + 2]
+    if cell is not None:
+        nearby = [chunk for chunk in nearby if chunk.cell == cell]
     sentences = split_sentences(nearby, min_words=_config.MIN_WORDS)
     cited = normalized.casefold()
     inside = [

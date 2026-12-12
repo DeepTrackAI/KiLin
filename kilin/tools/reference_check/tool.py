@@ -123,6 +123,7 @@ from kilin.tools._shared.model_results import (
     partial_result,
 )
 from kilin.source_eligibility import is_bibliography
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
 from kilin.tools import (
     SourcePolicy,
@@ -1297,15 +1298,7 @@ def run(
             "meant another one.*"
         )
     evidence = tuple(
-        {
-            "citation": number,
-            "path": chunk.path,
-            "start_line": chunk.start_line,
-            "end_line": chunk.end_line,
-            "symbol": chunk.symbol,
-            "text": chunk.text,
-            "cell": chunk.cell,
-        }
+        _chunk_evidence(chunk, number)
         for number, chunk in enumerate(quoted, start=1)
     )
     return partial_result(
