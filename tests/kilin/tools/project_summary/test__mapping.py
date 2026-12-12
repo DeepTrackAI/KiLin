@@ -12,8 +12,15 @@ model's notes and per-document checks are parsed and checked.
 from __future__ import annotations
 
 from pathlib import Path
-from kilin.chunking import Chunk
+from types import SimpleNamespace
 import unittest
+
+from kilin.chunking import Chunk
+from kilin.source_views import SourceScope
+from kilin.tools._contract import require_source_services
+from kilin.tools.project_summary.tool import (
+    ProjectSummarySettings, source_policies,
+)
 
 from kilin.tools._shared.report_templates import (
     TemplateRules,
@@ -21,7 +28,7 @@ from kilin.tools._shared.report_templates import (
 )
 from kilin.tools.project_summary._documents import (
     prepare_excerpt,
-    project_documents,
+    group_documents,
     query_words,
 )
 from kilin.tools.project_summary._mapping import (
@@ -33,7 +40,7 @@ from kilin.tools.project_summary._mapping import (
     quote_found,
     template_texts,
 )
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 TEMPLATE = parse_template("""---
 title: Lab Overview
@@ -64,6 +71,16 @@ EXCERPT = (
 )
 
 
+def _documents(chunks, card=None, scope=SourceScope()):
+    """Bind the current report policy to model-free source fixtures."""
+
+    context = SimpleNamespace(chunks=chunks, card=card)
+    bind_sources(context)
+    policy = source_policies(ProjectSummarySettings())[0]
+    services = require_source_services(context, policy, scope)
+    return group_documents(services, card_limit=len(chunks))
+
+
 class TestDocuments(unittest.TestCase):
 
     def setUp(self) -> None:
@@ -82,14 +99,16 @@ class TestDocuments(unittest.TestCase):
         def card(path):
             return {"title": "Study B", "aim": "Segment nuclei."} if (
                 path == Path("b.pdf")) else None
-        documents = project_documents(self.chunks, card)
+        documents = _documents(self.chunks, card)
         self.assertEqual(
             [(d.number, d.path.name, d.title) for d in documents],
             [(1, "a.pdf", "a.pdf"), (2, "b.pdf", "Study B")],
         )
         self.assertEqual([c.start_line for c in documents[1].passages],
                          [1, 20, 40, 60])
-        only = project_documents(self.chunks, None, [Path("b.pdf")])
+        only = _documents(
+            self.chunks, scope=SourceScope("restricted", (Path("b.pdf"),)),
+        )
         self.assertEqual([(d.number, d.title) for d in only],
                          [(1, "b.pdf")])
 
@@ -104,7 +123,7 @@ class TestDocuments(unittest.TestCase):
             Chunk("c", Path("notes.ipynb"), "Cell two opening", 1, 1,
                   "python", None, None, 2),
         ]
-        document = project_documents(passages, None)[0]
+        document = _documents(list(reversed(passages)))[0]
         self.assertEqual(
             [item.text for item in document.passages],
             [item.text for item in passages],
@@ -119,7 +138,7 @@ class TestDocuments(unittest.TestCase):
                       40, "pdf", None, "Page 1")
         second = Chunk("p2", Path("paper.pdf"), "Page two opening", 1,
                        1, "pdf", None, "Page 2")
-        document = project_documents([first, second], None)[0]
+        document = _documents([second, first])[0]
         self.assertEqual(document.passages, (first, second))
         excerpt = prepare_excerpt(document, set(), 1000)
         self.assertLess(excerpt.text.index("Page one conclusion"),
@@ -129,7 +148,7 @@ class TestDocuments(unittest.TestCase):
     def test_excerpt(self) -> None:
         def card(path):
             return {"title": "Study B", "aim": "Segment nuclei."}
-        document = project_documents(self.chunks, card)[1]
+        document = _documents(self.chunks, card)[1]
         words = query_words(["Datasets", "the public dataset used"])
         excerpt = prepare_excerpt(document, words, 1000)
         self.assertTrue(excerpt.text.startswith(
@@ -150,7 +169,7 @@ class TestDocuments(unittest.TestCase):
 class TestMapping(unittest.TestCase):
 
     def test_prompt(self) -> None:
-        document = project_documents(
+        document = _documents(
             [chunk("a", EXCERPT, path="a.pdf")], None
         )[0]
         system, user = map_prompt(TEMPLATE, document, EXCERPT)

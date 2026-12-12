@@ -89,32 +89,32 @@ class TestStatement(unittest.TestCase):
     def test_quoted_or_after_a_colon(self) -> None:
         router = Mock()
         self.assertEqual(
-            tool.statement_of(
+            tool.request_of(
                 f"which paper supports “{STATEMENT}”?", router
             ),
-            STATEMENT,
+            (STATEMENT, ""),
         )
         self.assertEqual(
-            tool.statement_of(f"suggest a reference for: {STATEMENT}", router),
-            STATEMENT,
+            tool.request_of(f"suggest a reference for: {STATEMENT}", router),
+            (STATEMENT, ""),
         )
         router.assert_not_called()
 
     def test_router_copy_must_be_the_users_words(self) -> None:
         question = f"which paper shows that {STATEMENT}?"
         self.assertEqual(
-            tool.statement_of(question, Mock(return_value=STATEMENT)),
-            STATEMENT,
+            tool.request_of(question, Mock(return_value=STATEMENT)),
+            (STATEMENT, ""),
         )
         # An answer in other words, or none, falls back to the question.
         for reply in ("Diffusion is weird inside bacteria and yeast", "NONE"):
             with self.subTest(reply=reply):
                 self.assertEqual(
-                    tool.statement_of(question, Mock(return_value=reply)),
-                    question,
+                    tool.request_of(question, Mock(return_value=reply)),
+                    (question, ""),
                 )
         broken = Mock(side_effect=RuntimeError("down"))
-        self.assertEqual(tool.statement_of(question, broken), question)
+        self.assertEqual(tool.request_of(question, broken), (question, ""))
 
 
     def test_named_subject(self) -> None:

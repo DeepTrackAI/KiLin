@@ -29,7 +29,6 @@ from kilin.tools.reference_check._matching import (
     PaperIdentity,
     first_author,
     match_reference,
-    match_references,
     paper_identity,
     settle_duplicates,
 )
@@ -196,14 +195,18 @@ class TestMatchReference(unittest.TestCase):
         self.assertNotEqual(other.status, MATCH_FOUND)
 
     def test_one_found_reference_per_file(self) -> None:
-        matches = match_references(
-            ["Mijalkov, M. et al. BRAPH: A graph theory software for the "
-             "analysis of brain connectivity. PLoS ONE (2017).",
-             "Mijalkov M, Kakaei E. BRAPH: a graph theory software for "
-             "the analysis of brain connectivity. https://doi.org/10.1371/"
-             "journal.pone.0178798"],
-            PAPERS, RULES,
-        )
+        matches = [
+            match_reference(
+                "Mijalkov, M. et al. BRAPH: A graph theory software for the "
+                "analysis of brain connectivity. PLoS ONE (2017).",
+                1, PAPERS, RULES,
+            ),
+            match_reference(
+                "Mijalkov M, Kakaei E. BRAPH: a graph theory software for "
+                "the analysis of brain connectivity. https://doi.org/10.1371/"
+                "journal.pone.0178798", 2, PAPERS, RULES,
+            ),
+        ]
         settled = settle_duplicates(matches)
         self.assertEqual(
             [m.status for m in settled], [MATCH_PROBABLE, MATCH_FOUND]
@@ -211,14 +214,20 @@ class TestMatchReference(unittest.TestCase):
         self.assertIn("matches this file better (2)", settled[0].reason)
 
     def test_entries_keep_their_positions(self) -> None:
-        matches = match_references(
-            ["Nat. Commun. 8 (2017).",
-             "Mijalkov M, Kakaei E. BRAPH: a graph theory software for "
-             "the analysis of brain connectivity. PLoS One 2017."],
-            PAPERS, RULES,
-        )
-        self.assertEqual([m.position for m in matches], [1, 2])
-        self.assertEqual(matches[1].status, MATCH_FOUND)
+        for numbers in ((1, 2), (3, 17)):
+            with self.subTest(numbers=numbers):
+                matches = settle_duplicates([
+                    match_reference("Nat. Commun. 8 (2017).",
+                                    numbers[0], PAPERS, RULES),
+                    match_reference(
+                        "Mijalkov M, Kakaei E. BRAPH: a graph theory "
+                        "software for the analysis of brain connectivity. "
+                        "PLoS One 2017.", numbers[1], PAPERS, RULES,
+                    ),
+                ])
+                self.assertEqual(tuple(m.position for m in matches),
+                                 numbers)
+                self.assertEqual(matches[1].status, MATCH_FOUND)
 
 
 class TestPaperIdentity(unittest.TestCase):

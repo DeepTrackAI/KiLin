@@ -49,6 +49,21 @@ class TestCitationValidation(unittest.TestCase):
         self.assertEqual(report.invalid_numbers, (0, 4, 9))
         self.assertEqual(report.invalid_groups, ())
 
+    def test_invalid_answer_citations(self) -> None:
+        """Distinguish invalid numbers, missing citations and ranges."""
+
+        report = inspect_citations("Found [2], [3, 9]", 3)
+        self.assertEqual(report.invalid_numbers, (9,))
+        self.assertEqual(report.valid, frozenset({2, 3}))
+        report = inspect_citations("No citations", 2)
+        self.assertEqual(report.invalid_numbers, ())
+        self.assertEqual(report.valid, frozenset())
+        self.assertEqual(report.invalid_groups, ())
+        report = inspect_citations("Found [3-9]", 3)
+        self.assertEqual(report.invalid_numbers, ())
+        self.assertEqual(report.invalid_groups, ("3-9",))
+        self.assertEqual(report.valid, frozenset())
+
     def test_oversized_reversed_and_zero_ranges(self) -> None:
         """Never partially admit an out-of-range or reversed span.
 
