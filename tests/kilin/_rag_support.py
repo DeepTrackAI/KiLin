@@ -14,7 +14,9 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import DEFAULT, MagicMock, PropertyMock, patch, sentinel
+from unittest.mock import (
+    DEFAULT, MagicMock, Mock, PropertyMock, patch, sentinel,
+)
 from kilin import rag
 from kilin.answering import RouteDecision
 from kilin.project import (
@@ -26,11 +28,16 @@ from kilin.project_type import (
     ConversationMemorySettings,
     RETRIEVAL_MODE_SEARCH,
 )
-from kilin.retrievals import ContextExpansionPlan
+from kilin.retrievals import ContextExpansionPlan, build_lexical_index
 from kilin.retrievals.code_graph import CodeGraph
+from kilin.retrievals.source_cards.index import (
+    SourceCardVector, SourceCardVectorIndex,
+)
 from kilin.runtime import BACKEND_MLX
-from kilin.tools import ToolResult
+from kilin.tools import ToolResult, ToolUse
 from kilin.trace_logging import NullTraceLogger
+from tests.kilin._answering_support import _FakeChat
+from tests.kilin.retrievals._support import chunk
 
 
 class _Profile(SimpleNamespace):
@@ -309,3 +316,97 @@ def _answer_patches(
             route=route, retrieve=retrieve, read=read,
             run=run, save=save,
         )
+
+
+def _source_first_session(*, cards: bool = True) -> rag.RAGSession:
+    """Return a session with a card-ranked but passage-distant source.
+
+    Parameters
+    ----------
+    cards: bool, optional
+        Whether the distant source has a matching stored card.
+
+    Returns
+    -------
+    RAGSession
+        Deterministic in-memory index and one mocked query embedding.
+
+    """
+
+    session = _session()
+    session.chunks = [
+        chunk("a1", "memory experiments", path="a.pdf"),
+        chunk("a2", "memory tests", path="a.pdf"),
+        chunk("b1", "memory control", path="b.pdf"),
+        chunk("b2", "memory assessment", path="b.pdf"),
+        chunk("c1", "unrelated glucose", path="c.pdf"),
+    ]
+    session._current_index_source_state = {
+        "files": {chunk.path.as_posix(): {"size_bytes": len(chunk.text)}
+                  for chunk in session.chunks}
+    }
+    session.indexes = SimpleNamespace(
+        semantic=rag.SemanticIndex(
+            tuple(session.chunks),
+            (
+                (1.0, 0.0), (0.9, 0.1),
+                (0.8, 0.2), (0.7, 0.3), (0.0, 1.0),
+            ),
+        ),
+        lexical=build_lexical_index(session.chunks),
+        code_graph=CodeGraph((), ()),
+    )
+    session.embedding_session = Mock()
+    session.embedding_session.embed_query.return_value = [1.0, 0.0]
+    session.source_card_vectors = SourceCardVectorIndex(
+        "embed:test",
+        (
+            SourceCardVector(
+                Path("c.pdf"), "scientific_paper", "a" * 64,
+                "b" * 64, ((1.0, 0.0),),
+            ),
+        ) if cards else (),
+    )
+    return session
+
+
+def _run_tool_plan(name, budgets, *, chat=None, write=False):
+    """Run actual side adapters under a deterministic tool plan.
+
+    Parameters
+    ----------
+    name: str
+        Registered tool whose policy applies.
+    budgets: list[int | None]
+        Requested limits for internal calls.
+    chat: _FakeChat | None, optional
+        Chat implementation; defaults to a successful one.
+    write: bool, optional
+        Also generate a final answer with ``context.write``.
+
+    Returns
+    -------
+    tuple[ToolResult, _FakeChat]
+        Result metadata and observed model calls.
+
+    """
+
+    session = _session()
+    session.chat_session = chat or _FakeChat(response="Result")
+    if not hasattr(session.chat_session, "max_new_tokens"):
+        session.chat_session.max_new_tokens = 8192
+
+    def run(use, request, context):
+        """Call the supplied model services as a real tool would."""
+
+        for budget in budgets:
+            context.ask_model("system", "prompt", budget)
+        answer = context.write("system", "answer", 1024) if write else "Done"
+        return ToolResult(answer, (), {"name": use.name, "model_calls": 7})
+
+    with patch.object(rag, "run_tool", side_effect=run):
+        result = session._run_tool(
+            ToolUse(name, object()), "Question", RouteDecision("test", True),
+            trace_turn_id=None, report_phase=Mock(),
+        )
+    return result, session.chat_session

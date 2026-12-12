@@ -22,7 +22,7 @@ from time import monotonic, sleep
 import unittest
 from uuid import uuid4
 
-from tests.kilin.test__user_plugins import _SOURCE
+from tests.kilin._plugin_support import _SOURCE
 from tests.kilin._project_type_support import _type_data
 
 _ROOT = Path(__file__).resolve().parents[2]

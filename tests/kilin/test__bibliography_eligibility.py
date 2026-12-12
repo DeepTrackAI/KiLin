@@ -52,7 +52,7 @@ from kilin.tools._contract import ToolRequest, require_source_services
 from kilin.tools._shared.choose_document import choose_document
 from kilin.tools.project_summary._documents import group_documents
 from kilin.tools.suggest_reference.tool import candidate_files
-from tests.kilin.test_rag__source_first import _session
+from tests.kilin._rag_support import _source_first_session as _session
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 

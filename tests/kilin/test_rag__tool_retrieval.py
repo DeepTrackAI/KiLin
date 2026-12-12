@@ -22,7 +22,7 @@ from kilin.retrievals.source_cards.index import (
     SourceCardVector,
     SourceCardVectorIndex,
 )
-from tests.kilin.test_rag__source_first import _session
+from tests.kilin._rag_support import _source_first_session as _session
 
 
 class TestToolRetrieval(unittest.TestCase):

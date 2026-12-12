@@ -24,9 +24,13 @@ from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.tools._model_calls import ModelCallSettings
 from kilin.tools._shared.model_results import partial_result
 from tests.kilin._llm_fakes import fake_chat
-from tests.kilin.test_answering import _FakeChat
-from tests.kilin._rag_support import _answer_patches, _intent, _session
-from tests.kilin.test_rag__tool_thinking import _run
+from tests.kilin._answering_support import _FakeChat
+from tests.kilin._rag_support import (
+    _answer_patches,
+    _intent,
+    _session,
+    _run_tool_plan as _run,
+)
 
 
 class _ScriptChat(_FakeChat):

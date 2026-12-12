@@ -1,4 +1,4 @@
-"""Test automatic local README preparation in the unittest entry point.
+"""Test unittest entry-point preparation and fixture ownership.
 
 Tests invoke the entry point with mocked discovery, so the full suite is
 never run recursively. Temporary checkouts protect the source README.
@@ -9,6 +9,8 @@ never run recursively. Temporary checkouts protect the source README.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+import ast
+from importlib.util import resolve_name
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -113,6 +115,43 @@ class TestReadmePreparation(unittest.TestCase):
         ):
             self.assertEqual(runner.main(), 1)
             loader.assert_not_called()
+
+
+class TestFixtureOwnership(unittest.TestCase):
+    """Keep shared test infrastructure independent of test discovery."""
+
+    def test_no_imports_from_discoverable_test_modules(self) -> None:
+        """Report direct imports of test modules, including relative ones."""
+
+        root = Path(__file__).resolve().parent
+        modules = {
+            ".".join(path.relative_to(root.parent).with_suffix("").parts)
+            for path in root.rglob("test_*.py")
+        }
+        failures = []
+        for path in sorted(root.rglob("*.py")):
+            package = ".".join(path.parent.relative_to(root.parent).parts)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = {alias.name for alias in node.names}
+                elif isinstance(node, ast.ImportFrom):
+                    module = node.module or ""
+                    if node.level:
+                        module = resolve_name("." * node.level + module,
+                                              package)
+                    names = {module}
+                    names.update(f"{module}.{alias.name}"
+                                 for alias in node.names)
+                else:
+                    continue
+                for name in sorted(names & modules):
+                    failures.append(
+                        f"{path.relative_to(root.parent)}:{node.lineno}: "
+                        f"{name}"
+                    )
+        self.assertEqual(failures, [],
+                         "Move shared fixtures to support modules.")
 
 
 if __name__ == "__main__":

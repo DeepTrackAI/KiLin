@@ -15,16 +15,7 @@ from kilin.system_testing.analysis import (
 from kilin.system_testing.batch import (
     collect_issues, group_issues, _event_differences,
 )
-
-
-def report():
-    """Minimal complete report with independent event-count coverage."""
-    side = {"valid": True, "event_count": 2, "event_counts": {"ask": 2},
-            "saved_questions": [], "validation_warnings": [],
-            "validation_issues": []}
-    return {"alignment": {"status": "complete"}, "operations": [],
-            "original": deepcopy(side), "replayed": deepcopy(side),
-            "report_issues": [], "final_state": {}}
+from tests.kilin.system_testing._analysis_support import report
 
 
 class TestDiagnostics(unittest.TestCase):

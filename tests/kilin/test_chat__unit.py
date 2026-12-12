@@ -21,19 +21,14 @@ from unittest.mock import MagicMock, Mock, patch
 from kilin import chat
 from kilin.llm import GenericLLM
 from kilin.llm import _backends, _core, _helpers
-from tests.kilin._llm_fakes import fake_chat, fake_llm, mock_generation
+from tests.kilin._llm_fakes import fake_llm, mock_generation
 from kilin._model_completion import GenerationCancelled
 from kilin.trace_logging import (
     TRACE_EVENT_LLM_CALL_INPUT,
     TRACE_EVENT_LLM_CALL_OUTPUT,
     TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS,
 )
-
-
-def _session(**settings: object) -> chat.ChatSession:
-    """Create a real conversation over a model-free three-token runtime."""
-
-    return fake_chat(**settings)
+from tests.kilin._llm_fakes import fake_chat as _session
 
 
 def _set_backend(session, backend):

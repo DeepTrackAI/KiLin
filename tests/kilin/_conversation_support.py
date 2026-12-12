@@ -1,4 +1,4 @@
-"""Build complete current conversation records for persistence tests.
+"""Build current conversation records and model-free memory fixtures.
 
 These explicit constructors describe legitimate lifecycle states. They never
 repair supplied records, so tests can mutate one field to isolate rejection
@@ -184,3 +184,28 @@ def conversation_metadata(
         "origin_checkpoint_id": origin_checkpoint_id,
         "origin_turn_count": origin_turn_count,
     }
+
+
+class FakeEmbedding:
+    """Record document and query calls using stable three-component vectors."""
+
+    def __init__(self):
+        self.embedded = []
+        self.queries = []
+
+    def embed_documents(self, texts, *, purpose="documents"):
+        self.embedded.extend(texts)
+        return [self._vector(text) for text in texts]
+
+    def embed_query(self, text):
+        self.queries.append(text)
+        return self._vector(text)
+
+    @staticmethod
+    def _vector(text):
+        lower = text.lower()
+        if "foldon" in lower:
+            return [1.0, 0.0, 0.0]
+        if "review" in lower:
+            return [0.0, 1.0, 0.0]
+        return [0.0, 0.0, 1.0]

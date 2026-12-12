@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from tests.kilin._llm_fakes import fake_llm
 
@@ -28,56 +28,12 @@ from kilin.gui._paths import PREFERENCES_ENVIRONMENT
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.system_testing.reference import _prefix_digest
 from kilin.system_testing.traces import read_recording
-from tests.kilin import test_trace_logging__configuration as writer_tests
-
-
-def _chat_model(llm, **kwargs):
-    """Replace only the loaded chat model, not the engine or RAG session."""
-    model = Mock()
-    model.llm = llm
-    model.model_id = llm.model_id
-    model.backend = llm.backend
-    model.temperature = llm.settings.temperature
-    model.thinking = llm.settings.thinking
-    model.max_new_tokens = llm.settings.max_new_tokens
-    model.messages = []
-
-    def configure(values):
-        for key, value in values.items():
-            setattr(model, key, value)
-
-    model.configure_generation.side_effect = configure
-
-    def bind(root, settings):
-        values = dict(settings)
-        model.project_generation_settings = dict(settings)
-        if values["thinking"]:
-            values["temperature"] = values["thinking_temperature"]
-        configure(values)
-
-    model.bind_project_generation.side_effect = bind
-    return model
-
-
-def _embedding_model(model_id, **kwargs):
-    """Supply deterministic model identity without downloading weights."""
-    model = Mock()
-    model.model_id = model_id
-    model.backend = kwargs["backend"]
-    model.model_source = model_id
-    model._retrieval_model_identity = "hf:fixture"
-    model.count_tokens.side_effect = lambda text: len(text.split())
-    model.embed_documents.side_effect = (
-        lambda texts, **kwargs: [[1.0, 0.0] for _ in texts]
-    )
-    return model
-
-
-def _snapshot(root):
-    """Retain paths and bytes to detect any modification during inspection."""
-    return {path.relative_to(root).as_posix():
-            path.read_bytes() if path.is_file() else None
-            for path in root.rglob("*")}
+from tests.kilin.system_testing import _trace_support as writer_tests
+from tests.kilin.system_testing._trace_support import (
+    _chat_model,
+    _embedding_model,
+    _snapshot,
+)
 
 
 def _nodes(payload):
@@ -376,7 +332,7 @@ class TestRecordedConfigurationResolution(unittest.TestCase):
     """Resolve producer histories without relying on GUI workspace validity."""
 
     def setUp(self):
-        fixture = writer_tests.TestConfigurationRecording()
+        fixture = writer_tests.ConfigurationRecordingFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.fixture = fixture
@@ -412,7 +368,7 @@ class TestConfigurationContentResolution(unittest.TestCase):
     """Reject malformed relocation references without altering originals."""
 
     def setUp(self):
-        fixture = writer_tests.TestConfigurationRecording()
+        fixture = writer_tests.ConfigurationRecordingFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.fixture = fixture
