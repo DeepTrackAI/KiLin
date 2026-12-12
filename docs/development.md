@@ -163,12 +163,23 @@ point, then confirm the current tree rather than treating the map as exhaustive.
 
 ## Test runners and expected isolation
 
-Run from the repository root in the appropriate environment:
+From the repository root, install the locked core and test dependencies
+and run both test runners:
 
 ```sh
-python -m pytest -q
-python -m tests
+uv sync --locked --no-dev --group test --python 3.12
+uv run --no-sync python -m pytest -q
+uv run --no-sync python -m tests
 ```
+
+The `test` dependency group contains pytest, nbformat for notebook
+validation, and tzdata on Windows. It is separate from the `dev` group
+and the optional runtime extras. Use `--extra gui` for native Qt tests;
+include the development group when notebook authoring or lint tools are
+needed. After editing dependency declarations, regenerate `uv.lock` with
+`uv lock --python 3.12` (without `--upgrade`), review the dependency
+changes, and check it with `uv lock --check --python 3.12` before
+committing.
 
 The independent `tests/__main__.py` uses Python `unittest` discovery.
 On a developer machine, `python -m tests` regenerates
@@ -319,8 +330,10 @@ result.
 **Python 3.13 and 3.14 are experimental**, each tested on Ubuntu, macOS
 and Windows. These six jobs use `pip --ignore-requires-python` to
 probe the current pinned core dependencies without changing the supported
-range or `uv.lock`. They require binary distributions rather than building
-native dependencies from source. They do not use the Python 3.12 lock file
+range or `uv.lock`. They install the same test dependency group using
+pip's `--group test` support, but resolve its versions for the experimental
+interpreter. They require binary distributions rather than building native
+dependencies from source. They do not use the Python 3.12 lock file
 and are non-blocking, but installation failures, skips and test failures
 remain visible in each GitHub Actions job and its summary. Passing such a
 probe does not establish support for optional MLX, PyTorch or Qt backends.
@@ -334,8 +347,9 @@ justified, regenerate the lock file for the new range, and make that
 version's matrix jobs required. Do not conceal incompatibilities through
 unconditional skips or unreviewed dependency upgrades.
 
-The Qt job installs the `gui` extra on Python 3.12 and executes the PDF
-adapter and GUI protocol tests in distinct processes. The optional native
+The Qt job installs the `gui` extra together with the locked test group
+on Python 3.12 and executes the PDF adapter and GUI protocol tests in
+distinct processes. The optional native
 WebEngine smoke test stays opt-in; CI does not create a browser session or
 download language-model weights. `HF_HUB_OFFLINE=1` prevents unintended
 Hub access during core and GUI tests.
@@ -343,8 +357,10 @@ Hub access during core and GUI tests.
 The distribution job builds both wheel and source distributions, installs
 the wheel into a separate environment, then runs
 `tests/setup/check_installed_wheel.py` with `python -I` from outside the
-checkout. This checks the installed import path, console entry point and
-packaged resources. The documentation job runs
+checkout. This checks the installed import path, console entry point,
+byte-for-byte agreement of packaged resources with the checkout, and
+core chat-template thinking-switch inspection without Qt or model
+backends. The documentation job runs
 `tests.setup.test__documentation_assets`, which is also discovered by the
 two standard test runners. The package workflow uploads build artifacts
 for review but never publishes them to a package index. The macOS
@@ -355,8 +371,7 @@ On a developer machine with Python 3.12 and the locked core dependencies,
 use these equivalent commands:
 
 ```sh
-uv sync --locked --no-dev --python 3.12
-uv pip install --python .venv "pytest>=8,<11"
+uv sync --locked --no-dev --group test --python 3.12
 uv run --no-sync python -m pytest -q
 uv run --no-sync python -m tests
 python -m unittest tests.setup.test__documentation_assets -v
