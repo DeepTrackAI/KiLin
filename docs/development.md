@@ -220,8 +220,14 @@ The large RAG coordinator tests are organized by contract:
 `test_rag__conversation.py`, and `test_rag__trace.py` exercise focused
 subsystems. The private `tests/kilin/_rag_support.py` holds deterministic
 session, evidence, intent, and model-patching fixtures used by those tests
-and the existing focused RAG suites. Do not import fixtures from
-`test_rag.py`: discoverable test modules are not fixture libraries.
+and the existing focused RAG suites. Discoverable test modules are not
+fixture libraries. Put reusable fake objects, data, and setup routines in
+private support modules near the contracts they serve. Reusable lifecycle
+and replay scenarios belong in support classes without discoverable test
+methods; tests retain their own named entry points and assertions. This
+also applies to fixtures imported by subprocess scripts. The architectural
+check in `tests/test__test_runner.py` rejects direct imports of discoverable
+test modules, including package-style and relative imports.
 
 Frontend behavior checks should run the actual JavaScript function or
 handler with a minimal Node-based Qt/DOM substitute when practical. Source

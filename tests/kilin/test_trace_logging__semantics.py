@@ -13,61 +13,24 @@ import warnings
 
 from kilin import _trace_project
 from kilin._trace_snapshots import (
-    SEMANTIC_SNAPSHOT_EVENTS, SEMANTIC_SNAPSHOT_REFERENCE,
+    SEMANTIC_SNAPSHOT_EVENTS,
     SOURCE_SNAPSHOT_REFERENCE,
 )
 from kilin.system_testing.traces import read_recording
-from tests.kilin import test_trace_logging__sources as sources
-
-REFERENCE = SEMANTIC_SNAPSHOT_REFERENCE
-OBSERVED = sources.SEMANTIC
-COMMITTED = "source_organization.committed"
-RECONCILED = "source_organization.reconciled"
-APPLIED = "gui.source_organization.apply.completed"
-
-
-def semantic_details(kind, value=1):
-    """Supply exact shared state with deliberately independent outcomes."""
-
-    observed = sources.observation(OBSERVED, value)
-    if kind == OBSERVED:
-        return observed
-    return {
-        "source_organization": observed["source_organization"],
-        "revision": value,
-        "previous_revision": value - 1,
-        "sha256": "b" * 64,
-        "command_id": kind,
-        "extra": {"kind": kind, "text": "KíLín", "null": None},
-    }
+from tests.kilin.system_testing._semantic_support import (
+    SemanticSnapshotFixture,
+    REFERENCE,
+    OBSERVED,
+    COMMITTED,
+    RECONCILED,
+    APPLIED,
+    semantic_details,
+    semantic_nodes,
+)
 
 
-def semantic_nodes(payload):
-    """Read only semantic operation nodes in their allocation order."""
-
-    return sorted([
-        node for session in payload["sessions"].values()
-        for node in session.get("operations", {}).values()
-        if node["event"]["event_type"] in SEMANTIC_SNAPSHOT_EVENTS
-    ], key=lambda node: node["event"]["sequence"])
-
-
-class TestSemanticSnapshotRecording(unittest.TestCase):
+class TestSemanticSnapshotRecording(SemanticSnapshotFixture):
     """Exercise normal, concurrent and failed publications through loggers."""
-
-    def setUp(self):
-        fixture = sources.TestSourceSnapshotRecording()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
-        self.fixture = fixture
-
-    def _emit(self, logger, kind, value=1, **kwargs):
-        data = semantic_details(kind, value)
-        logger.emit(kind, component="semantic_fixture", data=data, **kwargs)
-        return data
-
-    def _nodes(self):
-        return semantic_nodes(self.fixture._raw())
 
     def _assert_decoded(self, expected):
         before = self.fixture.path.read_bytes()

@@ -25,8 +25,7 @@ from kilin.llm._backends import (
 from kilin.llm._rng import mlx_sampler, torch_rng
 from kilin.llm._sampling import active_sampling, defaults, normalize
 from kilin.trace_logging import NullTraceLogger, TRACE_EVENT_LLM_CALL_INPUT
-from tests.kilin._llm_fakes import fake_llm
-from tests.kilin.llm.test__calls import _trace
+from tests.kilin._llm_fakes import fake_llm, _trace
 
 _MESSAGES = [{"role": "user", "content": "Question"}]
 

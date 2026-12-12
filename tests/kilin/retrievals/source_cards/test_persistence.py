@@ -38,8 +38,10 @@ from kilin.retrievals.source_cards.persistence import (
     save_source_cards,
 )
 from kilin.retrievals.source_cards import persistence as store
-from tests.kilin.retrievals.source_cards.test_index import (
-    HASH, _fixture, _vector,
+from tests.kilin.retrievals.source_cards._support import (
+    HASH,
+    _fixture,
+    _vector,
 )
 
 

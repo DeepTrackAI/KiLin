@@ -15,7 +15,7 @@ import unittest
 
 from kilin.answering import side_reply
 from kilin._model_completion import IncompleteModelResponse
-from tests.kilin.test_answering import _FakeChat
+from tests.kilin._answering_support import _FakeChat
 
 
 class TestSideReplyThinking(unittest.TestCase):

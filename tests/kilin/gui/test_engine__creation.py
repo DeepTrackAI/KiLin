@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 import kilin
 from kilin.gui.engine import ChatEngine
-from tests.kilin.gui.test_engine__projects import FakeSession
+from tests.kilin.gui._engine_support import FakeSession
 
 
 class TestEngineCreation(unittest.TestCase):

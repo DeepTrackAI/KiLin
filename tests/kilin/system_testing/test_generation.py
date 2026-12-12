@@ -13,7 +13,7 @@ from kilin.system_testing import Experiment, inspect_receipt, receipt_path
 from kilin.system_testing.generation import (
     Recorder, generate_reference, reference_overview,
 )
-from tests.kilin.system_testing import test_replay
+from tests.kilin.system_testing import _replay_support as replay_fixtures
 
 
 class TestGeneration(unittest.TestCase):
@@ -41,7 +41,7 @@ class TestGeneration(unittest.TestCase):
         )
 
     def test_recipe_publishes_valid_reference(self):
-        fixture = test_replay.TestReplay()
+        fixture = replay_fixtures.ReplayFixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.engine.close()
@@ -63,7 +63,7 @@ class TestGeneration(unittest.TestCase):
         self.assertIn("What is saved?", reference_overview(recorder, report))
 
     def test_recipe_records_model_save_and_incomplete_question(self):
-        fixture = test_replay.TestReplay()
+        fixture = replay_fixtures.ReplayFixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.engine.close()
@@ -168,7 +168,7 @@ class TestGeneration(unittest.TestCase):
             path.mkdir()
             (path / "protected.txt").write_bytes(path.name.encode())
 
-        fixture = test_replay.TestReplay()
+        fixture = replay_fixtures.ReplayFixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.engine.close()

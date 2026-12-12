@@ -23,7 +23,7 @@ from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from tests.kilin._rag_support import _answer_patches, _session, _turn
-from tests.kilin.test__conversation_memory_index import FakeEmbedding
+from tests.kilin._conversation_support import FakeEmbedding
 
 from tests.kilin._conversation_support import resumable_state
 

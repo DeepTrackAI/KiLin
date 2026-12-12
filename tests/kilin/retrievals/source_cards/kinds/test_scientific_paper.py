@@ -16,7 +16,6 @@ import json
 from pathlib import Path
 import unittest
 
-from kilin.chunking import Chunk
 from kilin.model_settings import default_source_card_generation_settings
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.retrievals.source_cards import (
@@ -26,7 +25,6 @@ from kilin.retrievals.source_cards import (
     CARD_STATUS_VALID,
     IndexedSourceCard,
     SOURCE_CARD_KINDS,
-    SourceDescriptor,
     plan_source_card_updates,
     prepare_source_card_index,
 )
@@ -38,51 +36,13 @@ from kilin.retrievals.source_cards.kinds.scientific_paper import (
     generate_card,
     parse_card,
 )
-
-PATH = Path("articles/paper.pdf")
-DIGEST = "a" * 64
-
-
-def _chunks(path=PATH):
-    return (
-        Chunk("first", path, "A study of optical trapping in cells. ",
-              1, 5, "pdf_page", None, "Page 1"),
-        Chunk("second", path, "We used fluorescence microscopy for "
-              "measurements.", 1, 5, "pdf_page", None, "Page 2"),
-        Chunk("third", path, "Results showed improved tracking quality.",
-              1, 4, "pdf_page", None, "Page 3"),
-        Chunk("fourth", path, "Limitations include small sample size.",
-              1, 5, "pdf_page", None, "Page 4"),
-    )
-
-
-def _source(chunks=None, path=PATH):
-    passages = _chunks(path) if chunks is None else chunks
-    return SourceDescriptor(
-        path, "Optical trapping study", path.suffix.lower(),
-        tuple(chunk.identifier for chunk in passages),
-    )
-
-
-def _reply(**changes):
-    result = {
-        "applicable": True,
-        "reason": "",
-        "title": "Optical trapping study",
-        "authors": "A. Researcher and B. Scientist",
-        "year": "2026",
-        "venue": "Example Journal",
-        "identifiers": "doi:10.1234/example",
-        "abstract": "Trapping was evaluated [1, 3].",
-        "aim": "The authors studied optical trapping [1].",
-        "methods": "They used fluorescence microscopy [2].",
-        "data": "",
-        "findings": "Tracking quality improved [3].",
-        "limitations": "Samples were small [4].",
-    }
-    result.update(changes)
-    return json.dumps(result)
-
+from tests.kilin.retrievals.source_cards._support import (
+    PATH,
+    DIGEST,
+    _chunks,
+    _source,
+    _reply,
+)
 
 class FakeGenerator:
 

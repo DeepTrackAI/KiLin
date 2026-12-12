@@ -29,10 +29,8 @@ from kilin.tools import (
     group_coverage,
 )
 from tests.kilin.retrievals._support import chunk
-from tests.kilin.test_project_type__source_organization import (
-    _organized_type,
-)
-from tests.kilin.test_rag__source_first import _session
+from tests.kilin._project_type_support import _organized_type
+from tests.kilin._rag_support import _source_first_session as _session
 
 
 class TestSourceViews(unittest.TestCase):

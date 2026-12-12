@@ -11,7 +11,7 @@ from kilin.system_testing._comparison_diagnostics import (
     context_comparison, structured_prompt, tool_comparison,
 )
 from kilin.system_testing.timeline import TimelineOperation
-from tests.kilin.system_testing.test__comparison_metrics import _event
+from tests.kilin.system_testing._analysis_support import _event
 
 
 def _op(conversation, *events):

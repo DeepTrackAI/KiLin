@@ -23,62 +23,14 @@ from kilin.source_manifest import (
 )
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.trace_logging import TraceLogger
-from tests.kilin.gui import test_engine__recording as recording_tests
+from tests.kilin.system_testing._replay_support import (
+    ExperimentFixture,
+    _snapshot,
+)
 
 
-def _snapshot(root):
-    """Inventory all paths and contents without relying on access times."""
-    return {
-        p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file()
-                                        else None)
-        for p in root.rglob("*")
-    }
-
-
-class TestExperiment(unittest.TestCase):
+class TestExperiment(ExperimentFixture):
     """Validate producer output rather than a hand-invented trace schema."""
-
-    def setUp(self):
-        fixture = recording_tests.TestEngineRecording(
-            "test_complete_lifecycle_and_interactions"
-        )
-        self.addCleanup(fixture.doCleanups)
-        activate = fixture._activate
-
-        def with_indexes(directory, **kwargs):
-            session = activate(directory, **kwargs)
-            # Only the model identity and tokenizer are substituted. Keep
-            # real source reading, chunking, hashing and index persistence.
-            embedding = session.embedding_session
-            embedding._retrieval_model_identity = "hf:fixture"
-            embedding.count_tokens.side_effect = (
-                lambda text: len(text.split())
-            )
-            with session._project_embedding_diagnostics(), (
-                session.project_trace.span("indexing", component="rag")
-            ):
-                (session.chunks, session.indexes, session.index_status,
-                 session.source_changes) = session._prepare_retrieval(
-                    embedding
-                )
-            session.source_cards, session.source_card_vectors = (
-                session._prepare_source_cards(
-                    session.chunks, session.indexes, embedding
-                )
-            )
-            return session
-
-        fixture._activate = with_indexes
-        fixture.setUp()
-        self.fixture = fixture
-        self.root = fixture.workspace
-        self.engine = fixture.engine
-        self.experiment = Experiment(self.root)
-
-    def assertValid(self, experiment=None):
-        report = (experiment or self.experiment).validate()
-        self.assertTrue(report.valid, report.issues)
-        return report
 
     def assertInvalid(self, code, experiment=None):
         experiment = experiment or self.experiment
@@ -92,7 +44,7 @@ class TestExperiment(unittest.TestCase):
         return report
 
     def test_complete_reference_and_read_only_inspection(self):
-        self.fixture.test_complete_lifecycle_and_interactions()
+        self.fixture._record_complete_lifecycle()
         before = _snapshot(self.root)
         report = self.assertValid()
         self.assertEqual(report.event_count, len(report.events))
@@ -117,26 +69,6 @@ class TestExperiment(unittest.TestCase):
         self.assertEqual(len(operations[0].matching("index.rebuilt")), 1)
         self.assertEqual(len(operations[-2].matching("index.reused")), 1)
         self.assertEqual(before, _snapshot(self.root))
-
-    def _record_semantic_edit(self):
-        snapshot = read_source_manifest(self.engine.session.project)
-        request = {"project": str(self.root), "request_id": 1,
-                   "operation": "preview",
-                   "revision": snapshot.manifest.revision,
-                   "sha256": snapshot.sha256, "edits": [
-                       {"kind": "role", "path": "source.txt", "role": "draft"},
-                   ]}
-        self.engine.source_organization(request)
-        preview = self.fixture.events[-1]
-        self.assertTrue(preview["changed"], preview)
-        self.engine.source_organization({
-            "project": str(self.root), "request_id": 2,
-            "operation": "apply", "preview_id": preview["preview_id"],
-        })
-        self.assertTrue(self.fixture.events[-1]["changed"])
-        self.fixture._ask("After semantic edit")
-        self.engine.close()
-        return self.assertValid()
 
     def test_explicit_semantic_edit_cannot_be_ignored(self):
         self._record_semantic_edit()
@@ -171,7 +103,7 @@ class TestExperiment(unittest.TestCase):
         self.assertInvalid("source.organization.unsupported")
 
     def test_semantic_mutation_without_trace_blocks_replay(self):
-        self.fixture.test_complete_lifecycle_and_interactions()
+        self.fixture._record_complete_lifecycle()
         self.assertValid()
         project = open_project(self.root)
         preview = preview_source_manifest(project)
@@ -186,7 +118,7 @@ class TestExperiment(unittest.TestCase):
         self.assertEqual(before, _snapshot(self.root))
 
     def test_semantic_mutation_event_cannot_be_ignored(self):
-        self.fixture.test_complete_lifecycle_and_interactions()
+        self.fixture._record_complete_lifecycle()
         self.assertValid()
         # Use the actual producer and an active project-scoped logger.
         # Restoring the file afterwards must not conceal the recorded edit.
@@ -210,36 +142,7 @@ class TestExperiment(unittest.TestCase):
                             for event in report.events))
 
     def test_additive_source_batches_and_active_archive(self):
-        folder = self.fixture.root / "folder"
-        folder.mkdir()
-        (folder / "first.txt").write_text("First source", encoding="utf-8")
-        (folder / "later.txt").write_text("Later source", encoding="utf-8")
-        self.engine.add_project_sources(
-            [str(folder)], selected_files={str(folder): ["first.txt"]}
-        )
-        self.engine.sync_sources({"sources/folder/later.txt": "import"})
-        self.engine.add_project_sources([str(folder)])
-        self.engine.delete_conversation(
-            self.engine.active_conversation.conversation_id
-        )
-        self.engine.close()
-        # The external originals are no longer required for validation.
-        (folder / "first.txt").unlink()
-        (folder / "later.txt").unlink()
-        (self.fixture.root / "source.txt").unlink()
-        report = self.assertValid()
-        self.assertEqual([op.kind for op in report.operations], [
-            "create_project", "add_sources", "sync_sources", "add_sources",
-            "delete_conversation", "close_project",
-        ])
-        counts = [len(e.details["source_manifest"]["files"])
-                  for e in report.events
-                  if e.event_type == "index.check.completed"]
-        self.assertEqual(counts, [1, 2, 3])
-        archived = self.root / report.operations[-2].matching(
-            "gui.conversation.deleted"
-        )[0].details["archived_path"]
-        self.assertTrue(archived.is_file())
+        self._record_additive_sources()
 
     def test_lifecycle_digest_chain_cannot_be_ignored(self):
         source = self.fixture.root / "added.txt"

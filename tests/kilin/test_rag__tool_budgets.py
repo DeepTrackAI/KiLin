@@ -19,9 +19,13 @@ from kilin.llm._backends import BackendResult
 from kilin.project_type import RETRIEVAL_MODE_NONE
 from kilin.tools import ToolResult, ToolUse, registered_tools
 from tests.kilin._llm_fakes import fake_chat
-from tests.kilin._rag_support import _answer_patches, _intent, _session
-from tests.kilin.test_rag__tool_thinking import _run
-from tests.kilin.test_answering import _FakeChat
+from tests.kilin._rag_support import (
+    _answer_patches,
+    _intent,
+    _session,
+    _run_tool_plan as _run,
+)
+from tests.kilin._answering_support import _FakeChat
 
 
 class TestToolUserBudgets(unittest.TestCase):

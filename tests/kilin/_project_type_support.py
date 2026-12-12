@@ -68,3 +68,22 @@ def _type_data() -> dict[str, object]:
             },
         },
     }
+
+
+def _organized_type() -> dict:
+    """Return a user type with custom roles, rules and intent policies."""
+    raw = _type_data()
+    raw["source_organization"] = {
+        "roles": ["article", "references"], "default_role": "article",
+        "relation_types": {"citations_for": {"behavior": "dependency"}},
+        "automatic_rules": [{
+            "id": "latex", "detector": "latex_bibliography",
+            "relation": "citations_for", "mode": "propose",
+        }],
+    }
+    raw["intents"]["explain"]["retrieval"] = {
+        "related_evidence": ["attached_to"],
+        "related_lookup": ["citations_for"],
+        "include_related_evidence": True,
+    }
+    return raw

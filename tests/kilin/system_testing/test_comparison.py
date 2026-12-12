@@ -15,13 +15,12 @@ from kilin.answering import RouteDecision
 from kilin.system_testing import Experiment, ReplayError
 from kilin.system_testing._comparison_alignment import align
 from tests.kilin._rag_support import _answer_patches, _intent
-from tests.kilin.system_testing import test_experiment as experiment_tests
-from tests.kilin.system_testing import test_replay as replay_tests
+from tests.kilin.system_testing import _replay_support as replay_tests
 
 
 class TestComparison(unittest.TestCase):
     def setUp(self):
-        fixture = replay_tests.TestReplay()
+        fixture = replay_tests.ReplayFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.fixture = fixture
@@ -31,7 +30,7 @@ class TestComparison(unittest.TestCase):
 
     def _pair(self, *, lifecycle=False):
         if lifecycle:
-            self.fixture.fixture.test_complete_lifecycle_and_interactions()
+            self.fixture.fixture._record_complete_lifecycle()
         else:
             self.fixture.fixture._ask("A question")
             self.engine.close()
@@ -41,8 +40,8 @@ class TestComparison(unittest.TestCase):
     def test_independent_lifecycle_comparison_and_read_only_reports(self):
         replay = self._pair(lifecycle=True)
         original = self.experiment.workspace
-        before = experiment_tests._snapshot(original)
-        after = experiment_tests._snapshot(self.target)
+        before = replay_tests._snapshot(original)
+        after = replay_tests._snapshot(self.target)
         with patch.object(rag.RAGSession, "ask", side_effect=AssertionError):
             comparison = Experiment(original).compare()
         data = comparison.data
@@ -73,8 +72,8 @@ class TestComparison(unittest.TestCase):
             comparison.save()
         self.assertEqual(comparison.save(overwrite=True), paths)
         self.assertEqual(Experiment(original).compare().data, data)
-        self.assertEqual(before, experiment_tests._snapshot(original))
-        self.assertEqual(after, experiment_tests._snapshot(self.target))
+        self.assertEqual(before, replay_tests._snapshot(original))
+        self.assertEqual(after, replay_tests._snapshot(self.target))
 
     def test_one_shared_embedding_model_and_provenance(self):
         self._pair(lifecycle=True)
@@ -141,7 +140,7 @@ class TestComparison(unittest.TestCase):
     def test_independent_questions_without_replay(self):
         self.fixture.fixture._ask("Original only")
         self.engine.close()
-        before = experiment_tests._snapshot(self.experiment.workspace)
+        before = replay_tests._snapshot(self.experiment.workspace)
         report = self.experiment.compare().data
         self.assertEqual(report["summary"]["questions"], 0)
         rows = report["original"]["saved_questions"]
@@ -149,7 +148,7 @@ class TestComparison(unittest.TestCase):
         self.assertTrue(rows[0]["validated"])
         self.assertEqual(rows[0]["question"], "Original only")
         self.assertEqual(report["replayed"]["saved_questions"], [])
-        self.assertEqual(before, experiment_tests._snapshot(
+        self.assertEqual(before, replay_tests._snapshot(
             self.experiment.workspace))
 
     def test_inspection_extension_remains_strictly_divergent(self):
@@ -291,7 +290,7 @@ class TestComparison(unittest.TestCase):
         self.assertEqual(ranking["overlap"]["jaccard"], 1.)
 
     def test_chronological_source_additions_and_branching_align(self):
-        self.fixture.test_sources_are_imported_in_order_from_retained_copies()
+        self.fixture._replay_sources_in_order()
         result = self.experiment.compare()
         self.assertTrue(result.complete, result.data["alignment"])
         self.assertEqual(result.data["summary"]["questions"], 3)
@@ -300,18 +299,18 @@ class TestComparison(unittest.TestCase):
         self.assertEqual(len(result.data["alignment"]["turn_uuids"]), 3)
 
     def test_collision_adjusted_sources_and_partial_branch_align(self):
-        self.fixture.test_collision_adjusted_names_and_partial_branch()
+        self.fixture._replay_collision_and_branch()
         result = self.experiment.compare()
         self.assertTrue(result.complete, result.data["alignment"])
         self.assertEqual(result.data["summary"]["questions"], 3)
 
     def test_empty_and_manual_card_commands_align(self):
-        self.fixture.test_empty_creation_and_sync_noop()
+        self.fixture._replay_empty_and_sync()
         root = self.fixture.fixture.root / "blank_original"
         result = Experiment(root).compare()
         self.assertTrue(result.complete, result.data["alignment"])
         self.assertEqual(result.data["summary"]["questions"], 0)
-        self.fixture.test_manual_regeneration_without_selected_cards()
+        self.fixture._replay_manual_card_regeneration()
         root = self.fixture.fixture.root / "cards_original"
         result = Experiment(root).compare()
         self.assertTrue(result.complete, result.data["alignment"])
