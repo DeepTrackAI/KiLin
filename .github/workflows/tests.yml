@@ -22,9 +22,6 @@ jobs:
   supported:
     name: Python 3.12 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Windows is not supported yet: its jobs run and report, but do not
-    # fail the workflow until Windows support lands.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +50,8 @@ jobs:
   experimental:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }} (experimental)
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
+    # Compatibility checks are required even though these interpreters
+    # are not yet in the package's supported Python range.
     strategy:
       fail-fast: false
       matrix:
@@ -101,9 +99,6 @@ jobs:
   qt:
     name: Qt and PDF / Python 3.12 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Windows is not supported yet: its jobs run and report, but do not
-    # fail the workflow until Windows support lands.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
