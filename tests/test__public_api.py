@@ -115,6 +115,35 @@ print("KILIN_API_RESULTS=" + json.dumps(results))
             with self.subTest(name=name):
                 self.assertTrue(hasattr(kilin, name))
 
+    def test_removed_legacy_exports(self) -> None:
+        """Keep redundant wrappers and aliases out of the public facades."""
+
+        repository = importlib.import_module("kilin.repository")
+        answering = importlib.import_module("kilin.answering")
+        tools = importlib.import_module("kilin.tools")
+        registry = importlib.import_module("kilin.tools._registry")
+        tool_names = (
+            "TOOL_BATCH_CLASSIFY", "TOOL_BATCH_REVIEW",
+            "TOOL_GENERATE_PAPER_SUMMARY", "TOOL_PROJECT_INVENTORY",
+            "TOOL_SCAN_AND_LIST",
+        )
+        for module, names in (
+            (kilin, ("repository_has_changed", "MACHINE_STATE_CHOICES",
+                     *tool_names)),
+            (repository, ("repository_has_changed",)),
+            (answering, ("MACHINE_STATE_CHOICES",)),
+            (tools, tool_names),
+        ):
+            for name in names:
+                with self.subTest(module=module.__name__, name=name):
+                    self.assertNotIn(name, module.__all__)
+                    self.assertFalse(hasattr(module, name))
+        for name in tool_names:
+            with self.subTest(registry=name):
+                self.assertIn(name, registry.__all__)
+                self.assertEqual(getattr(registry, name),
+                                 name.removeprefix("TOOL_").lower())
+
     def test_model_defaults_reexports(self) -> None:
         """Preserve public access to the shared model defaults."""
 

@@ -77,10 +77,6 @@ Module Structure
 
     Canonical string value ``"answering"`` for the only machine state.
 
-- ``MACHINE_STATE_CHOICES``
-
-    Ordered collection of the machine states.
-
 - ``MachineState``
 
     Type alias for ``"answering"``.
@@ -198,7 +194,6 @@ from kilin.tools._shared.report_selection import (
 __all__ = [
     "HISTORY_CITATION_MARKER",
     "MACHINE_STATE_ANSWERING",
-    "MACHINE_STATE_CHOICES",
     "MAX_LISTED_TURNS",
     "MAX_RELATED_TURNS",
     "MachineState",
@@ -221,9 +216,6 @@ __all__ = [
 # added here, and no state transitions exist yet.
 MachineState: TypeAlias = Literal["answering"]
 MACHINE_STATE_ANSWERING: Final[MachineState] = "answering"
-MACHINE_STATE_CHOICES: Final[tuple[MachineState, ...]] = (
-    MACHINE_STATE_ANSWERING,
-)
 # Import-time configuration is shared with the rest of KíLín core.
 _ANSWERING_DEFAULTS = load_defaults_section("ANSWERING")
 
