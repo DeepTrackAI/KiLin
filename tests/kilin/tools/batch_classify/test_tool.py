@@ -57,6 +57,18 @@ class TestBatchClassify(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tool.parse_settings(values, "example")
 
+    def test_obsolete_candidates_setting_is_rejected(self) -> None:
+        """Mention collection is intrinsic to classification.
+
+        """
+
+        self.assertFalse(hasattr(tool.ClassifySettings(), "candidates"))
+        for value in ("mentions", "chunks"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "unknown settings.*candidates"
+            ):
+                tool.parse_settings({"candidates": value}, "example")
+
     def test_category_validation(self) -> None:
         """Reject malformed categories and preserve valid label order.
 

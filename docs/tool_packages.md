@@ -198,10 +198,12 @@ that an unsupported model obeys it.
 
 ### Internal thinking policy
 
-The existing bundled tools declare a `MODEL_CALLS` section in their packaged
-`defaults.json`. A minimal plugin may omit this section or the entire file;
-its internal calls then inherit the active session. When supplied, the section
-must satisfy the same strict validation:
+Bundled tools that make internal answering-model calls declare a
+`MODEL_CALLS` section in their packaged `defaults.json`. The deterministic
+`assistant_guide`, `project_inventory` and `scan_and_list` tools omit it
+because they do not call the answering model. A plugin may omit this
+section or the entire file; any internal calls then inherit the active
+session. When supplied, the section must satisfy the same strict validation:
 
 ```json
 {

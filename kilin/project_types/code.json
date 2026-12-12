@@ -210,7 +210,6 @@
       },
       "tool": {
         "name": "batch_classify",
-        "candidates": "mentions",
         "case_sensitive": true,
         "whole_words": true,
         "context_lines": 2,
