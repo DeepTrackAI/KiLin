@@ -256,9 +256,12 @@ from kilin.tools._shared.report_selection import (
     CHECK_TEMPLATE,
     LIST_TEMPLATES,
     ReportEntry,
+    ReportSelectionMessages,
+    TEMPLATE_CHOOSE,
+    choose_report_template,
     report_entries,
     report_matches,
-    select_report_matches,
+    report_routing,
     sibling_report_entries,
     without_report_references,
 )
@@ -317,9 +320,6 @@ _FILE_REFERENCE = re.compile(
 _SUFFIXES: Final[tuple[str, ...]] = (".pdf", ".doc", ".docx", ".md", ".txt")
 # Template setting: a plain file name, so it cannot point outside templates/.
 _TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
-# The ``template`` value of an intent that uses any template of the
-# project: the one the question names, else the user's choice.
-TEMPLATE_CHOOSE: Final[str] = "choose"
 # Words asking to write a report, before a template's name ("write a
 # journal club of smith20"); or words after it ("journal club for ...").
 _WRITE_WORDS: Final[str] = (
@@ -735,49 +735,32 @@ def choose_template(
 
     """
 
-    found = _templates(folder)
-    named = select_report_matches(
-        question, TOOL_GENERATE_PAPER_SUMMARY, found, other or []
-    )
-    if len(named) > 1:
-        raise ValueError(_ambiguous_templates(named))
-    if named:
-        _, template, error = named[0]
-        if template is None:
-            raise ValueError(error)
-        return template
-
-    if default != TEMPLATE_CHOOSE:
-        try:
-            template = load_template(default, folder)
-        except (UnicodeError, OSError) as error:
-            raise ValueError(
-                f"Cannot read report template {default!r}: {error}"
-            ) from error
-        if template.scope != SCOPE_DOCUMENT:
-            raise ValueError(
-                f"Template {template.name!r} is for project reports, "
-                "not individual papers."
-            )
-        return template
-    usable = [template for _, template, _ in found if template]
-    if len(usable) == 1:
-        return usable[0]
-    if not usable:
-        raise ValueError(templates_answer(folder, other=other))
-    if choose is None:
-        raise ValueError(
+    # Share selection mechanics, not the owning tool's diagnostics.
+    messages = ReportSelectionMessages(
+        ambiguous=(
+            "Several report templates match this question: {options}. "
+            "Name exactly one template by its filename."
+        ),
+        invalid_named="{error}",
+        unreadable_default="Cannot read report template {name!r}: {error}",
+        wrong_scope=(
+            "Template {name!r} is for project reports, not individual "
+            "papers."
+        ),
+        no_templates=lambda: templates_answer(folder, other=other),
+        no_chooser=lambda usable: (
             "Which template? Name one in the question, for example "
             f"“write a {usable[0].title.lower()} of smith20”.\n\n"
             + templates_answer(folder, other=other)
-        )
-    index = choose(
-        "Which template should the report use?",
-        tuple(f"{t.title} ({t.name})" for t in usable),
+        ),
+        choice_prompt="Which template should the report use?",
     )
-    if type(index) is not int or not 0 <= index < len(usable):
-        return None
-    return usable[index]
+    return choose_report_template(
+        question, TOOL_GENERATE_PAPER_SUMMARY, _templates(folder),
+        other, default, choose, scope=SCOPE_DOCUMENT,
+        load_default=partial(load_template, directory=folder),
+        messages=messages,
+    )
 
 
 def _templates(folder: Path) -> list[ReportEntry]:
@@ -796,30 +779,6 @@ def _templates(folder: Path) -> list[ReportEntry]:
     """
 
     return report_entries(folder, TEMPLATE_RULES, SCOPE_DOCUMENT)
-
-
-def _ambiguous_templates(
-    named: list[tuple[str, ReportTemplate | None, str]],
-) -> str:
-    """Explain why a request cannot select one report template.
-
-    Parameters
-    ----------
-    named: list[tuple[str, ReportTemplate | None, str]]
-        Distinct template matches.
-
-    Returns
-    -------
-    str
-        A request to name exactly one template by its filename.
-
-    """
-
-    options = ", ".join(f"`{name}.md`" for name, _, _ in named)
-    return (
-        f"Several report templates match this question: {options}. "
-        "Name exactly one template by its filename."
-    )
 
 
 def templates_answer(
@@ -973,62 +932,14 @@ def routing(
     if settings.template != TEMPLATE_CHOOSE:
         return None
     claimed = {other.template for other in others}
-    usable = [
-        template
-        for name, template, _ in _templates(
-            templates_folder(root, TOOL_GENERATE_PAPER_SUMMARY)
-        )
-        if template is not None and name not in claimed
-    ]
-    if not usable:
-        return None
-    cues: list[str] = []
-    for template in usable:
-        phrases = {
-            " ".join(phrase.casefold().split())
-            for phrase in (template.title, template.name.replace("_", " "))
-            if len(phrase.replace("_", " ").split()) >= 2
-        }
-        if not phrases:
-            continue
-        alternatives = "|".join(
-            r"[\s_-]+".join(re.escape(word) for word in phrase.split())
-            for phrase in sorted(phrases)
-        )
-        cues.append(rf"{_WRITE_WORDS}\b(?:{alternatives})\b")
-        cues.append(rf"\b(?:{alternatives})\b{_FOR_WORDS}")
-    described = "; ".join(
-        f"{template.title} ({template.name}): "
-        + _shortened(template.description, _ROUTED_DESCRIPTION)
-        for template in usable[:_ROUTED_TEMPLATES]
+    return report_routing(
+        _templates(templates_folder(root, TOOL_GENERATE_PAPER_SUMMARY)),
+        claimed,
+        write_words=_WRITE_WORDS, for_words=_FOR_WORDS,
+        description_prefix="Report templates in this project",
+        description_limit=_ROUTED_DESCRIPTION,
+        template_limit=_ROUTED_TEMPLATES, strip_punctuation=True,
     )
-    return ToolRouting(
-        tuple(cues), f"Report templates in this project: {described}."
-    )
-
-
-def _shortened(text: str, limit: int) -> str:
-    """Return a description for the router, at most ``limit`` characters.
-
-    Parameters
-    ----------
-    text: str
-        A template's description.
-    limit: int
-        Most characters.
-
-    Returns
-    -------
-    str
-        Without its final full stop; when longer, cut at a word and ended
-        with "…".
-
-    """
-
-    text = " ".join(text.split()).rstrip(". ")
-    if len(text) <= limit:
-        return text
-    return text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
 def paper_citation(
