@@ -100,9 +100,6 @@ _SECTIONING: Final[re.Pattern[str]] = re.compile(
 _ABSTRACT_BEGIN: Final[re.Pattern[str]] = re.compile(
     r"^\s*\\begin\s*\{abstract\}"
 )
-_ABSTRACT_END: Final[re.Pattern[str]] = re.compile(
-    r"\\end\s*\{abstract\}"
-)
 # Markdown lines that are not prose, and list items.
 _FENCE: Final[re.Pattern[str]] = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _TABLE_ROW: Final[re.Pattern[str]] = re.compile(r"^\s*\|")

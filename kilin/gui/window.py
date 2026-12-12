@@ -245,10 +245,6 @@ class ChatBridge(QObject):
 
     chooseSources()
         Offer files and folders through one browse control.
-    chooseFolder()
-        Show the native folder picker on the GUI thread.
-    chooseFiles()
-        Add one or more individual files.
     chooseAttachmentFolder()
         Choose one folder for the current chat message.
     chooseAttachmentFiles()
@@ -345,8 +341,6 @@ class ChatBridge(QObject):
     previewReference(conversation_id, turn_uuid, turn_index, citation,
                           request_id)
         Request an authorized saved citation on the independent worker.
-    resetConversation()
-        Open a new empty conversation, retaining the previous one.
     newConversation()
         Open an unused empty conversation, creating one if needed.
     branchConversation(turn_count)
@@ -528,20 +522,18 @@ class ChatBridge(QObject):
         files = menu.addAction("Choose files…")
         chosen = menu.exec(QCursor.pos())
         if chosen == folder:
-            self.chooseFolder()
+            self._choose_folder()
         elif chosen == files:
-            self.chooseFiles()
+            self._choose_files()
 
-    @Slot()
-    def chooseFolder(self) -> None:
+    def _choose_folder(self) -> None:
         """Show the native folder picker on the GUI thread."""
 
         path = QFileDialog.getExistingDirectory(None, "Choose project folder")
         if path:
             self.pathsSelected.emit([path])
 
-    @Slot()
-    def chooseFiles(self) -> None:
+    def _choose_files(self) -> None:
         """Add one or more individual files."""
 
         paths, _ = QFileDialog.getOpenFileNames(None, "Choose source files")
@@ -1019,19 +1011,6 @@ class ChatBridge(QObject):
             root, evidence, self._preview_cache, identity,
             self._reference_ready.emit,
         ))
-
-    @Slot()
-    def resetConversation(self) -> None:
-        """Open a new empty conversation in the backend process.
-
-        Notes
-        -----
-        The engine reset action creates a new registered conversation. The
-        previous conversation remains selectable and is not archived.
-
-        """
-
-        self.commandRequested.emit({"action": "reset"})
 
     @Slot()
     def newConversation(self) -> None:

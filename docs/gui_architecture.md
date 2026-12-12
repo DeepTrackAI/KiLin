@@ -210,8 +210,10 @@ preview, never the generating answer.
 ## Conversations, Stop and recovery
 
 `ConversationStore` manages the local conversation catalog and metadata.
-The engine can select, create, branch, rename, archive/delete or reset a
-conversation. A branch copies all or a prefix of the saved turns, including
+The desktop engine command loop can select, create, branch, rename or
+archive/delete a conversation. Recorded-experiment replay can also call
+the direct engine reset operation to always create a new conversation.
+A branch copies all or a prefix of the saved turns, including
 their UUIDs and timelines, but not the parent's diagnostic sessions. Each
 message's **Branch from here** keeps the turns up to that answer; on a
 question it keeps the turns before it and puts the question back in the

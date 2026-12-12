@@ -17,7 +17,9 @@ from types import SimpleNamespace
 import unittest
 
 from kilin import rag
-from kilin._evidence_provenance import _chunk_evidence, _page_from_section
+from kilin._evidence_provenance import (
+    _chunk_evidence, _exact_evidence_identity, _page_from_section,
+)
 from kilin.chunking import Chunk
 from kilin.gui._reference_preview import (
     _reference_context, _saved_reference_context,
@@ -58,8 +60,8 @@ class TestEvidenceProvenance(unittest.TestCase):
         second = rag.Evidence(**_chunk_evidence(_chunk(7), 2))
         merged = rag._merge_evidence(((first,), (second,), (first,)))
         self.assertEqual([item.page for item in merged], [2, 7])
-        self.assertNotEqual(rag._evidence_identity(first),
-                            rag._evidence_identity(second))
+        self.assertNotEqual(_exact_evidence_identity(first),
+                            _exact_evidence_identity(second))
 
     def test_known_page_and_legacy_turn_round_trip(self) -> None:
         known = rag.Evidence(**_chunk_evidence(_chunk(7), 1))
