@@ -513,9 +513,12 @@ def _window(
         Saved physical PDF page, when known.
     cell: int | None, optional
         Saved notebook cell, when known.
-    kind, section: str | None, optional
-        Original source-unit metadata used to disambiguate the match.
+    kind: str | None, optional
+        Original source-unit kind used to disambiguate the match.
         Historical HTML without a known reading mode stays saved-only.
+        Defaults to None.
+    section: str | None, optional
+        Original section used to disambiguate the match. Defaults to None.
 
     Returns
     -------

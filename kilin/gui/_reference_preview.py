@@ -17,6 +17,18 @@ Module Structure
 - ``_ReferencePreviewCache``: GUI-owned source reader and cache.
 - ``_PreviewSource``: extracted text and optional page or cell lookup.
 
+Examples
+--------
+>>> import kilin.gui._reference_preview
+>>> cache = kilin.gui._reference_preview._ReferencePreviewCache(
+...     max_entries=2,
+... )
+>>> cache.clear()
+
+The engine creates a cache without reading source files and clears it when
+refreshing or closing a project. Reading a reference requires a validated
+workspace and an authorized source path.
+
 """
 
 from __future__ import annotations
@@ -193,8 +205,10 @@ class _ReferencePreviewCache:
 
         Parameters
         ----------
-        max_entries, max_bytes: int
-            Positive limits on entry count and retained bytes.
+        max_entries: int, optional
+            Positive maximum number of retained entries. Defaults to 32.
+        max_bytes: int, optional
+            Positive estimated retained-byte limit. Defaults to 16 MiB.
 
         Raises
         ------

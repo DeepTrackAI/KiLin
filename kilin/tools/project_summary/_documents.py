@@ -387,7 +387,19 @@ def prepare_excerpt(
             document.passages[_OPENING_PASSAGES:], key=score, reverse=True
         )
     def rendered(chunk: Chunk) -> str:
-        """Use identical source labels in budgeting and the map input."""
+        """Use identical source labels in budgeting and the map input.
+
+        Parameters
+        ----------
+        chunk: Chunk
+            Indexed passage to include with its source location.
+
+        Returns
+        -------
+        str
+            Original passage text with its applicable source label.
+
+        """
 
         if grouped:
             number = citations[chunk.path.as_posix()]

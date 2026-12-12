@@ -4,6 +4,46 @@ PDF page numbers are one-based physical positions supplied by the extractor,
 not printed page labels. These helpers keep source text separate from the
 location metadata used for prompts, identity comparisons and citations.
 
+Key Features
+------------
+- **Physical provenance**
+
+    Preserve PDF pages, notebook cells, source-unit kinds and sections
+    when converting indexed chunks to answer evidence.
+
+- **Consistent reference locations**
+
+    Format source coordinates consistently for model prompts and the GUI,
+    distinguishing extracted lines from original file lines.
+
+- **Evidence identity**
+
+    Retain distinct physical passages during deduplication and recover
+    missing legacy metadata only from a unique compatible indexed passage.
+
+Module Structure
+----------------
+- ``_chunk_evidence``
+
+    Convert a chunk to numbered evidence without changing its text.
+
+- ``_format_location`` and ``_source_location``
+
+    Describe recorded source coordinates in a common format.
+
+- ``_exact_evidence_identity`` and ``_coordinate_identity``
+
+    Compare passages using their physical provenance.
+
+Examples
+--------
+>>> from pathlib import Path
+>>> import kilin._evidence_provenance
+>>> kilin._evidence_provenance._format_location(
+...     Path("paper.pdf"), 2, 4, page=3,
+... )
+'paper.pdf | Page 3 | Lines 2-4'
+
 """
 
 from __future__ import annotations
@@ -177,12 +217,20 @@ def _format_location(
     ----------
     path: pathlib.Path
         Original source-relative path.
-    start_line, end_line: int
-        Inclusive one-based lines in their recorded coordinate system.
-    page, cell: int | None, optional
-        Physical PDF page or notebook cell, when known.
-    kind, section, symbol: str | None, optional
-        Source-unit metadata, not inferred from the passage text.
+    start_line: int
+        Inclusive one-based first line in the recorded coordinate system.
+    end_line: int
+        Inclusive one-based last line in the recorded coordinate system.
+    page: int | None, optional
+        Physical PDF page, when known. Defaults to None.
+    cell: int | None, optional
+        Physical notebook cell, when known. Defaults to None.
+    kind: str | None, optional
+        Recorded source-unit kind. Defaults to None.
+    section: str | None, optional
+        Recorded source-unit section or heading. Defaults to None.
+    symbol: str | None, optional
+        Recorded source symbol, when known. Defaults to None.
     name: str | None, optional
         Alternative display name, for example a disambiguated short path.
 
