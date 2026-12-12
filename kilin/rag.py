@@ -481,12 +481,6 @@ _PROGRESS_TRACE_PERCENT_STEP: Final[float] = require_default_number(
 )
 if _PROGRESS_TRACE_PERCENT_STEP > 100:
     raise ValueError("RAG.PROGRESS_TRACE_PERCENT_STEP cannot exceed 100.")
-_SYSTEM_PROMPT = (
-    "Answer only from the supplied project evidence. Put source numbers such "
-    "as [1] and [2] directly after supported claims. Do not write a separate "
-    "reference list or copy bibliographic text. Say when evidence "
-    "is insufficient."
-)
 # File in the index folder caching each source file's extracted text with the
 # SHA-256 of its bytes, so unchanged files (slow PDFs above all) are not read
 # again when sources are re-indexed.
@@ -6093,10 +6087,12 @@ class RAGSession:
             )
         )
         evidence = final.items
-        keys = {_evidence_identity(item): item for item in self.chunks}
+        keys = {
+            _exact_evidence_identity(item): item for item in self.chunks
+        }
         passages = []
         for item in evidence:
-            key = _evidence_identity(item)
+            key = _exact_evidence_identity(item)
             if key not in keys:
                 raise RuntimeError(
                     "Retrieved evidence is absent from indexed chunks."
@@ -8572,23 +8568,6 @@ def _selected_groups(
     return tuple(by_anchor[anchor] for anchor in anchors)
 
 
-def _evidence_identity(item: Evidence | Chunk) -> tuple:
-    """Identify exact indexed text and its original physical coordinates.
-
-    Parameters
-    ----------
-    item: Evidence | Chunk
-        An original indexed chunk or previously supplied evidence.
-
-    Returns
-    -------
-    tuple
-        Comparison key excluding citation number and context role.
-
-    """
-    return _exact_evidence_identity(item)
-
-
 def _add_related_evidence(
     fresh: tuple[Evidence, ...],
     turns: list[ConversationTurn],
@@ -8631,7 +8610,7 @@ def _add_related_evidence(
             Physical identity under the selected deduplication rule.
 
         """
-        return (_evidence_identity(item) if exact_identity else
+        return (_exact_evidence_identity(item) if exact_identity else
                 _coordinate_identity(item))
 
     seen = {identity(item) for item in fresh}

@@ -286,9 +286,10 @@ inputs. New conversation and turn IDs are allocated normally; branch
 prefixes must consist of the corresponding replayed turns. Explicit names,
 feedback, exclusions, memory synchronization, archive operations, selection,
 reset, project reopenings and card regeneration are replayed through the
-same engine. The reset command creates and selects a new registered empty
-conversation, leaving the previous conversation selectable; it does not
-invoke `RAGSession.reset()`. A validated project rename is replayed through
+same engine. Replay calls the engine reset operation directly rather than
+through the desktop command loop. It creates and selects a new registered
+empty conversation, leaving the previous conversation selectable; it does
+not invoke `RAGSession.reset()`. A validated project rename is replayed through
 the normal close and explicit resume commands, restoring the mapped active
 conversation without renaming the replay directory. Normal resume can also emit a
 source-change diagnostic that the original internal reopening did not emit.

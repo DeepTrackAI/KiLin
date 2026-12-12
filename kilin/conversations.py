@@ -978,30 +978,6 @@ class ConversationStore:
         except KeyError as error:
             raise ValueError("Conversation not found.") from error
 
-    @staticmethod
-    def _checkpoint_id(path: Path) -> str | None:
-        """Read a saved conversation checkpoint identifier.
-
-        Parameters
-        ----------
-        path: pathlib.Path
-            Path of the conversation JSON file to read or write.
-
-        Returns
-        -------
-        str | None
-            Nonempty checkpoint string, or None if the pair is absent.
-
-        Raises
-        ------
-        ValueError
-            If the file or enclosing conversation state is invalid.
-
-        """
-
-        record = validate_conversation_payload(_read_json(path))
-        return record.get("checkpoint_id")
-
 
 def _validated_metadata(record: dict[str, object]) -> ConversationInfo:
     """Validate metadata before registering a persisted conversation.
