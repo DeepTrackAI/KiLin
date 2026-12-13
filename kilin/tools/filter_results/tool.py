@@ -266,9 +266,12 @@ def run(
         kind = turn.kinds[index] if turn.kinds else None
         section = turn.sections[index] if turn.sections else None
         symbol = turn.symbols[index] if turn.symbols else None
+        extraction = (turn.pdf_extractions[index]
+                      if turn.pdf_extractions else None)
         location = _format_location(
             path, line, last, name=path.name, page=page, cell=cell,
             kind=kind, section=section, symbol=symbol,
+            pdf_extraction=extraction,
         )
         lines.append(
             f"{citation}. {location}: "
@@ -287,6 +290,8 @@ def run(
                 **({"page": page} if page is not None else {}),
                 **({"kind": kind} if kind is not None else {}),
                 **({"section": section} if section is not None else {}),
+                **({"pdf_extraction": extraction}
+                   if extraction is not None else {}),
             }
         )
     if not picked:

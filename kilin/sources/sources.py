@@ -73,11 +73,15 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
 from types import ModuleType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from kilin.sources.extensions._pdf_ocr import OcrMode, PdfPageExtraction
 
 __all__ = [
     "SourceFile",
@@ -99,6 +103,9 @@ class SourceFile:
         File path relative to the repository root.
     text: str
         UTF-8 text or text extracted from a document.
+    pdf_pages: tuple[PdfPageExtraction, ...], optional
+        Metadata for every physical PDF page, including empty pages.
+        Defaults to an empty tuple when extraction provenance is unknown.
 
     Attributes
     ----------
@@ -106,11 +113,14 @@ class SourceFile:
         File path relative to the repository root.
     text: str
         UTF-8 text or text extracted from a document.
+    pdf_pages: tuple[PdfPageExtraction, ...]
+        Ordered PDF extraction metadata, when recorded.
 
     """
 
     path: Path
     text: str
+    pdf_pages: tuple[PdfPageExtraction, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +149,9 @@ class SourceUnit:
     children: tuple[SourceUnit, ...], optional
         Smaller natural units used only when this unit is too large. Defaults
         to ``()``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Extraction metadata for the physical PDF page, if recorded.
+        Defaults to ``None``.
 
     Attributes
     ----------
@@ -160,6 +173,8 @@ class SourceUnit:
         One-based notebook cell number when available.
     children: tuple[SourceUnit, ...]
         Smaller natural units used only when this unit is too large.
+    pdf_extraction: PdfPageExtraction | None
+        Physical-page extraction metadata, independent of source text.
 
     Notes
     -----
@@ -181,12 +196,14 @@ class SourceUnit:
     section: str | None = None
     cell: int | None = None
     children: tuple[SourceUnit, ...] = ()
+    pdf_extraction: PdfPageExtraction | None = None
 
 
 def read_repository_files(
     report: dict[str, object],
     *,
     as_code: bool = False,
+    pdf_ocr_mode: OcrMode = "off",
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> list[SourceFile]:
     """Read files selected by kilin.repository.scan_repository.
@@ -201,6 +218,9 @@ def read_repository_files(
     as_code: bool, optional
         Read files as code: a format that can be read either as text or as
         code, such as HTML, is kept as written. Defaults to ``False``.
+    pdf_ocr_mode: {"off", "auto", "force"}, optional
+        Explicit PDF recognition policy. Defaults to ``"off"`` for direct
+        readers. Auto and force retain page metadata with the source text.
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each selected file is read with ``current`` and ``total``.
         Defaults to ``None``.
@@ -250,6 +270,11 @@ def read_repository_files(
     if progress_callback is not None and not callable(progress_callback):
         raise ValueError("progress_callback must be callable or None.")
 
+    from kilin.sources.extensions._pdf_ocr import OCR_MODES
+
+    if pdf_ocr_mode not in OCR_MODES:
+        raise ValueError(f"Invalid PDF OCR mode: {pdf_ocr_mode!r}")
+
     root = Path(repository_value).resolve(strict=True)
     files: list[SourceFile] = []
     total = len(selected_value)
@@ -278,7 +303,12 @@ def read_repository_files(
         # A format read as code keeps its text as written.
         if as_code and hasattr(extension, "extract_code_units"):
             reader = None
-        if reader is not None:
+        if relative_path.suffix.lower() == ".pdf" and pdf_ocr_mode != "off":
+            result = extension.read_pdf_with_ocr(
+                target, relative_path, mode=pdf_ocr_mode,
+            )
+            source_file = replace(result.source_file, pdf_pages=result.pages)
+        elif reader is not None:
             source_file = reader(target, relative_path)
         else:
             source_file = _read_text_file(target, relative_path)
@@ -560,6 +590,7 @@ def _source_unit(
     section: str | None = None,
     cell: int | None = None,
     children: tuple[SourceUnit, ...] = (),
+    pdf_extraction: PdfPageExtraction | None = None,
 ) -> SourceUnit | None:
     """Build a non-empty unit from inclusive one-based source lines.
 
@@ -589,6 +620,8 @@ def _source_unit(
     children: tuple[SourceUnit, ...], optional
         Ordered nested source units used for structural subdivision. Defaults
         to ``()``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Extraction provenance for this physical PDF page. Defaults to None.
 
     Returns
     -------
@@ -620,4 +653,5 @@ def _source_unit(
         section=section,
         cell=cell,
         children=children,
+        pdf_extraction=pdf_extraction,
     )

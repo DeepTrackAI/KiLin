@@ -381,6 +381,10 @@ from kilin.sources.extensions.sources_json import (
     JSON_SOURCE_UNITS_FORMAT,
 )
 from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
+from kilin.sources.extensions._pdf_ocr import (
+    OcrMode, PdfPageExtraction, _ocr_environment_identity, _page_from_data,
+    _validate_page_records,
+)
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
     EarlierTurn,
@@ -866,6 +870,9 @@ class Evidence:
         Defaults to ``None`` when unknown.
     section: str | None, optional
         Original source-unit section or heading. Defaults to ``None``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Recorded extraction metadata for the cited PDF page.
+        Defaults to ``None`` when the extraction method is unknown.
 
     Attributes
     ----------
@@ -900,6 +907,8 @@ class Evidence:
         Original unit kind or the coordinate kind of a raw-document tool.
     section: str | None
         Original section label, not a model-generated heading.
+    pdf_extraction: PdfPageExtraction | None
+        Original page extraction metadata, when recorded.
 
     Notes
     -----
@@ -920,6 +929,7 @@ class Evidence:
     page: int | None = None
     kind: str | None = None
     section: str | None = None
+    pdf_extraction: PdfPageExtraction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -4216,6 +4226,8 @@ class RAGSession:
         embedding_session: EmbeddingSession,
         report: dict[str, object] | None = None,
         cached_chunks: dict[Path, list[Chunk]] | None = None,
+        *,
+        pdf_ocr_mode: OcrMode = "off",
     ) -> tuple[list[Chunk], CodeGraph]:
         """Read configured source and produce chunks and its code graph.
 
@@ -4231,6 +4243,9 @@ class RAGSession:
             Chunks of unchanged files from the saved index, by path; these
             files are not chunked again. Defaults to ``None`` (chunk every
             file).
+        pdf_ocr_mode: {"off", "auto", "force"}, optional
+            Explicit extraction policy; defaults to native reading until
+            project-wide OCR settings are integrated.
 
         Returns
         -------
@@ -4262,7 +4277,7 @@ class RAGSession:
                 ),
             )
             report = include_explicit_imports(self.project, report)
-        cached_chunks = cached_chunks or {}
+        cached_chunks = dict(cached_chunks or {})
         selected = list(report.get("selected_files", []))
         use_code_graph = self._behavior_config().code_graph is not False
         as_code = self._reads_as_code()
@@ -4282,11 +4297,28 @@ class RAGSession:
             )
             for name in selected
         }
-        reused = {
-            name: SourceFile(Path(name), texts[name]["text"])
-            for name in selected
-            if texts.get(name, {}).get("sha256") == hashes[name]
-        }
+        # A PDF can change its extracted representation without changing
+        # its physical bytes. Never reuse a pre-OCR or differently extracted
+        # PDF text entry, or chunks derived from it.
+        pdf_names = {name for name in selected
+                     if Path(name).suffix.lower() == ".pdf"}
+        pdf_identity = _pdf_text_cache_identity(pdf_ocr_mode) if (
+            pdf_names
+        ) else None
+        reused = {}
+        for name in selected:
+            entry = texts.get(name, {})
+            if entry.get("sha256") != hashes[name]:
+                continue
+            if name in pdf_names and entry.get("pdf_identity") != pdf_identity:
+                continue
+            if name in pdf_names and (
+                bool(entry.get("pdf_pages")) != (pdf_ocr_mode != "off")
+            ):
+                continue
+            reused[name] = _source_from_text_cache(Path(name), entry)
+        for name in pdf_names - reused.keys():
+            cached_chunks.pop(Path(name), None)
         # Only files without reusable text are passed on to the reader.
         report = {
             **report,
@@ -4317,6 +4349,8 @@ class RAGSession:
                 else read_repository_files(
                     report,
                     as_code=as_code,
+                    **({"pdf_ocr_mode": pdf_ocr_mode}
+                       if pdf_ocr_mode != "off" else {}),
                     progress_callback=(
                         lambda current, total: self._emit_count_progress(
                             "reading_source",
@@ -4335,10 +4369,10 @@ class RAGSession:
         _write_text_cache(
             self.project.indexes,
             {
-                name: {
-                    "sha256": hashes[name],
-                    "text": (reused.get(name) or read[name]).text,
-                }
+                name: _source_text_cache_entry(
+                    reused.get(name) or read[name], hashes[name],
+                    pdf_identity if name in pdf_names else None,
+                )
                 for name in selected
                 if name in reused or name in read
             },
@@ -6641,6 +6675,9 @@ class RAGSession:
                     kinds=tuple(item.kind for item in turn.evidence),
                     sections=tuple(item.section for item in turn.evidence),
                     symbols=tuple(item.symbol for item in turn.evidence),
+                    pdf_extractions=tuple(
+                        item.pdf_extraction for item in turn.evidence
+                    ),
                 )
             )
         return tuple(earlier)
@@ -8398,7 +8435,98 @@ def _check_conversation_trace(
         raise RuntimeError("The conversation trace logger has no file lock.")
 
 
-def _read_text_cache(indexes: Path) -> dict[str, dict[str, str]]:
+def _pdf_text_cache_identity(mode: OcrMode) -> str:
+    """Identify the PDF text representation independently of file bytes.
+
+    Parameters
+    ----------
+    mode: {"off", "auto", "force"}
+        Effective PDF extraction policy.
+
+    Returns
+    -------
+    str
+        Stable JSON identity including local OCR resources when enabled.
+
+    """
+
+    if mode not in ("off", "auto", "force"):
+        raise ValueError(f"Invalid PDF OCR mode: {mode!r}")
+    identity = {"native": PDF_TEXT_EXTRACTOR, "mode": mode}
+    if mode != "off":
+        identity["ocr"] = _ocr_environment_identity()
+    return json.dumps(identity, sort_keys=True, separators=(",", ":"))
+
+
+def _source_text_cache_entry(
+    source: SourceFile, digest: str, pdf_identity: str | None,
+) -> dict[str, object]:
+    """Encode extracted text and its provenance in the existing cache.
+
+    Parameters
+    ----------
+    source: SourceFile
+        Text and optional physical PDF page metadata.
+    digest: str
+        Existing file content cache key.
+    pdf_identity: str | None
+        Extraction identity for PDFs only, otherwise None.
+
+    Returns
+    -------
+    dict[str, object]
+        JSON-compatible cache record.
+
+    """
+
+    entry = {"sha256": digest, "text": source.text}
+    if pdf_identity is not None:
+        entry["pdf_identity"] = pdf_identity
+    if source.pdf_pages:
+        _validate_page_records(source.text, source.pdf_pages)
+        entry["pdf_pages"] = [asdict(page) for page in source.pdf_pages]
+    return entry
+
+
+def _source_from_text_cache(
+    path: Path, entry: dict[str, object],
+) -> SourceFile:
+    """Restore extracted text without rereading the physical file.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Repository-relative source identity.
+    entry: dict[str, object]
+        Cached text, physical file digest and optional page records.
+
+    Returns
+    -------
+    SourceFile
+        Text and validated extraction metadata.
+
+    Raises
+    ------
+    ValueError
+        If the cached PDF page records disagree with their text.
+
+    """
+
+    text = entry["text"]
+    if not isinstance(text, str):
+        raise ValueError("Invalid cached source text.")
+    if "pdf_pages" not in entry:
+        return SourceFile(path, text)
+    records = entry["pdf_pages"]
+    if (path.suffix.lower() != ".pdf" or not isinstance(records, list)
+            or not records or not isinstance(entry.get("pdf_identity"), str)):
+        raise ValueError("Invalid cached PDF extraction metadata.")
+    pages = tuple(_page_from_data(record) for record in records)
+    _validate_page_records(text, pages)
+    return SourceFile(path, text, pages)
+
+
+def _read_text_cache(indexes: Path) -> dict[str, dict[str, object]]:
     """Read cached extracted source text, ignoring invalid cache entries.
 
     Parameters
@@ -8408,9 +8536,9 @@ def _read_text_cache(indexes: Path) -> dict[str, dict[str, str]]:
 
     Returns
     -------
-    dict[str, dict[str, str]]
-        Cached entries containing ``sha256`` and ``text`` strings, keyed by
-        source path. Missing, unreadable, or invalid records are omitted.
+    dict[str, dict[str, object]]
+        Cached entries containing ``sha256``, ``text`` and optional PDF
+        provenance, keyed by source path. Invalid records are omitted.
 
     """
 
@@ -8418,17 +8546,23 @@ def _read_text_cache(indexes: Path) -> dict[str, dict[str, str]]:
         data = json.loads((indexes / _TEXT_CACHE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {
-        str(name): entry
-        for name, entry in (data.items() if isinstance(data, dict) else ())
-        if isinstance(entry, dict)
-        and isinstance(entry.get("sha256"), str)
-        and isinstance(entry.get("text"), str)
-    }
+    entries = {}
+    for name, entry in (data.items() if isinstance(data, dict) else ()):
+        if not (isinstance(entry, dict)
+                and isinstance(entry.get("sha256"), str)
+                and isinstance(entry.get("text"), str)):
+            continue
+        try:
+            if "pdf_pages" in entry:
+                _source_from_text_cache(Path(name), entry)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        entries[str(name)] = entry
+    return entries
 
 
 def _write_text_cache(
-    indexes: Path, entries: dict[str, dict[str, str]]
+    indexes: Path, entries: dict[str, dict[str, object]]
 ) -> None:
     """Save the current source-text cache with an atomic file replacement.
 
@@ -8436,7 +8570,7 @@ def _write_text_cache(
     ----------
     indexes: pathlib.Path
         Index folder in which the cache is stored; created if necessary.
-    entries: dict[str, dict[str, str]]
+    entries: dict[str, dict[str, object]]
         Current source paths and extracted text metadata. Deleted source
         files are absent from this mapping and so drop out of the cache.
 
@@ -8999,7 +9133,7 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
         "evidence": [
             {
                 **{key: value for key, value in asdict(item).items()
-                   if key not in ("page", "kind", "section")
+                   if key not in ("page", "kind", "section", "pdf_extraction")
                    or value is not None},
                 "path": item.path.as_posix(),
             }
@@ -9051,6 +9185,10 @@ def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
             page=item.get("page"),
             kind=item.get("kind"),
             section=item.get("section"),
+            pdf_extraction=(
+                _page_from_data(item["pdf_extraction"])
+                if item.get("pdf_extraction") is not None else None
+            ),
         )
         for item in data["evidence"]
     )

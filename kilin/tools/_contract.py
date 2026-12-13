@@ -134,6 +134,7 @@ from kilin.source_views import (
 
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
+    from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
     from kilin.retrievals import CodeGraph, HybridResult
     from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
     from kilin.tools._shared.planning import ToolPlan
@@ -200,6 +201,9 @@ class EarlierTurn:
     kinds, sections, symbols: tuple[str | None, ...], optional
         Recorded source-unit metadata for each saved passage, in the same
         order. Empty tuples mean that the metadata was not supplied.
+    pdf_extractions: tuple[PdfPageExtraction | None, ...], optional
+        Original PDF page extraction metadata for the saved passages.
+        Defaults to an empty tuple when not supplied.
 
     """
 
@@ -216,6 +220,7 @@ class EarlierTurn:
     kinds: tuple[str | None, ...] = ()
     sections: tuple[str | None, ...] = ()
     symbols: tuple[str | None, ...] = ()
+    pdf_extractions: tuple[PdfPageExtraction | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

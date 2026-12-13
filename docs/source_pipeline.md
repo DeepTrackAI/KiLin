@@ -374,11 +374,22 @@ rendered at reduced resolution. These are implementation defaults, not user
 settings. The model's recognition order is used as returned; scientific
 columns, equations and exact quotations require independent verification.
 
-This entry point returns metadata separately from `SourceFile`. Do not send
-its recognized text into production project indexing or evidence tools until
-OCR metadata and extraction-dependent cache invalidation are supported
-throughout those paths. Normal repository extraction, project settings,
-index metadata, and existing evidence behavior are unchanged.
+This entry point returns metadata separately from `SourceFile`. The explicit
+repository reader also accepts `pdf_ocr_mode="auto"` or `"force"`, and stores
+physical page records in `SourceFile.pdf_pages`. These records are propagated
+to source units and chunks as `pdf_extraction`; they are not inserted into
+source text or embedding input. The default repository reader remains `off`.
+
+The extraction-aware source-text cache records the PDF policy, extractor and
+local OCR resource identity separately from the original file hash. Explicit
+OCR preparation reuses compatible cached text and page metadata, and rejects
+stale or malformed PDF cache records. Other source types keep their existing
+cache identity.
+
+This is the foundation for project-wide OCR integration. Normal project
+indexing still uses native PDF extraction. Project policy, retrieval and
+source-card index invalidation, independent document-reading tools and GUI
+activation must be integrated before OCR is enabled by default.
 
 ## Related
 
