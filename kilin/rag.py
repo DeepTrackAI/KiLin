@@ -4333,6 +4333,48 @@ class RAGSession:
         selected_count = len(report["selected_files"])
 
         reading_started = perf_counter()
+        completed_files = 0
+
+        def read_progress(current: int, total: int) -> None:
+            """Report completed source files using the existing stage.
+
+            Parameters
+            ----------
+            current: int
+                Number of files already read.
+            total: int
+                Number of files to read in this preparation.
+
+            """
+
+            nonlocal completed_files
+            completed_files = current
+            self._emit_count_progress(
+                "reading_source", 35.0, 42.0, "Reading source files",
+                current, total, reading_started,
+            )
+
+        def ocr_progress(path: Path, page: int, total: int) -> None:
+            """Report the actual candidate, not an estimated page count.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                PDF source relative to the repository.
+            page: int
+                One-based physical page about to be recognized.
+            total: int
+                Physical page count, including native and blank pages.
+
+            """
+
+            percent = 35.0 + 7.0 * completed_files / max(1, selected_count)
+            self._emit_progress(
+                "recognizing_pdf", percent,
+                f"Recognizing PDF text (OCR): {path.as_posix()} "
+                f"· Page {page} of {total}",
+            )
+
         self._emit_count_progress(
             "reading_source",
             35.0,
@@ -4354,19 +4396,10 @@ class RAGSession:
                     report,
                     as_code=as_code,
                     **({"pdf_ocr_mode": pdf_ocr_mode,
-                        "allow_empty_pdfs": True}
+                        "allow_empty_pdfs": True,
+                        "ocr_progress_callback": ocr_progress}
                        if pdf_ocr_mode != "off" else {}),
-                    progress_callback=(
-                        lambda current, total: self._emit_count_progress(
-                            "reading_source",
-                            35.0,
-                            42.0,
-                            "Reading source files",
-                            current,
-                            total,
-                            reading_started,
-                        )
-                    ),
+                    progress_callback=read_progress,
                 )
             )
         # Rewriting the cache from the selected files drops removed files.
@@ -5112,6 +5145,63 @@ class RAGSession:
         }
         return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"))
                       .encode("utf-8")).hexdigest()
+
+    def _pdf_ocr_summary(self: RAGSession) -> dict[str, object]:
+        """Summarize accepted PDF extractions for indexing status displays.
+
+        Returns
+        -------
+        dict[str, object]
+            Selected PDF count, recognized document and page counts,
+            per-page diagnostics and missing-cache count. Native-only
+            indexes do not consult OCR records from an older generation.
+
+        Notes
+        -----
+        No physical PDF reading, OCR inference or model validation is
+        performed. Only the current accepted manifest and its compatible
+        text-cache entries contribute to the summary.
+
+        """
+
+        state = getattr(self, "_current_index_source_state", None) or {}
+        settings = getattr(self, "_prepared_index_metadata", None) or {}
+        files = state.get("files", {})
+        selected = [name for name in state.get("selected_files", [])
+                    if Path(name).suffix.lower() == ".pdf"]
+        summary: dict[str, object] = {
+            "selected_pdf_count": len(selected), "recognized_documents": 0,
+            "recognized_pages": 0, "diagnostics": [],
+            "missing_cache_count": 0,
+        }
+        identity = settings.get("pdf_ocr_identity")
+        if identity is None or not selected:
+            return summary
+        entries = _read_text_cache(self.project.indexes)
+        diagnostics = []
+        recognized_documents = recognized_pages = missing = 0
+        for name in selected:
+            entry = entries.get(name)
+            if (entry is None or entry.get("pdf_identity") != identity
+                    or entry.get("sha256") != files.get(name, {}).get(
+                        "sha256"
+                    ) or not entry.get("pdf_pages")):
+                missing += 1
+                continue
+            source = _source_from_text_cache(Path(name), entry)
+            count = sum(page.method == "ocr" for page in source.pdf_pages)
+            recognized_documents += bool(count)
+            recognized_pages += count
+            diagnostics.extend(
+                {"path": name, "page": page.page, "message": page.diagnostic}
+                for page in source.pdf_pages if page.diagnostic
+            )
+        summary.update({
+            "recognized_documents": recognized_documents,
+            "recognized_pages": recognized_pages,
+            "diagnostics": diagnostics, "missing_cache_count": missing,
+        })
+        return summary
 
     def _cached_pdf_source(
         self: RAGSession, path: Path, digest: str,

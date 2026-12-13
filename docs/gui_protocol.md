@@ -469,6 +469,33 @@ retained until a matching readiness response confirms the new preferences;
 only then can the folder-confirmation follow-up run. A backend or model
 failure still affects normal setup readiness independently of terms saving.
 
+### PDF OCR settings and progress
+
+The `settings` and `opened` events include a `pdf_ocr` object:
+
+- `available`: whether local optional OCR packages and pinned models are
+  present and validated (not an inference or binary-compatibility check).
+- `selected_pdf_count`: accepted physical PDF sources, including explicit
+  imports. Zero when no prepared project is available.
+- `recognized_documents` and `recognized_pages`: documents and pages with
+  recognized text in the accepted index generation.
+- `diagnostics`: page records with `path`, one-based `page`, and `message`.
+- `missing_cache_count`: accepted PDFs whose recorded extraction is missing
+  or incompatible with the loaded generation.
+
+The profile includes `ocr_mode` (`auto`, `off`, or `force`). New-project
+creation sends this with the other preparation settings. For an open
+project, `apply_indexing` accepts changes to `ocr_mode` using the ordinary
+rebuild confirmation, save and recovery path. The `opened` event refreshes
+recognition counts and diagnostics; `indexing_applied` acknowledges the
+saved profile. No command starts recognition solely for a question or
+reference preview.
+
+During actual candidate recognition, ordinary `progress` events use
+`stage: recognizing_pdf`; their `message` includes the source-relative PDF
+path and physical page number/total. The overall percentage is still within
+the source-reading stage. It is not a prediction of OCR completion time.
+
 ### Source-card settings and regeneration
 
 The `settings` and `opened` events include `source_cards` (the validated

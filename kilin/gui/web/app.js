@@ -61,6 +61,8 @@ const collapsedWorkspaceFolders = new Set();
 // Paths shown in the workspace tree, to warn before replacing files.
 let workspacePaths = new Set();
 let skippedSourceFormats = new Set();
+// Local-resource status and diagnostics from the accepted index generation.
+let pdfOcrStatus = { available: false, selected_pdf_count: 0, diagnostics: [] };
 // The user's last show/hide choice for the side panels; null before any.
 let sidePanelChoice = null;
 // The Settings tab shown when Settings open; kept while KíLín runs.
@@ -3052,6 +3054,9 @@ function indexingEdits() {
     max_tokens: Number(byId("max-tokens").value),
     overlap_tokens: Number(byId("overlap-tokens").value),
   };
+  if (profile.ocr_mode && pdfOcrApplies(extensions)) {
+    values.ocr_mode = byId("pdf-ocr-mode").value;
+  }
   const same = (key, value) => (key === "extensions"
     ? JSON.stringify([...value].sort()) === JSON.stringify([...profile[key]].sort())
     : value === profile[key]);
@@ -3069,6 +3074,9 @@ function indexingProblem() {
   if (!Number.isInteger(target) || target < 1) return "Target chunk tokens must be a whole number of at least 1.";
   if (!Number.isInteger(most) || most < target) return "Maximum chunk tokens must be at least the target.";
   if (!Number.isInteger(overlap) || overlap < 0 || overlap >= target) return "Overlap tokens must be below the target.";
+  if (profile?.ocr_mode && pdfOcrApplies() && byId("pdf-ocr-mode").value === "force" && !pdfOcrStatus.available) {
+    return "Always use OCR requires the local optional OCR packages and models. Choose Automatic or Disabled, or install the OCR extra.";
+  }
   return "";
 }
 
@@ -3213,6 +3221,7 @@ function showSettings(data) {
   }
   selectionReasonCodes = data.selection_reason_codes;
   profile = data.profile;
+  if (data.pdf_ocr) pdfOcrStatus = data.pdf_ocr;
   savedLLMOverrides = data.llm_settings || {};
   savedLevels = data.effort_levels || {};
   defaultLevels = data.default_effort_levels || defaultLevels;
@@ -3262,12 +3271,70 @@ function showSettings(data) {
 }
 
 /**
+ * Is PDF extraction relevant to the effective source-selection policy?
+ * Direct imports may be accepted outside the profile's ordinary suffixes.
+ * @param extensions Effective edited suffixes, or null to derive them.
+ * @returns Whether to offer project-level PDF processing controls.
+ */
+function pdfOcrApplies(extensions = null) {
+  if (!profile) return false;
+  const accepted = extensions ?? (ready
+    ? [...profile.extensions.filter((suffix) => supportedExtensions.has(suffix)), ...fileTypes()]
+    : projectFileTypes());
+  return accepted.includes(".pdf") || (ready && pdfOcrStatus.selected_pdf_count > 0);
+}
+
+/**
+ * Show local PDF resources and page outcomes without initiating extraction.
+ */
+function showPdfOcrFields() {
+  const applicable = pdfOcrApplies();
+  byId("pdf-ocr-settings").classList.toggle("hidden", !applicable);
+  if (!applicable) return;
+  const mode = byId("pdf-ocr-mode").value;
+  byId("pdf-ocr-description").textContent = {
+    auto: "Recognize scanned pages when needed; keep usable native text.",
+    off: "Extract native selectable text only.",
+    force: "Recognize every PDF page. This can be slower and less accurate than native text extraction.",
+  }[mode] || "";
+  byId("pdf-ocr-availability").textContent = pdfOcrStatus.available
+    ? "Local OCR resources available · RapidOCR, CPU"
+    : "Optional local OCR resources unavailable. Install the OCR extra to recognize scans.";
+  const indexedOcr = ready && profile.ocr_mode !== "off";
+  const diagnostics = indexedOcr ? (pdfOcrStatus.diagnostics || []) : [];
+  const missing = indexedOcr ? (pdfOcrStatus.missing_cache_count || 0) : 0;
+  byId("pdf-ocr-summary").textContent = indexedOcr
+    ? `Current index: ${pdfOcrStatus.recognized_pages || 0} pages recognized in ${pdfOcrStatus.recognized_documents || 0} PDFs.`
+      + (diagnostics.length ? ` ${diagnostics.length} pages have OCR diagnostics.` : "")
+      + (missing ? ` Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "")
+    : "";
+  const list = byId("pdf-ocr-diagnostics");
+  list.replaceChildren();
+  byId("pdf-ocr-details").classList.toggle("hidden", !diagnostics.length);
+  // Keep the settings panel compact even for very large scanned sources.
+  for (const diagnostic of diagnostics.slice(0, 50)) {
+    const item = document.createElement("li");
+    item.textContent = `${diagnostic.path} · Page ${diagnostic.page}: ${diagnostic.message}`;
+    list.append(item);
+  }
+  if (diagnostics.length > 50) {
+    const item = document.createElement("li");
+    item.textContent = `${diagnostics.length - 50} further page diagnostics (see the source-text cache or indexing trace).`;
+    list.append(item);
+  }
+}
+
+/**
  * Show the profile's indexing settings in the Indexing tab.
  */
 function showIndexingFields() {
   byId("extensions").value = profile.extensions.filter((extension) => !supportedExtensions.has(extension)).join(", ");
   for (const key of ["max_file_bytes", "target_tokens", "max_tokens", "overlap_tokens"]) {
     byId(key.replaceAll("_", "-")).value = profile[key] ?? "";
+  }
+  if (profile.ocr_mode) {
+    byId("pdf-ocr-mode").value = profile.ocr_mode;
+    showPdfOcrFields();
   }
   showIndexingCapabilities();
   showMemoryPolicy();
@@ -3294,6 +3361,7 @@ function collectSettings() {
     embedding_mlx: profile.embedding_mlx, embedding_torch: profile.embedding_torch,
     query_format: byId("query-format").value,
     extensions: projectFileTypes(),
+    ocr_mode: byId("pdf-ocr-mode").value,
     max_file_bytes: selectedFileSizeLimit(),
     target_tokens: Number(byId("target-tokens").value),
     max_tokens: Number(byId("max-tokens").value),
@@ -3685,6 +3753,20 @@ function renderWorkspace(paths) {
   const reasons = Object.fromEntries([...skippedSourceFormats].map(
     (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
   ));
+  const diagnostics = pdfOcrStatus.diagnostics || [];
+  const missing = pdfOcrStatus.missing_cache_count || 0;
+  const counts = new Map();
+  for (const page of diagnostics) {
+    counts.set(page.path, (counts.get(page.path) || 0) + 1);
+  }
+  for (const [path, count] of counts) {
+    reasons[`sources/${path}`] = `OCR · ${count} page${count === 1 ? "" : "s"} need attention`;
+  }
+  const warning = byId("pdf-ocr-warning");
+  warning.classList.toggle("hidden", !diagnostics.length && !missing);
+  warning.textContent = (diagnostics.length
+    ? `PDF OCR: ${diagnostics.length} page${diagnostics.length === 1 ? "" : "s"} in ${counts.size} PDF${counts.size === 1 ? "" : "s"} need attention. See Settings → Indexing. ` : "")
+    + (missing ? `Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "");
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
     const files = allFiles(node);
@@ -4583,7 +4665,7 @@ function updateSendButton() {
 function setBusy(value, message = "") {
   busy = value;
   byId("backend").disabled = ready || value;
-  for (const id of ["chat-model", "embedding-model", "query-format"]) byId(id).disabled = value;
+  for (const id of ["chat-model", "embedding-model", "query-format", "pdf-ocr-mode"]) byId(id).disabled = value;
   // Closing Settings is independent of new-project readiness.
   showSetupLock();
   byId("conversation-name").contentEditable = String(!value);
@@ -7929,6 +8011,7 @@ function onEvent(raw) {
     usageTotals = data.usage || usageTotals;
     renderUsage();
     ready = true;
+    if (data.pdf_ocr) pdfOcrStatus = data.pdf_ocr;
     if (data.profile) {
       profile = data.profile;
       byId("query-format").value = profile.query_format;
@@ -8387,6 +8470,12 @@ byId("delete-project").addEventListener("click", deleteOpenProject);
 for (const id of ["extensions", "max-file-bytes", "target-tokens", "max-tokens", "overlap-tokens"]) {
   saveOnEnter(byId(id), saveIndexingEdits);
 }
+byId("extensions").addEventListener("input", showPdfOcrFields);
+rememberValue(byId("pdf-ocr-mode"));
+byId("pdf-ocr-mode").addEventListener("change", async (event) => {
+  await saveIndexingEdits(event);
+  showPdfOcrFields();
+});
 const dropZone = byId("drop-zone");
 dropZone.addEventListener("click", () => bridge?.chooseSources());
 dropZone.addEventListener("dragover", (event) => { event.preventDefault(); dropZone.classList.add("drag-over"); });
@@ -8492,6 +8581,13 @@ byId("project-form").addEventListener("submit", (event) => {
     openModels();
     byId("model-download-status").textContent = "Download the selected models in Settings before preparing the project.";
     return;
+  }
+  if (profile.ocr_mode) {
+    const problem = indexingProblem();
+    if (problem) {
+      openModels();
+      return showError(problem);
+    }
   }
   const cardProblem = sourceCardProblem();
   if (cardProblem) {
