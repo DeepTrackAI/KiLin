@@ -204,6 +204,7 @@ def read_repository_files(
     *,
     as_code: bool = False,
     pdf_ocr_mode: OcrMode = "off",
+    allow_empty_pdfs: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> list[SourceFile]:
     """Read files selected by kilin.repository.scan_repository.
@@ -221,6 +222,9 @@ def read_repository_files(
     pdf_ocr_mode: {"off", "auto", "force"}, optional
         Explicit PDF recognition policy. Defaults to ``"off"`` for direct
         readers. Auto and force retain page metadata with the source text.
+    allow_empty_pdfs: bool, optional
+        Keep unreadable PDFs as empty page records in automatic mode,
+        instead of rejecting them. Defaults to False.
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each selected file is read with ``current`` and ``total``.
         Defaults to ``None``.
@@ -272,6 +276,8 @@ def read_repository_files(
 
     from kilin.sources.extensions._pdf_ocr import OCR_MODES
 
+    if type(allow_empty_pdfs) is not bool:
+        raise ValueError("allow_empty_pdfs must be a boolean.")
     if pdf_ocr_mode not in OCR_MODES:
         raise ValueError(f"Invalid PDF OCR mode: {pdf_ocr_mode!r}")
 
@@ -306,6 +312,7 @@ def read_repository_files(
         if relative_path.suffix.lower() == ".pdf" and pdf_ocr_mode != "off":
             result = extension.read_pdf_with_ocr(
                 target, relative_path, mode=pdf_ocr_mode,
+                allow_empty=allow_empty_pdfs,
             )
             source_file = replace(result.source_file, pdf_pages=result.pages)
         elif reader is not None:

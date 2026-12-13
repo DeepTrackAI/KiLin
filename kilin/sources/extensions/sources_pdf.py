@@ -11,9 +11,10 @@ form-feed separators. Extraction
 turns nonblank pages into units labeled ``Page N``. Line numbers refer to the
 extracted text within a page, not to a stable visual layout in the PDF.
 
-The repository reader does not perform optical character recognition. An
-explicit experimental OCR entry point is provided for local extraction.
-Encrypted files and documents without extractable text are rejected.
+The native-only reader does not perform optical character recognition.
+Project indexing can use the explicit local OCR entry point instead.
+Encrypted files are rejected; automatic project ingestion can retain
+empty page records when text is unavailable.
 Image-only content, equations, columns, and reading order are limited by
 the underlying text extractor.
 
@@ -126,6 +127,7 @@ def read_pdf_with_ocr(
     relative_path: Path,
     *,
     mode: _pdf_ocr.OcrMode = "auto",
+    allow_empty: bool = False,
 ) -> _pdf_ocr.PdfExtraction:
     """Explicitly extract PDF text with optional local page recognition.
 
@@ -138,6 +140,9 @@ def read_pdf_with_ocr(
     mode: {"off", "auto", "force"}, optional
         Preserve native extraction, recognize candidate pages, or replace
         native text on every page, respectively. Defaults to ``"auto"``.
+    allow_empty: bool, optional
+        Preserve empty page records for automatic project ingestion, so
+        an unreadable scan need not block other files. Defaults to False.
 
     Returns
     -------
@@ -152,13 +157,15 @@ def read_pdf_with_ocr(
 
     Notes
     -----
-    This experimental entry point is not called by repository indexing.
+    Project indexing retains the metadata for each extracted page.
     Callers must retain its page metadata when using recognized text.
     Automatic mode preserves native text on OCR failures and records the
     diagnostic. The original PDF is never modified.
 
     """
 
+    if type(allow_empty) is not bool:
+        raise ValueError("allow_empty must be a boolean.")
     if mode not in _pdf_ocr.OCR_MODES:
         raise ValueError(f"Invalid PDF OCR mode: {mode!r}")
     if mode == "force":
@@ -178,7 +185,9 @@ def read_pdf_with_ocr(
         return _pdf_ocr.PdfExtraction(
             _source_file_from_pages(relative_path, pages), metadata
         )
-    if not any(page.strip() for page in pages):
+    if not any(page.strip() for page in pages) and not (
+        mode == "auto" and allow_empty
+    ):
         diagnostic = next(
             (record.diagnostic for record in metadata if record.diagnostic),
             None,
@@ -187,6 +196,10 @@ def read_pdf_with_ocr(
         if diagnostic:
             message += f"; {diagnostic}"
         raise ValueError(message)
+    if mode == "auto" and allow_empty:
+        return _pdf_ocr.PdfExtraction(
+            SourceFile(relative_path, PAGE_BREAK.join(pages)), metadata
+        )
     return _pdf_ocr.PdfExtraction(
         _source_file_from_pages(relative_path, pages), metadata
     )

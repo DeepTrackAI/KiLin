@@ -668,9 +668,12 @@ chunk through persistent indexes and saved evidence, without changing its
 text. OCR-derived chunks are identified by their extraction provenance as
 well as their text and coordinates. Legacy chunks and evidence without page
 records remain readable. Historical OCR previews show saved evidence rather
-than rereading the PDF using the native extractor. Project-wide automatic
-OCR is not yet activated; the project-level and source-card index cache
-policies still require integration.
+than rereading the PDF using the native extractor. Project preparation
+records the effective OCR policy and resource identity; a change confined to
+PDF extraction preserves compatible non-PDF vectors. Reuse also requires
+the cached PDF text for source-reading tools. Scientific-paper card attempts,
+including failures and exclusions, additionally record the digest of their
+PDF chunk representation, separately from the physical source SHA-256.
 
 ### Incremental updates
 

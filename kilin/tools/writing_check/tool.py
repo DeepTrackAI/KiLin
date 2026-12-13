@@ -80,6 +80,7 @@ from kilin.tools import (
 )
 from kilin.retrievals.document_reading import named_paths
 from kilin.source_views import SourcePolicy, SourceScope
+from kilin.sources import SourceFile
 from kilin.tools._shared.choose_document import choose_document
 from kilin.tools._shared.source_access import optional_source_bytes
 from kilin.tools._shared.model_results import (
@@ -114,6 +115,7 @@ from ._document import (
     Document,
     Paragraph,
     read_document,
+    _read_pdf_document,
 )
 from ._followup import (
     ShownFinding,
@@ -333,7 +335,7 @@ def run(
     )
 
     raw = _raw_source(path, context, documents)
-    text, read_as = _source_text(path, raw)
+    text, read_as, cached_pdf = _source_text(path, raw)
     if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
@@ -341,7 +343,8 @@ def run(
             "sources. Select it and refresh the indexes, then ask again.",
             (), summary,
         )
-    document = read_document(read_as, text)
+    document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
+                else read_document(read_as, text))
     document = Document(path, document.sections, document.paragraphs)
 
     scope = _scope(request.question, document, context)
@@ -671,14 +674,15 @@ def _rewrite(
         path = chosen[0]
     summary.update({"document": path.as_posix(), "rewrite_line": line})
     raw = _raw_source(path, context, documents)
-    text, read_as = _source_text(path, raw)
+    text, read_as, cached_pdf = _source_text(path, raw)
     if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
             f"I could not read {path.name} from the project's selected "
             "sources.", (), summary,
         )
-    document = read_document(read_as, text)
+    document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
+                else read_document(read_as, text))
     document = Document(path, document.sections, document.paragraphs)
     target = target_text(document, line, findings, request.question)
     if target is None:
@@ -772,7 +776,8 @@ def _paragraph_evidence(
     -------
     dict[str, object]
         Evidence labelled as raw or extracted text, with its own heading
-        when the parser recognized one. Never infer a physical PDF page.
+        when the parser recognized one. Use recorded physical PDF page
+        metadata and local lines when available, never inferred pages.
 
     """
 
@@ -787,7 +792,15 @@ def _paragraph_evidence(
         "symbol": None, "text": paragraph.source, "cell": None,
         "kind": kind,
     }
-    if paragraph.section is not None:
+    if paragraph.pdf_extraction is not None:
+        page = paragraph.pdf_extraction
+        result.update({
+            "kind": "pdf_page", "page": page.page,
+            "section": f"Page {page.page}", "pdf_extraction": page,
+            "start_line": paragraph.start_line - paragraph.page_line_offset,
+            "end_line": paragraph.end_line - paragraph.page_line_offset,
+        })
+    elif paragraph.section is not None:
         heading = document.sections[paragraph.section]
         result["section"] = heading.title
     return result
@@ -887,7 +900,7 @@ def _source_card(
 
 def _source_text(
     path: Path, services: ToolSourceServices | None,
-) -> tuple[str | None, Path]:
+) -> tuple[str | None, Path, SourceFile | None]:
     """Extract text from verified bytes, not a reopened workspace path.
 
     Parameters
@@ -899,20 +912,29 @@ def _source_text(
 
     Returns
     -------
-    tuple[str | None, pathlib.Path]
-        Extracted text, or None when unavailable, and the suffix used by
-        the document parser (Markdown for Word, plain text for PDF).
+    tuple[str | None, pathlib.Path, SourceFile | None]
+        Extracted text, or None when unavailable; parser suffix; and the
+        verified cached PDF representation when provided by the host.
 
     """
     if services is None:
-        return None, path
+        return None, path, None
+    suffix = path.suffix.lower()
+    if suffix == ".pdf" and services.read_pdf_text is not None:
+        if any(item.path.as_posix() == path.as_posix()
+               and item.reason == "raw_unavailable"
+               for item in services.view.unavailable):
+            return None, path, None
+        cached = services.read_pdf_text(path)
+        if cached is not None:
+            return cached.text, path.with_suffix(".txt"), cached
     data = optional_source_bytes(services, path)
     if data is None:
-        return None, path
-    suffix = path.suffix.lower()
+        return None, path, None
     if suffix not in _READ_BY_EXTENSION:
         text = data.decode("utf-8", errors="replace")
-        return text.replace("\r\n", "\n").replace("\r", "\n"), path
+        return (text.replace("\r\n", "\n").replace("\r", "\n"),
+                path, None)
     try:
         reader = importlib.import_module(
             f"kilin.sources.extensions.sources_{suffix[1:]}"
@@ -924,9 +946,9 @@ def _source_text(
             file.write_bytes(data)
             text = reader.read_source_file(file, path).text
     except (OSError, ValueError, ImportError):
-        return None, path
+        return None, path, None
     kind = ".md" if suffix in _MARKDOWN_AFTER_READING else ".txt"
-    return text, path.with_suffix(kind)
+    return text, path.with_suffix(kind), None
 
 
 def _scope(

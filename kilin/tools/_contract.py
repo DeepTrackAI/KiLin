@@ -134,6 +134,7 @@ from kilin.source_views import (
 
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
+    from kilin.sources import SourceFile
     from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
     from kilin.retrievals import CodeGraph, HybridResult
     from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
@@ -353,6 +354,10 @@ class ToolSourceServices:
     validate: Callable[[], None]
         Reject an operation whose semantic or physical state has changed.
         Call before publishing any derived output.
+    read_pdf_text: Callable[[pathlib.Path], SourceFile | None] | None
+        Optional host service returning indexed PDF text and page metadata
+        after validating the authorized physical file and generation. None
+        denotes native-only reading or a host without this capability.
 
     Notes
     -----
@@ -368,6 +373,7 @@ class ToolSourceServices:
     card: Callable[[Path], Mapping[str, str] | None]
     read_bytes: Callable[[Path], bytes]
     validate: Callable[[], None]
+    read_pdf_text: Callable[[Path], SourceFile | None] | None = None
 
     @property
     def files(self) -> tuple[SourceFileState, ...]:

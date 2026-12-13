@@ -163,6 +163,7 @@ intentionally different from the new-project profile settings.
 
 | Key | Current value | Meaning |
 | --- | --- | --- |
+| `OCR_MODE` | `auto` | Default PDF extraction policy (`off`, `auto`, or `force`). Existing profiles without `[pdf] ocr_mode` use the fixed automatic fallback. |
 | `ALLOW_DOWNLOAD` | `true` | Whether new projects initially permit downloading model files. Must be a JSON boolean. |
 | `TARGET_TOKENS` | `300` | Preferred number of tokens in a new project's source chunks. |
 | `MAX_TOKENS` | `400` | Maximum tokens allowed per chunk for a new project. |
