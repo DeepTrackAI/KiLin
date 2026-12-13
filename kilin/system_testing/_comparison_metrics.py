@@ -294,9 +294,12 @@ def _provenance_overlap(original: list[dict], replayed: list[dict],
 
     Parameters
     ----------
-    original, replayed: list[dict]
-        Passage identities in recorded order. Source-only ranking records
-        do not have a text hash and cannot measure passage agreement.
+    original: list[dict]
+        Passage identities in the original recording. Source-only
+        ranking records cannot measure passage agreement.
+    replayed: list[dict]
+        Passage identities in the replay recording, subject to the
+        same requirements as the original identities.
     structural: bool
         Include all recorded structural metadata in addition to path and
         exact text hash. Otherwise compare only path and exact text hash.
@@ -313,7 +316,19 @@ def _provenance_overlap(original: list[dict], replayed: list[dict],
         return None
 
     def identity(item):
-        """Return the identity at the requested comparison level."""
+        """Return the identity at the requested comparison level.
+
+        Parameters
+        ----------
+        item: dict
+            Recorded passage identity.
+
+        Returns
+        -------
+        tuple
+            Identity fields at the selected provenance level.
+
+        """
         if structural:
             return (*_key(item), item.get("page"), item.get("kind"))
         return item["path"], item["text_sha256"]

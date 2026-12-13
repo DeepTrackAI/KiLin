@@ -1,5 +1,9 @@
 """Test independent structural, content and source passage agreement."""
 
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
 import unittest
 
 from kilin.system_testing._comparison_metrics import (

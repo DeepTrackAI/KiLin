@@ -31,7 +31,19 @@ __all__ = []
 
 
 def validate_interaction_policy(policy: str) -> None:
-    """Reject unsupported replay interaction policies before execution."""
+    """Reject unsupported replay interaction policies before execution.
+
+    Parameters
+    ----------
+    policy: str
+        Requested interaction policy, either strict or diagnostic.
+
+    Raises
+    ------
+    ValueError
+        If the requested policy is unsupported.
+
+    """
     if policy not in ("strict", "diagnostic"):
         raise ValueError("Choose strict or diagnostic interaction policy.")
 
@@ -53,7 +65,14 @@ class InteractionReplay:
     """
 
     def __init__(self, policy: str = "strict") -> None:
-        """Initialize an empty interaction queue."""
+        """Initialize an empty interaction queue.
+
+        Parameters
+        ----------
+        policy: str, optional
+            Interaction policy. Defaults to strict matching.
+
+        """
         validate_interaction_policy(policy)
         self.policy = policy
         self._expected = deque()
@@ -173,7 +192,21 @@ class InteractionReplay:
         self._expected.clear()
 
     def _recorded_command(self, kind: str, live: dict) -> dict:
-        """Match a live prompt with the next recorded semantic response."""
+        """Match a live prompt with the next recorded semantic response.
+
+        Parameters
+        ----------
+        kind: str
+            Live prompt kind, either plan or choice.
+        live: dict
+            Actual live proposal to match.
+
+        Returns
+        -------
+        dict
+            GUI protocol command for the matching recorded response.
+
+        """
         if not self._expected:
             self._fail("Unexpected interaction; no matching user response.")
         prefix, original, decision = self._expected[0]
