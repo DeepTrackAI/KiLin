@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from nbformat import NotebookNode
 
+from ._replay_interactions import validate_interaction_policy
 from .analysis import (
     load_report, save_analysis, event_inventory, _release_measurements,
     _release_rows, _release_totals, _release_agreement_rows,
@@ -517,6 +518,21 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
         elif entry.get("status") == "retained" and row.get("render_requested"):
             add("review", f"notebook.{kind}.retained",
                 "Existing notebook retained; not pre-executed.")
+    execution = (data or {}).get("replay_execution", {})
+    action = row.get("replay_execution") or {}
+    # Retained diagnostics must not be relabeled as strict executions.
+    receipts = [item.get("recorded", item) for item in (action, execution)]
+    if (row.get("interaction_policy") == "diagnostic" or
+            any(item.get("interaction_policy") == "diagnostic"
+                for item in receipts)):
+        add("review", "replay.diagnostic",
+            "Diagnostic replay is not strict release verification.")
+        interventions = next(
+            (item["diagnostic_interventions"] for item in receipts
+             if item.get("diagnostic_interventions")), [])
+        for item in interventions:
+            add("review", "replay.diagnostic_intervention",
+                item["replayed"]["reason"], item["sequence"])
     if data is None:
         return issues
     alignment = data["alignment"]
@@ -525,7 +541,7 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
             inspection.get("status") == "inspection_only" and
             alignment.get("status") == "diverged"):
         add("info", "alignment.inspection", inspection["message"])
-    elif alignment.get("status") != "complete":
+    elif alignment.get("status") not in ("complete", "diagnostic"):
         add("critical", "alignment", alignment.get("reason") or
             alignment.get("status"))
     receipt = data.get("reference_publication", {})
@@ -811,7 +827,7 @@ def group_issues(issues, data):
 
 
 def _compare(original, row, replay, compare, save, overwrite, analysis,
-             evaluation, existing_replay, root):
+             evaluation, existing_replay, root, interaction_policy):
     """Run the KíLín API once per requested stage; isolate failures.
 
     Parameters
@@ -836,6 +852,8 @@ def _compare(original, row, replay, compare, save, overwrite, analysis,
         Existing-replay policy: retain, archive, or error.
     root: pathlib.Path
         Explicit local repository or workspace directory.
+    interaction_policy: str
+        Strict or diagnostic local-model interaction policy.
 
     Returns
     -------
@@ -858,6 +876,7 @@ def _compare(original, row, replay, compare, save, overwrite, analysis,
                 action = experiment.run_replay(
                     destination=destination,
                     existing_replay=existing_replay,
+                    interaction_policy=interaction_policy,
                     archive_directory=root / "_replay_archive",
                     progress=lambda i, n, op: print(i, n, op.kind),
                 )
@@ -909,7 +928,8 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
               overwrite_reports: bool, save_visual_analysis: bool,
               run_notebooks: bool = True, refresh_notebooks: bool = True,
               notebook_timeout: int = 180, evaluation: dict | None = None,
-              existing_replay: str = "retain"
+              existing_replay: str = "retain",
+              interaction_policy: str = "strict"
               ) -> tuple[dict, list[dict]]:
     """Run all requested stages and compile current data and action rows.
 
@@ -952,6 +972,8 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
         Optional comparison embedding-evaluation settings.
     existing_replay: str
         Existing-replay policy: retain, archive, or error.
+    interaction_policy: str, optional
+        Strict by default, or diagnostic local-model plan continuation.
 
     Returns
     -------
@@ -960,6 +982,7 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
         rows.
 
     """
+    validate_interaction_policy(interaction_policy)
     if existing_replay not in ("retain", "archive", "error"):
         raise ValueError(
             "Choose retain, archive, or error for existing replay.")
@@ -981,6 +1004,8 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
         row = {"experiment": original.name, "snapshot": None,
                "replay_status": "not requested", "notebooks": {},
                "existing_replay": existing_replay, "archived_replay": None,
+               "interaction_policy": interaction_policy if run_replay
+               else None,
                "render_requested": run_notebooks, "replay_error": None,
                "comparison_error": None, "save_error": None,
                "analysis_error": None, "snapshot_error": None}
@@ -1000,7 +1025,7 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
             data = _compare(original, row, run_replay, run_comparison,
                             save_reports, overwrite_reports,
                             save_visual_analysis, evaluation or {},
-                            existing_replay, root)
+                            existing_replay, root, interaction_policy)
         except Exception as error:
             row["comparison_error"] = str(error)
         if not run_comparison and run_notebooks:
@@ -1083,6 +1108,8 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
             "blocked" if counts["critical"] else
             "not analyzed" if data is None else
             "saved snapshot" if row["snapshot"] != "current" else
+            "diagnostic" if any(issue["code"] == "replay.diagnostic"
+                                for issue in row["issues"]) else
             "inspection only" if row.get("inspection") else "complete")
         if counts["critical"]:
             row["status"] = "CRITICAL"
@@ -1136,7 +1163,8 @@ def save_batch_summary(directory: Path, rows: list[dict], *,
              f"Current complete comparisons: **{totals['complete']} / "
              f"{len(rows)}**; blocking experiments: **{totals['blocked']}**; "
              f"fresh completed replays: **{totals['fresh']}**; "
-             f"inspection-only comparisons: **{totals['inspection']}**.", ""]
+             f"inspection-only comparisons: **{totals['inspection']}**; ",
+             f"diagnostic comparisons: **{totals['diagnostic']}**.", ""]
     lines += _md_table(("Experiment", "Execution", "Replay", "Operations M/O",
                         "Questions M/O", "Exact answers", "Token F1",
                         "Review groups"), _release_rows(ordered))

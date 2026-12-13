@@ -565,7 +565,7 @@ def _status(data):
     """
     status = data["alignment"].get("status")
     return {"complete": "ok", "invalid_recording": "bad",
-            "diverged": "warn"}.get(status, "muted")
+            "diverged": "warn", "diagnostic": "warn"}.get(status, "muted")
 
 
 def load_report(path: str | Path) -> dict:
@@ -607,7 +607,7 @@ def load_report(path: str | Path) -> dict:
     if any(not isinstance(op, dict) for op in data["operations"]):
         raise ValueError("Invalid operation record.")
     if data["alignment"].get("status") not in (
-            "complete", "diverged", "invalid_recording"):
+            "complete", "diagnostic", "diverged", "invalid_recording"):
         raise ValueError("Unknown alignment status.")
     if not event_inventory(data)["complete"]:
         raise ValueError("Missing or invalid independent event counts; "
@@ -1244,6 +1244,7 @@ def _release_totals(rows, *, include_saved=False):
     return {"complete": execution["complete"],
             "blocked": execution["blocked"],
             "inspection": execution["inspection only"],
+            "diagnostic": execution["diagnostic"],
             "saved": execution["saved snapshot"],
             "fresh": sum(r.get("replay_status") == "completed" for r in rows),
             "review_experiments": sum(bool(_at(r, "issue_counts", "review"))
@@ -1453,6 +1454,7 @@ def batch_overview(reports: dict, errors: dict | None = None,
                   totals["review_experiments"] else "muted"))) + "</div>"
         body += (f'<p>Inspection-only comparisons: '
                  f'{_e(totals["inspection"])}; '
+                 f'diagnostic: {_e(totals["diagnostic"])}; '
                  f'saved snapshots: {_e(totals["saved"])}. A comparison-only '
                  'run does not count as a fresh replay.</p>')
     else:

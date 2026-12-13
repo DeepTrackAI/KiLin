@@ -202,6 +202,35 @@ paths, including empty directories and symbolic links, are refused. Move or
 remove an earlier replay yourself before running another. The package never
 automatically replaces or deletes a workspace.
 
+### Diagnostic interaction replay
+
+Use the managed API to investigate later operations after a changed local
+model confirmation:
+
+```python
+action = experiment.run_replay(existing_replay="archive",
+                               interaction_policy="diagnostic")
+comparison = experiment.compare()
+```
+
+The default interaction policy remains `"strict"`. Diagnostic mode explicitly
+authorizes Continue for unmatched model plans and records unconsumed
+historical responses. An intervention abandons the remaining recorded
+responses for that question; these are never reused for another prompt.
+Unexpected network plans, unmatched option questions, protocol errors,
+source/state mismatches and invalid recordings still stop execution.
+No turn is skipped or fabricated; all existing turn-identity and lifecycle
+checks remain mandatory. A failed replay is retained as before.
+
+A managed replay receipt records the mode, original sequence, abandoned
+proposals and decisions, live prompt, synthetic response and reason for
+each intervention. Comparison relaxes semantic-response matching only at
+those question sequences and only when both recording prefixes exactly
+match the verified diagnostic receipt. A fully aligned diagnostic
+comparison has status `diagnostic`, not `complete`; it cannot certify strict
+release acceptance. Older receipts retain strict comparison behavior.
+Use a fresh strict replay for release verification.
+
 ### Semantic source organization
 
 Complete recordings require creation and lifecycle observations, accepted
