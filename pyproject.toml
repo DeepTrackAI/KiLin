@@ -27,9 +27,15 @@ dependencies = [
     "jinja2==3.1.6",
     "numpy==2.5.2",
     "olefile==0.47",
+    # Local PDF recognition is part of source processing on all supported
+    # platforms. OpenCV 4.14 retains a macOS 14-compatible ARM64 wheel.
+    "onnxruntime==1.31.1",
+    "opencv-python-headless==4.14.0.94",
     "pdfminer-six==20260107",
     "pypdf==6.16.2",
+    "pypdfium2==5.8.0",
     "python-docx==1.2.0",
+    "rapidocr==3.10.0",
 ]
 
 # Install one computation backend for model work; GUI adds only Qt.
@@ -54,12 +60,6 @@ app = [
     "mlx-lm==0.31.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "torch==2.14.0; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "transformers==5.16.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
-]
-# Optional local PDF recognition; not part of the default desktop app.
-ocr = [
-    "rapidocr==3.10.0",
-    "onnxruntime==1.31.1",
-    "pypdfium2==5.8.0",
 ]
 # Extra dependencies for the CodeRAG-Bench evaluation notebooks only.
 bench = [

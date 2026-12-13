@@ -294,7 +294,7 @@ The core configuration key is `ocr_mode`; accepted values are `off`, `auto`,
 and `force`. A saved policy applies to selected PDF files (including direct
 file imports), not to other formats. Switching mode or installing local OCR
 resources causes compatible PDF caches to be refreshed at the next indexing
-operation. Force mode requires the local optional OCR packages and weights.
+operation. Force mode requires a complete local OCR runtime and weights.
 The GUI exposes this setting in Settings → Indexing when PDF sources are
 eligible, including explicitly imported PDFs, and uses the ordinary index
 rebuild confirmation when the policy changes.

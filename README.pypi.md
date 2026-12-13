@@ -69,9 +69,11 @@ kilin-gui
 
 The `app` extra installs the graphical interface and the platform-default
 computation backend (MLX on supported Apple Silicon Macs, PyTorch elsewhere).
-The core package (`kilin==0.1.0b2`) installs neither a model backend nor the
-GUI. The `mlx` and `torch` extras select a backend explicitly, and the `gui`
-extra adds the graphical interface without either backend. See the
+The core package (`kilin==0.1.0b2`) includes local PDF recognition (OCR)
+and its pinned recognition weights, but neither an LLM backend nor the
+GUI. No separate OCR extra is needed. The `mlx` and `torch` extras select
+a backend explicitly, and the `gui` extra adds the graphical interface
+without either backend. See the
 [model-management guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b2/docs/model_management.md) for backend selection.
 
 ### Experimental desktop installers
@@ -85,8 +87,9 @@ Windows 10 or 11. Both installers are built from the tagged source.
 The macOS launcher installs Python 3.12 and dependencies on first launch;
 the Windows installer installs them during setup. The Windows installer
 uses uv's automatic PyTorch backend selection for CUDA or CPU. The pip
-command above does not perform this automatic selection. Model weights
-are obtained separately when requested. **Neither installer is a
+command above does not perform this automatic selection. OCR is installed
+with the core package; language and embedding model weights are obtained
+separately when requested. **Neither installer is a
 production-signed build:** the macOS app is ad-hoc signed and not
 notarized, while the Windows EXE is unsigned. Gatekeeper or Windows SmartScreen may display
 security warnings or block installation. Verify the downloaded files
@@ -149,7 +152,9 @@ On Windows, perform development setup with PowerShell:
 powershell -NoProfile -ExecutionPolicy Bypass -File setup/setup.ps1
 ```
 
-Then run `uv run kilin --gui`. If setup has installed uv and the current
+The normal checkout launch (`uv run kilin --gui`) synchronizes required
+packages after a repository update, including OCR. No additional OCR
+installation command is needed. If setup has installed uv and the current
 terminal cannot find it, open a new terminal or use the full-path launch
 command printed by the setup script. Run the launch command from the
 checkout root. Select the checkout's `.venv` Python

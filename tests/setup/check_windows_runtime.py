@@ -59,11 +59,16 @@ def check_runtime(runtime: Path, manifest: Path) -> None:
             f"distribution={distribution.version!r}, manifest={expected!r}"
         )
 
+    import cv2
+    import onnxruntime
+    import pypdfium2
     import PySide6
+    import rapidocr
     import torch
     import transformers
 
-    for module in (PySide6, torch, transformers):
+    for module in (cv2, onnxruntime, pypdfium2, PySide6, rapidocr,
+                   torch, transformers):
         origin = Path(module.__file__).resolve()
         if not origin.is_relative_to(runtime):
             raise AssertionError(f"{module.__name__} imported from {origin}")

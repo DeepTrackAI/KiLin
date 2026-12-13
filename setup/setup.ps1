@@ -28,7 +28,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Backend check failed. See the error above." }
 
     Write-Host "Setup complete. The project environment is in .venv"
-    Write-Host "No model weights were downloaded."
+    Write-Host "No language or embedding model weights were downloaded."
     # Setup cannot change the calling terminal's PATH, so provide a
     # command that works without updating the terminal configuration.
     if (-not $uvFound) {

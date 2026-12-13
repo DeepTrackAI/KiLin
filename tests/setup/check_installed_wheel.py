@@ -12,7 +12,7 @@ optional backends or Qt.
 
 from __future__ import annotations
 
-from importlib import metadata, resources
+from importlib import import_module, metadata, resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 import subprocess
@@ -112,6 +112,45 @@ def _check_core_thinking_switch() -> None:
             raise AssertionError(f"Core inspection must not import {name}")
 
 
+def _check_core_ocr(requirements: list[str]) -> None:
+    """Verify standard installation and lazy loading of local recognition.
+
+    Parameters
+    ----------
+    requirements : list[str]
+        Installed KíLín distribution requirements from wheel metadata.
+
+    Raises
+    ------
+    AssertionError
+        If a required OCR package is extra-only, the OCR runtime was loaded
+        during core import, or the pinned model resources are incomplete.
+    ImportError
+        If a required OCR runtime cannot be imported.
+
+    """
+
+    modules = {
+        "onnxruntime": "onnxruntime",
+        "opencv-python-headless": "cv2",
+        "pypdfium2": "pypdfium2",
+        "rapidocr": "rapidocr",
+    }
+    core = [item.lower() for item in requirements if ";" not in item]
+    for package, module in modules.items():
+        if not any(item.startswith(f"{package}==") for item in core):
+            raise AssertionError(f"{package} must be a core dependency")
+        if module in sys.modules:
+            raise AssertionError(f"Core inspection must not import {module}")
+    for module in modules.values():
+        import_module(module)
+
+    from kilin.sources.extensions import _pdf_ocr
+
+    if not _pdf_ocr._ocr_available():
+        raise AssertionError("Installed OCR resources are incomplete")
+
+
 def check_installed_package() -> None:
     """Validate the installed distribution and its resource inventory.
 
@@ -187,6 +226,7 @@ def check_installed_package() -> None:
     if not gui.is_file():
         raise AssertionError("The kilin-gui script was not installed")
     requirements = metadata.requires("kilin") or []
+    _check_core_ocr(requirements)
     jinja = [item.lower() for item in requirements
              if item.lower().startswith("jinja2")]
     if jinja != ["jinja2==3.1.6"]:

@@ -109,10 +109,10 @@ reader if one exists. Other inputs are decoded as UTF-8. Binary content is
 not automatically made readable by giving it a textual suffix. The PDF
 reader uses two required package dependencies: `pypdf` opens the PDF,
 checks encryption, counts pages and supplies fallback text; `pdfminer-six`
-provides the primary layout-aware extraction. Invalid, encrypted or entirely
-textless PDFs are rejected. Ordinary repository reading does not run OCR.
-An explicit local OCR extraction API is available for evaluation; see
-[PDF OCR](#pdf-ocr).
+provides the primary layout-aware extraction. Invalid and encrypted PDFs
+are rejected. The native-only reader rejects entirely textless PDFs; project
+indexing can recognize scanned pages automatically. Ordinary repository
+reading remains native-only by default; see [PDF OCR](#pdf-ocr).
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
 lines, and each table row becomes one line of cells separated by ` | `.
@@ -140,7 +140,7 @@ It does **not execute source files or notebook cells**.
 | `sources_m.py` | MATLAB declaration/section patterns in text |
 | `sources_md.py` | ATX Markdown headings and sections |
 | `sources_ipynb.py` | Notebook JSON, code/Markdown cell text and cell coordinates |
-| `sources_pdf.py` | Page-oriented selectable PDF text; page/section coordinates |
+| `sources_pdf.py` | Native and recognized PDF page text; physical page/section coordinates |
 | `sources_docx.py` | Word body text in reading order; Markdown heading sections |
 | `sources_doc.py` | Old Word 97-2003 body text in reading order; no headings |
 | `sources_html.py` | HTML page text with heading sections; as code, source markup split at main HTML elements |
@@ -227,9 +227,9 @@ coverage is in [bibliography eligibility tests](../tests/kilin/test__bibliograph
 
 The implementation uses the actual suffix-to-reader dispatch in
 `sources/sources.py` and its `extensions/` directory. An unsupported suffix
-may be decoded as text, but it is not thereby semantically parsed. PDF image
-OCR, exhaustive language parsers and executing notebooks are **not**
-implicit features of this pipeline.
+may be decoded as text, but it is not thereby semantically parsed. PDF OCR
+is governed by the explicit extraction policy. Exhaustive language parsing
+and executing notebooks are **not** features of this pipeline.
 
 **Coordinate conventions:** `Chunk.start_line`/`end_line` are one-based
 inclusive and refer to the source unit's coordinate system, not necessarily
@@ -324,17 +324,18 @@ no reader should execute notebook or source code to obtain text.
 ## PDF OCR
 
 The PDF extension provides local recognition during project indexing, as
-well as a standalone explicit extraction entry point.
-Install the optional OCR dependencies into a Python 3.12 environment:
+well as a standalone explicit extraction entry point. PDFium, RapidOCR,
+ONNX Runtime and headless OpenCV are installed with the core package, also
+when using the desktop installers or the normal checkout setup. A normal
+checkout launch synchronizes these requirements after an update. OCR is
+optional to use, not a separately installed extra; recognition is initialized
+lazily and never installs dependencies while reading sources.
 
-```bash
-pip install -e ".[ocr]"
-```
-
-This extra is not included in the desktop app. The currently locked OpenCV
-macOS wheels require macOS 15 or later; optional OCR on macOS 14 has not
-been validated. The adapter renders candidate pages with PDFium and uses
-RapidOCR 3.10.0 with ONNX Runtime CPU inference.
+The adapter renders candidate pages with PDFium and uses RapidOCR 3.10.0
+with ONNX Runtime CPU inference. OpenCV is pinned to 4.14.0.94 to retain a
+macOS 14-compatible Apple Silicon wheel and satisfy the existing NumPy
+requirement. This preserves the installer support target; wheel availability
+alone does not establish runtime compatibility.
 The pinned bundled PP-OCRv6 detector and recognizer and PP-OCRv4 orientation
 classifier are validated against their published SHA-256 checksums. Missing
 or corrupt models are reported, not downloaded. The recognition model must
@@ -396,9 +397,10 @@ stale or malformed PDF cache records. Other source types keep their existing
 cache identity.
 
 Project indexing applies `[pdf] ocr_mode`, defaulting to `auto` even for
-existing profiles without this optional setting. Installing OCR after a scan
-was indexed changes the extraction identity. The next synchronization reads
-that PDF again and updates derived indexes without re-embedding unrelated
+existing profiles without this optional setting. Installing, upgrading or
+repairing the local OCR runtime changes the extraction identity when its
+recorded resources differ. The next synchronization reads affected PDFs
+again and updates derived indexes without re-embedding unrelated
 files. Unchanged PDFs reuse their cached recognition. No tool or question
 initiates recognition. Reference checking combines indexed recognized pages
 with native column-ordered text when available; superscript glyph geometry

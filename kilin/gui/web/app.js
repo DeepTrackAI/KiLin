@@ -3075,7 +3075,7 @@ function indexingProblem() {
   if (!Number.isInteger(most) || most < target) return "Maximum chunk tokens must be at least the target.";
   if (!Number.isInteger(overlap) || overlap < 0 || overlap >= target) return "Overlap tokens must be below the target.";
   if (profile?.ocr_mode && pdfOcrApplies() && byId("pdf-ocr-mode").value === "force" && !pdfOcrStatus.available) {
-    return "Always use OCR requires the local optional OCR packages and models. Choose Automatic or Disabled, or install the OCR extra.";
+    return "Always use OCR requires a working local OCR runtime. Repair the KíLín installation or choose Automatic or Disabled.";
   }
   return "";
 }
@@ -3299,7 +3299,7 @@ function showPdfOcrFields() {
   }[mode] || "";
   byId("pdf-ocr-availability").textContent = pdfOcrStatus.available
     ? "Local OCR resources available · RapidOCR, CPU"
-    : "Optional local OCR resources unavailable. Install the OCR extra to recognize scans.";
+    : "Local OCR resources unavailable. Repair or update the KíLín installation to recognize scans.";
   const indexedOcr = ready && profile.ocr_mode !== "off";
   const diagnostics = indexedOcr ? (pdfOcrStatus.diagnostics || []) : [];
   const missing = indexedOcr ? (pdfOcrStatus.missing_cache_count || 0) : 0;

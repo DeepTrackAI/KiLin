@@ -347,7 +347,7 @@ def _ocr_environment_identity() -> dict[str, object]:
 
 
 def _ocr_available() -> bool:
-    """Check whether the optional packages and pinned weights are present.
+    """Check whether the local OCR packages and pinned weights are present.
 
     Returns
     -------
@@ -544,7 +544,7 @@ def _recognize_pages(
             index + 1, records[index].method, diagnostic=message
         )
 
-    # No ordinary PDF read imports optional OCR dependencies. Hold the lock
+    # No ordinary PDF read imports the OCR runtime. Hold the lock
     # across document and page lifetimes, including cleanup on failure.
     with _PDFIUM_LOCK:
         try:
