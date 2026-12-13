@@ -5573,8 +5573,8 @@ function mathNode(tex, source, display) {
  * Render model text as Markdown using DOM nodes only, never HTML parsing.
  *
  * Supports headings, paragraphs, bullet and numbered lists, block quotes,
- * fenced code, rules, tables, and inline bold, italics, and code. Plain
- * text simply becomes paragraphs.
+ * fenced code, rules, tables, and inline bold, italics, code and explicit
+ * line breaks. Plain text simply becomes paragraphs.
  *
  * @param host Element that receives the blocks.
  * @param text Model output without thinking text.
@@ -5716,8 +5716,8 @@ function renderMarkdown(host, text, linkCitation = null) {
 // external https links such as [text](https://…), citation markers such as
 // [1] or [2, 3], and maths: $$…$$, \(…\), or $…$ with no space just inside,
 // so prices such as "$5 and $10" stay text. Groups: 1 code, 2 bold,
-// 3 italics, 4 link, 5 citation, 6 maths.
-const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))/g;
+// 3 italics, 4 link, 5 citation, 6 maths, 7 explicit line break.
+const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))|((?<!\\)<[bB][rR][ \t]*\/?>)/g;
 
 /**
  * Render escaped inline Markdown and optionally link evidence citations.
@@ -5770,6 +5770,9 @@ function appendInlineMarkdown(element, text, linkCitation) {
       } else {
         element.append(match[4]);
       }
+    } else if (match[7]) {
+      // Recognize only the attribute-free break tag, never arbitrary HTML.
+      element.append(before, document.createElement("br"));
     } else {
       const link = linkCitation ? linkCitation(match[5]) : null;
       // A linked citation sits right after its claim.
