@@ -696,10 +696,18 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
                 add("review", "citation.unresolved",
                     f"{side}: {citations[f'{side}_unresolved']}", seq)
         for name, item in (("evidence", evidence), ("citation", citations)):
-            jaccard = (item.get("overlap") or {}).get("jaccard")
-            if type(jaccard) in (int, float) and jaccard < 1:
-                add("review", f"{name}.difference",
-                    f"Exact passage overlap: {jaccard:.4f}", seq)
+            overlap = item.get("overlap") or {}
+            structural = overlap.get("structural_jaccard",
+                                     overlap.get("jaccard"))
+            if type(structural) in (int, float) and structural < 1:
+                detail = f"Structural passage overlap: {structural:.4f}"
+                if "structural_jaccard" not in overlap:
+                    detail = f"Legacy passage overlap: {structural:.4f}"
+                for level in ("content", "source"):
+                    value = overlap.get(f"{level}_jaccard")
+                    if type(value) in (int, float):
+                        detail += f"; {level}: {value:.4f}"
+                add("review", f"{name}.difference", detail, seq)
         if (question.get("answer") or {}).get("normalized_equal") is False:
             add("info", "answer.difference", "Visible answers differ.", seq)
     for directory, inventory in data.get("files", {}).items():
@@ -1053,7 +1061,11 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
                 row["questions"] = questions
                 row["release_measurements"] = _release_measurements(data)
                 for metric in ("token_f1", "embedding_cosine",
-                               "evidence_jaccard", "citation_jaccard"):
+                               "evidence_jaccard", "citation_jaccard",
+                               *(f"{category}_{level}_jaccard"
+                                 for category in ("evidence", "citation")
+                                 for level in ("structural", "content",
+                                               "source"))):
                     row[metric] = data["summary"].get(metric)
                 # Ensure the snapshot is serializable before exposing it
                 # to either notebook or the compiled dashboard.

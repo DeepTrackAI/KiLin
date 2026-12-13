@@ -55,6 +55,14 @@ METRICS = (
     ("evidence_jaccard", "Evidence Jaccard"),
     ("citation_jaccard", "Citation Jaccard"),
 )
+PROVENANCE_METRICS = (
+    ("evidence_structural_jaccard", "Evidence structural Jaccard"),
+    ("evidence_content_jaccard", "Evidence content Jaccard"),
+    ("evidence_source_jaccard", "Evidence source Jaccard"),
+    ("citation_structural_jaccard", "Citation structural Jaccard"),
+    ("citation_content_jaccard", "Citation content Jaccard"),
+    ("citation_source_jaccard", "Citation source Jaccard"),
+)
 SUFFIX = "_comparison.json"
 
 # Scope every selector to the report. Jupyter's theme variables allow the
@@ -833,7 +841,7 @@ def overview(data: dict) -> str:
     body += _card("Matched questions", s.get("questions"),
                   f'{_format(s.get("exact_answers"))} exact saved answers')
     body += _card("Settings differences", diffs, "Matched operations")
-    for key, label in METRICS:
+    for key, label in (*METRICS, *PROVENANCE_METRICS):
         metric = _dict(s.get(key))
         body += _card(label, _metric_value(metric.get("mean")),
                       f'{_format(metric.get("available"))}/'
@@ -1132,6 +1140,16 @@ def _release_measurements(data: dict) -> dict:
                         ("citation_jaccard", "Resolved citation agreement")):
         index = 2 if name == "evidence_jaccard" else 3
         values = [_question_metrics(op)[index] for op in questions]
+        agreement[label] = _flag_counts(
+            v == 1 if _number(v) is not None else None for v in values)
+    for key, label in PROVENANCE_METRICS:
+        if key not in summary:
+            continue
+        category, metric = key.split("_", 1)
+        path = ("question", "evidence")
+        if category == "citation":
+            path += ("citations",)
+        values = [_at(op, *path, "overlap", metric) for op in questions]
         agreement[label] = _flag_counts(
             v == 1 if _number(v) is not None else None for v in values)
     model = _dict(summary.get("model_reproducibility"))
@@ -1534,7 +1552,7 @@ def batch_overview(reports: dict, errors: dict | None = None,
             table = _table(("Metric", "Mean", "Available", "Total"), [
                 (label, _metric_value(_at(summary, key, "mean")),
                  _at(summary, key, "available"), _at(summary, key, "total"))
-                for key, label in METRICS])
+                for key, label in (*METRICS, *PROVENANCE_METRICS)])
             duration = _dict(summary.get("paired_command_duration_ms"))
             table += (f'<p>Paired command duration: '
                       f'{_e(_seconds(duration.get("original")))} / '
@@ -1704,10 +1722,11 @@ def _passages(items):
         return "<p>Unavailable.</p>"
     if not items:
         return "<p>No recorded passages.</p>"
-    return _table(("Rank", "Source", "Start", "End", "Section / symbol / cell",
-                   "Text SHA-256"), [
+    return _table(("Rank", "Source", "Start", "End",
+                   "Section / symbol / cell / page / kind", "Text SHA-256"), [
         (i, x.get("path"), x.get("start_line"), x.get("end_line"),
-         " / ".join(_format(x[k]) for k in ("section", "symbol", "cell")
+         " / ".join(f"{k}: {_format(x[k])}" for k in
+                    ("section", "symbol", "cell", "page", "kind")
                     if x.get(k) is not None), x.get("text_sha256"))
         for i, x in enumerate(items, 1)])
 
@@ -1740,6 +1759,11 @@ def _evidence(q):
     body += ('<p class="ks-caption">Citation resolution is syntactic, not '
              'verification of scientific support. Empty evidence unions '
              'have unavailable overlap.</p>')
+    body += _table(("Jaccard level", "Evidence", "Resolved citations"), [
+        (level.capitalize(), _at(evidence, "overlap", f"{level}_jaccard"),
+         _at(citations, "overlap", f"{level}_jaccard"))
+        for level in ("structural", "content", "source")
+    ])
     body += _section("Evidence and citation overlap details", _raw({
         "evidence": evidence.get("overlap"),
         "citations": citations.get("overlap")}))
@@ -2299,7 +2323,8 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
             (label, _metric_value(_at(summary, key, "mean")),
              f'{_format(_at(summary, key, "available"))}/'
              f'{_format(_at(summary, key, "total"))}',
-             _md_bar(_at(summary, key, "mean"))) for key, label in METRICS])
+             _md_bar(_at(summary, key, "mean")))
+            for key, label in (*METRICS, *PROVENANCE_METRICS)])
     lines += ["Missing values are not zeros. Negative cosine values are "
               "shown numerically without a nonnegative bar.", "",
               "## Questions", ""]

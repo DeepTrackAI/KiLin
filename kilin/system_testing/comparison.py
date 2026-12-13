@@ -717,6 +717,16 @@ def _aggregate(operations: list[dict]) -> dict:
         "citation_jaccard": [q["evidence"]["citations"]["overlap"]["jaccard"]
                              if q["evidence"] else None for q in questions],
     }
+    for level in ("structural", "content", "source"):
+        metric = f"{level}_jaccard"
+        values[f"evidence_{metric}"] = [
+            q["evidence"]["overlap"].get(metric)
+            if q["evidence"] else None for q in questions
+        ]
+        values[f"citation_{metric}"] = [
+            q["evidence"]["citations"]["overlap"].get(metric)
+            if q["evidence"] else None for q in questions
+        ]
     result = {"questions": len(questions), "exact_answers": sum(
         q["answer"]["exact_equal"] for q in questions),
         "normalized_equal_answers": sum(q["answer"]["normalized_equal"]

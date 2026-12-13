@@ -401,14 +401,23 @@ is counted once, including when its turn is inherited in multiple branches.
   model thinking blocks, applies Unicode NFC and collapses whitespace, but
   retains case, punctuation and numbered citations. Empty pairs are not
   assigned an invented similarity.
-- Evidence: Jaccard overlap of exact passages, source-file overlap, common
-  rank-prefix overlap, and mean absolute rank displacement of shared items.
-  Exact passage identity uses managed relative paths, line coordinates,
-  available symbol/section/cell metadata and text SHA-256. Scores and
-  generated chunk identifiers are not identities. Source-ranking channels
-  use source paths rather than passages. Ranking occurrences are paired by
-  recorded channel and ordinal, a descriptive comparison rather than proof
-  that the changed pipeline issued semantically identical searches.
+- Evidence and resolved citations: three set Jaccard similarities are
+  reported independently. Structural agreement compares managed relative
+  paths, exact text SHA-256, line coordinates, symbol, section, cell, page
+  and kind. Missing metadata is not inferred or wildcarded. Content
+  agreement compares only managed relative path and exact text hash;
+  repeated identical text in the same file may collapse into one item.
+  Source agreement compares only managed relative paths. Empty unions
+  are unavailable; one empty side and one nonempty side give zero.
+  Matching content does not establish matching physical locations.
+  The historical `jaccard`, rank-prefix and mean absolute rank displacement
+  metrics retain their original identity (without page and kind) for
+  compatibility. Scores and generated chunk identifiers are excluded.
+  Source-only rankings have unavailable structural and content metrics.
+  Ranking occurrences are paired by channel and ordinal, not assumed
+  to describe identical searches. Older reports remain readable without
+  inventing new aggregate metrics; recompute from retained recordings
+  to obtain all three levels.
 - Citations: numbered bracket citations are resolved against each saved
   evidence list, so renumbering alone does not imply changed evidence. The
   parser reports unresolved references and is syntactic; it does not check
