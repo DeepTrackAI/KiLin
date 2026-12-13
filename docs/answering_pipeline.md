@@ -556,11 +556,23 @@ thinking calls terminated by the output limit.
 Prose citations such as `[source 3]` are normalized to `[3]` in streamed
 and saved answers without rewriting inline or fenced Markdown code examples.
 After output normalization, `_invalid_citations()` checks whether cited
-numeric identifiers correspond to supplied evidence. Invalid references are recorded
-in turn parameters. This is a **diagnostic**, not semantic verification of
-scientific claims, and it does not trigger a second generation attempt or
-auto-correction of the text. An answer may contain unsupported or mistaken
-claims even if all citation indices resolve.
+numeric identifiers correspond to supplied evidence. Invalid references are
+recorded in turn parameters. Bare prose placeholders such as `[source]`,
+`[sources]` and `[src]` are counted separately in
+`unresolved_citation_placeholders` when present. The placeholder check
+excludes ordinary Markdown code and links, including escaped brackets.
+These are **diagnostics**, not semantic verification of scientific claims;
+neither triggers another generation or auto-correction of the text.
+An answer may contain unsupported claims even if all citation IDs resolve.
+
+Historical assistant messages, including retrieved memories and router
+summaries, enter model context without turn-local prose citation labels.
+No neutral citation placeholder is inserted. Literal code and common
+Markdown links remain intact, and user questions, saved answers and their
+evidence are not edited. Only verified evidence reused in the current
+answer receives current citation numbers. Plain bracketed numbers in prose
+are interpreted as citation syntax; use code spans or escaped brackets
+for literal numeric expressions.
 
 To prevent the most common invalid citation, the evidence prompt names the
 valid evidence numbers and says that bracketed numbers inside the evidence

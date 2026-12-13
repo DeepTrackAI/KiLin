@@ -205,12 +205,27 @@ class TestConversationMemoryRetrieval(unittest.TestCase):
         self.assertEqual(prompt.count("[1]"),
                          _answer_prompt(question, source).count("[1]"))
 
+    def test_memory_keeps_user_text_and_saved_assistant_text(self):
+        question = "What does [31] refer to?"
+        answer = "It is discussed [31]. More [source]."
+        hits = (
+            MemoryHit(self.records[0], question, 0.9, 0.95),
+            MemoryHit(self.records[1], answer, 0.9, 0.95),
+        )
+        rendered = render_memory_hits(hits)
+        self.assertIn(question, rendered)
+        self.assertIn("It is discussed. More.", rendered)
+        self.assertNotIn("[source]", rendered)
+        self.assertEqual(hits[1].text, answer)
+
     def test_liked_memory_cannot_create_new_evidence_citation(self):
         hits = (MemoryHit(self.records[1], "As established in [31]", 0.9,
                           0.95),)
         prompt = _answer_prompt("Is it established?", (), memory_hits=hits)
         self.assertIn("historical", prompt)
         self.assertIn("Do not invent source citations", prompt)
-        self.assertIn("[31]", prompt)
+        self.assertNotIn("[31]", prompt)
+        self.assertIn("As established in", prompt)
+        self.assertEqual(hits[0].text, "As established in [31]")
         self.assertNotIn("Evidence:", prompt)
         self.assertEqual(_invalid_citations("[31]", ()), (31,))
