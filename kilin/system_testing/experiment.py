@@ -101,6 +101,7 @@ class Experiment:
     def replay(
         self, destination: str | Path | None = None, *,
         progress: ProgressCallback | None = None,
+        interaction_policy: str = "strict",
     ) -> ReplayResult:
         """Execute the validated reference in a new sibling workspace.
 
@@ -112,6 +113,9 @@ class Experiment:
         progress: ProgressCallback | None, optional
             Called before each operation with index, total, and the
             original TimelineOperation. Defaults to None.
+        interaction_policy: str, optional
+            Strict or diagnostic local-model interaction policy. Use
+            run_replay for a durable diagnostic execution receipt.
 
         Returns
         -------
@@ -125,13 +129,15 @@ class Experiment:
         ReplayError and leaves the partial workspace available for inspection.
 
         """
-        return replay(self, destination, progress=progress)
+        return replay(self, destination, progress=progress,
+                      interaction_policy=interaction_policy)
 
     def run_replay(
         self, destination: str | Path | None = None, *,
         existing_replay: str = "retain",
         archive_directory: str | Path | None = None,
         progress: ProgressCallback | None = None,
+        interaction_policy: str = "strict",
     ) -> ManagedReplay:
         """Manage a fresh or retained replay with explicit provenance.
 
@@ -147,6 +153,9 @@ class Experiment:
             ``_replay_archive`` beside the discovery directory.
         progress: ProgressCallback or None, optional
             Progress callback for a new replay.
+        interaction_policy: str, optional
+            Strict (default), or diagnostic local-model plan continuation.
+            Diagnostic runs are not strict regression passes.
 
         Returns
         -------
@@ -156,7 +165,8 @@ class Experiment:
         """
         return run_replay(self, destination, existing_replay=existing_replay,
                           archive_directory=archive_directory,
-                          progress=progress)
+                          progress=progress,
+                          interaction_policy=interaction_policy)
 
     def compare(
         self, destination: str | Path | None = None, *,

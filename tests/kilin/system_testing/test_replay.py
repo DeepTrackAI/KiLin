@@ -29,6 +29,31 @@ from tests.kilin.system_testing._replay_support import ReplayFixture
 class TestReplay(ReplayFixture):
     """Reproduce actual engine recordings, including user decisions."""
 
+    def test_diagnostic_plan_continues_and_aligns_later_questions(self):
+        self.fixture._ask("First")
+        self.fixture._ask("Second")
+        self.engine.close()
+        reference = self.original.assertValid()
+        original = experiment_tests._snapshot(self.experiment.workspace)
+        with self._model("diagnostic_plan"):
+            action = self.experiment.run_replay(
+                interaction_policy="diagnostic")
+        self.assertEqual(action.status, "completed", action)
+        self.assertEqual(action.completed_operations,
+                         len(reference.operations))
+        receipt = action.provenance["recorded"]
+        self.assertEqual(receipt["interaction_policy"], "diagnostic")
+        intervention, = receipt["diagnostic_interventions"]
+        self.assertEqual(intervention["field"], "interaction.diagnostic")
+        self.assertEqual(intervention["replayed"]["response"]["choice"],
+                         "continue")
+        comparison = self.experiment.compare()
+        self.assertFalse(comparison.complete)
+        self.assertEqual(comparison.data["alignment"]["status"], "diagnostic")
+        self.assertEqual(comparison.data["summary"]["questions"], 2)
+        self.assertEqual(original, experiment_tests._snapshot(
+            self.experiment.workspace))
+
     def test_semantic_replay_uses_each_historical_state(self):
         self.fixture._ask("Before edits")
         preview = self._semantic("preview", edits=[
