@@ -291,8 +291,12 @@ inherit the exact scope; the host rejects scope changes. Query embeddings
 are reused across views within one run. Raw views cannot rank or retrieve
 passages. Cards are available only for eligible independent anchors, and
 lookup-only members are not document ranking evidence. `read_bytes` verifies the captured
-content digest and existing workspace containment. Validate before saving
-derived output. Changed operation identities cause an explicit conflict.
+content digest and existing workspace containment. The optional
+`read_pdf_text(path)` service exposes the verified cached text and page
+records for an OCR-aware PDF generation, or None for native-only indexes.
+It never initiates recognition; incompatible cached text requires a source
+refresh. Hosts without the optional callback remain supported. Validate
+before saving derived output. Changed operation identities cause an explicit conflict.
 
 Tools may declare `source_policies(settings)` on their descriptor;
 `check_source_ids` validates arrays of distinct identifiers, and

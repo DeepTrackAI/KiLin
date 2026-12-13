@@ -45,6 +45,8 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from typing import ContextManager
 from pathlib import Path
+from hashlib import sha256
+import json
 from typing import Final
 
 from kilin.chunking import Chunk
@@ -175,6 +177,19 @@ def reconcile_source_cards(
         if not isinstance(digest, str) or len(digest) != 64:
             raise ValueError("Source-card manifest has no source digest.")
         hashes[Path(name)] = digest
+    by_path: dict[Path, list[Chunk]] = {}
+    for chunk in chunks:
+        by_path.setdefault(chunk.path, []).append(chunk)
+    # Chunk identities incorporate text, coordinates and OCR provenance.
+    # Include the empty sequence so failed or excluded scans are retried
+    # if recognition later produces passages without changing the file.
+    extraction_hashes = {
+        path: sha256(json.dumps(
+            [chunk.identifier for chunk in by_path.get(path, ())],
+            separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        for path in hashes if path.suffix.lower() == ".pdf"
+    }
     sources = describe_sources(tuple(sorted(hashes)), chunks, titles=titles)
     kinds = select_source_card_kinds(
         sources, policy, read_source_card_overrides(project.root)
@@ -194,11 +209,9 @@ def reconcile_source_cards(
         sources, hashes, kinds, chunks, SOURCE_CARD_KINDS,
         generation_model_id=settings.model_id,
         generation_settings=settings.fingerprint(),
+        extraction_hashes=extraction_hashes,
     )
     records = list(plan.reused)
-    by_path: dict[Path, list[Chunk]] = {}
-    for chunk in chunks:
-        by_path.setdefault(chunk.path, []).append(chunk)
     pending = plan.pending if policy.automatic or force_regenerate else ()
     if pending:
         guard = (
@@ -244,6 +257,7 @@ def reconcile_source_cards(
                             result, hashes[path], kind.schema_version,
                             kind.validation_version, settings.model_id,
                             settings.fingerprint(),
+                            extraction_sha256=extraction_hashes.get(path),
                         ))
                         if progress is not None:
                             progress(number, len(pending))
@@ -267,6 +281,7 @@ def reconcile_source_cards(
                         hashes[path], kind.schema_version,
                         kind.validation_version, settings.model_id,
                         settings.fingerprint(),
+                        extraction_sha256=extraction_hashes.get(path),
                     ))
                     if progress is not None:
                         progress(number, len(pending))
@@ -275,6 +290,7 @@ def reconcile_source_cards(
             record.result.path.as_posix(), record.result.kind
         )),
         sources, chunks, hashes, SOURCE_CARD_KINDS,
+        extraction_hashes=extraction_hashes,
     )
     if cards != previous:
         save_source_cards(cards, cards_file)

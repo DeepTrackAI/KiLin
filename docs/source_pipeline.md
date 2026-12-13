@@ -112,7 +112,7 @@ checks encryption, counts pages and supplies fallback text; `pdfminer-six`
 provides the primary layout-aware extraction. Invalid, encrypted or entirely
 textless PDFs are rejected. Ordinary repository reading does not run OCR.
 An explicit local OCR extraction API is available for evaluation; see
-[Experimental PDF OCR](#experimental-pdf-ocr).
+[PDF OCR](#pdf-ocr).
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
 lines, and each table row becomes one line of cells separated by ` | `.
@@ -321,9 +321,10 @@ checks reason-code independence from human-readable wording. Real malformed
 PDFs and optional readers may require additional format-specific fixtures;
 no reader should execute notebook or source code to obtain text.
 
-## Experimental PDF OCR
+## PDF OCR
 
-The PDF extension provides a standalone, opt-in extraction entry point.
+The PDF extension provides local recognition during project indexing, as
+well as a standalone explicit extraction entry point.
 Install the optional OCR dependencies into a Python 3.12 environment:
 
 ```bash
@@ -358,8 +359,10 @@ or severely corrupted native text and recognize candidate pages), and
 `force` (recognize all pages, without extracting native glyph text or falling
 back to native text). Auto
 mode keeps usable native text, preserves blank pages and records recognition
-failures without discarding existing native text. A wholly unreadable PDF
-raises an error. Force mode raises on recognition errors; pages with no
+failures without discarding existing native text. The standalone reader
+rejects a wholly unreadable PDF; automatic project ingestion retains an
+empty representation and page diagnostics so other sources can be indexed.
+Force mode raises on recognition errors; pages with no
 recognized text remain empty. Page records remain aligned with the physical
 page separators. OCR-derived text carries the engine version, model identity,
 effective rendering resolution and available line-recognition confidence.
@@ -386,10 +389,18 @@ OCR preparation reuses compatible cached text and page metadata, and rejects
 stale or malformed PDF cache records. Other source types keep their existing
 cache identity.
 
-This is the foundation for project-wide OCR integration. Normal project
-indexing still uses native PDF extraction. Project policy, retrieval and
-source-card index invalidation, independent document-reading tools and GUI
-activation must be integrated before OCR is enabled by default.
+Project indexing applies `[pdf] ocr_mode`, defaulting to `auto` even for
+existing profiles without this optional setting. Installing OCR after a scan
+was indexed changes the extraction identity. The next synchronization reads
+that PDF again and updates derived indexes without re-embedding unrelated
+files. Unchanged PDFs reuse their cached recognition. No tool or question
+initiates recognition. Reference checking combines indexed recognized pages
+with native column-ordered text when available; superscript glyph geometry
+is disabled for documents containing OCR passages because the matcher is
+not page-local. Writing checking uses verified cached PDF text, keeps
+paragraphs within physical pages, and records page-local evidence while
+using unique continuous review-line numbers for its reports and follow-ups.
+Saved OCR citations remain annotated even if the current extraction changes.
 
 ## Related
 

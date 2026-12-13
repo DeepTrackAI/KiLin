@@ -467,6 +467,23 @@ def _ocr_environment_identity() -> dict[str, object]:
     }
 
 
+def _ocr_available() -> bool:
+    """Check whether the optional packages and pinned weights are present.
+
+    Returns
+    -------
+    bool
+        True when local resources appear complete. This is not a binary
+        compatibility or inference test and does not import the runtime.
+
+    """
+
+    identity = _ocr_environment_identity()
+    return bool(identity["models_valid"] and all(
+        identity["packages"].values()
+    ))
+
+
 def _make_engine() -> RapidOCR:
     """Construct the pinned CPU engine without automatic model downloads.
 
@@ -598,7 +615,8 @@ def _recognize_pages(
     Notes
     -----
     Automatic mode reports recognition failures and keeps native text.
-    An entirely unreadable PDF is rejected by the caller. Force mode
+    An entirely unreadable PDF is rejected by standalone callers but may
+    be retained by automatic project ingestion. Force mode
     retains only OCR text and never falls back to native text.
 
     """

@@ -260,9 +260,9 @@ values through Settings.
 
 ### Required saved profile fields
 
-Every persisted `profile.ini` must provide the current core schema. Opening
-and configuring a project reject missing fields without rewriting the file
-or substituting creation defaults. The core Python API and GUI use the same
+Every persisted `profile.ini` must provide the required core schema. Opening
+and configuring a project reject missing required fields without rewriting
+the file or substituting creation defaults. The core Python API and GUI use the same
 reader.
 
 | Section | Required fields |
@@ -275,15 +275,27 @@ reader.
 | `metadata` | All five [creation-provenance fields](versioning.md#project-creation-provenance) |
 
 `max_new_tokens = none` is a valid explicit value; a missing option is an
-error. Direct construction of `ProjectProfile` also requires every field,
-including `thinking_temperature`. Packaged and project-type defaults are
-resolved during creation, not by the dataclass constructor.
+error. Direct construction of `ProjectProfile` requires the existing fields,
+including `thinking_temperature`. The PDF policy alone defaults to `auto`
+when omitted. Packaged and project-type defaults are otherwise resolved
+during creation, not by the dataclass constructor.
 Creation provenance records the actual application and project type
 used at creation and remains unchanged when the runtime or plugin changes.
 Valid historical identity values are descriptive and do not gate execution.
 Core-created projects do not need GUI-specific settings sections. Existing
 optional GUI settings and router initialization retain their own current
 contracts.
+
+### PDF extraction policy
+
+New profiles record `[pdf] ocr_mode = auto`. Existing profiles without this
+optional setting also use `auto`, without rewriting the saved file on open.
+The core configuration key is `ocr_mode`; accepted values are `off`, `auto`,
+and `force`. A saved policy applies to selected PDF files (including direct
+file imports), not to other formats. Switching mode or installing local OCR
+resources causes compatible PDF caches to be refreshed at the next indexing
+operation. Force mode requires the local optional OCR packages and weights.
+See [PDF OCR](source_pipeline.md#pdf-ocr).
 
 ### Source-card indexing policy
 

@@ -383,6 +383,7 @@ from kilin.sources.extensions.sources_json import (
 from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
 from kilin.sources.extensions._pdf_ocr import (
     OcrMode, PdfPageExtraction, _ocr_environment_identity, _page_from_data,
+    _ocr_available,
     _validate_page_records,
 )
 from kilin._tool_sources import ToolSourceHost
@@ -4228,6 +4229,7 @@ class RAGSession:
         cached_chunks: dict[Path, list[Chunk]] | None = None,
         *,
         pdf_ocr_mode: OcrMode = "off",
+        pdf_identity: str | None = None,
     ) -> tuple[list[Chunk], CodeGraph]:
         """Read configured source and produce chunks and its code graph.
 
@@ -4244,8 +4246,11 @@ class RAGSession:
             files are not chunked again. Defaults to ``None`` (chunk every
             file).
         pdf_ocr_mode: {"off", "auto", "force"}, optional
-            Explicit extraction policy; defaults to native reading until
-            project-wide OCR settings are integrated.
+            Explicit extraction policy. Native reading is the default
+            for standalone calls.
+        pdf_identity: str | None, optional
+            Extraction identity already established by index preparation.
+            None calculates the identity once for a direct source read.
 
         Returns
         -------
@@ -4302,9 +4307,8 @@ class RAGSession:
         # PDF text entry, or chunks derived from it.
         pdf_names = {name for name in selected
                      if Path(name).suffix.lower() == ".pdf"}
-        pdf_identity = _pdf_text_cache_identity(pdf_ocr_mode) if (
-            pdf_names
-        ) else None
+        if pdf_names and pdf_identity is None:
+            pdf_identity = _pdf_text_cache_identity(pdf_ocr_mode)
         reused = {}
         for name in selected:
             entry = texts.get(name, {})
@@ -4349,7 +4353,8 @@ class RAGSession:
                 else read_repository_files(
                     report,
                     as_code=as_code,
-                    **({"pdf_ocr_mode": pdf_ocr_mode}
+                    **({"pdf_ocr_mode": pdf_ocr_mode,
+                        "allow_empty_pdfs": True}
                        if pdf_ocr_mode != "off" else {}),
                     progress_callback=(
                         lambda current, total: self._emit_count_progress(
@@ -4382,12 +4387,27 @@ class RAGSession:
             for name in selected
             if name in reused or name in read
         ]
+        diagnostics = [
+            {"path": file.path.as_posix(), "page": page.page,
+             "message": page.diagnostic}
+            for file in source_files for page in file.pdf_pages
+            if page.diagnostic
+        ]
+        if diagnostics:
+            self._project_diagnostics().emit(
+                "source.pdf_ocr.diagnostics", component="rag",
+                data={"pages": diagnostics},
+            )
         self._project_diagnostics().emit(
             "source.read.summary",
             component="rag",
             data={
                 "reused_file_count": len(reused),
                 "file_count": len(source_files),
+                "ocr_page_count": sum(
+                    page.method == "ocr" for file in source_files
+                    for page in file.pdf_pages
+                ),
                 "files": [
                     {
                         "path": file.path,
@@ -4623,6 +4643,23 @@ class RAGSession:
         metadata_path = self.project.indexes / "settings.json"
         state_path = self.project.indexes / "index_source_state.json"
         expected_metadata = self._index_metadata()
+        # Direct imports can be eligible even outside the suffix filter.
+        pdf_names = {name for name in report["selected_files"]
+                     if Path(name).suffix.lower() == ".pdf"}
+        pdf_enabled = ".pdf" in profile.extensions or bool(pdf_names)
+        pdf_mode = (getattr(profile, "ocr_mode", "off")
+                    if pdf_enabled else "off")
+        if pdf_enabled:
+            expected_metadata["pdf_text_extractor"] = PDF_TEXT_EXTRACTOR
+        pdf_identity = None
+        if pdf_mode != "off":
+            if pdf_mode == "force" and not _ocr_available():
+                raise ValueError(
+                    "Forced PDF OCR requires local OCR resources."
+                )
+            pdf_identity = _pdf_text_cache_identity(pdf_mode)
+            expected_metadata["pdf_ocr_mode"] = pdf_mode
+            expected_metadata["pdf_ocr_identity"] = pdf_identity
         saved_manifest: dict[str, object] | None = None
         saved_metadata: dict[str, object] | None = None
         if state_path.is_file():
@@ -4678,6 +4715,20 @@ class RAGSession:
         expected_metadata["embedding_model_identity"] = model_identity
 
         configuration_changed = saved_metadata != expected_metadata
+        # A usable saved retrieval index must also have the full PDF text
+        # needed by the specialized tools. Repair an absent or stale cache
+        # at refresh time, not by recognizing pages during a question.
+        pdf_cache_current = True
+        if pdf_identity is not None and pdf_names:
+            entries = _read_text_cache(self.project.indexes)
+            files = current_manifest.get("files", {})
+            pdf_cache_current = all(
+                name in entries and entries[name].get("pdf_pages")
+                and entries[name].get("pdf_identity") == pdf_identity
+                and entries[name].get("sha256") == (
+                    files.get(name, {}).get("sha256")
+                ) for name in pdf_names
+            )
         changes["configuration_changed"] = configuration_changed
         self._project_diagnostics().emit(
             "index.check.completed",
@@ -4695,6 +4746,7 @@ class RAGSession:
                     and saved_metadata is not None
                     and saved_manifest is not None
                     and not configuration_changed
+                    and pdf_cache_current
                     and bool(changes["matches"])
                 ),
             },
@@ -4710,6 +4762,7 @@ class RAGSession:
             and saved_metadata is not None
             and saved_manifest is not None
             and not configuration_changed
+            and pdf_cache_current
             and bool(changes["matches"])
         ):
             try:
@@ -4769,7 +4822,19 @@ class RAGSession:
         # Any problem with the saved index means embedding everything.
         cached_chunks: dict[Path, list[Chunk]] = {}
         cached_vectors: dict[str, tuple[Chunk, tuple[float, ...]]] = {}
-        if not configuration_changed and saved_manifest is not None:
+        # A change in the PDF policy cannot affect non-PDF chunks.
+        ocr_only_change = (
+            configuration_changed and saved_metadata is not None
+            and {key: value for key, value in saved_metadata.items()
+                 if key not in ("pdf_ocr_mode", "pdf_ocr_identity",
+                                "pdf_text_extractor")}
+            == {key: value for key, value in expected_metadata.items()
+                if key not in ("pdf_ocr_mode", "pdf_ocr_identity",
+                               "pdf_text_extractor")}
+        )
+        if (not configuration_changed or ocr_only_change) and (
+            saved_manifest is not None
+        ):
             try:
                 saved = load_indexes(index_path)
                 if saved.embedding_model_identity != model_identity:
@@ -4798,6 +4863,9 @@ class RAGSession:
                     changes["modified"]
                 )
                 unchanged = set(report["selected_files"]) - changed_paths
+                if ocr_only_change:
+                    unchanged = {name for name in unchanged
+                                 if Path(name).suffix.lower() != ".pdf"}
                 cached_chunks = {Path(path): [] for path in unchanged}
                 for chunk, vector in zip(old_chunks, vectors):
                     if chunk.path in cached_chunks:
@@ -4811,6 +4879,8 @@ class RAGSession:
             embedding_session,
             report=report,
             cached_chunks=cached_chunks,
+            **({"pdf_ocr_mode": pdf_mode, "pdf_identity": pdf_identity}
+               if pdf_mode != "off" else {}),
         )
         if not chunks:
             result = self._empty_retrieval(changes, current_manifest)
@@ -5042,6 +5112,48 @@ class RAGSession:
         }
         return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"))
                       .encode("utf-8")).hexdigest()
+
+    def _cached_pdf_source(
+        self: RAGSession, path: Path, digest: str,
+    ) -> SourceFile | None:
+        """Return the PDF text belonging to the accepted index generation.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            Authorized physical PDF member.
+        digest: str
+            SHA-256 of bytes verified by the calling source view.
+
+        Returns
+        -------
+        SourceFile | None
+            Cached text and page metadata; None for native-only indexes.
+
+        Raises
+        ------
+        SourceViewConflict
+            If OCR text for the loaded generation is missing or stale.
+
+        Notes
+        -----
+        Never initiate recognition or inspect model resources during a tool
+        operation. The prepared index identity is the authority.
+
+        """
+
+        settings = getattr(self, "_prepared_index_metadata", None) or {}
+        identity = settings.get("pdf_ocr_identity")
+        if identity is None:
+            return None
+        entry = _read_text_cache(self.project.indexes).get(path.as_posix())
+        if (entry is None or entry.get("sha256") != digest
+                or entry.get("pdf_identity") != identity
+                or not entry.get("pdf_pages")):
+            raise SourceViewConflict(
+                "Cached PDF extraction is unavailable; refresh sources."
+            )
+        return _source_from_text_cache(path, entry)
 
     def _source_operation_state(
         self: RAGSession,
@@ -7805,6 +7917,9 @@ class RAGSession:
         # changes; other projects are unaffected.
         if ".pdf" in profile.extensions:
             metadata["pdf_text_extractor"] = PDF_TEXT_EXTRACTOR
+            mode = getattr(profile, "ocr_mode", "off")
+            if mode != "off":
+                metadata["pdf_ocr_mode"] = mode
         # Recorded only for paper projects, so other indexes stay valid.
         if self._uses_document_headers():
             metadata["document_headers"] = DOCUMENT_HEADER_FORMAT
@@ -8015,6 +8130,10 @@ class RAGSession:
         profile = self.project.profile
         return {
             **self._index_metadata(),
+            **{key: value for key, value in (
+                getattr(self, "_prepared_index_metadata", None) or {}
+            ).items() if key in ("pdf_ocr_identity", "pdf_ocr_mode",
+                                "pdf_text_extractor")},
             "project_type_id": profile.type_id,
             "source": str(self.project.source),
             "backend_preference": profile.backend,

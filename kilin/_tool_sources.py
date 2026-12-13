@@ -27,6 +27,7 @@ True
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -41,6 +42,7 @@ from kilin.trace_logging import NullTraceLogger
 
 if TYPE_CHECKING:
     from kilin.rag import RAGSession
+    from kilin.sources import SourceFile
 
 __all__ = []
 
@@ -239,6 +241,32 @@ class ToolSourceHost:
             self.validate()
             return data
 
+        def read_pdf_text(path: Path) -> SourceFile | None:
+            """Read compatible cached extraction from an authorized PDF.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                Exact authorized physical PDF member.
+
+            Returns
+            -------
+            SourceFile | None
+                Indexed PDF text with provenance, or None for native-only
+                extraction.
+
+            """
+
+            if path.suffix.lower() != ".pdf":
+                raise ValueError("Cached PDF reads require a PDF source.")
+            data = read_bytes(path)
+            result = session._cached_pdf_source(
+                path, sha256(data).hexdigest(),
+            )
+            self.validate()
+            return result
+
         return ToolSourceServices(
             view, chunks, rank, retrieve, card, read_bytes, self.validate,
+            read_pdf_text,
         )

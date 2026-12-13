@@ -55,11 +55,15 @@ Examples
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 from typing import Final
 
+from kilin.sources import SourceFile
+from kilin.sources.extensions._pdf_ocr import (
+    PdfPageExtraction, _validate_page_records,
+)
 from kilin.sources.extensions.sources_md import markdown_headings
 from kilin.sources.extensions.sources_tex import latex_headings
 from kilin.tools._shared.latex_text import (
@@ -163,6 +167,11 @@ class Paragraph:
     text: str
         Its readable text on one line: LaTeX reduced to what it prints,
         citations as "[cite]", Markdown links and emphasis as words.
+    pdf_extraction: PdfPageExtraction | None
+        Original page metadata for an indexed PDF paragraph, if known.
+    page_line_offset: int
+        Number of preceding lines in the review coordinate system; subtract
+        it to recover the original page-local line range.
 
     """
 
@@ -172,6 +181,8 @@ class Paragraph:
     end_line: int
     source: str
     text: str
+    pdf_extraction: PdfPageExtraction | None = None
+    page_line_offset: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +233,44 @@ def read_document(path: Path, text: str) -> Document:
     else:
         sections, prose = [], _plain_lines(lines)
     return Document(path, tuple(sections), _paragraphs(prose, sections, lines))
+
+
+def _read_pdf_document(source: SourceFile) -> Document:
+    """Read cached PDF pages without merging paragraphs across boundaries.
+
+    Parameters
+    ----------
+    source: SourceFile
+        Verified cached text with physical page metadata.
+
+    Returns
+    -------
+    Document
+        Paragraphs with continuous review line numbers and independent
+        page-local evidence coordinates.
+
+    Notes
+    -----
+    Each page separator counts as one review line. Follow-up line numbers
+    remain unique throughout the document, even across blank pages. The
+    actual evidence never uses these synthetic continuous coordinates.
+
+    """
+
+    _validate_page_records(source.text, source.pdf_pages)
+    paragraphs = []
+    offset = 0
+    for page, metadata in zip(source.text.split("\f"), source.pdf_pages):
+        parsed = read_document(source.path.with_suffix(".txt"), page)
+        for paragraph in parsed.paragraphs:
+            paragraphs.append(replace(
+                paragraph, position=len(paragraphs) + 1,
+                start_line=paragraph.start_line + offset,
+                end_line=paragraph.end_line + offset,
+                pdf_extraction=metadata, page_line_offset=offset,
+            ))
+        offset += len(page.splitlines()) + 1
+    return Document(source.path, (), tuple(paragraphs))
 
 
 def _latex(
