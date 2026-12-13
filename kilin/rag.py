@@ -381,10 +381,12 @@ from kilin.sources.extensions.sources_json import (
     JSON_SOURCE_UNITS_FORMAT,
 )
 from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
+from kilin.sources._extraction import (
+    OcrMode, PdfPageExtraction, _decode_passage_metadata,
+    _page_from_data, _passage_extraction, _validate_page_records,
+)
 from kilin.sources.extensions._pdf_ocr import (
-    OcrMode, PdfPageExtraction, _ocr_environment_identity, _page_from_data,
-    _ocr_available,
-    _validate_page_records,
+    _ocr_environment_identity, _ocr_available,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -3020,7 +3022,10 @@ class RAGSession:
                         incomplete_answers
                     )
                 answer = result.answer
-                evidence = tuple(Evidence(**item) for item in result.evidence)
+                evidence = tuple(
+                    Evidence(**_decode_passage_metadata(item))
+                    for item in result.evidence
+                )
                 effective["tool"] = result.summary
                 if result.summary.get("status") in ("incomplete", "partial"):
                     effective["completion"] = {
@@ -9394,10 +9399,7 @@ def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
             page=item.get("page"),
             kind=item.get("kind"),
             section=item.get("section"),
-            pdf_extraction=(
-                _page_from_data(item["pdf_extraction"])
-                if item.get("pdf_extraction") is not None else None
-            ),
+            pdf_extraction=_passage_extraction(item),
         )
         for item in data["evidence"]
     )

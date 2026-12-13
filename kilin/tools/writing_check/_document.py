@@ -61,7 +61,7 @@ import re
 from typing import Final
 
 from kilin.sources import SourceFile
-from kilin.sources.extensions._pdf_ocr import (
+from kilin.sources._extraction import (
     PdfPageExtraction, _validate_page_records,
 )
 from kilin.sources.extensions.sources_md import markdown_headings

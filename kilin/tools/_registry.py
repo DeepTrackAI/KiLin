@@ -86,6 +86,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import replace
 from importlib import import_module
 import json
 from pathlib import Path
@@ -100,6 +101,7 @@ from kilin.plugins._discovery import (
 )
 from kilin.plugins._versioning import _require_semver
 from kilin.plugins._lifecycle import _ensure_runtime
+from kilin.sources._extraction import _encode_passage_metadata
 from kilin.tools._defaults import load_tool_defaults, require_section
 from kilin.tools._contract import (
     PLUGIN_API_VERSION,
@@ -676,7 +678,8 @@ def run_tool(
     Returns
     -------
     ToolResult
-        The tool's answer, evidence, and summary.
+        The tool's answer, evidence, and summary. Extraction metadata in
+        evidence is encoded by the source layer for JSON transport.
 
     """
 
@@ -698,16 +701,18 @@ def run_tool(
     ):
         raise ValueError(f"Tool {use.name!r} returned an invalid ToolResult.")
     try:
-        # Evidence uses real pathlib paths until conversation persistence.
-        # Only the summary and the serialized evidence representation are
-        # JSON data; do not reject existing tools for returning Path values.
+        # Only the source layer knows how to encode extraction metadata.
+        # Validate its projection, retaining the existing Path contract.
+        evidence = []
         for item in result.evidence:
             if not isinstance(item.get("path"), Path):
                 raise ValueError("Tool evidence requires a pathlib path.")
-            _check_json({**item, "path": item["path"].as_posix()})
+            data = _encode_passage_metadata(item)
+            _check_json({**data, "path": item["path"].as_posix()})
+            evidence.append(data)
         _check_json(result.summary)
     except (TypeError, ValueError, RecursionError) as error:
         raise ValueError(
             f"Tool {use.name!r} result must be JSON-compatible."
         ) from error
-    return result
+    return replace(result, evidence=tuple(evidence))

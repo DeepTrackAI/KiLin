@@ -27,8 +27,8 @@ Module Structure
 - ``PdfExtraction``: extracted source and ordered page metadata.
 - ``_recognize_pages``: apply the explicit OCR policy to native pages.
 
-The adapter is not used by repository indexing until its provenance and
-cache contracts are integrated. It does not interpret equations or figures.
+The adapter is used by PDF source ingestion, never by answering or evidence
+serialization. It does not interpret equations or figures.
 
 Examples
 --------
@@ -46,15 +46,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from hashlib import file_digest
 from importlib.metadata import PackageNotFoundError, distribution
 import math
 from pathlib import Path
 import re
 from threading import Lock
-from typing import Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
+from kilin.sources._extraction import (
+    OCR_MODES, OcrMode, PdfPageExtraction, _page_from_data,
+    _validate_page_records,
+)
 from kilin.sources.sources import SourceFile
 
 if TYPE_CHECKING:
@@ -64,8 +68,6 @@ if TYPE_CHECKING:
 
 __all__ = []
 
-OcrMode = Literal["off", "auto", "force"]
-OCR_MODES = ("off", "auto", "force")
 OCR_POLICY_VERSION = "pdf-ocr-v1"
 RAPIDOCR_VERSION = "3.10.0"
 RENDER_DPI = 300
@@ -85,129 +87,6 @@ _MODEL_FILES = (
     ("Rec", "PP-OCRv6_rec_small.onnx",
      "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"),
 )
-
-
-@dataclass(frozen=True, slots=True)
-class PdfPageExtraction:
-    """Describe how one physical PDF page was extracted.
-
-    Parameters
-    ----------
-    page: int
-        One-based physical page number, including blank pages.
-    method: {"native", "ocr", "empty"}
-        Origin of the retained text; empty pages provide no evidence.
-    diagnostic: str | None, optional
-        Reason an attempted extraction was incomplete, if applicable.
-    engine_version: str | None, optional
-        RapidOCR version when recognition supplied the retained text.
-    model_id: str | None, optional
-        Identity of the pinned detector, classifier and recognizer.
-    render_dpi: float | None, optional
-        Effective rendering resolution, capped for large pages.
-    confidence: float | None, optional
-        Mean confidence of retained recognition lines, not factual accuracy.
-
-    """
-
-    page: int
-    method: Literal["native", "ocr", "empty"]
-    diagnostic: str | None = None
-    engine_version: str | None = None
-    model_id: str | None = None
-    render_dpi: float | None = None
-    confidence: float | None = None
-
-    def __post_init__(self) -> None:
-        """Reject contradictory or malformed extraction metadata.
-
-        Raises
-        ------
-        ValueError
-            If page coordinates, method or recognition details are invalid.
-
-        """
-
-        if type(self.page) is not int or self.page <= 0:
-            raise ValueError("Invalid PDF extraction page.")
-        if self.method not in ("native", "ocr", "empty"):
-            raise ValueError("Invalid PDF extraction method.")
-        if self.diagnostic is not None and not isinstance(
-            self.diagnostic, str
-        ):
-            raise ValueError("Invalid PDF extraction diagnostic.")
-        details = (self.engine_version, self.model_id, self.render_dpi,
-                   self.confidence)
-        if self.method != "ocr":
-            if any(value is not None for value in details):
-                raise ValueError("Unexpected OCR details on a non-OCR page.")
-            return
-        if not all(isinstance(value, str) and value.strip()
-                   for value in (self.engine_version, self.model_id)):
-            raise ValueError("OCR engine and model identity are required.")
-        if (type(self.render_dpi) not in (int, float)
-                or not 0 < self.render_dpi < math.inf):
-            raise ValueError("Invalid OCR rendering resolution.")
-        if self.confidence is not None and (
-            type(self.confidence) not in (int, float)
-            or not 0 <= self.confidence <= 1
-        ):
-            raise ValueError("Invalid OCR recognition confidence.")
-
-
-def _page_from_data(data: object) -> PdfPageExtraction:
-    """Restore strictly validated page provenance from a JSON record.
-
-    Parameters
-    ----------
-    data: object
-        Complete serialized PDF page extraction metadata.
-
-    Returns
-    -------
-    PdfPageExtraction
-        Validated, immutable metadata.
-
-    Raises
-    ------
-    ValueError
-        If metadata is malformed or has missing or unknown fields.
-
-    """
-
-    if not isinstance(data, dict) or set(data) != {
-        field.name for field in fields(PdfPageExtraction)
-    }:
-        raise ValueError("Invalid PDF extraction record.")
-    return PdfPageExtraction(**data)
-
-
-def _validate_page_records(
-    text: str, pages: tuple[PdfPageExtraction, ...],
-) -> None:
-    """Verify page metadata against the actual extracted representation.
-
-    Parameters
-    ----------
-    text: str
-        Text joined by one form feed per physical page boundary.
-    pages: tuple[PdfPageExtraction, ...]
-        Page records in exact physical order, including empty pages.
-
-    Raises
-    ------
-    ValueError
-        If counts, positions or empty-page metadata disagree with the text.
-
-    """
-
-    parts = text.split("\f")
-    if not isinstance(pages, tuple) or len(parts) != len(pages):
-        raise ValueError("PDF extraction page count differs from text.")
-    for number, (part, page) in enumerate(zip(parts, pages), start=1):
-        if (not isinstance(page, PdfPageExtraction) or page.page != number
-                or (page.method == "empty") != (not part.strip())):
-            raise ValueError("PDF extraction page metadata differs from text.")
 
 
 @dataclass(frozen=True, slots=True)
