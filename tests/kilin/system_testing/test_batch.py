@@ -106,7 +106,8 @@ class TestReplayPolicy(unittest.TestCase):
         self.assertTrue(self.previous.is_file())
 
     def test_failure_preserves_previous(self):
-        def fail(destination, progress):
+        def fail(destination, progress, interaction_policy="strict"):
+            self.assertEqual(interaction_policy, "strict")
             destination.mkdir()
             (destination / "partial.txt").touch()
             raise RuntimeError("Replay failed")
@@ -114,6 +115,7 @@ class TestReplayPolicy(unittest.TestCase):
         self.experiment.replay.side_effect = fail
         row = self.invoke("archive")
         self.assertEqual(row["replay_status"], "error")
+        self.assertEqual(row["replay_error"], "Replay failed")
         self.assertTrue((Path(row["archived_replay"]) /
                          "previous.txt").is_file())
         self.assertTrue((self.replay / "partial.txt").is_file())
