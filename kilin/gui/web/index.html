@@ -169,6 +169,7 @@
             <button id="source-org-open" class="secondary" type="button" disabled>Organize sources…</button>
             <p id="source-org-workspace-status" class="hint" role="status"></p>
           </div>
+          <p id="pdf-ocr-warning" class="hint hidden" role="status"></p>
           <div id="workspace-tree" class="file-tree"></div>
         </details>
       </aside>
@@ -356,6 +357,15 @@
               <label for="extensions" data-settings-key="project.profile.extensions">Additional UTF-8 file types</label><input id="extensions" type="text" placeholder=".html, .css">
               <label for="max-file-bytes" data-settings-key="project.profile.max_file_bytes">Maximum file size (bytes)</label><input id="max-file-bytes" type="number" min="1">
               <div class="settings-grid"><label data-settings-key="project.profile.target_tokens">Target chunk tokens<input id="target-tokens" type="number" min="1"></label><label data-settings-key="project.profile.max_tokens">Maximum chunk tokens<input id="max-tokens" type="number" min="1"></label><label data-settings-key="project.profile.overlap_tokens">Overlap tokens<input id="overlap-tokens" type="number" min="0"></label></div>
+              <section id="pdf-ocr-settings" class="source-card-settings hidden" aria-labelledby="pdf-ocr-title">
+                <h4 id="pdf-ocr-title">PDF processing</h4>
+                <label for="pdf-ocr-mode" data-settings-key="project.profile.ocr_mode">Optical character recognition (OCR)</label>
+                <select id="pdf-ocr-mode"><option value="auto">Automatic (recommended)</option><option value="off">Disabled</option><option value="force">Always use OCR</option></select>
+                <p id="pdf-ocr-description" class="hint"></p>
+                <p id="pdf-ocr-availability" class="hint" role="status"></p>
+                <p id="pdf-ocr-summary" class="hint" role="status"></p>
+                <details id="pdf-ocr-details" class="hidden"><summary>Page diagnostics</summary><ul id="pdf-ocr-diagnostics"></ul></details>
+              </section>
               <section class="source-card-settings" aria-labelledby="index-capabilities-title">
                 <h4 id="index-capabilities-title">Advanced indexing</h4>
                 <p class="hint">These project-specific capabilities affect indexed data. Saving changes rebuilds affected indexes.</p>

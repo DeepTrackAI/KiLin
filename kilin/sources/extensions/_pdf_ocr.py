@@ -586,6 +586,7 @@ def _recognize_pages(
     clean_pages: list[str],
     mode: OcrMode,
     clean_text: Callable[[str], str],
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> tuple[list[str], tuple[PdfPageExtraction, ...]]:
     """Apply recognition to candidate pages, preserving original positions.
 
@@ -601,6 +602,9 @@ def _recognize_pages(
         Explicit extraction policy.
     clean_text: Callable[[str], str]
         Existing native text normalizer, also used for OCR output.
+    progress_callback: Callable[[int, int], None] | None, optional
+        Report the physical page number and total immediately before an
+        OCR attempt. Defaults to None. Callback errors propagate.
 
     Returns
     -------
@@ -684,13 +688,25 @@ def _recognize_pages(
             engine: RapidOCR | None = None
             engine_error: str | None = None
             for i in candidates:
+                # Assess before reporting recognition progress. The callback
+                # is outside the OCR exception handler: cancellation or
+                # reporting failures are not page recognition failures.
+                if mode == "auto":
+                    try:
+                        with closing(document[i]) as page:
+                            needed = _needs_ocr(
+                                page, raw_pages[i], pages[i],
+                                pdfium_raw.FPDF_PAGEOBJ_IMAGE,
+                            )
+                    except Exception as error:
+                        report_failure(i, error)
+                        continue
+                    if not needed:
+                        continue
+                if progress_callback is not None:
+                    progress_callback(i + 1, len(pages))
                 try:
                     with closing(document[i]) as page:
-                        if mode == "auto" and not _needs_ocr(
-                            page, raw_pages[i], pages[i],
-                            pdfium_raw.FPDF_PAGEOBJ_IMAGE,
-                        ):
-                            continue
                         if engine_error is not None:
                             raise ValueError(engine_error)
                         if engine is None:

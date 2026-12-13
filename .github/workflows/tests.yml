@@ -161,3 +161,6 @@ jobs:
           tests/kilin/sources/extensions/test_sources_pdf__unit.py
           tests/kilin/sources/extensions/test_sources_pdf__integration.py
           tests/kilin/sources/extensions/test_sources_pdf__ocr.py
+          tests/kilin/test__ocr_provenance.py
+          tests/kilin/test__ocr_project.py
+          tests/kilin/test__ocr_progress.py

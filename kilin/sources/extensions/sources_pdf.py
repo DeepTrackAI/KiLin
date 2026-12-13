@@ -65,6 +65,7 @@ The OCR entry point requires optional dependencies only for candidate pages.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import re
 from typing import Final
@@ -128,6 +129,7 @@ def read_pdf_with_ocr(
     *,
     mode: _pdf_ocr.OcrMode = "auto",
     allow_empty: bool = False,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> _pdf_ocr.PdfExtraction:
     """Explicitly extract PDF text with optional local page recognition.
 
@@ -143,6 +145,9 @@ def read_pdf_with_ocr(
     allow_empty: bool, optional
         Preserve empty page records for automatic project ingestion, so
         an unreadable scan need not block other files. Defaults to False.
+    progress_callback: Callable[[int, int], None] | None, optional
+        Called before recognition of a candidate with its one-based page
+        number and total physical pages. Defaults to None.
 
     Returns
     -------
@@ -164,6 +169,8 @@ def read_pdf_with_ocr(
 
     """
 
+    if progress_callback is not None and not callable(progress_callback):
+        raise ValueError("progress_callback must be callable or None.")
     if type(allow_empty) is not bool:
         raise ValueError("allow_empty must be a boolean.")
     if mode not in _pdf_ocr.OCR_MODES:
@@ -179,7 +186,7 @@ def read_pdf_with_ocr(
         # in this explicit API without changing legacy repository text.
         clean = [page.replace(PAGE_BREAK, "\n") for page in clean]
     pages, metadata = _pdf_ocr._recognize_pages(
-        target, raw, clean, mode, _clean_extracted_text
+        target, raw, clean, mode, _clean_extracted_text, progress_callback,
     )
     if mode == "off":
         return _pdf_ocr.PdfExtraction(
