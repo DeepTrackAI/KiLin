@@ -128,7 +128,15 @@ recorded revisions and final authoritative state.
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
 settings and behavior revisions are checked against historical configuration
-records. A `save_llm_settings` operation is reconstructed from the existing
+records. For recordings predating PDF OCR, the additional effective
+`ocr_mode` field is excluded from the final profile comparison only when
+it was absent from both the historical profile and the saved INI and the
+reader supplies the fixed `auto` fallback. An explicitly saved OCR policy
+must agree with the recorded profile. No historical configuration is
+rewritten; new replays use the current creation defaults and report
+configuration differences normally.
+
+A `save_llm_settings` operation is reconstructed from the existing
 `project.llm_settings.changed` event after an atomic replacement of one
 model/backend/mode's sparse override record. The before/after records must
 agree with the chronological state, each subsequent question's saved
