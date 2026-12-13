@@ -153,6 +153,11 @@ other workspace item) offers deletion. Selected source files also offer
 is deleted and the project is reopened, so the index drops the removed files;
 originals outside the workspace and saved chats are untouched.
 
+The right-hand Workspace tree hides dot-prefixed files and directories
+(including everything below `.deleted/`), as well as conversation lock
+files under `logs/`. This affects only the display, not the workspace
+inventory, stored files, source indexing or conversation recovery.
+
 The `outputs` and `templates` folders are always shown and can be edited
 from their right-click menus: **Add files to …** copies files in (a taken
 name is replaced after confirmation, or the copy is numbered), **Replace
