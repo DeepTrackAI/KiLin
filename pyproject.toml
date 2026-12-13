@@ -55,6 +55,12 @@ app = [
     "torch==2.14.0; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "transformers==5.16.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
 ]
+# Optional local PDF recognition; not part of the default desktop app.
+ocr = [
+    "rapidocr==3.10.0",
+    "onnxruntime==1.31.1",
+    "pypdfium2==5.8.0",
+]
 # Extra dependencies for the CodeRAG-Bench evaluation notebooks only.
 bench = [
     "datasets==5.0.1",

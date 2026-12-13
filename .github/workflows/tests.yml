@@ -131,3 +131,33 @@ jobs:
         run: >-
           uv run --no-sync python -m pytest -q
           tests/kilin/gui/test__protocol.py
+
+  ocr:
+    name: Optional PDF OCR / Python 3.12 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+      - name: Install locked OCR and test dependencies
+        run: >-
+          uv sync --locked --no-dev --group test --extra ocr --python 3.12
+      - name: Require actual optional dependencies
+        run: >-
+          uv run --no-sync python -c
+          "import pypdfium2, rapidocr, onnxruntime, PIL"
+      - name: Test PDF extraction and offline recognition
+        run: >-
+          uv run --no-sync python -m pytest -q
+          tests/kilin/sources/extensions/test_sources_pdf__unit.py
+          tests/kilin/sources/extensions/test_sources_pdf__integration.py
+          tests/kilin/sources/extensions/test_sources_pdf__ocr.py

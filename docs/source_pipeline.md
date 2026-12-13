@@ -110,7 +110,9 @@ not automatically made readable by giving it a textual suffix. The PDF
 reader uses two required package dependencies: `pypdf` opens the PDF,
 checks encryption, counts pages and supplies fallback text; `pdfminer-six`
 provides the primary layout-aware extraction. Invalid, encrypted or entirely
-textless PDFs are rejected. Image-only pages are not subjected to OCR.
+textless PDFs are rejected. Ordinary repository reading does not run OCR.
+An explicit local OCR extraction API is available for evaluation; see
+[Experimental PDF OCR](#experimental-pdf-ocr).
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
 lines, and each table row becomes one line of cells separated by ` | `.
@@ -324,3 +326,61 @@ no reader should execute notebook or source code to obtain text.
 [Project workspaces](project_workspaces.md),
 [Retrieval pipeline](retrieval_pipeline.md),
 [GUI protocol](gui_protocol.md), [Security](security.md).
+
+
+## Experimental PDF OCR
+
+The PDF extension provides a standalone, opt-in extraction entry point.
+Install the optional OCR dependencies into a Python 3.12 environment:
+
+```bash
+pip install -e ".[ocr]"
+```
+
+This extra is not included in the desktop app. The adapter uses PDFium to
+render candidate pages and RapidOCR 3.10.0 with ONNX Runtime CPU inference.
+The pinned bundled PP-OCRv6 detector and recognizer and PP-OCRv4 orientation
+classifier are validated against their published SHA-256 checksums. Missing
+or corrupt models are reported, not downloaded. The recognition model must
+contain its character dictionary. No PDF text or images are sent to a service.
+The model hashes are taken from the
+[RapidOCR 3.10.0 registry](https://github.com/RapidAI/RapidOCR/blob/v3.10.0/python/rapidocr/default_models.yaml).
+
+```python
+from pathlib import Path
+from kilin.sources.extensions.sources_pdf import read_pdf_with_ocr
+
+result = read_pdf_with_ocr(
+    Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
+)
+print(result.source_file.text)
+for page in result.pages:
+    print(page.page, page.method, page.diagnostic)
+```
+
+The available policies are `off` (native text only), `auto` (assess sparse
+or severely corrupted native text and recognize candidate pages), and
+`force` (recognize all pages, without extracting native glyph text or falling
+back to native text). Auto
+mode keeps usable native text, preserves blank pages and records recognition
+failures without discarding existing native text. A wholly unreadable PDF
+raises an error. Force mode raises on recognition errors; pages with no
+recognized text remain empty. Page records remain aligned with the physical
+page separators. OCR-derived text carries the engine version, model identity,
+effective rendering resolution and available line-recognition confidence.
+
+The initial auto policy uses a conservative threshold of 32 alphanumeric
+characters, a missing-glyph count, and approximately 60% raster-image coverage
+for sparse nonempty text. It uses top-level image bounds; unusual nested or
+inline images, tiled scans, watermarks and layout errors can defeat the
+heuristic. Force mode is the explicit override. Rendering targets 300 DPI
+with a 4096-pixel side limit and 16-million-pixel area limit; large pages are
+rendered at reduced resolution. These are implementation defaults, not user
+settings. The model's recognition order is used as returned; scientific
+columns, equations and exact quotations require independent verification.
+
+This entry point returns metadata separately from `SourceFile`. Do not send
+its recognized text into production project indexing or evidence tools until
+OCR metadata and extraction-dependent cache invalidation are supported
+throughout those paths. Normal repository extraction, project settings,
+index metadata, and existing evidence behavior are unchanged.

@@ -11,9 +11,11 @@ form-feed separators. Extraction
 turns nonblank pages into units labeled ``Page N``. Line numbers refer to the
 extracted text within a page, not to a stable visual layout in the PDF.
 
-No optical character recognition is performed. Encrypted files and documents
-without extractable text are rejected. Image-only content, equations, columns,
-and reading order are limited by the underlying text extractor.
+The repository reader does not perform optical character recognition. An
+explicit experimental OCR entry point is provided for local extraction.
+Encrypted files and documents without extractable text are rejected.
+Image-only content, equations, columns, and reading order are limited by
+the underlying text extractor.
 
 Key Features
 ------------
@@ -39,6 +41,10 @@ Module Structure
 
     Extract text from one PDF without executing embedded content.
 
+- ``read_pdf_with_ocr``
+
+    Explicitly extract pages with the optional local OCR adapter.
+
 - ``extract_source_units``
 
     Return one natural unit for each non-empty PDF page.
@@ -52,7 +58,7 @@ Examples
 >>> report = kilin.scan_repository("/path/to/repository", extensions=[".pdf"])
 >>> units = kilin.extract_source_units(kilin.read_repository_files(report))
 
-The PDF hook requires its optional reader dependency when imported.
+The OCR entry point requires optional dependencies only for candidate pages.
 
 """
 
@@ -67,6 +73,7 @@ from pdfminer.layout import LAParams
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from kilin.sources.extensions import _pdf_ocr
 from kilin.sources.sources import (
     SourceFile,
     SourceUnit,
@@ -75,6 +82,7 @@ from kilin.sources.sources import (
 
 __all__ = [
     "read_source_file",
+    "read_pdf_with_ocr",
     "extract_source_units",
 ]
 
@@ -109,6 +117,140 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
 
     """
 
+    _, pages = _read_native_pages(target, relative_path)
+    return _source_file_from_pages(relative_path, pages)
+
+
+def read_pdf_with_ocr(
+    target: Path,
+    relative_path: Path,
+    *,
+    mode: _pdf_ocr.OcrMode = "auto",
+) -> _pdf_ocr.PdfExtraction:
+    """Explicitly extract PDF text with optional local page recognition.
+
+    Parameters
+    ----------
+    target: pathlib.Path
+        Absolute PDF path that has already passed the safety checks.
+    relative_path: pathlib.Path
+        File path relative to the repository root.
+    mode: {"off", "auto", "force"}, optional
+        Preserve native extraction, recognize candidate pages, or replace
+        native text on every page, respectively. Defaults to ``"auto"``.
+
+    Returns
+    -------
+    PdfExtraction
+        Source text and separate metadata for every physical page.
+
+    Raises
+    ------
+    ValueError
+        If the mode or PDF is invalid, no text is obtained, or force mode
+        cannot perform recognition.
+
+    Notes
+    -----
+    This experimental entry point is not called by repository indexing.
+    Callers must retain its page metadata when using recognized text.
+    Automatic mode preserves native text on OCR failures and records the
+    diagnostic. The original PDF is never modified.
+
+    """
+
+    if mode not in _pdf_ocr.OCR_MODES:
+        raise ValueError(f"Invalid PDF OCR mode: {mode!r}")
+    if mode == "force":
+        # Force mode uses the native parser only to validate the document
+        # and count physical pages; it does not depend on glyph extraction.
+        reader = _open_pdf(target, relative_path)
+        raw = clean = [""] * len(reader.pages)
+    else:
+        raw, clean = _read_native_pages(target, relative_path)
+        # Keep literal parser form feeds distinct from physical boundaries
+        # in this explicit API without changing legacy repository text.
+        clean = [page.replace(PAGE_BREAK, "\n") for page in clean]
+    pages, metadata = _pdf_ocr._recognize_pages(
+        target, raw, clean, mode, _clean_extracted_text
+    )
+    if mode == "off":
+        return _pdf_ocr.PdfExtraction(
+            _source_file_from_pages(relative_path, pages), metadata
+        )
+    if not any(page.strip() for page in pages):
+        diagnostic = next(
+            (record.diagnostic for record in metadata if record.diagnostic),
+            None,
+        )
+        message = f"PDF has no extractable text: {relative_path.as_posix()}"
+        if diagnostic:
+            message += f"; {diagnostic}"
+        raise ValueError(message)
+    return _pdf_ocr.PdfExtraction(
+        _source_file_from_pages(relative_path, pages), metadata
+    )
+
+
+def _read_native_pages(
+    target: Path, relative_path: Path
+) -> tuple[list[str], list[str]]:
+    """Read and normalize native text while retaining raw glyph evidence.
+
+    Parameters
+    ----------
+    target: pathlib.Path
+        Validated PDF path.
+    relative_path: pathlib.Path
+        Relative path used in diagnostics.
+
+    Returns
+    -------
+    tuple[list[str], list[str]]
+        Raw and cleaned text in physical page order.
+
+    Raises
+    ------
+    ValueError
+        If the PDF is invalid, encrypted, or cannot be parsed.
+
+    """
+
+    reader = _open_pdf(target, relative_path)
+    pages = _layout_pages(target, len(reader.pages))
+    try:
+        if pages is None:
+            pages = [page.extract_text() or "" for page in reader.pages]
+        clean = [_clean_extracted_text(page) for page in pages]
+    except (KeyError, PdfReadError) as error:
+        raise ValueError(
+            f"Cannot extract PDF text: {relative_path.as_posix()}"
+        ) from error
+    return pages, clean
+
+
+def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
+    """Validate the native PDF reader before accessing its physical pages.
+
+    Parameters
+    ----------
+    target: pathlib.Path
+        Absolute PDF path.
+    relative_path: pathlib.Path
+        Relative path used in diagnostics.
+
+    Returns
+    -------
+    PdfReader
+        Open, unencrypted PDF document.
+
+    Raises
+    ------
+    ValueError
+        If the PDF is invalid, unreadable or encrypted.
+
+    """
+
     try:
         reader = PdfReader(target)
     except (OSError, PdfReadError) as error:
@@ -120,16 +262,32 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
         raise ValueError(
             f"Encrypted PDF is not supported: {relative_path.as_posix()}"
         )
+    return reader
 
-    pages = _layout_pages(target, len(reader.pages))
-    try:
-        if pages is None:
-            pages = [page.extract_text() or "" for page in reader.pages]
-        pages = [_clean_extracted_text(page) for page in pages]
-    except (KeyError, PdfReadError) as error:
-        raise ValueError(
-            f"Cannot extract PDF text: {relative_path.as_posix()}"
-        ) from error
+
+def _source_file_from_pages(
+    relative_path: Path, pages: list[str]
+) -> SourceFile:
+    """Join physical pages without dropping blank page positions.
+
+    Parameters
+    ----------
+    relative_path: pathlib.Path
+        Repository-relative PDF path.
+    pages: list[str]
+        Text in physical page order.
+
+    Returns
+    -------
+    SourceFile
+        Text with form-feed page separators.
+
+    Raises
+    ------
+    ValueError
+        If the document has no extractable text.
+
+    """
 
     if not any(page.strip() for page in pages):
         raise ValueError(
