@@ -277,10 +277,14 @@ def markdown_report(data: dict) -> str:
                   "", "| Metric | Mean | Available | Questions |",
                   "|---|---:|---:|---:|"))
     for key in ("token_f1", "embedding_cosine", "evidence_jaccard",
-                "citation_jaccard"):
-        metric = summary[key]
-        lines.append(_row(key, metric["mean"], metric["available"],
-                          metric["total"]))
+                "citation_jaccard",
+                *(f"{category}_{level}_jaccard"
+                  for category in ("evidence", "citation")
+                  for level in ("structural", "content", "source"))):
+        if key in summary:
+            metric = summary[key]
+            lines.append(_row(key, metric["mean"], metric["available"],
+                              metric["total"]))
     lines.extend(("", f"Exact saved answers: {summary['exact_answers']}; "
                   f"normalized visible answers equal: "
                   f"{summary['normalized_equal_answers']}.", "",
@@ -298,6 +302,25 @@ def markdown_report(data: dict) -> str:
                           evidence["overlap"]["jaccard"] if evidence else None,
                           evidence["citations"]["overlap"]["jaccard"]
                           if evidence else None))
+    if "evidence_structural_jaccard" in summary:
+        lines.extend(("", "### Provenance-aware passage overlap", "",
+                      "Legacy Jaccard and rank metrics remain unchanged.",
+                      "", "| Original seq. | Evidence structural | "
+                      "Evidence content | Evidence source | "
+                      "Citation structural | Citation content | "
+                      "Citation source |",
+                      "|---:|---:|---:|---:|---:|---:|---:|"))
+        for op in data["operations"]:
+            q = op.get("question")
+            if q is None:
+                continue
+            evidence = q.get("evidence") or {}
+            citations = evidence.get("citations") or {}
+            lines.append(_row(op["original_sequence"], *(
+                (item.get("overlap") or {}).get(f"{level}_jaccard")
+                for item in (evidence, citations)
+                for level in ("structural", "content", "source")
+            )))
     evaluator = data["embedding_evaluation"]
     lines.extend(("", "Embedding evaluation: " + _cell(evaluator), "",
                   "## Operations and recorded duration", "",
