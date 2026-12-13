@@ -3816,16 +3816,15 @@ function newProjectAnswerSettings() {
 /**
  * Tell whether the workspace tree shows a file.
  *
- * The core keeps a lock file next to each open conversation, so that only
- * one window writes it, and macOS adds .DS_Store files to folders it shows
- * in Finder. Neither is the user's file, so both are hidden.
+ * Hide dot-prefixed files and directories, including all their descendants.
+ * Conversation lock files under logs/ are also hidden, even if not
+ * dot-prefixed. The backend inventory is not changed.
  *
- * @param path Workspace-relative file path reported by the backend.
- * @returns False for a conversation lock under logs/ or a .DS_Store file,
- *   true otherwise.
+ * @param path Workspace-relative file or directory path from the backend.
+ * @returns True for a visible workspace entry, false otherwise.
  */
 function shownInWorkspace(path) {
-  if (path.split("/").pop() === ".DS_Store") return false;
+  if (path.split("/").some((part) => part.startsWith("."))) return false;
   return !(path.startsWith("logs/") && path.endsWith(".json.lock"));
 }
 
@@ -3838,7 +3837,7 @@ function renderWorkspace(paths) {
   workspacePaths = new Set(paths);
   const host = byId("workspace-tree");
   host.replaceChildren();
-  // The core lists every file; the tree leaves out conversation locks.
+  // Keep the full inventory for file operations; filter only the tree.
   const root = fileTree(paths.filter(shownInWorkspace));
   const reasons = Object.fromEntries([...skippedSourceFormats].map(
     (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
