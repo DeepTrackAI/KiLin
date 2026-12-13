@@ -1478,6 +1478,13 @@ def _configuration_checks(recording: Recording,
                  project.source == recording.root / "sources",
                  "Reference must use its managed source directory.")
         observed = json.loads(json.dumps(asdict(project.profile)))
+        # Historical recordings predate the PDF OCR profile field. Only
+        # disregard its fixed read-time fallback when neither the recorded
+        # profile nor the saved INI contains the setting.
+        if (profile is not None and "ocr_mode" not in profile
+                and not parser.has_option("pdf", "ocr_mode")
+                and observed.get("ocr_mode") == "auto"):
+            observed.pop("ocr_mode")
         _require(profile is not None and observed == profile,
                  "Saved profile differs from the last recorded profile.")
         # Explicit behavior changes are not supported during reference
