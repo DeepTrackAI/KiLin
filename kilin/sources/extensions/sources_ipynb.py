@@ -43,6 +43,7 @@ import json
 
 from kilin.sources.extensions.sources_md import _markdown_headings
 from kilin.sources.sources import (
+    _SourceContentError,
     SourceFile,
     SourceUnit,
     _source_unit,
@@ -77,25 +78,25 @@ def _notebook_units(source_file: SourceFile) -> list[SourceUnit]:
         notebook = json.loads(source_file.text)
         cells = notebook["cells"]
     except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise ValueError(
+        raise _SourceContentError(
             f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
         ) from error
 
     if not isinstance(cells, list):
-        raise ValueError(
+        raise _SourceContentError(
             f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
         )
 
     units: list[SourceUnit] = []
     for cell_number, cell in enumerate(cells, start=1):
         if not isinstance(cell, dict):
-            raise ValueError(
+            raise _SourceContentError(
                 f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
             )
 
         cell_type = cell.get("cell_type")
         if not isinstance(cell_type, str):
-            raise ValueError(
+            raise _SourceContentError(
                 f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
             )
         if cell_type not in {"code", "markdown"}:
@@ -104,7 +105,7 @@ def _notebook_units(source_file: SourceFile) -> list[SourceUnit]:
         raw_source = cell.get("source", "")
         if isinstance(raw_source, list):
             if not all(isinstance(line, str) for line in raw_source):
-                raise ValueError(
+                raise _SourceContentError(
                     f"Invalid Jupyter notebook: "
                     f"{source_file.path.as_posix()}"
                 )
@@ -112,7 +113,7 @@ def _notebook_units(source_file: SourceFile) -> list[SourceUnit]:
         elif isinstance(raw_source, str):
             cell_text = raw_source
         else:
-            raise ValueError(
+            raise _SourceContentError(
                 f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
             )
 

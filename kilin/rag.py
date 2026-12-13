@@ -276,6 +276,7 @@ from kilin.query_formats import (
     format_qwen3_query,
 )
 from kilin.repository import (
+    _source_access_error,
     build_repository_manifest,
     compare_repository_manifests,
     scan_repository,
@@ -1136,6 +1137,8 @@ class RAGSession:
         information when provided.
     skipped_source_formats: tuple[str, ...]
         Unsupported source-relative paths excluded by the current scan.
+    source_read_failures: tuple[dict[str, str], ...]
+        File-local failures excluded from the accepted index generation.
     router_model: str
         Chat model that classifies intents; it is loaded separately only when
         it differs from the answering model.
@@ -1197,6 +1200,7 @@ class RAGSession:
     backend: SelectedBackend
     index_status: str
     skipped_source_formats: tuple[str, ...] = ()
+    source_read_failures: tuple[dict[str, str], ...] = ()
     turns: list[ConversationTurn]
 
     def __init__(
@@ -3655,6 +3659,7 @@ class RAGSession:
         identity_fields = (
             "_current_index_source_state", "_prepared_index_metadata",
             "_prepared_source_root", "skipped_source_formats",
+            "source_read_failures",
         )
         previous = {name: getattr(self, name, None)
                     for name in identity_fields}
@@ -4236,6 +4241,7 @@ class RAGSession:
         *,
         pdf_ocr_mode: OcrMode = "off",
         pdf_identity: str | None = None,
+        on_unreadable: Callable[[Path, Exception], None] | None = None,
     ) -> tuple[list[Chunk], CodeGraph]:
         """Read configured source and produce chunks and its code graph.
 
@@ -4257,6 +4263,9 @@ class RAGSession:
         pdf_identity: str | None, optional
             Extraction identity already established by index preparation.
             None calculates the identity once for a direct source read.
+        on_unreadable: callable | None, optional
+            Observe file-local failures during project ingestion. Defaults
+            to None, preserving strict standalone extraction.
 
         Returns
         -------
@@ -4299,15 +4308,42 @@ class RAGSession:
         # content has another hash and is read again. HTML read as code
         # has a separate cache identity; other formats are unaffected.
         texts = _read_text_cache(self.project.indexes)
-        hashes = {
-            name: sha256((self.project.source / name).read_bytes()).hexdigest()
-            + (
-                ":code"
-                if as_code and Path(name).suffix.lower() == ".html"
+        failed: set[str] = set()
+
+        def reject(path: Path, error: Exception) -> None:
+            """Exclude failed text and chunks before publishing a cache.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                Source-relative path of the failed file.
+            error: Exception
+                File-local read or content failure.
+
+            """
+
+            failed.add(path.as_posix())
+            cached_chunks.pop(path, None)
+            on_unreadable(path, error)
+
+        hashes = {}
+        for name in selected:
+            try:
+                digest = sha256(
+                    (self.project.source / name).read_bytes()
+                ).hexdigest()
+            except OSError as error:
+                if on_unreadable is None or not _source_access_error(error):
+                    raise
+                reject(Path(name), error)
+                continue
+            hashes[name] = digest + (
+                ":code" if as_code and Path(name).suffix.lower() == ".html"
                 else ""
             )
-            for name in selected
-        }
+        selected = [name for name in selected if name in hashes]
+        reader_options = ({"_on_unreadable": reject}
+                          if on_unreadable is not None else {})
         # A PDF can change its extracted representation without changing
         # its physical bytes. Never reuse a pre-OCR or differently extracted
         # PDF text entry, or chunks derived from it.
@@ -4403,21 +4439,11 @@ class RAGSession:
                         "ocr_progress_callback": ocr_progress}
                        if pdf_ocr_mode != "off" else {}),
                     progress_callback=read_progress,
+                    **reader_options,
                 )
             )
         # Rewriting the cache from the selected files drops removed files.
         read = {source.path.as_posix(): source for source in source_files}
-        _write_text_cache(
-            self.project.indexes,
-            {
-                name: _source_text_cache_entry(
-                    reused.get(name) or read[name], hashes[name],
-                    pdf_identity if name in pdf_names else None,
-                )
-                for name in selected
-                if name in reused or name in read
-            },
-        )
         source_files = [
             reused.get(name) or read[name]
             for name in selected
@@ -4472,6 +4498,7 @@ class RAGSession:
                 else extract_source_units(
                     source_files,
                     as_code=as_code,
+                    **reader_options,
                     progress_callback=(
                         lambda current, total: self._emit_count_progress(
                             "extracting_source",
@@ -4486,6 +4513,21 @@ class RAGSession:
                 )
             )
 
+        # Never publish failed source text or carry its old indexed chunks.
+        selected = [name for name in selected if name not in failed]
+        source_files = [file for file in source_files
+                        if file.path.as_posix() not in failed]
+        _write_text_cache(
+            self.project.indexes,
+            {
+                name: _source_text_cache_entry(
+                    reused.get(name) or read[name], hashes[name],
+                    pdf_identity if name in pdf_names else None,
+                )
+                for name in selected
+                if name in reused or name in read
+            },
+        )
         # Files with chunks from the saved index are not chunked again.
         changed_units = [
             unit for unit in units if unit.path not in cached_chunks
@@ -4667,7 +4709,36 @@ class RAGSession:
             current=selected_count,
             total=selected_count,
         )
-        current_manifest = build_repository_manifest(report)
+        failures: dict[str, dict[str, str]] = {}
+
+        def unavailable(path: Path, error: Exception) -> None:
+            """Record an omitted source without accepting its bytes.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                Source-relative file that could not be processed.
+            error: Exception
+                Expected file-local failure.
+
+            """
+
+            name = path.as_posix()
+            failures[name] = {"path": name, "message": str(error)}
+            self._project_diagnostics().exception(
+                "source.read.failed", error, component="rag",
+                data={"path": name},
+            )
+
+        current_manifest = build_repository_manifest(
+            report, _on_unreadable=unavailable,
+        )
+        if failures:
+            report = {**report, "selected_files": [
+                name for name in report["selected_files"]
+                if name not in failures
+            ]}
+            selected_count = len(report["selected_files"])
         index_path = self.project.indexes / "retrieval.json"
         metadata_path = self.project.indexes / "settings.json"
         state_path = self.project.indexes / "index_source_state.json"
@@ -4706,6 +4777,10 @@ class RAGSession:
                 saved_metadata = None
 
         if not selected_count:
+            if failures:
+                _write_text_cache(self.project.indexes, {})
+                metadata_path.unlink(missing_ok=True)
+            self.source_read_failures = tuple(failures.values())
             changes["configuration_changed"] = saved_metadata is None or any(
                 saved_metadata.get(key) != value
                 for key, value in expected_metadata.items()
@@ -4805,6 +4880,7 @@ class RAGSession:
                     85.0,
                     "Saved retrieval index loaded.",
                 )
+                self.source_read_failures = tuple(failures.values())
                 self._current_index_source_state = current_manifest
                 self._prepared_index_metadata = expected_metadata
                 self._prepared_source_root = self.project.source.resolve()
@@ -4882,10 +4958,28 @@ class RAGSession:
             embedding_session,
             report=report,
             cached_chunks=cached_chunks,
+            on_unreadable=unavailable,
             **({"pdf_ocr_mode": pdf_mode, "pdf_identity": pdf_identity}
                if pdf_mode != "off" else {}),
         )
+        if failures:
+            # Keep the semantic selection, but do not grant a verified raw
+            # read or an indexed identity to an omitted file. Absence from
+            # the saved accepted manifest makes the next refresh retry it.
+            current_manifest = {
+                **current_manifest, "files": {
+                    name: entry for name, entry in
+                    current_manifest["files"].items() if name not in failures
+                },
+            }
+            changes = compare_repository_manifests(
+                saved_manifest, current_manifest,
+            )
+            changes["configuration_changed"] = configuration_changed
         if not chunks:
+            if failures:
+                metadata_path.unlink(missing_ok=True)
+            self.source_read_failures = tuple(failures.values())
             result = self._empty_retrieval(changes, current_manifest)
             self._prepared_index_metadata = expected_metadata
             self._prepared_source_root = self.project.source.resolve()
@@ -5040,6 +5134,7 @@ class RAGSession:
             85.0,
             "Retrieval index saved.",
         )
+        self.source_read_failures = tuple(failures.values())
         self._current_index_source_state = current_manifest
         self._prepared_index_metadata = expected_metadata
         self._prepared_source_root = self.project.source.resolve()

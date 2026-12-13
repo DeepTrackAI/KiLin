@@ -61,6 +61,7 @@ const collapsedWorkspaceFolders = new Set();
 // Paths shown in the workspace tree, to warn before replacing files.
 let workspacePaths = new Set();
 let skippedSourceFormats = new Set();
+let sourceReadFailures = [];
 // Local-resource status and diagnostics from the accepted index generation.
 let pdfOcrStatus = { available: false, selected_pdf_count: 0, diagnostics: [] };
 // The user's last show/hide choice for the side panels; null before any.
@@ -750,11 +751,67 @@ function projectFileTypes() {
  */
 function previewSources() {
   if (bridge && profile && selectedSources.length) {
+    clearError();
     setBusy(true, "Scanning selected sources…");
     bridge.previewSources(
       JSON.stringify(selectedSources), JSON.stringify(projectFileTypes()),
       Number(byId("max-file-bytes").value), "",
     );
+  }
+}
+
+/**
+ * Discard only failed or unvalidated roots after a source preview.
+ *
+ * @param failed Backend failure rows indexed by the requested selection.
+ * @param rejected Whether the complete preview was rejected.
+ */
+function discardFailedPreview(failed, rejected = false) {
+  const indices = new Set(failed.map((item) => item.index));
+  for (let index = selectedSources.length - 1; index >= 0; index--) {
+    const path = selectedSources[index];
+    if (!indices.has(index) && (!rejected || previewRoots.has(path))) continue;
+    selectedSources.splice(index, 1);
+    previewRoots.delete(path);
+    previewSkipped.delete(path);
+    checkedFiles.delete(path);
+  }
+}
+
+/**
+ * Accept a successful or partial source preview without losing old checks.
+ *
+ * @param data The preview event containing ordered roots and failures.
+ */
+function receiveSourcePreview(data) {
+  const failed = data.failed_sources || [];
+  discardFailedPreview(failed);
+  data.roots.forEach((root, index) => {
+    const original = selectedSources[index];
+    const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
+    selectedSources[index] = root.path;
+    if (original !== root.path) {
+      previewRoots.delete(original);
+      previewSkipped.delete(original);
+      checkedFiles.delete(original);
+    }
+    previewRoots.set(root.path, root.files);
+    previewSkipped.set(root.path, root.skipped || []);
+    const offered = [
+      ...root.files,
+      ...(root.skipped || []).filter((item) => isOversizedSkippedFile(item)).map((item) => item.path),
+    ];
+    checkedFiles.set(
+      root.path,
+      previous ? new Set(offered.filter((file) => previous.has(file))) : new Set(root.files),
+    );
+  });
+  renderPreview();
+  setBusy(false);
+  if (failed.length) {
+    showError("Could not inspect selected sources: " + failed.map((item) => `${item.path}: ${item.message}`).join("; "));
+  } else {
+    clearError();
   }
 }
 
@@ -3786,6 +3843,16 @@ function renderWorkspace(paths) {
   const reasons = Object.fromEntries([...skippedSourceFormats].map(
     (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
   ));
+  const failures = typeof sourceReadFailures === "undefined" ? [] : sourceReadFailures;
+  for (const failure of failures) {
+    reasons[`sources/${failure.path}`] = `Not indexed · ${failure.message}`;
+  }
+  if (typeof sourceReadFailures !== "undefined") {
+    const unavailable = byId("source-read-warning");
+    unavailable.classList.toggle("hidden", !failures.length);
+    unavailable.textContent = failures.length
+      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Refresh sources after correcting the files.` : "";
+  }
   const diagnostics = (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []).filter((page) => page.severity !== "info");
   const environment = pdfOcrStatus.environment_diagnostics || [];
   const missing = pdfOcrStatus.missing_cache_count || 0;
@@ -4561,6 +4628,7 @@ function sourceAddReason(file) {
   if (file.reason_code === selectionReasonCodes?.FILE_TOO_LARGE) return "Too large";
   if (file.reason_code === selectionReasonCodes?.EMPTY_FILE) return "Empty file";
   if (file.reason_code === selectionReasonCodes?.UNSUPPORTED_SOURCE_FORMAT) return "Unsupported source format";
+  if (file.reason_code === selectionReasonCodes?.INSPECTION_FAILED) return file.reason || "Cannot access source";
   return "File type not included";
 }
 
@@ -7908,27 +7976,7 @@ function onEvent(raw) {
     byId("activity-text").textContent = "Conversation removed. Preserving its trace and opening the next chat…";
     byId("activity-detail").textContent = "The archived trace remains in logs/traces/.deleted/.";
   } else if (data.event === "preview") {
-    data.roots.forEach((root, index) => {
-      const original = selectedSources[index];
-      const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
-      selectedSources[index] = root.path;
-      if (original !== root.path) {
-        previewRoots.delete(original);
-        checkedFiles.delete(original);
-      }
-      previewRoots.set(root.path, root.files);
-      previewSkipped.set(root.path, root.skipped || []);
-      const offered = [
-        ...root.files,
-        ...(root.skipped || []).filter((item) => isOversizedSkippedFile(item)).map((item) => item.path),
-      ];
-      checkedFiles.set(
-        root.path,
-        previous ? new Set(offered.filter((file) => previous.has(file))) : new Set(root.files),
-      );
-    });
-    renderPreview();
-    setBusy(false);
+    receiveSourcePreview(data);
   } else if (data.event === "status") {
     setBusy(true, data.message);
   } else if (data.event === "answer_delta") {
@@ -8128,6 +8176,7 @@ function onEvent(raw) {
     showProjectSettings();
     if (bridge) bridge.listSavedProjects("");
     skippedSourceFormats = new Set(data.skipped_source_formats || []);
+    sourceReadFailures = data.source_read_failures || [];
     renderWorkspace(data.workspace_files);
     // Open by default, unless the user closed the panel.
     showWorkspace(sidePanelChoice ?? true);
@@ -8393,6 +8442,16 @@ function onEvent(raw) {
       }
     });
   } else if (data.event === "error") {
+    if (data.source_import_warning) {
+      // The opened event already published the usable index.
+      error.textContent = data.message;
+      error.classList.remove("hidden");
+      return;
+    }
+    if (data.source_preview_failed) {
+      discardFailedPreview(data.failed_sources || [], true);
+      renderPreview();
+    }
     // A transport failure may not have a correlated plugin reply. Do not
     // retry a mutation; allow an explicit inventory refresh instead.
     if (globalThis.kilinPluginPanel?.request) globalThis.kilinPluginPanel.interrupted(false);

@@ -76,7 +76,9 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from kilin.sources.extensions import _pdf_ocr
+from kilin.repository import _source_access_error
 from kilin.sources.sources import (
+    _SourceContentError,
     SourceFile,
     SourceUnit,
     _source_unit,
@@ -207,7 +209,7 @@ def read_pdf_with_ocr(
         message = f"PDF has no extractable text: {relative_path.as_posix()}"
         if diagnostic:
             message += f"; {diagnostic}"
-        raise ValueError(message)
+        raise _SourceContentError(message)
     if mode == "auto" and allow_empty:
         return _pdf_ocr.PdfExtraction(
             SourceFile(relative_path, PAGE_BREAK.join(pages)), metadata
@@ -248,7 +250,7 @@ def _read_native_pages(
             pages = [page.extract_text() or "" for page in reader.pages]
         clean = [_clean_extracted_text(page) for page in pages]
     except (KeyError, PdfReadError) as error:
-        raise ValueError(
+        raise _SourceContentError(
             f"Cannot extract PDF text: {relative_path.as_posix()}"
         ) from error
     return pages, clean
@@ -279,12 +281,16 @@ def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
     try:
         reader = PdfReader(target)
     except (OSError, PdfReadError) as error:
-        raise ValueError(
+        failure = (
+            ValueError if isinstance(error, OSError)
+            and not _source_access_error(error) else _SourceContentError
+        )
+        raise failure(
             f"Cannot read PDF: {relative_path.as_posix()}"
         ) from error
 
     if reader.is_encrypted:
-        raise ValueError(
+        raise _SourceContentError(
             f"Encrypted PDF is not supported: {relative_path.as_posix()}"
         )
     return reader
@@ -315,7 +321,7 @@ def _source_file_from_pages(
     """
 
     if not any(page.strip() for page in pages):
-        raise ValueError(
+        raise _SourceContentError(
             f"PDF has no extractable text; scanned PDFs need OCR: "
             f"{relative_path.as_posix()}"
         )
