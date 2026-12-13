@@ -2027,7 +2027,8 @@ def _validate_pdf_policy(profile: ProjectProfile) -> None:
             and not _ocr_available()):
         raise ValueError(
             "Forced PDF OCR requires the local OCR dependencies and models. "
-            "Install kilin[ocr] or choose automatic or disabled OCR."
+            "Repair the KíLín installation or choose automatic or "
+            "disabled OCR."
         )
 
 

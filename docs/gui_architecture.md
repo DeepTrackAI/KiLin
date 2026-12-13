@@ -274,7 +274,7 @@ policy. The default is Automatic; Disabled and Always use OCR select the
 other core extraction policies. New projects use the chosen policy during
 preparation. For open projects, edits reuse the existing confirmation and
 indexing recovery workflow. Local-resource availability is descriptive;
-forced recognition requires the optional packages and validated weights.
+forced recognition requires the local runtime and validated weights.
 
 The existing activity display reports the PDF and physical page before an
 OCR attempt. After indexing, the settings panel reports recognized pages

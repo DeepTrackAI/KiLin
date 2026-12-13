@@ -473,7 +473,7 @@ failure still affects normal setup readiness independently of terms saving.
 
 The `settings` and `opened` events include a `pdf_ocr` object:
 
-- `available`: whether local optional OCR packages and pinned models are
+- `available`: whether local OCR packages and pinned models are
   present and validated (not an inference or binary-compatibility check).
 - `selected_pdf_count`: accepted physical PDF sources, including explicit
   imports. Zero when no prepared project is available.

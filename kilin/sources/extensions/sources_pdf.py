@@ -59,7 +59,7 @@ Examples
 >>> report = kilin.scan_repository("/path/to/repository", extensions=[".pdf"])
 >>> units = kilin.extract_source_units(kilin.read_repository_files(report))
 
-The OCR entry point requires optional dependencies only for candidate pages.
+The installed OCR runtime is loaded only when candidate pages need it.
 
 """
 

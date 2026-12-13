@@ -41,7 +41,7 @@ fi
 .venv/bin/python setup/check_setup.py
 
 echo "Setup complete. The project environment is in .venv"
-echo "No model weights were downloaded."
+echo "No language or embedding model weights were downloaded."
 # Setup cannot change the calling terminal's PATH, so provide a command
 # that works without shell configuration changes.
 if ! command -v uv >/dev/null 2>&1; then

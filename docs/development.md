@@ -172,6 +172,11 @@ uv run --no-sync python -m pytest -q
 uv run --no-sync python -m tests
 ```
 
+Core dependencies include the OCR runtime and its pinned weights. The
+separate OCR CI job installs the same core without any runtime extra and
+requires actual offline recognition. This also covers the normal checkout
+synchronization path.
+
 The `test` dependency group contains pytest, nbformat for notebook
 validation, and tzdata on Windows. It is separate from the `dev` group
 and the optional runtime extras. Use `--extra gui` for native Qt tests;
