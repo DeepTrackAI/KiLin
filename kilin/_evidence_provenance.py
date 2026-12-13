@@ -53,6 +53,7 @@ import re
 from typing import Protocol
 
 from kilin.chunking import Chunk
+from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
 
 __all__ = []
 
@@ -175,6 +176,8 @@ def _chunk_evidence(chunk: Chunk, citation: int) -> dict[str, object]:
     }
     if chunk.section is not None:
         fields["section"] = chunk.section
+    if chunk.pdf_extraction is not None:
+        fields["pdf_extraction"] = chunk.pdf_extraction
     page = _page_number(chunk)
     if page is not None:
         fields["page"] = page
@@ -209,6 +212,7 @@ def _format_location(
     page: int | None = None, cell: int | None = None,
     kind: str | None = None, section: str | None = None,
     symbol: str | None = None, name: str | None = None,
+    pdf_extraction: PdfPageExtraction | None = None,
 ) -> str:
     """Render authoritative source coordinates for prompts and the GUI.
 
@@ -232,6 +236,8 @@ def _format_location(
         Recorded source symbol, when known. Defaults to None.
     name: str | None, optional
         Alternative display name, for example a disambiguated short path.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Recorded extraction metadata, when available. Defaults to None.
 
     Returns
     -------
@@ -292,6 +298,8 @@ def _format_location(
             and not (suffix == ".pdf" and
                      _page_from_section(path, symbol) is not None)):
         location += f" ({symbol})"
+    if pdf_extraction is not None and pdf_extraction.method == "ocr":
+        location += " | OCR"
     return location
 
 
@@ -317,7 +325,7 @@ def _source_location(item: _Passage, *, name: str | None = None) -> str:
         page=_page_number(item), cell=getattr(item, "cell", None),
         kind=getattr(item, "kind", None),
         section=getattr(item, "section", None), symbol=item.symbol,
-        name=name,
+        name=name, pdf_extraction=getattr(item, "pdf_extraction", None),
     )
 
 
@@ -384,7 +392,8 @@ def _exact_evidence_identity(item: _Passage) -> tuple:
 
     return (item.path, item.start_line, item.end_line, item.symbol,
             getattr(item, "cell", None), item.text, _page_number(item),
-            getattr(item, "kind", None), getattr(item, "section", None))
+            getattr(item, "kind", None), getattr(item, "section", None),
+            getattr(item, "pdf_extraction", None))
 
 
 def _coordinate_identity(item: _Passage) -> tuple:

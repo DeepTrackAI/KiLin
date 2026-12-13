@@ -83,9 +83,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from kilin.defaults import (
     load_defaults_section,
@@ -93,6 +94,9 @@ from kilin.defaults import (
     require_default_nonnegative_int,
 )
 from kilin.sources.sources import SourceUnit
+
+if TYPE_CHECKING:
+    from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
 
 __all__ = [
     "Chunk",
@@ -140,6 +144,9 @@ class Chunk:
         Original document section.
     cell: int | None, optional
         One-based notebook cell number when available. Defaults to ``None``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Extraction metadata for the original PDF page, if recorded.
+        Defaults to ``None``.
 
     Attributes
     ----------
@@ -161,6 +168,8 @@ class Chunk:
         Original document section.
     cell: int | None
         One-based notebook cell number when available.
+    pdf_extraction: PdfPageExtraction | None
+        Original physical-page extraction metadata.
 
     Notes
     -----
@@ -180,6 +189,7 @@ class Chunk:
     symbol: str | None
     section: str | None
     cell: int | None = None
+    pdf_extraction: PdfPageExtraction | None = None
 
 
 def chunk_source_units(
@@ -471,6 +481,8 @@ def _make_chunk(
             unit.cell,
             part,
             text,
+            *([asdict(unit.pdf_extraction)]
+              if unit.pdf_extraction is not None else []),
         ],
         ensure_ascii=False,
         separators=(",", ":"),
@@ -486,6 +498,7 @@ def _make_chunk(
         symbol=unit.symbol,
         section=unit.section,
         cell=unit.cell,
+        pdf_extraction=unit.pdf_extraction,
     )
 
 
@@ -825,6 +838,7 @@ def _split_unit(
                 symbol=unit.symbol,
                 section=unit.section,
                 cell=unit.cell,
+                pdf_extraction=unit.pdf_extraction,
             )
             chunks.extend(
                 _split_long_line(

@@ -375,6 +375,9 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
 
     units: list[SourceUnit] = []
     pages = source_file.text.split(PAGE_BREAK)
+    metadata = source_file.pdf_pages
+    if metadata:
+        _pdf_ocr._validate_page_records(source_file.text, metadata)
     for page_number, page in enumerate(pages, start=1):
         lines = page.splitlines(keepends=True)
         if page and not lines:
@@ -387,6 +390,7 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
             len(lines),
             kind="pdf_page",
             section=f"Page {page_number}",
+            pdf_extraction=metadata[page_number - 1] if metadata else None,
         )
         if unit is not None:
             units.append(unit)

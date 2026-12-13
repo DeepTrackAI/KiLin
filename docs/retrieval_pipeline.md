@@ -662,6 +662,16 @@ the [project-root semantic manifest](source_manifest.md). Missing or
 incompatible index metadata prevents cache reuse. Rebuilding derived
 indexes does not modify original sources or user artifacts.
 
+Explicit OCR preparation additionally stores the PDF extraction identity and
+page records in the source-text cache. Extraction metadata travels with the
+chunk through persistent indexes and saved evidence, without changing its
+text. OCR-derived chunks are identified by their extraction provenance as
+well as their text and coordinates. Legacy chunks and evidence without page
+records remain readable. Historical OCR previews show saved evidence rather
+than rereading the PDF using the native extractor. Project-wide automatic
+OCR is not yet activated; the project-level and source-card index cache
+policies still require integration.
+
 ### Incremental updates
 
 `RAGSession.refresh_sources(project)` reconciles semantic metadata before

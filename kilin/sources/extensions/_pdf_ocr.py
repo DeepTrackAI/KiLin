@@ -46,9 +46,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from hashlib import file_digest
-from importlib.metadata import distribution
+from importlib.metadata import PackageNotFoundError, distribution
 import math
 from pathlib import Path
 import re
@@ -117,6 +117,97 @@ class PdfPageExtraction:
     model_id: str | None = None
     render_dpi: float | None = None
     confidence: float | None = None
+
+    def __post_init__(self) -> None:
+        """Reject contradictory or malformed extraction metadata.
+
+        Raises
+        ------
+        ValueError
+            If page coordinates, method or recognition details are invalid.
+
+        """
+
+        if type(self.page) is not int or self.page <= 0:
+            raise ValueError("Invalid PDF extraction page.")
+        if self.method not in ("native", "ocr", "empty"):
+            raise ValueError("Invalid PDF extraction method.")
+        if self.diagnostic is not None and not isinstance(
+            self.diagnostic, str
+        ):
+            raise ValueError("Invalid PDF extraction diagnostic.")
+        details = (self.engine_version, self.model_id, self.render_dpi,
+                   self.confidence)
+        if self.method != "ocr":
+            if any(value is not None for value in details):
+                raise ValueError("Unexpected OCR details on a non-OCR page.")
+            return
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (self.engine_version, self.model_id)):
+            raise ValueError("OCR engine and model identity are required.")
+        if (type(self.render_dpi) not in (int, float)
+                or not 0 < self.render_dpi < math.inf):
+            raise ValueError("Invalid OCR rendering resolution.")
+        if self.confidence is not None and (
+            type(self.confidence) not in (int, float)
+            or not 0 <= self.confidence <= 1
+        ):
+            raise ValueError("Invalid OCR recognition confidence.")
+
+
+def _page_from_data(data: object) -> PdfPageExtraction:
+    """Restore strictly validated page provenance from a JSON record.
+
+    Parameters
+    ----------
+    data: object
+        Complete serialized PDF page extraction metadata.
+
+    Returns
+    -------
+    PdfPageExtraction
+        Validated, immutable metadata.
+
+    Raises
+    ------
+    ValueError
+        If metadata is malformed or has missing or unknown fields.
+
+    """
+
+    if not isinstance(data, dict) or set(data) != {
+        field.name for field in fields(PdfPageExtraction)
+    }:
+        raise ValueError("Invalid PDF extraction record.")
+    return PdfPageExtraction(**data)
+
+
+def _validate_page_records(
+    text: str, pages: tuple[PdfPageExtraction, ...],
+) -> None:
+    """Verify page metadata against the actual extracted representation.
+
+    Parameters
+    ----------
+    text: str
+        Text joined by one form feed per physical page boundary.
+    pages: tuple[PdfPageExtraction, ...]
+        Page records in exact physical order, including empty pages.
+
+    Raises
+    ------
+    ValueError
+        If counts, positions or empty-page metadata disagree with the text.
+
+    """
+
+    parts = text.split("\f")
+    if not isinstance(pages, tuple) or len(parts) != len(pages):
+        raise ValueError("PDF extraction page count differs from text.")
+    for number, (part, page) in enumerate(zip(parts, pages), start=1):
+        if (not isinstance(page, PdfPageExtraction) or page.page != number
+                or (page.method == "empty") != (not part.strip())):
+            raise ValueError("PDF extraction page metadata differs from text.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +425,46 @@ def _local_model_paths() -> dict[str, Path]:
             raise ValueError(f"Local OCR model checksum mismatch: {name}")
         paths[stage] = path
     return paths
+
+
+def _ocr_environment_identity() -> dict[str, object]:
+    """Describe local recognition resources without importing the engine.
+
+    Returns
+    -------
+    dict[str, object]
+        Stable cache inputs describing the policy, package versions and
+        whether the pinned local weights pass validation.
+
+    Notes
+    -----
+    Only extraction preparation needs to inspect the installed weights.
+    No inference sessions, rendering objects or network requests are made.
+    Invalid or absent weights cannot share a cache identity with valid ones.
+
+    """
+
+    packages = {}
+    for name in ("rapidocr", "onnxruntime", "pypdfium2",
+                 "opencv-python-headless", "numpy", "pillow", "shapely",
+                 "pyclipper", "omegaconf"):
+        try:
+            packages[name] = distribution(name).version
+        except PackageNotFoundError:
+            packages[name] = None
+    try:
+        _local_model_paths()
+    except (OSError, ValueError, PackageNotFoundError):
+        models_valid = False
+    else:
+        models_valid = True
+    return {
+        "policy": OCR_POLICY_VERSION,
+        "dpi": RENDER_DPI,
+        "models": [checksum for _, _, checksum in _MODEL_FILES],
+        "models_valid": models_valid,
+        "packages": packages,
+    }
 
 
 def _make_engine() -> RapidOCR:
