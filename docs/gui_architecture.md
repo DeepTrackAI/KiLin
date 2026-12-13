@@ -278,9 +278,14 @@ forced recognition requires the local runtime and validated weights.
 
 The existing activity display reports the PDF and physical page before an
 OCR attempt. After indexing, the settings panel reports recognized pages
-and documents and provides page diagnostics. The workspace flags files
-whose recognition needs attention. These are reports about the accepted
-index generation, including reused extraction, not separate OCR operations.
+and documents and provides classified diagnostics. Shared runtime failures
+are summarized once across affected sources, rather than as repeated page
+warnings; individual page errors and warnings remain visible. Informational
+no-text results are available in Settings without alarming workspace badges.
+The workspace's View PDF diagnostics button opens the Indexing tab. These
+are reports about the accepted index generation, including reused extraction,
+not separate OCR operations. Current resource availability is distinct from
+historical failures recorded during indexing.
 Evidence retains an OCR label, and previews use saved evidence when the
 original extraction cannot be verified. No GUI operation starts OCR while
 answering a question or opening a reference.

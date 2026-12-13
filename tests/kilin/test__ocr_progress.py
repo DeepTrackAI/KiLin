@@ -134,6 +134,13 @@ class TestOcrProgress(unittest.TestCase):
             self.assertEqual(summary["missing_cache_count"], 0)
             self.assertEqual(len(summary["diagnostics"]), 1)
             self.assertEqual(summary["diagnostics"][0]["page"], 1)
+            self.assertEqual(summary["page_diagnostics"], [])
+            self.assertEqual(summary["environment_diagnostics"], [{
+                "message": "Recognition engine: local OCR dependencies "
+                           "unavailable",
+                "severity": "error", "page_count": 1,
+                "sources": [{"path": "scan.pdf", "pages": [1]}],
+            }])
 
     @unittest.skipUnless(
         all(find_spec(name) for name in ("rapidocr", "onnxruntime")),
@@ -204,6 +211,7 @@ class TestOcrSummary(unittest.TestCase):
             self.assertEqual(summary, {
                 "selected_pdf_count": 2, "recognized_documents": 1,
                 "recognized_pages": 1, "diagnostics": [],
+                "page_diagnostics": [], "environment_diagnostics": [],
                 "missing_cache_count": 1,
             })
             with patch("kilin.gui.engine._ocr_available", return_value=True):
@@ -213,6 +221,7 @@ class TestOcrSummary(unittest.TestCase):
             self.assertEqual(session._pdf_ocr_summary(), {
                 "selected_pdf_count": 2, "recognized_documents": 0,
                 "recognized_pages": 0, "diagnostics": [],
+                "page_diagnostics": [], "environment_diagnostics": [],
                 "missing_cache_count": 0,
             })
             with patch("kilin.gui.engine._ocr_available", return_value=False):

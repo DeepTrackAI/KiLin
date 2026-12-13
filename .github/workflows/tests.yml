@@ -167,3 +167,5 @@ jobs:
           tests/kilin/test__ocr_progress.py
           tests/kilin/test__ocr_cache_boundary.py
           tests/kilin/test__ocr_tool_boundary.py
+          tests/kilin/test__ocr_diagnostics.py
+          tests/kilin/gui/test__pdf_ocr_diagnostics.py
