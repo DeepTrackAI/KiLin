@@ -185,7 +185,7 @@ from kilin.runtime import (
 )
 from kilin.trace_logging import NullTraceLogger, TraceLogger, TraceSink
 from kilin.sources._extraction import OCR_MODES, OcrMode
-from kilin.sources.extensions._pdf_ocr import _ocr_available
+from kilin.sources._text_cache import _ocr_available
 from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
 if TYPE_CHECKING:
