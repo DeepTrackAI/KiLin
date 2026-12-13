@@ -45,8 +45,6 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from typing import ContextManager
 from pathlib import Path
-from hashlib import sha256
-import json
 from typing import Final
 
 from kilin.chunking import Chunk
@@ -83,6 +81,7 @@ from kilin.retrievals.source_cards.persistence import (
     save_source_cards,
 )
 from kilin.retrievals.source_cards.registry import SOURCE_CARD_KINDS
+from kilin.sources._text_cache import _extraction_hashes
 from kilin.source_card_policy import (
     read_source_card_overrides,
     read_source_card_policy,
@@ -180,16 +179,7 @@ def reconcile_source_cards(
     by_path: dict[Path, list[Chunk]] = {}
     for chunk in chunks:
         by_path.setdefault(chunk.path, []).append(chunk)
-    # Chunk identities incorporate text, coordinates and OCR provenance.
-    # Include the empty sequence so failed or excluded scans are retried
-    # if recognition later produces passages without changing the file.
-    extraction_hashes = {
-        path: sha256(json.dumps(
-            [chunk.identifier for chunk in by_path.get(path, ())],
-            separators=(",", ":"),
-        ).encode("utf-8")).hexdigest()
-        for path in hashes if path.suffix.lower() == ".pdf"
-    }
+    extraction_hashes = _extraction_hashes(hashes, by_path)
     sources = describe_sources(tuple(sorted(hashes)), chunks, titles=titles)
     kinds = select_source_card_kinds(
         sources, policy, read_source_card_overrides(project.root)

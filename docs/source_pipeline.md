@@ -408,6 +408,19 @@ paragraphs within physical pages, and records page-local evidence while
 using unique continuous review-line numbers for its reports and follow-ups.
 Saved OCR citations remain annotated even if the current extraction changes.
 
+### Source-owned extraction cache
+
+The private `kilin.sources._text_cache` module owns the persisted text-cache
+codec, extraction identities, reuse checks, and page diagnostics. The
+retrieval coordinator requests these services and manages retrieval-vector
+reuse and index publication; it does not interpret page records or load OCR
+resources itself. Recognition is still performed only by source ingestion.
+The GUI summary uses the `files` mapping of the accepted repository manifest
+rather than the scanner's temporary `selected_files` list. Missing or stale
+entries are counted separately and cannot contribute recognition statistics.
+The existing cache, index settings, and source-card representation digests
+remain unchanged, so this correction alone does not require OCR to rerun.
+
 ## Related
 
 [Project workspaces](project_workspaces.md),

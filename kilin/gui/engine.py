@@ -227,7 +227,7 @@ from kilin.runtime import (
     choose_backend,
 )
 from kilin.sources.sources import _unsupported_format_reason
-from kilin.sources.extensions._pdf_ocr import _ocr_available
+from kilin.sources._text_cache import _ocr_available
 from kilin.tools import (
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_CHOICES,

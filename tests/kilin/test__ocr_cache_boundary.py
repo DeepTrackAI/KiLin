@@ -1,0 +1,140 @@
+"""Check source-owned PDF cache policy using real repository manifests.
+
+The manifest is built from physical bytes, not a synthetic scan report.
+Queries about an accepted extraction must never initiate recognition.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from kilin import rag
+from kilin.repository import build_repository_manifest
+from kilin.sources import SourceFile
+from kilin.sources._extraction import PdfPageExtraction
+from kilin.sources import _text_cache as cache
+from kilin.source_views import SourceViewConflict
+from tests.kilin._rag_support import _session
+from tests.kilin.tools._shared._support import chunk
+
+
+class TestOcrCacheBoundary(unittest.TestCase):
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.session = _session(self.root)
+        self.indexes = self.session.project.indexes
+        self.identity = "accepted-local-resources"
+        self.settings = {"pdf_ocr_identity": self.identity}
+        self.session._prepared_index_metadata = self.settings
+        self.pdf = SourceFile(Path("paper.PDF"), "first\fsecond\f", (
+            PdfPageExtraction(1, "native"),
+            PdfPageExtraction(2, "ocr", engine_version="3.10.0",
+                              model_id="test", render_dpi=300.0),
+            PdfPageExtraction(3, "empty", diagnostic="No recognized text."),
+        ))
+        names = ["paper.PDF", "missing.pdf", "notes.txt"]
+        for name in names:
+            (self.root / name).write_bytes(name.encode())
+        self.manifest = build_repository_manifest({
+            "repository": str(self.root), "complete": True,
+            "selected_files": names,
+        })
+        self.session._current_index_source_state = self.manifest
+        self.digest = self.manifest["files"]["paper.PDF"]["sha256"]
+        self.entries = {
+            "paper.PDF": cache._source_text_cache_entry(
+                self.pdf, self.digest, self.identity,
+            ),
+            "removed.pdf": cache._source_text_cache_entry(
+                replace(self.pdf, path=Path("removed.pdf")),
+                self.digest, self.identity,
+            ),
+        }
+        cache._write_text_cache(self.indexes, self.entries)
+
+    def test_summary_reads_actual_accepted_manifest(self):
+        self.assertNotIn("selected_files", self.manifest)
+        with patch.object(cache, "_ocr_environment_identity",
+                          side_effect=AssertionError("resource inspection")):
+            self.assertEqual(self.session._pdf_ocr_summary(), {
+                "selected_pdf_count": 2, "recognized_documents": 1,
+                "recognized_pages": 1, "missing_cache_count": 1,
+                "diagnostics": [{"path": "paper.PDF", "page": 3,
+                                 "message": "No recognized text."}],
+            })
+            self.assertEqual(self.session._cached_pdf_source(
+                self.pdf.path, self.digest,
+            ), self.pdf)
+        self.assertFalse(cache._pdf_cache_current(
+            self.indexes, self.manifest, self.identity,
+        ))
+
+    def test_native_only_settings_do_not_reuse_older_ocr(self):
+        self.session._prepared_index_metadata = {}
+        self.assertEqual(self.session._pdf_ocr_summary(), {
+            "selected_pdf_count": 2, "recognized_documents": 0,
+            "recognized_pages": 0, "missing_cache_count": 0,
+            "diagnostics": [],
+        })
+        self.assertIsNone(self.session._cached_pdf_source(
+            self.pdf.path, self.digest,
+        ))
+
+    def test_stale_and_malformed_records_are_not_counted(self):
+        for field, value in (("pdf_identity", "different"),
+                             ("sha256", "different"),
+                             ("pdf_pages", [])):
+            with self.subTest(field=field):
+                entries = dict(self.entries)
+                entries["paper.PDF"] = dict(entries["paper.PDF"],
+                                            **{field: value})
+                cache._write_text_cache(self.indexes, entries)
+                summary = self.session._pdf_ocr_summary()
+                self.assertEqual(summary["recognized_pages"], 0)
+                self.assertEqual(summary["missing_cache_count"], 2)
+                self.assertEqual(summary["diagnostics"], [])
+                with self.assertRaises(SourceViewConflict):
+                    self.session._cached_pdf_source(
+                        self.pdf.path, self.digest,
+                    )
+
+    def test_cache_identity_and_representation_are_preserved(self):
+        with patch.object(rag, "_ocr_environment_identity",
+                          return_value={"available": True}):
+            identity = rag._pdf_text_cache_identity("auto")
+        self.assertEqual(identity, cache._pdf_text_cache_identity(
+            "auto", environment_identity=lambda: {"available": True},
+        ))
+        settings = cache._pdf_index_metadata(
+            (".txt",), "auto", ("paper.PDF",),
+            identity_for=lambda mode: identity,
+        )
+        self.assertEqual(settings["pdf_ocr_identity"], identity)
+        self.assertEqual(cache._pdf_index_metadata((".txt",), "auto"), {})
+        self.assertTrue(cache._extraction_only_change(
+            {"backend": "mlx"}, {"backend": "mlx", **settings},
+        ))
+        self.assertFalse(cache._extraction_only_change(
+            {"backend": "mlx"}, {"backend": "torch", **settings},
+        ))
+        item = chunk("a", "Text", path="paper.PDF")
+        hashes = cache._extraction_hashes((item.path, Path("notes.txt")),
+                                         {item.path: [item]})
+        self.assertEqual(set(hashes), {item.path})
+        self.assertNotEqual(hashes, cache._extraction_hashes(
+            (item.path,), {},
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()
