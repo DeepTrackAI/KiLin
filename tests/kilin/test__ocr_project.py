@@ -36,11 +36,12 @@ from kilin.sources.extensions import _pdf_ocr
 from kilin.tools._shared import references
 from kilin.tools.writing_check._document import _read_pdf_document
 from kilin.tools.writing_check.tool import _paragraph_evidence, _source_text
+from tests.kilin._ocr_support import FIXTURE, OCR, _sample_source
 from tests.kilin._rag_support import _session, _source_project
 from tests.kilin.retrievals._support import FakeEmbeddings
-from tests.kilin.retrievals.source_cards._support import HASH, _fixture
-from tests.kilin.retrievals.source_cards.test_index import TestKind as _Kind
-from tests.kilin.test__ocr_provenance import FIXTURE, OCR, _sample_source
+from tests.kilin.retrievals.source_cards._support import (
+    HASH, _ExampleCardKind, _fixture,
+)
 
 
 class TestProjectOcrPolicy(unittest.TestCase):
@@ -234,7 +235,7 @@ class TestOcrConsumers(unittest.TestCase):
 
     def test_card_failures_and_exclusions_depend_on_extracted_text(self):
         _, source, chunk = _fixture()
-        registry = SourceCardRegistry((_Kind(),))
+        registry = SourceCardRegistry((_ExampleCardKind(),))
         path = source.path
         old = sha256(b"native").hexdigest()
         new = sha256(b"recognized").hexdigest()

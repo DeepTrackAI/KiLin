@@ -39,22 +39,10 @@ from kilin.sources.extensions import _pdf_ocr
 from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
 from kilin.tools._shared.mentions import _units
 from kilin.tools.show_source.tool import _window
+from tests.kilin._ocr_support import FIXTURE, OCR, _sample_source
 from tests.kilin._rag_support import _session, _source_project, _turn
 
-FIXTURE = (Path(__file__).parent / "sources/extensions/fixtures/ocr_mixed.pdf")
 _HAS_RENDERER = all(find_spec(name) for name in ("pypdfium2", "PIL"))
-OCR = PdfPageExtraction(
-    3, "ocr", engine_version="3.10.0", model_id="test-model",
-    render_dpi=300.0, confidence=0.91,
-)
-
-
-def _sample_source() -> kilin.SourceFile:
-    """Return a mixed extracted representation, including an empty page."""
-    return kilin.SourceFile(
-        Path("paper.pdf"), "Native passage.\f\fRecognized words.\n",
-        (PdfPageExtraction(1, "native"), PdfPageExtraction(2, "empty"), OCR),
-    )
 
 
 def _chunks(source: kilin.SourceFile | None = None) -> list[kilin.Chunk]:

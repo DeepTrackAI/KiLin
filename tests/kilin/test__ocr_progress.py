@@ -23,9 +23,9 @@ import kilin
 from kilin import rag
 from kilin.gui.engine import ChatEngine
 from kilin.sources.extensions import _pdf_ocr
+from tests.kilin._ocr_support import FIXTURE, _sample_source
 from tests.kilin._rag_support import _session, _source_project
 from tests.kilin.retrievals._support import FakeEmbeddings
-from tests.kilin.test__ocr_provenance import FIXTURE, _sample_source
 
 
 @unittest.skipUnless(all(find_spec(name) for name in ("pypdfium2", "PIL")),

@@ -25,6 +25,21 @@ from kilin.retrievals.source_cards.index import (
 HASH = sha256(b"original").hexdigest()
 
 
+class _ExampleCardKind:
+    """Provide a deterministic card kind for index and cache tests."""
+
+    identifier = "example"
+    schema_version = 1
+    validation_version = 1
+
+    def precheck(self, source):
+        return bool(source.chunk_ids)
+
+    def validate(self, card):
+        if card.statements[0].field != "finding":
+            raise ValueError("Expected the finding field.")
+
+
 def _fixture(name="a.pdf", *, content="Evidence A"):
     """Create a complete source card with an original provenance chunk."""
     path = Path(name)
