@@ -291,6 +291,7 @@ def read_repository_files(
     root = Path(repository_value).resolve(strict=True)
     files: list[SourceFile] = []
     total = len(selected_value)
+    pdf_runtime = None
     for current, relative_value in enumerate(selected_value, start=1):
         if not isinstance(relative_value, str):
             raise ValueError("The scan report contains an invalid file path.")
@@ -317,9 +318,15 @@ def read_repository_files(
         if as_code and hasattr(extension, "extract_code_units"):
             reader = None
         if relative_path.suffix.lower() == ".pdf" and pdf_ocr_mode != "off":
+            if pdf_runtime is None:
+                # Scope lazy OCR resources to this source-reading batch.
+                from kilin.sources.extensions._pdf_ocr import _OcrRuntime
+
+                pdf_runtime = _OcrRuntime()
             result = extension.read_pdf_with_ocr(
                 target, relative_path, mode=pdf_ocr_mode,
                 allow_empty=allow_empty_pdfs,
+                _runtime=pdf_runtime,
                 progress_callback=(
                     partial(ocr_progress_callback, relative_path)
                     if ocr_progress_callback is not None else None

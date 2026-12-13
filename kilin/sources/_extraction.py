@@ -22,6 +22,7 @@ Module Structure
 - ``OcrMode`` and ``OCR_MODES``: accepted PDF extraction policies.
 - ``PdfPageExtraction``: immutable record of a physical PDF page.
 - ``_page_from_data`` and ``_validate_page_records``: page record checks.
+- ``_classify_page_diagnostic``: presentation-independent diagnostic policy.
 - ``_passage_extraction``: validate the metadata of an indexed or cited
   passage against its source coordinates.
 - ``_encode_passage_metadata`` and ``_decode_passage_metadata``: the
@@ -40,6 +41,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 import math
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -47,6 +49,14 @@ __all__ = []
 
 OcrMode = Literal["off", "auto", "force"]
 OCR_MODES = ("off", "auto", "force")
+_OCR_UNAVAILABLE_PREFIX = "OCR unavailable: "
+_PAGE_FAILURE_PREFIX = re.compile(r"^OCR failed on page [1-9][0-9]*: ")
+# Earlier extractions did not label initialization failures separately.
+_LEGACY_RUNTIME_ERRORS = (
+    "No module named ", "import of ", "No package metadata was found for ",
+    "Local OCR model missing:", "Local OCR model checksum mismatch:",
+    "Local OCR recognition dictionary is missing.",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +180,57 @@ def _validate_page_records(
         if (not isinstance(page, PdfPageExtraction) or page.page != number
                 or (page.method == "empty") != (not part.strip())):
             raise ValueError("PDF extraction page metadata differs from text.")
+
+
+def _classify_page_diagnostic(
+    message: str, *, document_has_text: bool,
+) -> tuple[str, str, str]:
+    """Classify a recorded diagnostic without rewriting extraction metadata.
+
+    Parameters
+    ----------
+    message: str
+        Diagnostic retained in a physical page record.
+    document_has_text: bool
+        Whether the extracted PDF retains any nonblank text.
+
+    Returns
+    -------
+    tuple[str, str, str]
+        Scope (environment or page), severity (info, warning or error),
+        and display message. Environment messages omit the page prefix
+        so the same failure can be grouped across sources.
+
+    Notes
+    -----
+    A no-text result does not prove that the visual page contains no text.
+    An entirely unreadable PDF and known native glyph corruption warrant
+    a warning, even when recognition itself completed successfully.
+
+    """
+
+    cause = _PAGE_FAILURE_PREFIX.sub("", message, count=1)
+    if cause.startswith(_OCR_UNAVAILABLE_PREFIX):
+        cause = cause[len(_OCR_UNAVAILABLE_PREFIX):]
+        # Merge a known installation failure with matching legacy records.
+        stage, _, reason = cause.partition(": ")
+        if stage in ("PDF renderer", "Recognition engine") and (
+            reason.startswith(_LEGACY_RUNTIME_ERRORS)
+            or (reason.startswith("RapidOCR ")
+                and reason.endswith(" is required."))
+        ):
+            cause = reason
+        return "environment", "error", cause
+    if _PAGE_FAILURE_PREFIX.match(message) and (
+        cause.startswith(_LEGACY_RUNTIME_ERRORS)
+        or (cause.startswith("RapidOCR ") and cause.endswith(" is required."))
+    ):
+        return "environment", "error", cause
+    if message == "OCR recognized no text.":
+        return "page", "info" if document_has_text else "warning", message
+    if _PAGE_FAILURE_PREFIX.match(message):
+        return "page", "error", cause
+    return "page", "warning", message
 
 
 def _passage_extraction(

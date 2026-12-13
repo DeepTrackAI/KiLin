@@ -3297,24 +3297,57 @@ function showPdfOcrFields() {
     off: "Extract native selectable text only.",
     force: "Recognize every PDF page. This can be slower and less accurate than native text extraction.",
   }[mode] || "";
-  byId("pdf-ocr-availability").textContent = pdfOcrStatus.available
-    ? "Local OCR resources available · RapidOCR, CPU"
-    : "Local OCR resources unavailable. Repair or update the KíLín installation to recognize scans.";
   const indexedOcr = ready && profile.ocr_mode !== "off";
-  const diagnostics = indexedOcr ? (pdfOcrStatus.diagnostics || []) : [];
+  const diagnostics = indexedOcr ? (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []) : [];
+  const environment = indexedOcr ? (pdfOcrStatus.environment_diagnostics || []) : [];
   const missing = indexedOcr ? (pdfOcrStatus.missing_cache_count || 0) : 0;
+  const attention = diagnostics.filter((page) => page.severity !== "info").length;
+  const informational = diagnostics.length - attention;
+  const affected = environment.reduce((count, issue) => count + issue.page_count, 0);
+  byId("pdf-ocr-availability").textContent = environment.length
+    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín, then refresh sources."
+    : pdfOcrStatus.available
+      ? "Local OCR resources available · RapidOCR, CPU"
+      : "Local OCR resources unavailable. Repair or update the KíLín installation to recognize scans.";
   byId("pdf-ocr-summary").textContent = indexedOcr
     ? `Current index: ${pdfOcrStatus.recognized_pages || 0} pages recognized in ${pdfOcrStatus.recognized_documents || 0} PDFs.`
-      + (diagnostics.length ? ` ${diagnostics.length} pages have OCR diagnostics.` : "")
+      + (affected ? ` ${affected} pages could not be assessed or recognized because of runtime failures.` : "")
+      + (attention ? ` ${attention} pages have extraction warnings or errors.` : "")
+      + (informational ? ` ${informational} pages produced no recognized text; inspect them if text was expected.` : "")
       + (missing ? ` Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "")
     : "";
   const list = byId("pdf-ocr-diagnostics");
   list.replaceChildren();
-  byId("pdf-ocr-details").classList.toggle("hidden", !diagnostics.length);
-  // Keep the settings panel compact even for very large scanned sources.
-  for (const diagnostic of diagnostics.slice(0, 50)) {
+  byId("pdf-ocr-details").classList.toggle("hidden", !diagnostics.length && !environment.length);
+  // Report shared runtime failures once, retaining the affected physical
+  // page numbers. Bound both the source list and individual page list.
+  for (const issue of environment.slice(0, 10)) {
     const item = document.createElement("li");
-    item.textContent = `${diagnostic.path} · Page ${diagnostic.page}: ${diagnostic.message}`;
+    item.textContent = `Runtime error: ${issue.message} (${issue.page_count} affected pages in ${issue.sources.length} PDFs).`;
+    list.append(item);
+    for (const source of issue.sources.slice(0, 20)) {
+      const affectedSource = document.createElement("li");
+      affectedSource.textContent = `${source.path} · Pages ${source.pages.slice(0, 20).join(", ")}`
+        + (source.pages.length > 20 ? ` (+${source.pages.length - 20} more)` : "");
+      list.append(affectedSource);
+    }
+    if (issue.sources.length > 20) {
+      const more = document.createElement("li");
+      more.textContent = `${issue.sources.length - 20} further affected PDFs (see the source-text cache or indexing trace).`;
+      list.append(more);
+    }
+  }
+  if (environment.length > 10) {
+    const more = document.createElement("li");
+    more.textContent = `${environment.length - 10} further runtime errors (see the source-text cache or indexing trace).`;
+    list.append(more);
+  }
+  // Keep page-specific diagnostic details compact, showing warnings first.
+  const ordered = [...diagnostics].sort((a, b) => Number(a.severity === "info") - Number(b.severity === "info"));
+  for (const diagnostic of ordered.slice(0, 50)) {
+    const item = document.createElement("li");
+    const severity = {info: "Info", warning: "Warning", error: "Error"}[diagnostic.severity] || "Warning";
+    item.textContent = `${diagnostic.path} · Page ${diagnostic.page}: ${severity}: ${diagnostic.message}`;
     list.append(item);
   }
   if (diagnostics.length > 50) {
@@ -3753,19 +3786,34 @@ function renderWorkspace(paths) {
   const reasons = Object.fromEntries([...skippedSourceFormats].map(
     (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
   ));
-  const diagnostics = pdfOcrStatus.diagnostics || [];
+  const diagnostics = (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []).filter((page) => page.severity !== "info");
+  const environment = pdfOcrStatus.environment_diagnostics || [];
   const missing = pdfOcrStatus.missing_cache_count || 0;
   const counts = new Map();
   for (const page of diagnostics) {
     counts.set(page.path, (counts.get(page.path) || 0) + 1);
   }
   for (const [path, count] of counts) {
-    reasons[`sources/${path}`] = `OCR · ${count} page${count === 1 ? "" : "s"} need attention`;
+    reasons[`sources/${path}`] = `OCR · ${count} page${count === 1 ? " needs" : "s need"} attention`;
+  }
+  const affected = new Set();
+  for (const issue of environment) {
+    for (const source of issue.sources) affected.add(source.path);
+  }
+  for (const path of affected) {
+    const key = `sources/${path}`;
+    reasons[key] = "OCR incomplete · runtime error" + (counts.has(path)
+      ? `; ${counts.get(path)} other page issue${counts.get(path) === 1 ? "" : "s"}` : "");
   }
   const warning = byId("pdf-ocr-warning");
-  warning.classList.toggle("hidden", !diagnostics.length && !missing);
-  warning.textContent = (diagnostics.length
-    ? `PDF OCR: ${diagnostics.length} page${diagnostics.length === 1 ? "" : "s"} in ${counts.size} PDF${counts.size === 1 ? "" : "s"} need attention. See Settings → Indexing. ` : "")
+  const hidden = !environment.length && !diagnostics.length && !missing;
+  warning.classList.toggle("hidden", hidden);
+  byId("pdf-ocr-open-details").classList.toggle("hidden", hidden);
+  const affectedPages = environment.reduce((count, issue) => count + issue.page_count, 0);
+  warning.textContent = (affectedPages
+    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín, then refresh sources. ` : "")
+    + (diagnostics.length
+      ? `PDF OCR: ${diagnostics.length} page${diagnostics.length === 1 ? " needs" : "s need"} attention in ${counts.size} PDF${counts.size === 1 ? "" : "s"}. ` : "")
     + (missing ? `Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "");
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
@@ -8470,6 +8518,11 @@ byId("delete-project").addEventListener("click", deleteOpenProject);
 for (const id of ["extensions", "max-file-bytes", "target-tokens", "max-tokens", "overlap-tokens"]) {
   saveOnEnter(byId(id), saveIndexingEdits);
 }
+byId("pdf-ocr-open-details").addEventListener("click", () => {
+  showSettingsTab("indexing");
+  openModels();
+  byId("pdf-ocr-details").open = true;
+});
 byId("extensions").addEventListener("input", showPdfOcrFields);
 rememberValue(byId("pdf-ocr-mode"));
 byId("pdf-ocr-mode").addEventListener("change", async (event) => {

@@ -479,7 +479,14 @@ The `settings` and `opened` events include a `pdf_ocr` object:
   imports. Zero when no prepared project is available.
 - `recognized_documents` and `recognized_pages`: documents and pages with
   recognized text in the accepted index generation.
-- `diagnostics`: page records with `path`, one-based `page`, and `message`.
+- `diagnostics`: original page records with `path`, one-based `page`, and
+  `message`, retained for full diagnostic detail.
+- `page_diagnostics`: non-runtime page records with the same coordinates,
+  a display message, and `severity` (`info`, `warning`, or `error`).
+- `environment_diagnostics`: grouped runtime failures, each with a
+  `message`, `severity: error`, `page_count`, and `sources` (objects with
+  `path` and a list of physical `pages`). The source layer derives both
+  classified lists from the accepted page records, including legacy errors.
 - `missing_cache_count`: accepted PDFs whose recorded extraction is missing
   or incompatible with the loaded generation.
 

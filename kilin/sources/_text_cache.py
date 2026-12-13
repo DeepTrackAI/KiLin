@@ -48,7 +48,8 @@ from typing import Final, TYPE_CHECKING
 
 from kilin.atomic_writes import atomic_write_text
 from kilin.sources._extraction import (
-    OcrMode, OCR_MODES, _page_from_data, _validate_page_records,
+    OcrMode, OCR_MODES, _classify_page_diagnostic, _page_from_data,
+    _validate_page_records,
 )
 from kilin.sources.extensions._pdf_ocr import (
     _ocr_available, _ocr_environment_identity,
@@ -419,24 +420,54 @@ def _source_extraction_report(
     Returns
     -------
     dict[str, object]
-        Recognized document and page counts and per-page diagnostics.
+        Recognized document and page counts, original per-page diagnostics,
+        classified page outcomes and grouped shared-runtime failures.
 
     """
 
     diagnostics = []
+    page_diagnostics = []
+    environment: dict[str, dict[str, list[int]]] = {}
     recognized_documents = recognized_pages = 0
     for source in sources:
         count = sum(page.method == "ocr" for page in source.pdf_pages)
         recognized_documents += bool(count)
         recognized_pages += count
-        diagnostics.extend(
-            {"path": source.path.as_posix(), "page": page.page,
-             "message": page.diagnostic}
-            for page in source.pdf_pages if page.diagnostic
+        path = source.path.as_posix()
+        document_has_text = any(
+            page.method != "empty" for page in source.pdf_pages
         )
+        for page in source.pdf_pages:
+            if not page.diagnostic:
+                continue
+            record = {"path": path, "page": page.page,
+                      "message": page.diagnostic}
+            diagnostics.append(record)
+            scope, severity, message = _classify_page_diagnostic(
+                page.diagnostic, document_has_text=document_has_text,
+            )
+            if scope == "environment":
+                environment.setdefault(message, {}).setdefault(
+                    path, []
+                ).append(page.page)
+            else:
+                page_diagnostics.append({
+                    **record, "message": message, "severity": severity,
+                })
+    environment_diagnostics = [
+        {
+            "message": message, "severity": "error",
+            "page_count": sum(len(pages) for pages in paths.values()),
+            "sources": [{"path": path, "pages": pages}
+                        for path, pages in sorted(paths.items())],
+        }
+        for message, paths in sorted(environment.items())
+    ]
     return {
         "recognized_documents": recognized_documents,
         "recognized_pages": recognized_pages, "diagnostics": diagnostics,
+        "page_diagnostics": page_diagnostics,
+        "environment_diagnostics": environment_diagnostics,
     }
 
 

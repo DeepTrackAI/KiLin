@@ -71,6 +71,11 @@ class TestOcrCacheBoundary(unittest.TestCase):
                 "recognized_pages": 1, "missing_cache_count": 1,
                 "diagnostics": [{"path": "paper.PDF", "page": 3,
                                  "message": "No recognized text."}],
+                "page_diagnostics": [{
+                    "path": "paper.PDF", "page": 3,
+                    "message": "No recognized text.", "severity": "warning",
+                }],
+                "environment_diagnostics": [],
             })
             self.assertEqual(self.session._cached_pdf_source(
                 self.pdf.path, self.digest,
@@ -84,7 +89,8 @@ class TestOcrCacheBoundary(unittest.TestCase):
         self.assertEqual(self.session._pdf_ocr_summary(), {
             "selected_pdf_count": 2, "recognized_documents": 0,
             "recognized_pages": 0, "missing_cache_count": 0,
-            "diagnostics": [],
+            "diagnostics": [], "page_diagnostics": [],
+            "environment_diagnostics": [],
         })
         self.assertIsNone(self.session._cached_pdf_source(
             self.pdf.path, self.digest,

@@ -410,6 +410,29 @@ paragraphs within physical pages, and records page-local evidence while
 using unique continuous review-line numbers for its reports and follow-ups.
 Saved OCR citations remain annotated even if the current extraction changes.
 
+Each source-reading batch lazily initializes PDFium and the recognition
+engine only when required. It reuses the successful runtime across PDFs
+and remembers initialization failures for that batch. A failed runtime
+is not repeatedly initialized for subsequent pages or documents. The next
+source-reading batch can try again. A failure opening or rendering a
+particular PDF is still reported as a document/page problem, not an
+installation-wide failure. Forced recognition continues to fail explicitly.
+
+Page records retain the original diagnostic strings and coordinates. The
+source layer groups shared runtime failures across accepted PDFs and
+classifies other outcomes as informational, warning or error. No-text
+results are informational when the document retains text, unless native
+glyph corruption was detected. Wholly unreadable documents remain warnings.
+A no-text result does not prove a visual page contains no meaningful text;
+inspect it if text was expected. Known missing-package messages in earlier
+caches are also grouped, without rereading their PDFs. This reporting change
+does not change the cache schema, extraction identity or saved evidence.
+After repairing an installation, refresh sources. If versions and model
+checksums have not changed, a failed extraction can remain cached; the
+normal identity-based refresh is not an explicit retry of all recognition
+failures. No-text-only information is not a reason to rebuild a usable
+index automatically.
+
 ### Source-owned extraction cache
 
 The private `kilin.sources._text_cache` module owns the persisted text-cache

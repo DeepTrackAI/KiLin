@@ -2,8 +2,9 @@
 
 This private adapter keeps PDFium and RapidOCR out of the ordinary PDF reader
 and the model backends. PDFium operations are serialized; one page is rendered
-at a time. A recognition engine is constructed lazily and reused within an
-extraction. Only the pinned, locally installed model files are accepted.
+at a time. A recognition engine is constructed lazily and reused within a
+source-reading batch. Failed runtime initialization is not retried per page
+or document. Only the pinned, locally installed model files are accepted.
 
 Key Features
 ------------
@@ -25,6 +26,7 @@ Module Structure
 
 - ``PdfPageExtraction``: extraction metadata for a physical page.
 - ``PdfExtraction``: extracted source and ordered page metadata.
+- ``_OcrRuntime``: lazy, batch-scoped renderer and recognition resources.
 - ``_recognize_pages``: apply the explicit OCR policy to native pages.
 
 The adapter is used by PDF source ingestion, never by answering or evidence
@@ -53,10 +55,12 @@ import math
 from pathlib import Path
 import re
 from threading import Lock
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 from kilin.sources._extraction import (
-    OCR_MODES, OcrMode, PdfPageExtraction, _page_from_data,
+    OCR_MODES, OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX,
+    _page_from_data,
     _validate_page_records,
 )
 from kilin.sources.sources import SourceFile
@@ -104,6 +108,85 @@ class PdfExtraction:
 
     source_file: SourceFile
     pages: tuple[PdfPageExtraction, ...]
+
+
+class _OcrUnavailable(ValueError):
+    """Signal failure to initialize shared local recognition resources."""
+
+
+class _OcrRuntime:
+    """Own lazy OCR resources for one source-reading batch.
+
+    Both initialization failures and successful resources are retained for
+    this batch only. The next batch may try again. All methods are called
+    under the existing PDFium lock; no runtime is shared between batches.
+
+    """
+
+    def __init__(self) -> None:
+        """Create a runtime without importing or validating OCR packages."""
+
+        self._renderer: tuple[ModuleType, int] | None = None
+        self._renderer_error: str | None = None
+        self._engine: RapidOCR | None = None
+        self.engine_error: str | None = None
+
+    def renderer(self) -> tuple[ModuleType, int]:
+        """Load PDFium once before inspecting candidate pages.
+
+        Returns
+        -------
+        tuple[ModuleType, int]
+            Renderer module and its raster page-object type.
+
+        Raises
+        ------
+        _OcrUnavailable
+            If the shared renderer cannot be imported or initialized.
+
+        """
+
+        if self._renderer_error is not None:
+            raise _OcrUnavailable(self._renderer_error)
+        if self._renderer is None:
+            try:
+                import pypdfium2 as pdfium
+                import pypdfium2.raw as pdfium_raw
+
+                self._renderer = (pdfium, pdfium_raw.FPDF_PAGEOBJ_IMAGE)
+            except Exception as error:
+                self._renderer_error = (
+                    f"{_OCR_UNAVAILABLE_PREFIX}PDF renderer: {error}"
+                )
+                raise _OcrUnavailable(self._renderer_error) from error
+        return self._renderer
+
+    def recognizer(self) -> RapidOCR:
+        """Validate and initialize the recognizer once, when needed.
+
+        Returns
+        -------
+        rapidocr.RapidOCR
+            The shared CPU recognizer for this batch.
+
+        Raises
+        ------
+        _OcrUnavailable
+            If local model or inference resources cannot be initialized.
+
+        """
+
+        if self.engine_error is not None:
+            raise _OcrUnavailable(self.engine_error)
+        if self._engine is None:
+            try:
+                self._engine = _make_engine()
+            except Exception as error:
+                self.engine_error = (
+                    f"{_OCR_UNAVAILABLE_PREFIX}Recognition engine: {error}"
+                )
+                raise _OcrUnavailable(self.engine_error) from error
+        return self._engine
 
 
 def _severely_corrupted(raw: str, clean: str) -> bool:
@@ -466,6 +549,7 @@ def _recognize_pages(
     mode: OcrMode,
     clean_text: Callable[[str], str],
     progress_callback: Callable[[int, int], None] | None = None,
+    *, runtime: _OcrRuntime | None = None,
 ) -> tuple[list[str], tuple[PdfPageExtraction, ...]]:
     """Apply recognition to candidate pages, preserving original positions.
 
@@ -484,6 +568,8 @@ def _recognize_pages(
     progress_callback: Callable[[int, int], None] | None, optional
         Report the physical page number and total immediately before an
         OCR attempt. Defaults to None. Callback errors propagate.
+    runtime: _OcrRuntime | None, optional
+        Batch-scoped local resources. None creates a standalone runtime.
 
     Returns
     -------
@@ -544,13 +630,17 @@ def _recognize_pages(
             index + 1, records[index].method, diagnostic=message
         )
 
-    # No ordinary PDF read imports the OCR runtime. Hold the lock
-    # across document and page lifetimes, including cleanup on failure.
+    # Import the renderer only if assessment is needed, and keep shared
+    # initialization separate from failures opening individual documents.
+    runtime = runtime if runtime is not None else _OcrRuntime()
     with _PDFIUM_LOCK:
         try:
-            import pypdfium2 as pdfium
-            import pypdfium2.raw as pdfium_raw
-
+            pdfium, image_type = runtime.renderer()
+        except _OcrUnavailable as error:
+            for i in candidates:
+                report_failure(i, error)
+            return pages, tuple(records)
+        try:
             document = pdfium.PdfDocument(str(target))
         except Exception as error:
             for i in candidates:
@@ -564,8 +654,6 @@ def _recognize_pages(
                 for i in candidates:
                     report_failure(i, error)
                 return pages, tuple(records)
-            engine: RapidOCR | None = None
-            engine_error: str | None = None
             for i in candidates:
                 # Assess before reporting recognition progress. The callback
                 # is outside the OCR exception handler: cancellation or
@@ -575,25 +663,19 @@ def _recognize_pages(
                         with closing(document[i]) as page:
                             needed = _needs_ocr(
                                 page, raw_pages[i], pages[i],
-                                pdfium_raw.FPDF_PAGEOBJ_IMAGE,
+                                image_type,
                             )
                     except Exception as error:
                         report_failure(i, error)
                         continue
                     if not needed:
                         continue
-                if progress_callback is not None:
+                if (runtime.engine_error is None
+                        and progress_callback is not None):
                     progress_callback(i + 1, len(pages))
                 try:
+                    engine = runtime.recognizer()
                     with closing(document[i]) as page:
-                        if engine_error is not None:
-                            raise ValueError(engine_error)
-                        if engine is None:
-                            try:
-                                engine = _make_engine()
-                            except Exception as error:
-                                engine_error = str(error)
-                                raise
                         image, dpi = _render_page(page)
                     with image:
                         text, confidence = _recognize_image(engine, image)
@@ -614,7 +696,12 @@ def _recognize_pages(
                     else:
                         records[i] = PdfPageExtraction(
                             i + 1, records[i].method,
-                            diagnostic="OCR recognized no text.",
+                            diagnostic=(
+                                "OCR recognized no text; native text may "
+                                "be corrupted."
+                                if _severely_corrupted(raw_pages[i], pages[i])
+                                else "OCR recognized no text."
+                            ),
                         )
                 except Exception as error:
                     report_failure(i, error)

@@ -130,6 +130,7 @@ def read_pdf_with_ocr(
     mode: _pdf_ocr.OcrMode = "auto",
     allow_empty: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
+    _runtime: _pdf_ocr._OcrRuntime | None = None,
 ) -> _pdf_ocr.PdfExtraction:
     """Explicitly extract PDF text with optional local page recognition.
 
@@ -148,6 +149,9 @@ def read_pdf_with_ocr(
     progress_callback: Callable[[int, int], None] | None, optional
         Called before recognition of a candidate with its one-based page
         number and total physical pages. Defaults to None.
+    _runtime: _OcrRuntime | None, optional
+        Internal source-reader batch resources. None uses an independent
+        runtime for the document.
 
     Returns
     -------
@@ -187,6 +191,7 @@ def read_pdf_with_ocr(
         clean = [page.replace(PAGE_BREAK, "\n") for page in clean]
     pages, metadata = _pdf_ocr._recognize_pages(
         target, raw, clean, mode, _clean_extracted_text, progress_callback,
+        runtime=_runtime,
     )
     if mode == "off":
         return _pdf_ocr.PdfExtraction(

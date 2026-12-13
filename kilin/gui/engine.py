@@ -1489,7 +1489,8 @@ class ChatEngine:
         -------
         dict[str, object]
             Availability, selected PDF count, recognized document and page
-            counts, page diagnostics and missing-cache count. Availability
+            counts, raw and classified diagnostics, grouped environment
+            failures and missing-cache count. Availability
             verifies local resources, not binary runtime compatibility.
 
         """
@@ -1497,6 +1498,7 @@ class ChatEngine:
         summary = {
             "selected_pdf_count": 0, "recognized_documents": 0,
             "recognized_pages": 0, "diagnostics": [],
+            "page_diagnostics": [], "environment_diagnostics": [],
             "missing_cache_count": 0,
         }
         describe = getattr(session, "_pdf_ocr_summary", None)
