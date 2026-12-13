@@ -243,8 +243,11 @@ The answering prompt uses **independent memory and source sections**:
   from the same saved turn share a turn label. Durable UUIDs, conversation
   IDs, timestamps and origins stay in KíLín metadata, not the model prompt.
   Memory labels are navigational references, **not source citations**.
+  The model-facing assistant text omits historical prose citations; the
+  original saved messages, fingerprints and evidence are unchanged.
 - **Current chat history:** Recent/relevant saved turns, filtered according
-  to the project's disliked-answer context policy.
+  to the project's disliked-answer context policy. Historical assistant
+  citations are removed without inserting replacement placeholders.
 
 An additional system-level provenance instruction forbids treating memory as
 independently validated research evidence, reusing historical citations as

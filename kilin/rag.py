@@ -167,6 +167,7 @@ from threading import RLock
 from time import perf_counter
 from typing import Final, Literal, TypeAlias
 
+from kilin._citation_text import count_citation_placeholders
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -546,8 +547,7 @@ _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
 # The separator between numbers inside one citation group.
 _CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
 # A citation written with a word, such as "[source 3]" or
-# "[Sources 3 and 6]". Earlier answers in the history show "[source]" in
-# place of their old numbers, and the model sometimes copies the word.
+# "[Sources 3 and 6]". Normalize these only when a number is supplied.
 _WORDED_CITATION: Final[re.Pattern[str]] = re.compile(
     r"\[\s*(?:sources?|src)\s*:?\s*"
     r"(\d+(?:\s*(?:,|and|&)\s*(?:sources?\s*)?\d+)*)\s*\]",
@@ -3050,6 +3050,12 @@ class RAGSession:
                 system_prompt = (
                     f"{config.system_prompt}\n\n{intent.system_prompt}"
                 )
+                if history_ids and evidence:
+                    system_prompt += (
+                        "\n\nEarlier assistant messages are conversational "
+                        "context, not documentary evidence. Cite only "
+                        "numbered evidence supplied for the current answer."
+                    )
                 if memory_hits or memory_recall_checked:
                     system_prompt += "\n\n" + _MEMORY_SYSTEM_POLICY
                 # The model sees only the selected turns (questions and
@@ -3226,6 +3232,11 @@ class RAGSession:
                 # The existing checkpoint records the flag in turn metadata;
                 # avoid an additional trace event on the answer path.
                 effective["invalid_citations"] = list(invalid)
+            placeholders = count_citation_placeholders(
+                strip_thinking(answer)
+            )
+            if placeholders:
+                effective["unresolved_citation_placeholders"] = placeholders
 
             # The core owns this human-readable summary so all clients
             # display the generation settings from the same saved turn.

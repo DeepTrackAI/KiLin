@@ -1,0 +1,189 @@
+"""Isolate historical citations from current documentary evidence.
+
+Key Features
+------------
+- Remove turn-local citation labels from model-facing assistant history.
+- Detect unresolved source placeholders without modifying an answer.
+- Preserve ordinary Markdown code, links, and unrelated bracketed text.
+
+Module Structure
+----------------
+- ``remove_history_citations``
+
+    Project historical assistant text without its documentary citations.
+
+- ``count_citation_placeholders``
+
+    Count unresolved prose citation placeholders in a generated answer.
+
+Examples
+--------
+>>> from kilin._citation_text import remove_history_citations
+>>> remove_history_citations("The sample measured 37 ms [2].")
+'The sample measured 37 ms.'
+
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+import re
+
+__all__ = ["count_citation_placeholders", "remove_history_citations"]
+
+# Citation numbers are local to the answer that originally used them.
+_WORD = r"(?:sources?|src)"
+_NUMBERS = r"\d+(?:[ \t]*(?:,|[-\u2013\u2014])[ \t]*\d+)*"
+_WORDED = (
+    rf"{_WORD}[ \t]*:?[ \t]*(?:\d+(?:[ \t]*"
+    rf"(?:,|and|&|[-\u2013\u2014])[ \t]*(?:{_WORD}[ \t]*)?\d+)*)?"
+)
+_CITATION_PATTERN = rf"\[[ \t]*(?:{_NUMBERS}|{_WORDED})[ \t]*\]"
+_CITATION = re.compile(_CITATION_PATTERN, re.I)
+_PLACEHOLDER = re.compile(rf"\[[ \t]*{_WORD}[ \t]*:?[ \t]*\]", re.I)
+_FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.M)
+_LABEL = r"(?:[^\[\]\\\n]|\\[^\n]|\[[^\[\]\n]*\])*"
+_DESTINATION = r"(?:[^()\\\n]|\\[^\n]|\([^()\n]*\))*"
+_DEFINITION = re.compile(rf"^ {{0,3}}\[({_LABEL})\]:[^\n]*", re.M)
+# Code and links take precedence over citation-like bracket groups.
+_PROSE_TOKEN = re.compile(
+    rf"^ {{0,3}}\[{_LABEL}\]:[^\n]*"
+    r"|\\[^\n]"
+    r"|(?<!`)(?P<ticks>`+)(?!`)[\s\S]*?(?<!`)(?P=ticks)(?!`)"
+    rf"|!?\[{_LABEL}\]\({_DESTINATION}\)"
+    rf"|(?P<reference>!?\[(?P<label>{_LABEL})\]\[(?P<ref>{_LABEL})\])"
+    rf"|(?P<citation>{_CITATION_PATTERN})",
+    re.M | re.I,
+)
+
+
+def _prose_blocks(text: str) -> Iterator[tuple[int, str]]:
+    """Yield the offsets and text outside ordinary Markdown code fences.
+
+    Parameters
+    ----------
+    text: str
+        Markdown text that may contain backtick or tilde fences.
+
+    Yields
+    ------
+    tuple[int, str]
+        Original offset and one non-fenced text block.
+
+    """
+
+    start = 0
+    fence = ""
+    for match in _FENCE_LINE.finditer(text):
+        marker, tail = match.groups()
+        if not fence:
+            yield start, text[start:match.start()]
+            fence = marker
+        elif (marker[0] == fence[0] and len(marker) >= len(fence)
+              and not tail.strip()):
+            fence = ""
+            start = match.end()
+    if not fence:
+        yield start, text[start:]
+
+
+def _citation_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Find citation-like groups outside protected Markdown syntax.
+
+    Parameters
+    ----------
+    text: str
+        Markdown text to inspect without modifying its original offsets.
+
+    Yields
+    ------
+    tuple[int, int]
+        Start and exclusive end of each prose citation group.
+
+    Notes
+    -----
+    Plain bracketed numbers are ambiguous with citation syntax. Literal
+    numeric expressions should use inline code or escaped brackets. This
+    recognizes common Markdown constructs, not a complete Markdown grammar.
+
+    """
+
+    blocks = tuple(_prose_blocks(text))
+    definitions = {
+        " ".join(label.casefold().split())
+        for _, block in blocks for label in _DEFINITION.findall(block)
+    }
+    for offset, block in blocks:
+        for match in _PROSE_TOKEN.finditer(block):
+            token = match.group()
+            if match.group("citation"):
+                label = " ".join(token[1:-1].casefold().split())
+                if label not in definitions:
+                    yield offset + match.start(), offset + match.end()
+            elif match.group("reference"):
+                # Adjacent citations are not reference links unless a
+                # reference definition establishes that interpretation.
+                label, target = match.group("label", "ref")
+                if (token.startswith("!") or
+                        " ".join(target.casefold().split()) in definitions):
+                    continue
+                if (_CITATION.fullmatch(f"[{label}]") and
+                        _CITATION.fullmatch(f"[{target}]")):
+                    for group in _CITATION.finditer(token):
+                        start = offset + match.start()
+                        yield start + group.start(), start + group.end()
+
+
+def remove_history_citations(text: str) -> str:
+    """Remove historical citation groups and unresolved placeholders.
+
+    Parameters
+    ----------
+    text: str
+        Previous assistant text, not the current documentary evidence.
+
+    Returns
+    -------
+    str
+        Model-facing text without historical prose citations. The original
+        saved answer and its evidence remain untouched.
+
+    """
+
+    if "[" not in text:
+        return text
+    parts: list[str] = []
+    previous = 0
+    for start, end in _citation_spans(text):
+        prefix = text[previous:start].rstrip(" \t")
+        if (prefix and prefix[-1].isalnum() and end < len(text)
+                and text[end].isalnum()):
+            prefix += " "
+        parts.append(prefix)
+        previous = end
+    parts.append(text[previous:])
+    return "".join(parts)
+
+
+def count_citation_placeholders(text: str) -> int:
+    """Count unresolved prose citation placeholders such as ``[source]``.
+
+    Parameters
+    ----------
+    text: str
+        Visible answer text, after any thinking text is excluded.
+
+    Returns
+    -------
+    int
+        Number of placeholder occurrences, not distinct spellings.
+        Numbered or worded numbered citations are not placeholders.
+
+    """
+
+    if "[" not in text:
+        return 0
+    return sum(
+        _PLACEHOLDER.fullmatch(text[start:end]) is not None
+        for start, end in _citation_spans(text)
+    )

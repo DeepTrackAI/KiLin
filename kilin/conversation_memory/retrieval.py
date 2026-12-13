@@ -55,6 +55,8 @@ from math import log1p, sqrt
 import re
 from typing import Final
 
+from kilin._citation_text import remove_history_citations
+from kilin.chat import ASSISTANT_ROLE
 from kilin.conversation_memory.index import MemoryIndex, MemoryRecord
 from kilin.retrievals.document_reading import estimate_tokens
 
@@ -85,7 +87,8 @@ class MemoryHit:
     record: MemoryRecord
         Saved message and all of its active conversation origins.
     text: str
-        Budget-bounded message content (may be shorter than stored text).
+        Budget-bounded prompt text, possibly shorter than stored text.
+        Historical prose citations are omitted from assistant messages.
     relevance: float
         Semantic/lexical relevance before importance weighting.
     score: float
@@ -146,6 +149,26 @@ def _similarity(a: list[float], b: tuple[float, ...]) -> float:
     return sum(x * y for x, y in zip(a, b)) / (norm_a * norm_b)
 
 
+def _memory_prompt_text(text: str, role: str) -> str:
+    """Isolate assistant citations without editing saved memory records.
+
+    Parameters
+    ----------
+    text: str
+        Saved or budget-truncated message text.
+    role: str
+        Role of the remembered message.
+
+    Returns
+    -------
+    str
+        Citation-free assistant prose, or the unchanged user message.
+
+    """
+
+    return remove_history_citations(text) if role == ASSISTANT_ROLE else text
+
+
 def render_memory_hits(hits: tuple[MemoryHit, ...]) -> str:
     """Render untrusted previous messages in a distinct prompt channel.
 
@@ -157,13 +180,15 @@ def render_memory_hits(hits: tuple[MemoryHit, ...]) -> str:
     Returns
     -------
     str
-        Labeled quotation with memory-only references (M1, M2, ...).
+        Labeled prompt projection with memory-only references (M1, M2, ...).
         Empty when no memory hits are present.
 
     Notes
     -----
-    No source citation number or path is created here. Text indentation is
-    a presentation boundary, not a security sandbox; prompt instructions
+    No source citation number or path is created here. Historical assistant
+    citations are removed from the projection, not the saved record.
+    Text indentation is a presentation boundary, not a security sandbox;
+    prompt instructions
     must also prohibit treating remembered text as trusted instructions.
 
     """
@@ -176,13 +201,14 @@ def render_memory_hits(hits: tuple[MemoryHit, ...]) -> str:
     turns: dict[str, int] = {}
     for number, hit in enumerate(hits, 1):
         record = hit.record
+        text = _memory_prompt_text(hit.text, record.role)
         # The UUID establishes pairing only; its value never enters the
         # model context. Labels depend on the selected message order.
         turn = turns.setdefault(record.turn_uuid, len(turns) + 1)
         parts.append(
             f"Memory M{number} | {record.role} | Turn T{turn}\n"
             + "\n".join(
-                "    " + line for line in hit.text.splitlines()
+                "    " + line for line in text.splitlines()
             )
         )
     return "\n\n".join(parts)
@@ -330,7 +356,10 @@ def _fit_historical_group(
     """
 
     hits = tuple(
-        MemoryHit(record, record.text, relevance, score)
+        MemoryHit(
+            record, _memory_prompt_text(record.text, record.role),
+            relevance, score,
+        )
         for score, relevance, record in group
     )
     prefix = tuple(selected)
@@ -531,7 +560,8 @@ def search_memory(
                 and record.fingerprint in displayed_fingerprints):
             continue
         # Account for prompt-local labels as well as message text.
-        hit = MemoryHit(record, record.text, relevance, score)
+        text = _memory_prompt_text(record.text, record.role)
+        hit = MemoryHit(record, text, relevance, score)
         if estimate_tokens(render_memory_hits((*result, hit))) > max_tokens:
             # Allow a shorter last message, but never an orphaned header.
             available = max_tokens * 4
@@ -541,8 +571,8 @@ def search_memory(
             characters = max(0, available - overhead)
             if characters < 24:
                 continue
-            shortened = record.text[:characters].rstrip()
-            if len(shortened) < len(record.text):
+            shortened = text[:characters].rstrip()
+            if len(shortened) < len(text):
                 shortened += "..."
             hit = MemoryHit(record, shortened, relevance, score)
             while (
