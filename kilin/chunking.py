@@ -96,7 +96,7 @@ from kilin.defaults import (
 from kilin.sources.sources import SourceUnit
 
 if TYPE_CHECKING:
-    from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
+    from kilin.sources._extraction import PdfPageExtraction
 
 __all__ = [
     "Chunk",

@@ -90,7 +90,7 @@ from kilin._evidence_provenance import (
     _html_as_code, _page_number, _source_location,
 )
 from kilin.chunking import Chunk
-from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.source_views import SourcePolicy, SourceScope
 from . import _configuration as _config
 from kilin.tools._shared.earlier_turns import newest_listed

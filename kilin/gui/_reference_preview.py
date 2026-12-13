@@ -52,7 +52,7 @@ from kilin.project import open_project
 from kilin.project_layout import validate_project_sources
 from kilin.rag import Evidence
 from kilin.sources import SourceFile, SourceUnit, read_repository_files
-from kilin.sources.extensions._pdf_ocr import _page_from_data
+from kilin.sources._extraction import _decode_passage_metadata
 from kilin.sources.extensions.sources_ipynb import extract_source_units
 from kilin.workspace import _source_records
 
@@ -736,11 +736,7 @@ class _PreviewTurns:
             record.pop("location", None)
             _validate_evidence(record)
             record["path"] = Path(record["path"])
-            if record.get("pdf_extraction") is not None:
-                record["pdf_extraction"] = _page_from_data(
-                    record["pdf_extraction"]
-                )
-            evidence = Evidence(**record)
+            evidence = Evidence(**_decode_passage_metadata(record))
             item["location"] = _source_location(evidence)
             items.append(evidence)
         return turn["conversation_turn_uuid"], tuple(items)

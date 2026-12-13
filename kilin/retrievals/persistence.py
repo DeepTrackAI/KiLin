@@ -79,7 +79,7 @@ from pathlib import Path
 
 from kilin.atomic_writes import atomic_write_text
 from kilin.chunking import Chunk
-from kilin.sources.extensions._pdf_ocr import _page_from_data
+from kilin.sources._extraction import _passage_extraction
 from kilin.retrievals.code_graph.code_graph import (
     CodeEntity,
     CodeGraph,
@@ -553,15 +553,7 @@ def _chunk_from_data(data: dict[str, object]) -> Chunk:
 
     """
 
-    record = data.get("pdf_extraction")
-    extraction = _page_from_data(record) if record is not None else None
-    if extraction is not None and (
-        not str(data["path"]).lower().endswith(".pdf")
-        or data["section"] != f"Page {extraction.page}"
-        or data["kind"] != "pdf_page" or data["cell"] is not None
-        or extraction.method == "empty"
-    ):
-        raise ValueError("PDF chunk extraction provenance disagrees.")
+    extraction = _passage_extraction(data, require_page=False)
     return Chunk(
         identifier=str(data["identifier"]),
         path=Path(str(data["path"])),

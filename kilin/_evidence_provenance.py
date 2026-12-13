@@ -53,7 +53,7 @@ import re
 from typing import Protocol
 
 from kilin.chunking import Chunk
-from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
+from kilin.sources._extraction import PdfPageExtraction
 
 __all__ = []
 

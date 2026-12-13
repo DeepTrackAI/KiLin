@@ -382,6 +382,12 @@ repository reader also accepts `pdf_ocr_mode="auto"` or `"force"`, and stores
 physical page records in `SourceFile.pdf_pages`. These records are propagated
 to source units and chunks as `pdf_extraction`; they are not inserted into
 source text or embedding input. The default repository reader remains `off`.
+The immutable record and its source-coordinate validation live in
+`sources/_extraction.py`, independently of the recognition backend. At the
+shared tool registry boundary, only this known source record is encoded
+as a JSON dictionary. The strict JSON validator still rejects arbitrary
+objects; the answering core restores typed metadata for saved evidence.
+The existing extraction fields and cache formats remain unchanged.
 
 The extraction-aware source-text cache records the PDF policy, extractor and
 local OCR resource identity separately from the original file hash. Explicit

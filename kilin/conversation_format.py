@@ -72,7 +72,7 @@ from typing import Final
 
 from kilin._trace_project import TRACE_FORMAT_VERSION
 from kilin.answer_timeline import _timeline_from_data
-from kilin.sources.extensions._pdf_ocr import _page_from_data
+from kilin.sources._extraction import _passage_extraction
 from kilin.conversation_memory.models import (
     require_saved_turn_ids,
     require_turn_uuid,
@@ -483,14 +483,7 @@ def _validate_evidence(value: object) -> None:
             and re.fullmatch(r"Page [1-9][0-9]*", section)
             and section != f"Page {page}"):
         raise ValueError("The saved evidence page and section disagree.")
-    record = item.get("pdf_extraction")
-    if record is not None:
-        extraction = _page_from_data(record)
-        if (page != extraction.page or cell is not None
-                or item.get("kind") != "pdf_page"
-                or section != f"Page {extraction.page}"
-                or extraction.method == "empty"):
-            raise ValueError("Saved PDF extraction provenance disagrees.")
+    _passage_extraction(item)
     role = item["context_role"]
     if role is not None and (
         not isinstance(role, str)

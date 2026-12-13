@@ -298,6 +298,15 @@ It never initiates recognition; incompatible cached text requires a source
 refresh. Hosts without the optional callback remain supported. Validate
 before saving derived output. Changed operation identities cause an explicit conflict.
 
+Tool evidence may include the source-owned `pdf_extraction` record for a
+physical PDF page. Supply its original `page`, `kind="pdf_page"`, and
+`section="Page N"` coordinates, with no notebook cell. The tool registry
+validates and serializes that record centrally; tools need not implement
+OCR-specific JSON serialization. An already serialized complete record is
+also accepted. Arbitrary objects in evidence or summaries remain invalid.
+The normalized evidence returned by the registry retains its `Path`, with
+extraction metadata as a JSON dictionary.
+
 Tools may declare `source_policies(settings)` on their descriptor;
 `check_source_ids` validates arrays of distinct identifiers, and
 `validate_source_policy` checks the accepted vocabulary. The bound type

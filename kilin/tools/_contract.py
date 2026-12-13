@@ -135,7 +135,7 @@ from kilin.source_views import (
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
     from kilin.sources import SourceFile
-    from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
+    from kilin.sources._extraction import PdfPageExtraction
     from kilin.retrievals import CodeGraph, HybridResult
     from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
     from kilin.tools._shared.planning import ToolPlan
@@ -580,8 +580,11 @@ class ToolResult:
         Evidence fields (``citation``, ``path``, ``start_line``,
         ``end_line``, ``symbol``, ``text``, ``cell``), numbered from one.
         Include optional ``page``, ``kind`` and ``section`` metadata when
-        available. ``text`` must retain the original source excerpt so that
-        previews can verify its location.
+        available. The optional source-owned ``pdf_extraction`` record
+        describes how a physical PDF page supplied its text. The registry
+        validates and encodes this record; other evidence values must be
+        JSON-compatible apart from ``path``. ``text`` must retain the
+        original source excerpt so that previews can verify its location.
     summary: dict[str, object]
         JSON-compatible facts saved with the turn under ``"tool"``.
         Partial operations set ``status="partial"`` and ``incomplete_items``;

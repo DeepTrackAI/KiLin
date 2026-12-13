@@ -36,7 +36,7 @@ from typing import Protocol
 
 from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk
-from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools._shared.search_sources import (
     restrict_sources, search_sources, unindexed_sources,
 )

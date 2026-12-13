@@ -79,10 +79,9 @@ from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from kilin.sources.extensions._pdf_ocr import OcrMode, PdfPageExtraction
+from kilin.sources._extraction import (
+    OCR_MODES, OcrMode, PdfPageExtraction,
+)
 
 __all__ = [
     "SourceFile",
@@ -283,8 +282,6 @@ def read_repository_files(
         ocr_progress_callback
     ):
         raise ValueError("ocr_progress_callback must be callable or None.")
-
-    from kilin.sources.extensions._pdf_ocr import OCR_MODES
 
     if type(allow_empty_pdfs) is not bool:
         raise ValueError("allow_empty_pdfs must be a boolean.")
