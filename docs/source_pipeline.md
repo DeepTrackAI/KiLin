@@ -95,6 +95,24 @@ Imports and indexing are not a single multi-file transaction: successful
 copies can remain when a later import or index refresh fails. Do not infer
 that a valid managed import inventory proves a completed retrieval rebuild.
 
+### Recoverable source failures
+
+A project refresh isolates expected file-local access failures and known
+invalid document content, including encrypted PDFs. Other valid sources
+remain available. Failed managed files stay in the workspace and in the
+semantic source selection, but their text, chunks, content identities and
+source cards are excluded from the accepted index generation. A subsequent
+refresh retries these files, including those repaired without reimporting.
+The workspace shows their paths and reasons; the index trace retains the
+underlying failures. This policy is distinct from page-level OCR outcomes,
+which retain their existing handling and diagnostics.
+
+Standalone manifest construction, repository reading and extraction remain
+strict by default. Unsafe paths, invalid ownership, incomplete directory
+scans, unexpected reader errors and indexing infrastructure failures are
+not converted into successful partial indexes. A copy failure can still
+interrupt a multi-file import; earlier completed copies are preserved.
+
 The optional source-card channel runs *after* ordinary chunk, semantic,
 lexical and graph indexing. It selects eligible documents, reuses cached
 cards and embeds missing summaries without replacing original passage

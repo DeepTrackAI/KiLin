@@ -533,6 +533,28 @@ answering model and restores history, settings, and token totals. An
 unrecoverable restore failure closes the session rather than leaving the
 model state silently inconsistent.
 
+### Source import recovery
+
+A successful `preview` can additionally include `failed_sources`, a list
+of inaccessible selections with their zero-based request `index`, original
+`path` and `message`. The remaining roots preserve request order. The page
+removes failed selections and retains the checkboxes of successful roots.
+An `error` with `source_preview_failed: true` and `failed_sources` rejects
+the preview; unvalidated selections are discarded rather than resubmitted.
+For an open workspace, `sources_checked` excludes inaccessible selections
+from `sources` and lists them with inspection-failure reasons in `files`.
+A partial import after revalidation can publish `opened` followed by an
+`error` with `source_import_warning: true` and a warning `message`.
+The warning does not invalidate the newly opened project.
+
+The `opened` event includes `source_read_failures`, a list of source-relative
+`path` and `message` records for file-local failures excluded from the
+accepted index. It is empty after successful repair and refresh. The page
+marks these files as not indexed, separately from PDF OCR diagnostics.
+If import recovery cannot restore a valid index, the engine closes the
+session and attempts to reopen the project and conversation; failure to
+reopen emits `backend_failed` rather than retaining stale evidence.
+
 ### Indexing-settings failure recovery
 
 The frontend shows an in-progress status until `indexing_applied` confirms
