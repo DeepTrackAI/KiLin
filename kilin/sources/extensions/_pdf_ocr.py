@@ -30,6 +30,16 @@ Module Structure
 The adapter is not used by repository indexing until its provenance and
 cache contracts are integrated. It does not interpret equations or figures.
 
+Examples
+--------
+>>> from pathlib import Path
+>>> from kilin.sources.extensions import sources_pdf
+>>> result = sources_pdf.read_pdf_with_ocr(
+...     Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
+... )
+>>> for page in result.pages:
+...     print(page.page, page.method)
+
 """
 
 from __future__ import annotations
@@ -131,8 +141,10 @@ def _severely_corrupted(raw: str, clean: str) -> bool:
 
     Parameters
     ----------
-    raw, clean: str
-        Text before and after the native reader's normalization.
+    raw: str
+        Text before the native reader's normalization.
+    clean: str
+        Text after the native reader's normalization.
 
     Returns
     -------
@@ -151,8 +163,10 @@ def _needs_assessment(raw: str, clean: str) -> bool:
 
     Parameters
     ----------
-    raw, clean: str
-        Text before and after native normalization.
+    raw: str
+        Text before native normalization.
+    clean: str
+        Text after native normalization.
 
     Returns
     -------
@@ -176,8 +190,10 @@ def _needs_ocr(
     ----------
     page: pypdfium2.PdfPage
         Open physical PDF page under the PDFium lock.
-    raw, clean: str
-        Text before and after normalization.
+    raw: str
+        Text before normalization.
+    clean: str
+        Text after normalization.
     image_type: int
         PDFium's raster-image page-object type.
 
@@ -230,8 +246,10 @@ def _render_scale(width: float, height: float) -> float:
 
     Parameters
     ----------
-    width, height: float
-        Page dimensions in PDF canvas units.
+    width: float
+        Page width in PDF canvas units.
+    height: float
+        Page height in PDF canvas units.
 
     Returns
     -------
@@ -427,8 +445,10 @@ def _recognize_pages(
     ----------
     target: pathlib.Path
         Validated PDF path.
-    raw_pages, clean_pages: list[str]
-        Native text in physical page order, before and after normalization.
+    raw_pages: list[str]
+        Native text in physical page order before normalization.
+    clean_pages: list[str]
+        Native text in physical page order after normalization.
     mode: {"off", "auto", "force"}
         Explicit extraction policy.
     clean_text: Callable[[str], str]
@@ -469,7 +489,21 @@ def _recognize_pages(
         return pages, tuple(records)
 
     def report_failure(index: int, error: Exception) -> None:
-        """Retain native evidence or fail explicitly in force mode."""
+        """Retain native evidence or fail explicitly in force mode.
+
+        Parameters
+        ----------
+        index: int
+            Zero-based physical page index.
+        error: Exception
+            Failure encountered during assessment or recognition.
+
+        Raises
+        ------
+        ValueError
+            If recognition fails in force mode.
+
+        """
 
         message = f"OCR failed on page {index + 1}: {error}"
         if mode == "force":
