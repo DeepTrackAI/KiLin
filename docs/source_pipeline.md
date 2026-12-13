@@ -321,13 +321,6 @@ checks reason-code independence from human-readable wording. Real malformed
 PDFs and optional readers may require additional format-specific fixtures;
 no reader should execute notebook or source code to obtain text.
 
-## Related
-
-[Project workspaces](project_workspaces.md),
-[Retrieval pipeline](retrieval_pipeline.md),
-[GUI protocol](gui_protocol.md), [Security](security.md).
-
-
 ## Experimental PDF OCR
 
 The PDF extension provides a standalone, opt-in extraction entry point.
@@ -337,8 +330,10 @@ Install the optional OCR dependencies into a Python 3.12 environment:
 pip install -e ".[ocr]"
 ```
 
-This extra is not included in the desktop app. The adapter uses PDFium to
-render candidate pages and RapidOCR 3.10.0 with ONNX Runtime CPU inference.
+This extra is not included in the desktop app. The currently locked OpenCV
+macOS wheels require macOS 15 or later; optional OCR on macOS 14 has not
+been validated. The adapter renders candidate pages with PDFium and uses
+RapidOCR 3.10.0 with ONNX Runtime CPU inference.
 The pinned bundled PP-OCRv6 detector and recognizer and PP-OCRv4 orientation
 classifier are validated against their published SHA-256 checksums. Missing
 or corrupt models are reported, not downloaded. The recognition model must
@@ -384,3 +379,9 @@ its recognized text into production project indexing or evidence tools until
 OCR metadata and extraction-dependent cache invalidation are supported
 throughout those paths. Normal repository extraction, project settings,
 index metadata, and existing evidence behavior are unchanged.
+
+## Related
+
+[Project workspaces](project_workspaces.md),
+[Retrieval pipeline](retrieval_pipeline.md),
+[GUI protocol](gui_protocol.md), [Security](security.md).
