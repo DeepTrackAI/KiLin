@@ -5,6 +5,20 @@ model call. Only bounded, targeted rewrites are requested; a usable title
 that still exceeds its limit is retained for final report validation.
 Publication and any deterministic fallback belong to the calling tool.
 
+Key Features
+------------
+
+- **Bounded, targeted repairs**
+
+    Check the normalized headline after every model call and request a
+    rewrite only when needed, within the configured repair budget.
+
+- **Explicit completion and fallback**
+
+    Keep the shortest usable headline for final validation when repairs
+    are exhausted. Reject an entirely unusable result and leave output
+    publication to the calling tool.
+
 Module Structure
 ----------------
 
