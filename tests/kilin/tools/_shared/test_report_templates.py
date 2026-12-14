@@ -186,5 +186,38 @@ class TestProjectReportChecks(unittest.TestCase):
                       check_report(empty, template, RULES).empty)
 
 
+    def test_length_problems_are_separate_from_structure(self):
+        template = parse_template(
+            "# Headline (max 10 characters)\n\n"
+            "## A (3-5 words)\n\nWrite.\n", "a", RULES,
+        )
+        good = "# Finding\n\n## A\n\nOne two three.\n"
+        check = check_report(good, template, RULES)
+        self.assertTrue(check.valid)
+        self.assertFalse(check.only_length_problems)
+
+        for report in (
+            good.replace("# Finding", "# Excessively long headline"),
+            good.replace("One two three.", "Short."),
+        ):
+            with self.subTest(report=report):
+                check = check_report(report, template, RULES)
+                self.assertFalse(check.valid)
+                self.assertTrue(check.only_length_problems)
+
+        for report in (
+            good.replace("# Finding", ""),
+            good.replace("## A", "## B"),
+            good.replace("One two three.", ""),
+            good.replace("## A", "## B").replace(
+                "# Finding", "# Excessively long headline"
+            ),
+        ):
+            with self.subTest(report=report):
+                check = check_report(report, template, RULES)
+                self.assertFalse(check.valid)
+                self.assertFalse(check.only_length_problems)
+
+
 if __name__ == "__main__":
     unittest.main()

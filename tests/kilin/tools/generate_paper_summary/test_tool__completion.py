@@ -11,9 +11,18 @@ report publication boundary without loading models or reading PDFs.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
 import unittest
+from unittest.mock import Mock, patch
 
 from kilin._model_completion import IncompleteModelResponse
+from kilin.tools import ToolRequest
+from kilin.tools.generate_paper_summary import tool
+from kilin.tools.generate_paper_summary._report_template import (
+    SECTION_SOURCE_REFERENCES,
+    TemplateSection,
+)
 from tests.kilin.tools.generate_paper_summary._support import (
     ReportCompletionFixture,
 )
@@ -69,6 +78,128 @@ class TestReportCompletion(ReportCompletionFixture):
         with self.assertRaises(IncompleteModelResponse):
             self._run()
         self.section.assert_not_called()
+        self.save.assert_not_called()
+        self.pdf.assert_not_called()
+
+
+    def _headline_template(self):
+        """Use a short generated headline instead of the fixture title."""
+
+        self.template = replace(self.template, headline_characters=10)
+        self.stack.enter_context(patch.object(
+            tool, "choose_template", return_value=self.template
+        ))
+
+    def test_approved_headline_warning_saves_both_files(self):
+        self._headline_template()
+        self.context.ask_model = Mock(side_effect=[
+            "A very long headline", "Still too long",
+        ])
+        self.context.choose = Mock(return_value=0)
+        self.save.return_value = Path("outputs/paper_summary_with_warnings.md")
+        self.pdf.return_value = (
+            Path("outputs/paper_summary_with_warnings.pdf"), None,
+        )
+        result = self._run()
+        self.assertEqual(self.context.ask_model.call_count, 2)
+        self.context.choose.assert_called_once()
+        question, choices = self.context.choose.call_args.args
+        self.assertIn("The headline has 14 characters", question)
+        self.assertEqual(choices, ("Save report anyway",))
+        self.assertFalse(result.summary["valid"])
+        self.assertTrue(result.summary["validation_override"])
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertEqual(result.summary["reason"], "report_validation")
+        self.assertEqual(result.summary["saved_pdf"],
+                         "outputs/paper_summary_with_warnings.pdf")
+        self.assertEqual(len(result.evidence), 1)
+        self.save.assert_called_once()
+        self.assertEqual(self.save.call_args.args[1],
+                         "paper_summary_with_warnings.md")
+        text = self.save.call_args.args[2]
+        self.assertTrue(text.startswith("# Still too long\n"))
+        self.assertIn("Validation warning:", text)
+        self.assertIn("The headline has 14 characters", text)
+        self.pdf.assert_called_once()
+        self.assertEqual(self.pdf.call_args.args[0], text)
+        self.assertIn(text.strip(), result.answer)
+        self.assertNotIn("Done:", result.answer)
+
+    def test_successful_headline_repairs_do_not_prompt(self):
+        self._headline_template()
+        self.context.ask_model = Mock(side_effect=[
+            "A very long headline", "Still too long", "Finding",
+        ])
+        self.context.choose = Mock(return_value=0)
+        result = tool.run(
+            tool.SummarySettings(repair_attempts=2),
+            ToolRequest("Summary", "Summary"), self.context,
+        )
+        self.assertEqual(self.context.ask_model.call_count, 3)
+        self.assertEqual(result.summary["repairs"], 2)
+        self.assertTrue(result.summary["valid"])
+        self.context.choose.assert_not_called()
+        self.assertEqual(self.save.call_args.args[1], "paper_summary.md")
+
+    def test_word_limit_warning_is_approvable(self):
+        self.section.return_value = ("Short", [])
+        self.context.choose = Mock(return_value=0)
+        result = self._run()
+        self.context.choose.assert_called_once()
+        self.assertTrue(result.summary["validation_override"])
+        self.assertFalse(result.summary["valid"])
+        self.assertIn("Summary has 1 words", self.save.call_args.args[2])
+
+    def test_declined_warning_does_not_save(self):
+        self.section.return_value = ("Short", [])
+        self.context.choose = Mock(return_value=None)
+        result = self._run()
+        self.context.choose.assert_called_once()
+        self.assertFalse(result.summary["validation_override"])
+        self.assertEqual(result.summary["status"], "incomplete")
+        self.save.assert_not_called()
+        self.pdf.assert_not_called()
+
+    def test_warning_without_callback_does_not_save(self):
+        self.section.return_value = ("Short", [])
+        result = self._run()
+        self.assertFalse(result.summary["validation_override"])
+        self.assertEqual(result.summary["status"], "incomplete")
+        self.save.assert_not_called()
+        self.pdf.assert_not_called()
+
+    def test_empty_section_cannot_be_approved(self):
+        self.section.return_value = ("", [])
+        self.context.choose = Mock(return_value=0)
+        result = self._run()
+        self.context.choose.assert_not_called()
+        self.assertFalse(result.summary["valid"])
+        self.save.assert_not_called()
+        self.pdf.assert_not_called()
+
+    def test_invalid_citation_cannot_be_approved(self):
+        self.section.return_value = ("Unsupported observation [99].", [])
+        self.context.choose = Mock(return_value=0)
+        result = self._run()
+        self.context.choose.assert_not_called()
+        self.assertFalse(result.summary["valid"])
+        self.assertEqual(result.evidence, ())
+        self.save.assert_not_called()
+        self.pdf.assert_not_called()
+
+    def test_missing_references_cannot_be_approved(self):
+        self.template = replace(self.template, sections=(
+            TemplateSection("References", items=(2, 3),
+                            source=SECTION_SOURCE_REFERENCES),
+        ))
+        self.stack.enter_context(patch.object(
+            tool, "choose_template", return_value=self.template
+        ))
+        self.context.choose = Mock(return_value=0)
+        result = self._run()
+        self.context.choose.assert_not_called()
+        self.assertFalse(result.summary["valid"])
+        self.assertIn("reference list could not be read", result.answer)
         self.save.assert_not_called()
         self.pdf.assert_not_called()
 

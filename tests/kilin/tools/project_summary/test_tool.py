@@ -628,6 +628,49 @@ Compare the documents, with citations.
             "# Deep learning segments nuclei\n"
         ))
 
+    def test_headline_repair_respects_budget(self) -> None:
+        (self.templates / "lab_overview.md").write_text(LAB.replace(
+            "(max 80 characters)", "(max 15 characters)"
+        ))
+        replies = iter(["Still too long title", "A new finding"])
+
+        def model(system, prompt, tokens):
+            if "shorter headline" in prompt:
+                return next(replies)
+            if "Write the headline" in prompt:
+                return "A very long initial report headline"
+            return _model(system, prompt, tokens)
+
+        result, context = self._run(model=model, repair_attempts=2)
+        calls = [c for c in context.ask_model.call_args_list
+                 if "shorter headline" in c.args[1]]
+        self.assertEqual(len(calls), 2)
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertTrue(report.startswith("# A new finding\n"))
+
+    def test_unfittable_headline_warning_is_preserved(self) -> None:
+        (self.templates / "lab_overview.md").write_text(LAB.replace(
+            "(max 80 characters)", "(max 8 characters)"
+        ))
+
+        def model(system, prompt, tokens):
+            if "Write the headline" in prompt:
+                return "Unbrokenword"
+            return _model(system, prompt, tokens)
+
+        result, context = self._run(model=model, repair_attempts=0)
+        self.assertFalse(result.summary["valid"])
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertFalse(any("shorter headline" in c.args[1]
+                             for c in context.ask_model.call_args_list))
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertTrue(report.startswith("# Unbrokenword\n"))
+        self.assertIn("The headline has 12 characters", report)
+
     def test_all_documents_include_those_without_a_note(self) -> None:
         (self.templates / "lab_overview.md").write_text(LAB.replace(
             "## Themes (3-40 words)", "## Themes (3-40 words, all documents)"
