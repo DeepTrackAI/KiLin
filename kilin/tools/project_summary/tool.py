@@ -98,6 +98,7 @@ from kilin.tools import (
 )
 from kilin.tools._registry import TOOL_PROJECT_SUMMARY
 from kilin.tools._shared.group_reading import reading_policy
+from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
     ReportEntry,
     ReportSelectionMessages,
@@ -153,7 +154,6 @@ from ._reduce import (
     documents_list,
     fix_prompt,
     fitted_headline,
-    headline_fix_prompt,
     headline_prompt,
     key_documents_prompt,
     note_groups,
@@ -213,7 +213,7 @@ class ProjectSummarySettings:
     max_documents: int
         Most independent anchors (1-2000); others are reported as omitted.
     repair_attempts: int
-        Rewrites of a section that misses its limits (0-4).
+        Rewrites per nonconforming headline or section (0-4).
     confirmation: str
         ``always``, ``when_large`` or ``never``.
     large_batches: int
@@ -1124,24 +1124,14 @@ def run(
     headline = template.title
     if template.headline_characters and source_texts:
         try:
-            reply = ask(*headline_prompt(
-                template,
-                [(name, text) for name, text in written.items()],
-            ), None)
-            line = next((x.strip() for x in strip_thinking(reply)
-                         .splitlines() if x.strip()), "")
-            line = line.lstrip("# ").strip().rstrip(".")
-            line = re.sub(r"\s*\[[^\[\]]*\]", "", line)  # No citations.
-            limit = template.headline_characters
-            if len(line) > limit:
-                shorter = next((x.strip() for x in strip_thinking(
-                    ask(
-                        *headline_fix_prompt(template, line), None
-                    )
-                ).splitlines() if x.strip()), "")
-                line = shorter.lstrip("# ").strip().rstrip(".") or line
-            if line:
-                headline = fitted_headline(line, limit)
+            system, prompt = headline_prompt(
+                template, list(written.items())
+            )
+            line, _ = generate_headline(
+                system, prompt, template.headline_characters,
+                settings.repair_attempts, ask, context.progress,
+            )
+            headline = fitted_headline(line, template.headline_characters)
         except Exception as error:  # The title stands in.
             failures.append(f"headline: {error}")
 
@@ -1154,7 +1144,7 @@ def run(
             parts.append(f"## {section.name}\n\n{text}")
     report = "\n\n".join(parts)
     check = check_report(report, template, _config.TEMPLATE_RULES)
-    problems = [*check.lengths, *failures]
+    problems = [*check.problems(), *failures]
     if failed:
         problems.append(
             "Not read: " + ", ".join(f"G{n}" for n in failed) + "."

@@ -17,9 +17,9 @@
       "description": "Caps independent logical anchors in path order, not physical member files."
     },
     "repair_attempts": {
-      "title": "Section repairs",
-      "summary": "Sets how often a section that misses its limits is rewritten.",
-      "description": "A section outside its word or item limits, or citing documents wrongly, is rewritten up to this many times; the report's Check list notes what is still wrong."
+      "title": "Report repairs",
+      "summary": "Sets the number of targeted rewrites per headline or section.",
+      "description": "A headline outside its character limit or a section outside its word or item limits or citing documents wrongly is rewritten up to this many times; the report's Check list notes what is still wrong."
     },
     "confirmation": {
       "title": "Confirm large reports",

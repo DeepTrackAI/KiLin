@@ -54,9 +54,9 @@ Module Structure
     Independent source-text checks for cited wording and numeric facts;
     agreement and complete-coverage checks are separate.
 
-- ``headline_fix_prompt`` and ``fitted_headline``
+- ``fitted_headline``
 
-    A headline shortened by the model, or cut at a word.
+    Deterministic fallback after the shared headline repairs.
 
 - ``per_document_markdown``, ``documents_line`` and ``documents_list``
 
@@ -100,7 +100,6 @@ __all__ = [
     "clean_citations",
     "coverage_problem",
     "fitted_headline",
-    "headline_fix_prompt",
     "support_problem",
     "condense_prompt",
     "documents_line",
@@ -1268,34 +1267,6 @@ def coverage_problem(
     )
 
 
-def headline_fix_prompt(
-    template: ReportTemplate, headline: str
-) -> tuple[str, str]:
-    """Return the prompts shortening a headline that is too long.
-
-    Parameters
-    ----------
-    template: ReportTemplate
-        The template, with its headline limit.
-    headline: str
-        The headline as written.
-
-    Returns
-    -------
-    tuple[str, str]
-        System and user prompt asking for the same headline in at most
-        ``template.headline_characters`` characters.
-
-    """
-
-    user = (
-        f"This report headline has {len(headline)} characters; it may have "
-        f"at most {template.headline_characters}:\n{headline}\n\nWrite a "
-        "shorter headline saying the same, on one line, no full stop."
-    )
-    return _SYSTEM, user
-
-
 def fitted_headline(text: str, limit: int) -> str:
     """Return a headline cut to its limit at a word.
 
@@ -1311,20 +1282,23 @@ def fitted_headline(text: str, limit: int) -> str:
     str
         ``text`` when it fits; otherwise cut at the last space within the
         limit, without a final "and", "of", "the" or similar word, and
-        without trailing punctuation.
+        without trailing punctuation. When no whole word fits, retain the
+        original headline for final validation.
 
     """
 
     text = " ".join(text.split()).rstrip(".")
     if len(text) <= limit:
         return text
-    cut = text[:limit + 1].rsplit(" ", 1)[0]
+    cut, _, _ = text[:limit + 1].rpartition(" ")
+    if not cut:
+        return text
     while True:
         shorter = _DANGLING.sub("", cut)
         if shorter == cut:
             break
         cut = shorter
-    return cut.rstrip(" ,;:—–-")
+    return cut.rstrip(" ,;:—–-") or text
 
 
 def cite_document_names(content: str, documents: int) -> tuple[str, int]:

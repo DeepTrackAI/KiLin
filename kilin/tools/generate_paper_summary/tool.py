@@ -33,7 +33,8 @@ of re-implementing them.
 
 A template or paper that cannot be read gives an answer saying so, without
 model calls. Problems that remain after the allowed fixes are recorded in
-the result summary and the trace; an invalid report is not published.
+the result summary and the trace. A complete report that fails only its
+length limits may be saved with explicit user approval and visible warnings.
 The checks verify structure and length, not truth: the model can still misstate
 what the paper says. The citation uses PDF or Word metadata and the opening
 passages; without a metadata title it names the file. Reference entries are
@@ -252,6 +253,7 @@ from kilin.tools._registry import (
     TOOL_PROJECT_SUMMARY,
 )
 from kilin.tools._shared.report_templates import SCOPE_DOCUMENT
+from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
     CHECK_TEMPLATE,
     LIST_TEMPLATES,
@@ -388,7 +390,7 @@ class SummarySettings:
     part_tokens: int
         Estimated tokens of paper per reading part (1000-16000).
     repair_attempts: int
-        Targeted fixes allowed per section that misses its limit (0-4).
+        Targeted fixes per nonconforming headline or section (0-4).
     max_model_calls: int
         Most reading parts (1-200).
     confirmation: "always" | "when_large" | "never"
@@ -1172,7 +1174,7 @@ def headline_prompt(
 
     system = (
         "You write headlines for KíLín. You reply with the headline only, "
-        "on one line, without quotes or a '#'."
+        "on one line, without quotes, citations, or a '#'."
     )
     user = f"""Write the headline of a {template.title} of {name}.
 
@@ -1689,7 +1691,10 @@ def run(
     # Python owns the structure: the model writes the headline and each
     # section separately, and each piece is checked against its limit.
     try:
-        headline, fixes = _write_headline(template, path.name, notes, context)
+        headline, fixes = _write_headline(
+            template, path.name, notes, context,
+            repair_attempts=settings.repair_attempts,
+        )
     except IncompleteModelResponse as error:
         headline, fixes = template.title, []
         failures.append({"item": "Headline", **error.to_dict()})
@@ -1783,10 +1788,27 @@ def run(
         turn_id=context.trace_turn_id,
     )
 
+    problems = check.problems() + unsupported
+    # Approval is only for formatting limits, never missing or unverified
+    # material. An absent callback or cancellation cannot authorize saving.
+    can_approve = (
+        check.only_length_problems and not unsupported and not failures
+        and not reading_incomplete and bool(accepted)
+    )
+    validation_override = False
+    if can_approve and getattr(context, "choose", None) is not None:
+        validation_override = ask_choice(
+            "The report was generated but did not meet these template "
+            "limits: " + " ".join(problems)
+            + " Save the report despite these warnings?",
+            ("Save report anyway",), context,
+        ) == 0
+    if can_approve:
+        summary["validation_override"] = validation_override
+
     if (not check.valid or unsupported or failures) and not (
-        failures and accepted
+        (failures and accepted) or validation_override
     ):
-        problems = check.problems() + unsupported
         summary.update({
             "status": "incomplete",
             "reason": "report_validation",
@@ -1830,7 +1852,17 @@ def run(
                 sources.append(f"- {member.as_posix()}: {', '.join(numbers)}")
         file_text += "\n\nPassage citation sources:\n" + "\n".join(sources)
     suffix = "_summary.md"
-    if failures or reading_incomplete:
+    if validation_override:
+        suffix = "_summary_with_warnings.md"
+        heading, _, body = file_text.partition("\n\n")
+        file_text = (
+            heading
+            + "\n\n*Validation warning: this report was saved with user "
+            "approval despite the following template limits.*\n\n"
+            + "\n".join(f"- {problem}" for problem in problems)
+            + "\n\n" + body
+        )
+    elif failures or reading_incomplete:
         suffix = "_summary_partial.md"
         file_text = (
             "> **Partial report:** incomplete items are marked below. "
@@ -1861,10 +1893,13 @@ def run(
     files = f"`{saved.as_posix()}`" + (
         f" and `{pdf.as_posix()}`" if pdf else ""
     )
+    lead_label = "Done: the "
+    if failures or reading_incomplete:
+        lead_label = "Partial report: the "
+    elif validation_override:
+        lead_label = "Saved with validation warnings: the "
     lead = [
-        ("Partial report: the " if failures or reading_incomplete
-         else "Done: the ")
-        + f"{template.title.lower()} of {path.name} is saved as "
+        lead_label + f"{template.title.lower()} of {path.name} is saved as "
         f"{files}."
     ]
     if pdf_note:
@@ -1886,7 +1921,7 @@ def run(
             "valid": (check.valid and not unsupported and not failures
                       and not reading_incomplete),
             "reading_complete": not reading_incomplete,
-            "problems": check.problems() + unsupported,
+            "problems": problems,
             "repairs": repairs,
             "saved": saved.as_posix(),
             "saved_pdf": pdf.as_posix() if pdf else None,
@@ -1900,6 +1935,11 @@ def run(
             "message": "Report reading or report items are incomplete.",
             "incomplete_items": failures,
         })
+    elif validation_override:
+        summary.update({
+            "status": "partial", "reason": "report_validation",
+            "message": "Report saved with approved validation warnings.",
+        })
     trace.emit(
         "tool.generate_paper_summary.result",
         component="tool",
@@ -1911,7 +1951,8 @@ def run(
         turn_id=context.trace_turn_id,
     )
     context.done(
-        f"Saved {saved.as_posix()}",
+        f"Saved {saved.as_posix()}"
+        + (" with validation warnings" if validation_override else ""),
         evidence_count=read,
     )
 
@@ -1959,8 +2000,10 @@ def _write_headline(
     name: str,
     notes: list[tuple[int, list[str]]],
     context: ToolContext,
+    *,
+    repair_attempts: int = DEFAULT_REPAIR_ATTEMPTS,
 ) -> tuple[str, list[str]]:
-    """Write the headline, asking once more when it is too long.
+    """Write a headline and perform bounded repairs of its length or form.
 
     Parameters
     ----------
@@ -1972,38 +2015,26 @@ def _write_headline(
         Part numbers and note lines.
     context: ToolContext
         KíLín's services.
+    repair_attempts: int, optional
+        Maximum number of targeted rewrites after the initial generation.
 
     Returns
     -------
     tuple[str, list[str]]
-        The headline, and the fix made (``"headline: <n> characters"``) if
-        any. A template without a headline limit gives its title and no
-        model call. The second headline is not checked again here;
-        ``check_report`` reports it if it is still too long.
+        The headline and problems sent for repair. A template without a
+        headline limit gives its title without a model call. A usable
+        overlong headline remains eligible for final warning approval.
 
     """
 
     if not template.headline_characters:
         return template.title, []
 
-    context.progress("Writing the headline")
     system, prompt = headline_prompt(template, name, notes)
-    headline = _headline(context.ask_model(system, prompt, _HEADLINE_TOKENS))
-    if len(headline) <= template.headline_characters:
-        return headline, []
-
-    fixes = [f"headline: {len(headline)} characters"]
-    headline = _headline(
-        context.ask_model(
-            system,
-            prompt
-            + f"\n\nYour headline \"{headline}\" is too long. "
-            f"Write one of at most {template.headline_characters} "
-            "characters.",
-            _HEADLINE_TOKENS,
-        )
+    return generate_headline(
+        system, prompt, template.headline_characters, repair_attempts,
+        context.ask_model, context.progress, max_tokens=_HEADLINE_TOKENS,
     )
-    return headline, fixes
 
 
 def _write_section(
@@ -2356,26 +2387,6 @@ def _fit_total(
         total = sum(count_words(text) for text in sections.values())
 
     return [(name, sections[name]) for name, _ in written]
-
-
-def _headline(reply: str) -> str:
-    """Return the headline from a reply: first line, without marks.
-
-    Parameters
-    ----------
-    reply: str
-        The model's reply.
-
-    Returns
-    -------
-    str
-        The first nonblank line, without leading ``#``, surrounding quotes,
-        or ``*``.
-
-    """
-
-    line = next((x for x in reply.strip().splitlines() if x.strip()), "")
-    return line.strip().lstrip("#").strip().strip('"“”*').strip()
 
 
 def _section_reply_estimate(section: TemplateSection) -> int:
