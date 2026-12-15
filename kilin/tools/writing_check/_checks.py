@@ -532,7 +532,8 @@ def _spelling_forms() -> list[tuple[str, str]]:
     -------
     list[tuple[str, str]]
         Each configured pair, and for "-ize"/"-ise" and "-yze"/"-yse"
-        verbs their "-d", "-s", "-ing" and "-ation" forms; for "-or"/"-our"
+        verbs their "-d", "-s", "-ing" and "-ation" forms ("-s" for
+        "-ize" only: "analyses" is also a plural noun); for "-or"/"-our"
         and "-er"/"-re" nouns their plural.
 
     """
@@ -541,7 +542,11 @@ def _spelling_forms() -> list[tuple[str, str]]:
     for us, uk in _config.SPELLING_PAIRS:
         forms.append((us, uk))
         if us.endswith(("ize", "yze")) and uk.endswith(("ise", "yse")):
-            forms += [(us + "d", uk + "d"), (us + "s", uk + "s"),
+            # "-yses" is also the plural of a noun in both spellings
+            # ("analyses", "paralyses"), so it is not a UK form.
+            if us.endswith("ize"):
+                forms.append((us + "s", uk + "s"))
+            forms += [(us + "d", uk + "d"),
                       (us[:-1] + "ing", uk[:-1] + "ing"),
                       (us[:-1] + "ation", uk[:-1] + "ation"),
                       (us[:-1] + "ations", uk[:-1] + "ations"),

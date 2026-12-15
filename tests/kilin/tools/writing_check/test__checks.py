@@ -126,6 +126,20 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual((glossary.terms, glossary.spelling), ({}, ""))
 
+    def test_plural_analyses_is_not_uk_spelling(self) -> None:
+        # "analyses" is also the plural noun in US English; "analysed"
+        # is still reported in a US document.
+        findings, glossary = check_document(read_document(
+            Path("a.txt"),
+            "We analyzed the color. The analyses were analysed again.",
+        ))
+        self.assertEqual(glossary.spelling, "US")
+        self.assertEqual(
+            [(f.original, f.suggestion) for f in findings
+             if f.check == "spelling"],
+            [("analysed", "analyzed")],
+        )
+
     def test_long_sentences(self) -> None:
         limit = _configuration.LONG_SENTENCE_WORDS
         words = [("alpha", "beta", "gamma")[i % 3] for i in range(limit + 1)]
