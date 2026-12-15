@@ -171,6 +171,16 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(findings[0].reason,
                          f"{limit + 1} words; consider splitting it.")
 
+    def test_caption_labels(self) -> None:
+        document = read_document(Path("a.txt"), (
+            "Figure 1. A.\n\nSupplementary Fig. 2b: B.\n\nTable 3 | C.\n\n"
+            "Box 4. D.\n\nFig. 1 shows E.\n\nStep 1. F.\n"
+        ))
+        self.assertEqual(
+            [p.caption for p in document.paragraphs],
+            [True, True, True, True, False, False],
+        )
+
 
 class TestConfiguration(unittest.TestCase):
 

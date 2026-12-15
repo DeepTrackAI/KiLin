@@ -37,7 +37,7 @@ It has many uses, as \citeauthor{b} showed.
 A second paragraph with math $x^2$ and a
 reference to Fig.~\ref{f}.
 \begin{figure}
-\caption{Not prose here.}
+\caption{A figure caption.}\label{fig:not-prose}
 \end{figure}
 \section{Methods}
 \subsection{Data}
@@ -83,10 +83,36 @@ class TestLatex(unittest.TestCase):
               "many uses, as [author] showed."),
              (1, 2, 13, 14, "A second paragraph with math x^2 and a "
               "reference to Fig. (ref)."),
+             (1, 3, 16, 16, "A figure caption."),
              (3, 1, 21, 21, "First item text."),
              (3, 2, 22, 23, "Second item continues here."),
              (3, 3, 28, 28, "After the equation."),
              (3, 4, 32, 32, "Final words.")],
+        )
+
+    def test_only_the_caption_of_a_float_is_prose(self) -> None:
+        self.assertEqual(
+            [p.text for p in self.document.paragraphs if p.caption],
+            ["A figure caption."],
+        )
+        document = read_document(Path("a.tex"), (
+            "\\begin{table}\n\\caption[Short]{Values per\n"
+            "\\textbf{group} \\cite{a}.}\\label{t}\n"
+            "\\begin{tabular}{cc} 1 & 2 \\end{tabular}\n\\end{table}\n"
+            "After.\n"
+        ))
+        self.assertEqual(
+            [(p.caption, p.text) for p in document.paragraphs],
+            [(True, "Values per group [cite]."), (False, "After.")],
+        )
+        # The caption's text may start on the line after "\\caption{".
+        document = read_document(Path("a.tex"), (
+            "\\begin{figure}\n\t\\caption{\n\t{\\bf Title.}\n\tText.\n"
+            "\t}\n\\end{figure}\n"
+        ))
+        self.assertEqual(
+            [(p.caption, p.text) for p in document.paragraphs],
+            [(True, "Title. Text.")],
         )
 
     def test_source_lines_are_kept(self) -> None:
@@ -98,7 +124,7 @@ class TestLatex(unittest.TestCase):
 
     def test_what_is_not_prose(self) -> None:
         text = " ".join(p.text for p in self.document.paragraphs)
-        for left_out in ("usepackage", "Not prose here", "mc^2",
+        for left_out in ("usepackage", "not-prose", "mc^2",
                          "a = b", "Notes after the end"):
             with self.subTest(left_out=left_out):
                 self.assertNotIn(left_out, text)
@@ -185,6 +211,20 @@ class TestMarkdownAndText(unittest.TestCase):
 
 
 class TestPdf(unittest.TestCase):
+
+    def test_caption_cut_by_the_layout_stays_one_caption(self) -> None:
+        text = (
+            "Body text.\n\n"
+            "Fig. 1. A caption that the layout\n\ncuts in two.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text, (PdfPageExtraction(1, "native"),),
+        ))
+        self.assertEqual(
+            [(p.caption, p.text) for p in document.paragraphs],
+            [(False, "Body text."),
+             (True, "Fig. 1. A caption that the layout cuts in two.")],
+        )
 
     def test_words_broken_at_line_ends_are_rejoined(self) -> None:
         text = (

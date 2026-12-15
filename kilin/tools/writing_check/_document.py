@@ -14,7 +14,8 @@ from its source file into:
    their section.
 
 Lines that are not prose are left out: LaTeX setup, math and float
-environments, verbatim and code, Markdown code fences and tables. A
+environments (a float's ``\\caption`` is read), verbatim and code, Markdown
+code fences and tables. Caption paragraphs are marked in every format. A
 paragraph ends at a blank line, a heading, a list item, or a line that
 prints nothing. Plain text has paragraphs and no sections. A PDF's text
 has sections from the headings found in it (numbered in order, or usual
@@ -124,6 +125,22 @@ _LINE_URL: Final[re.Pattern[str]] = re.compile(r"(?:https?://|www\.)\S*$")
 _HYPHENATED_WORD: Final[re.Pattern[str]] = re.compile(
     r"[^\W\d_]+-[^\W\d_]+"
 )
+# Skipped environments whose contents are literal text, so a "\\caption"
+# in them is not a caption; the caption command up to its argument's
+# opening brace; and a caption in text that is not LaTeX: a caption label
+# and number ("Fig. 1.", "Table 2:", "Supplementary Figure 3 |", not
+# "Fig. 1 shows ...").
+_LITERAL: Final[frozenset[str]] = frozenset({
+    "verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment",
+})
+_CAPTION_COMMAND: Final[re.Pattern[str]] = re.compile(
+    r"\\caption\*?\s*(?:\[[^\]]*\])?\s*\{"
+)
+_CAPTION: Final[re.Pattern[str]] = re.compile(
+    r"^(?:Supplementary\s+)?"
+    r"(?:Fig(?:ure)?\.?|Table|Box|Scheme|Algorithm|Listing)"
+    r"\s*[A-Z]?\d+[a-z]?\s*[.:|]"
+)
 # The end of a PDF paragraph cut mid-sentence ("for the new"), not a page
 # header ending in a number ("Journal 12 (2024) 1234").
 _UNFINISHED: Final[re.Pattern[str]] = re.compile(r"(?:[^\W\d_]|[,;-])$")
@@ -199,6 +216,9 @@ class Paragraph:
     page_line_offset: int
         Number of preceding lines in the review coordinate system; subtract
         it to recover the original page-local line range.
+    caption: bool
+        Whether it is a figure or table caption (a LaTeX ``\\caption``, or
+        a paragraph starting "Fig. 1.", "Table 2:" in other files).
 
     """
 
@@ -210,6 +230,7 @@ class Paragraph:
     text: str
     pdf_extraction: PdfPageExtraction | None = None
     page_line_offset: int = 0
+    caption: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,13 +274,21 @@ def read_document(path: Path, text: str) -> Document:
 
     lines = text.splitlines()
     suffix = path.suffix.lower()
+    captions: frozenset[int] | None = None  # Caption lines, in LaTeX.
     if suffix in LATEX_SUFFIXES:
-        sections, prose = _latex(text, lines)
+        sections, prose, captions = _latex(text, lines)
     elif suffix in MARKDOWN_SUFFIXES:
         sections, prose = _markdown(lines)
     else:
         sections, prose = [], _plain_lines(lines)
-    return Document(path, tuple(sections), _paragraphs(prose, sections, lines))
+    paragraphs = tuple(
+        replace(paragraph, caption=bool(
+            paragraph.start_line in captions if captions is not None
+            else _CAPTION.match(paragraph.text)
+        ))
+        for paragraph in _paragraphs(prose, sections, lines)
+    )
+    return Document(path, tuple(sections), paragraphs)
 
 
 def _read_pdf_document(source: SourceFile) -> Document:
@@ -485,7 +514,7 @@ def _pdf_text(source: str, hyphenated: frozenset[str]) -> str:
 
 def _latex(
     text: str, lines: list[str]
-) -> tuple[list[Section], dict[int, str]]:
+) -> tuple[list[Section], dict[int, str], frozenset[int]]:
     """Return a LaTeX document's sections and readable prose lines.
 
     Parameters
@@ -497,11 +526,13 @@ def _latex(
 
     Returns
     -------
-    tuple[list[Section], dict[int, str]]
-        Sections (the abstract environment included), and the readable
-        text of each prose line by line number. Lines that are not prose
-        are absent; a line that breaks a paragraph without being prose
-        (a heading, ``\\item``, a command printing nothing) maps to ``""``.
+    tuple[list[Section], dict[int, str], frozenset[int]]
+        Sections (the abstract environment included); the readable text
+        of each prose line by line number, a float's ``\\caption``
+        included (lines that are not prose are absent; a line that breaks
+        a paragraph without being prose, such as a heading, ``\\item`` or
+        a command printing nothing, maps to ``""``); and the lines with
+        caption text.
 
     """
 
@@ -511,15 +542,24 @@ def _latex(
         for heading in headings
     ]
     prose: dict[int, str] = {}
+    captions: set[int] = set()
     skipped: str | None = None
+    caption = 0  # Open braces of a float's \caption argument.
     display = False
     for number in range(first, last + 1):
         line = lines[number - 1]
         code = LATEX_COMMENT.sub("", line)
         if skipped is not None:
-            if any(name == skipped for name in _END.findall(code)):
+            part = ""
+            if skipped not in _LITERAL:
+                part, caption = _caption_part(code, caption)
+            if not caption and any(
+                name == skipped for name in _END.findall(code)
+            ):
                 skipped = None
-            prose[number] = ""
+            prose[number] = _latex_line(part).strip() if part else ""
+            if prose[number]:
+                captions.add(number)
             continue
         if display:
             if _DISPLAY_CLOSE.search(code):
@@ -553,7 +593,49 @@ def _latex(
             continue
         prose[number] = _latex_line(code)
     marks.sort()
-    return _sections(marks, last), prose
+    return _sections(marks, last), prose, frozenset(captions)
+
+
+def _caption_part(code: str, depth: int) -> tuple[str, int]:
+    """Return the part of a float's line inside its ``\\caption`` argument.
+
+    Parameters
+    ----------
+    code: str
+        One line of a float, comments removed.
+    depth: int
+        Open braces of the caption argument before the line; ``0`` when
+        no caption is open.
+
+    Returns
+    -------
+    tuple[str, int]
+        The caption's source on this line (from after ``\\caption{`` when
+        it starts here, up to its closing brace), and the open braces after
+        the line.
+
+    """
+
+    start = 0
+    if not depth:
+        opened = _CAPTION_COMMAND.search(code)
+        if opened is None:
+            return "", 0
+        start, depth = opened.end(), 1
+    position = start
+    while position < len(code):
+        character = code[position]
+        if character == "\\":
+            position += 2
+            continue
+        if character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+            if not depth:
+                return code[start:position], 0
+        position += 1
+    return code[start:], depth
 
 
 def _latex_line(line: str) -> str:
