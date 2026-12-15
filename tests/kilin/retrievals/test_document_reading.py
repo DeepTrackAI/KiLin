@@ -319,6 +319,116 @@ class TestDocumentPathMatching(unittest.TestCase):
         paths = [Path("b/train.py"), Path("a/train.py")]
         self.assertEqual(dr.named_paths("train.py", paths), paths)
 
+    def test_overlapping_extensions_and_independent_mentions(self) -> None:
+        """A longer name does not also request the shorter historical one.
+
+        """
+
+        old = Path("Hum_Castro.pdf")
+        current = Path("Hum_Castro.pdf.pdf")
+        summary = Path("Hum_Castro.pdf_summary.pdf")
+        criteria = Path("Review instructions, VR-BUL-call3.docx")
+        paths = [old, criteria, current, summary]
+        for question, expected in (
+            ("Read Hum_Castro.pdf.pdf.", [current]),
+            ("Read Hum_Castro.pdf_summary.pdf.", [summary]),
+            ("Read Hum_Castro.pdf.", [old]),
+            ("Compare Hum_Castro.pdf.pdf with Hum_Castro.pdf.",
+             [old, current]),
+            ("Compare Hum_Castro.pdf.pdf using the criteria in "
+             "Review instructions, VR-BUL-call3.docx.", [criteria, current]),
+            ("Read Hum_Castro.pdf.pdf and Hum_Castro.pdf_summary.pdf.",
+             [current, summary]),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(dr.named_paths(question, paths), expected)
+                self.assertEqual(
+                    dr.named_paths(question, paths[::-1]), expected[::-1],
+                )
+
+    def test_explicit_aliases_are_resolved_at_each_mention(self) -> None:
+        """Qualified paths disambiguate only the mentions they overlap.
+
+        """
+
+        root = Path("train.py")
+        first = Path("code/train.py")
+        second = Path("examples/train.py")
+        other = Path("papers/other.pdf")
+        paths = [root, first, second, other]
+        for question, expected in (
+            ("Read code/train.py.", [first]),
+            ("Read CODE\\TRAIN.PY.", [first]),
+            ("Read ./train.py and examples/train.py.", [root, second]),
+            ("Read code/train.py and other.pdf.", [first, other]),
+            ("Read /workspace/code/train.py.", [first]),
+            ("Read code/train.py and train.py.", [root, first]),
+            ("Read examples/train.py and code/train.py.", [first, second]),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(dr.named_paths(question, paths), expected)
+        # Without a root-level file, the bare name remains ambiguous.
+        self.assertEqual(
+            dr.named_paths("Read train.py and other.pdf.", paths[1:]),
+            paths[1:],
+        )
+        self.assertEqual(
+            dr.named_paths("Read code/train.py and train.py.", paths[1:]),
+            [first, second],
+        )
+
+    def test_filename_boundaries_include_hyphens_and_paths(self) -> None:
+        """Words inside a different filename are not explicit operands.
+
+        """
+
+        old = Path("data_loader.pdf")
+        nested = Path("papers/model2024.pdf")
+        paths = [old, nested]
+        for question in (
+            "Read unrelateddata_loader.pdf.",
+            "Read data_loader.pdf.pdf.",
+            "Read data_loader.pdf-summary.pdf.",
+            "Read pre-data_loader.pdf.",
+            "Read pre-data_loader.",
+            "Read data_loader-old.pdf.",
+            "Read data_loader.pdf/child.md.",
+            "Read unrelated-papers/model2024.pdf.",
+            "Read other/model2024.pdf.",
+            "Read model2024-analysis.pdf.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True), [],
+                )
+        for question in (
+            "Read (data_loader.pdf).",
+            "Read `data_loader.pdf`!",
+            "Read data_loader.pdf, please.",
+            "Read data_loader.pdf...",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(dr.named_paths(question, paths), [old])
+
+    def test_competing_names_with_spaces_and_unicode(self) -> None:
+        """Choose the longest named span and preserve original paths.
+
+        """
+
+        short = Path("Doe.pdf")
+        long = Path("John Doe.pdf")
+        unicode = Path("papers/Analys omgång 1.pdf")
+        paths = [short, long, unicode]
+        self.assertEqual(dr.named_paths("Read John Doe.pdf.", paths), [long])
+        self.assertEqual(
+            dr.named_paths("Read John Doe.pdf and Doe.pdf.", paths),
+            [short, long],
+        )
+        self.assertEqual(
+            dr.named_paths("Read «ANALYS OMGA\u030ang 1.PDF».", paths),
+            [unicode],
+        )
+
     def test_dominant_path_scores_and_restriction(self) -> None:
         """Sum fusion scores per file, respecting explicit candidate paths.
 
