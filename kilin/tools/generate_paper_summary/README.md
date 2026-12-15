@@ -279,7 +279,8 @@ none is usable it remains an incomplete item.
 
 When reading coverage and generation are complete, the tool uses the
 existing choice callback to list residual template length violations and
-unavailable reference sections and offer **Save report anyway**. An
+unavailable reference sections and offer **Save report anyway**. Each
+validation problem appears on its own bulleted line in the dialog. An
 unavailable reference list is replaced by an explicit notice, not an
 invented reference or a counted list item. Such a notice is not passed to
 later synthesis calls or counted as a completed section. Approval of a

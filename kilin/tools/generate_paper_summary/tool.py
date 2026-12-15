@@ -1812,11 +1812,11 @@ def run(
     validation_override = False
     if can_approve and getattr(context, "choose", None) is not None:
         validation_override = ask_choice(
-            "The report has the following validation warnings: "
-            + " ".join(problems)
-            + (" Unavailable references will remain explicitly marked."
+            "The report has the following validation warnings:\n\n"
+            + "\n".join(f"\u2022 {problem}" for problem in problems)
+            + ("\n\nUnavailable references will remain explicitly marked."
                if reference_omissions else "")
-            + " Save the report despite these warnings?",
+            + "\n\nSave the report despite these warnings?",
             ("Save report anyway",), context,
         ) == 0
     if can_approve:
