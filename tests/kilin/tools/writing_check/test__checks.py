@@ -103,6 +103,15 @@ class TestChecks(unittest.TestCase):
             ("the magnetic resonance", "MR", True),
             ("graph theory", "GTX", False),
             ("magnetic resonance imaging", "fMRI", False),
+            # A hyphenated word's later parts may give no letter.
+            ("non-negative matrix factorization", "NMF", True),
+            ("Findable, Accessible, Interoperable, and Re-usable", "FAIR",
+             True),
+            # Letters from inside a word, in order.
+            ("multilayer perceptron", "MLP", True),
+            ("deoxyribonucleic acid", "DNA", True),
+            ("perceptron", "MLP", False),
+            ("the model classifier", "MLP", False),
         ):
             with self.subTest(words=words):
                 self.assertEqual(_initials_match(words, short), expected)

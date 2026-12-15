@@ -374,21 +374,61 @@ def _initials_match(words: str, short: str) -> bool:
     -------
     bool
         True when the first letters of the words (hyphenated parts and
-        capitalized parts counted as words, small words optional) are the
-        acronym's letters, case ignored.
+        capitalized parts counted as words; small words and a hyphenated
+        word's later parts optional) are the acronym's letters, or when
+        the acronym's first letter starts the words and its other
+        letters follow in order inside them ("multilayer perceptron
+        (MLP)", "deoxyribonucleic acid (DNA)"), case ignored.
 
     """
 
     letters = [c.casefold() for c in short if c.isalpha()]
-    pieces = [
-        piece for piece in _PIECES.findall(words.replace("-", " "))
-    ]
+    # A hyphenated word's later parts may give a letter or not:
+    # "single-particle tracking (SPT)", "non-negative matrix
+    # factorization (NMF)".
     initials = [
-        (piece[0].casefold(), piece.casefold() in _SKIPPED_WORDS)
-        for piece in pieces
+        (piece[0].casefold(), part > 0 or piece.casefold() in _SKIPPED_WORDS)
+        for word in words.split()
+        for part, text in enumerate(word.split("-"))
+        for piece in _PIECES.findall(text)
     ]
 
-    return bool(letters) and _spells(letters, initials, 0, 0)
+    return bool(letters) and (
+        _spells(letters, initials, 0, 0) or _in_order(letters, words)
+    )
+
+
+def _in_order(letters: list[str], words: str) -> bool:
+    """Whether words start with an acronym's letter and hold the rest.
+
+    Parameters
+    ----------
+    letters: list[str]
+        The acronym's letters, case-folded.
+    words: str
+        Candidate long form.
+
+    Returns
+    -------
+    bool
+        True when the words' first letter is the acronym's first and its
+        other letters follow in order, each after the one before, and
+        the last word holds the last letter: the usual rule for an
+        acronym taking letters from inside its words (Schwartz and
+        Hearst, 2003).
+
+    """
+
+    text = "".join(c for c in words.casefold() if c.isalpha() or c == " ")
+    if not text or text[0] != letters[0]:
+        return False
+    last_word = len(text) - len(text.split()[-1])
+    at = 1
+    for letter in letters[1:]:
+        at = text.find(letter, at) + 1
+        if not at:
+            return False
+    return at > last_word
 
 
 def _spells(
