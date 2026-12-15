@@ -15,7 +15,12 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from kilin.tools.writing_check._document import read_document
+from kilin.sources import SourceFile
+from kilin.sources._extraction import PdfPageExtraction
+from kilin.tools.writing_check._document import (
+    _read_pdf_document,
+    read_document,
+)
 
 LATEX = r"""\documentclass{article}
 \usepackage{amsmath}
@@ -176,6 +181,58 @@ class TestMarkdownAndText(unittest.TestCase):
             [(p.section, p.position, p.start_line, p.end_line, p.text)
              for p in document.paragraphs],
             [(None, 1, 1, 2, "One. Two."), (None, 2, 4, 4, "Three.")],
+        )
+
+
+class TestPdf(unittest.TestCase):
+
+    def test_words_broken_at_line_ends_are_rejoined(self) -> None:
+        text = (
+            "The data analy-\nsis is a long-\nterm goal for each "
+            "region-of-\ninterest.\n"
+            "A long-term view.\n\n"
+            "Code: https://example.org/sof\ntware/page\n"
+            "https://example.com/arch\nive/1/v1\n"
+            "See https://example.org\nThe next sentence.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text, (PdfPageExtraction(1, "native"),),
+        ))
+        self.assertEqual(
+            [paragraph.text for paragraph in document.paragraphs],
+            [
+                "The data analysis is a long-term goal for each "
+                "region-of-interest. "
+                "A long-term view.",
+                "Code: https://example.org/software/page "
+                "https://example.com/archive/1/v1 "
+                "See https://example.org The next sentence.",
+            ],
+        )
+        # The source lines are kept as extracted, for the evidence.
+        self.assertIn("analy-\nsis", document.paragraphs[0].source)
+
+    def test_sentences_cut_by_a_blank_line_are_joined(self) -> None:
+        # Within a page only, and not after a page header's number.
+        text = (
+            "• Setup: makes the folder for the new\n\ndistribution.\n\n"
+            "• Tests: keep it working.\n\nThe minimal setup is\f"
+            "Journal 12 (2024) 1234\n\nrequired to build it.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text,
+            (PdfPageExtraction(1, "native"), PdfPageExtraction(2, "native")),
+        ))
+        self.assertEqual(
+            [(p.start_line, p.end_line, p.text) for p in document.paragraphs],
+            [
+                (1, 3, "• Setup: makes the folder for the new distribution."),
+                (5, 5, "• Tests: keep it working."),
+                (7, 7, "The minimal setup is"),
+                # The page break counts as one line.
+                (9, 9, "Journal 12 (2024) 1234"),
+                (11, 11, "required to build it."),
+            ],
         )
 
 

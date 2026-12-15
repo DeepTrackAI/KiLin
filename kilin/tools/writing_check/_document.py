@@ -16,7 +16,9 @@ from its source file into:
 Lines that are not prose are left out: LaTeX setup, math and float
 environments, verbatim and code, Markdown code fences and tables. A
 paragraph ends at a blank line, a heading, a list item, or a line that
-prints nothing. Plain text has paragraphs and no sections.
+prints nothing. Plain text has paragraphs and no sections. In a PDF's
+text, a sentence the layout cut with a blank line is one paragraph again
+(on the same page only), and words broken at a line end are rejoined.
 
 Key Features
 ------------
@@ -112,6 +114,17 @@ _MARKDOWN_ITEM: Final[re.Pattern[str]] = re.compile(
 )
 _LINK: Final[re.Pattern[str]] = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _EMPHASIS: Final[re.Pattern[str]] = re.compile(r"(\*{1,3}|_{1,3}|`)")
+# Words a PDF's layout breaks at a line end: a hyphenated word
+# ("analy-" / "sis"), and a URL cut at the column edge
+# ("https://example.org/sof" / "tware/page").
+_LINE_HYPHEN: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+-$")
+_LINE_URL: Final[re.Pattern[str]] = re.compile(r"(?:https?://|www\.)\S*$")
+_HYPHENATED_WORD: Final[re.Pattern[str]] = re.compile(
+    r"[^\W\d_]+-[^\W\d_]+"
+)
+# The end of a PDF paragraph cut mid-sentence ("for the new"), not a page
+# header ending in a number ("Journal 12 (2024) 1234").
+_UNFINISHED: Final[re.Pattern[str]] = re.compile(r"(?:[^\W\d_]|[,;-])$")
 # A heading title that starts with its number ("2.3 Data").
 _NUMBERED_TITLE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(\d+(?:\.\d+)*)\.?\s+"
@@ -258,19 +271,112 @@ def _read_pdf_document(source: SourceFile) -> Document:
     """
 
     _validate_page_records(source.text, source.pdf_pages)
+    # Hyphenated words the PDF writes within a line ("long-term"), so a
+    # line break after their hyphen keeps it.
+    hyphenated = frozenset(
+        word.casefold() for word in _HYPHENATED_WORD.findall(source.text)
+    )
     paragraphs = []
     offset = 0
     for page, metadata in zip(source.text.split("\f"), source.pdf_pages):
         parsed = read_document(source.path.with_suffix(".txt"), page)
-        for paragraph in parsed.paragraphs:
+        for paragraph in _joined_on_page(parsed.paragraphs, page):
             paragraphs.append(replace(
                 paragraph, position=len(paragraphs) + 1,
                 start_line=paragraph.start_line + offset,
                 end_line=paragraph.end_line + offset,
+                text=_pdf_text(paragraph.source, hyphenated),
                 pdf_extraction=metadata, page_line_offset=offset,
             ))
         offset += len(page.splitlines()) + 1
     return Document(source.path, (), tuple(paragraphs))
+
+
+def _joined_on_page(
+    paragraphs: tuple[Paragraph, ...], page: str
+) -> list[Paragraph]:
+    """Return one page's paragraphs with sentences cut by a blank line joined.
+
+    Parameters
+    ----------
+    paragraphs: tuple[Paragraph, ...]
+        The page's paragraphs, read as plain text.
+    page: str
+        The page's text.
+
+    Returns
+    -------
+    list[Paragraph]
+        The paragraphs, each joined with the next when it ends mid-sentence
+        (``_UNFINISHED``: a letter, comma, semicolon or hyphen) and the
+        next starts with a small letter: a PDF's layout can put a blank
+        line inside a sentence ("• Setup: creates the folder for the" /
+        "project."). Paragraphs on different pages are never joined.
+
+    """
+
+    lines = page.splitlines()
+    joined: list[Paragraph] = []
+    for paragraph in paragraphs:
+        if (
+            joined and paragraph.text[:1].islower()
+            and _UNFINISHED.search(joined[-1].text)
+        ):
+            first = joined[-1]
+            joined[-1] = replace(
+                first, end_line=paragraph.end_line,
+                source="\n".join(lines[first.start_line - 1:
+                                       paragraph.end_line]),
+                text=f"{first.text} {paragraph.text}",
+            )
+        else:
+            joined.append(paragraph)
+    return joined
+
+
+def _pdf_text(source: str, hyphenated: frozenset[str]) -> str:
+    """Return a PDF paragraph's text with words broken by lines rejoined.
+
+    Parameters
+    ----------
+    source: str
+        The paragraph's extracted lines.
+    hyphenated: frozenset[str]
+        Hyphenated words the document writes within a line, case-folded.
+
+    Returns
+    -------
+    str
+        Its lines on one line. A word hyphenated at a line end is joined
+        ("analy-" and "sis" give "analysis"), keeping its hyphen when
+        the document writes it with one elsewhere ("long-term") or the
+        word has a hyphen before the break ("region-of-interest"); a URL
+        cut at a line end is joined to the next line when that line goes
+        on with a path ("tware/page").
+
+    """
+
+    text = ""
+    for line in source.splitlines():
+        line = " ".join(line.split())
+        if not line:
+            continue
+        first = line.split(" ", 1)[0]
+        broken = _LINE_HYPHEN.search(text)
+        if broken and first[:1].islower():
+            word = broken.group(0) + first.rstrip(".,;:)")
+            # "region-of-" / "interest": a word already hyphenated before
+            # the break keeps the hyphen.
+            compound = "-" in text.rsplit(" ", 1)[-1][:-1]
+            if not compound and word.casefold() not in hyphenated:
+                text = text[:-1]
+            text += line
+        elif (_LINE_URL.search(text) and "/" in first
+              and not _LINE_URL.match(first)):
+            text += line
+        else:
+            text += f" {line}" if text else line
+    return text
 
 
 def _latex(
