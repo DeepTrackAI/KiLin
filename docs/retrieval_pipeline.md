@@ -413,8 +413,23 @@ review"). Existing bare-author matching for stems containing digits
 ("smith" for `smith2020.pdf`) remains available when inference is enabled;
 it does not establish that a filename actually contains an author and year.
 Author candidates must be complete tokens, not parts of numeric,
-underscore-separated or dotted identifiers ("model" in `download_model`,
-`model2024_loader` or `package.model`).
+underscore-separated, hyphenated, dotted or path-qualified identifiers
+("model" in `download_model`, `model2024_loader`,
+`model2024-analysis.pdf` or `package.model`).
+
+Explicit names are matched case-insensitively at filename and path boundaries
+(with Unicode normalization for matching). Longer overlapping mentions take
+precedence: `paper.pdf.pdf` does not also name `paper.pdf`, and
+`papers/report.pdf` does not also name the root-level `report.pdf`.
+Independently mentioned files are retained even if one is given by its
+complete path and another by its basename. A complete repository-relative
+path wins over a basename at the same mention; a bare basename without
+an exact root-level path can still identify several candidates in different
+directories. Named inactive sources remain known to ordinary scope
+resolution: explicitly requesting one is not equivalent to searching the
+remaining project. Stem and author inference run only when no explicit
+name matches; fragments of longer filename-like identifiers are not
+treated as independent names.
 
 Ordinary RAG intents with `prefer_source_code = true` disable author-prefix
 inference throughout source-scope resolution, including earlier-turn
