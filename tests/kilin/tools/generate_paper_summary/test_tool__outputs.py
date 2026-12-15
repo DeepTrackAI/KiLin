@@ -172,6 +172,20 @@ class TestReportOutputs(unittest.TestCase):
         self.assertIn('needed 3 pages', note)
         self.assertEqual(self.report.read_text(encoding="utf-8"), '# Report\n')
 
+    def test_changed_sources_block_rendered_pdf_publication(self) -> None:
+        """Leave the already valid Markdown, not a stale staged PDF."""
+
+        from kilin.source_views import SourceViewConflict
+
+        validate = Mock(side_effect=SourceViewConflict("Sources changed"))
+        with self.assertRaises(SourceViewConflict):
+            _write_pdf(
+                "# Report\n", self.report, self.template, self.context,
+                validate=validate,
+            )
+        validate.assert_called_once_with()
+        self.assertEqual(list(self.outputs.iterdir()), [self.report])
+
     def test_renderer_error_preserves_saved_markdown(self) -> None:
         """Surface PDF failures without losing the primary artifact.
 

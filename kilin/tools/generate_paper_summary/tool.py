@@ -166,6 +166,7 @@ from kilin.tools._shared.model_results import (
 from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
+from kilin.source_views import SourceViewConflict
 from kilin.retrievals.document_reading import (
     estimate_tokens,
     named_paths,
@@ -1890,17 +1891,18 @@ def run(
     saved = save_output_file(
         context.project_root, path.stem + suffix, file_text
     )
-    # A partial draft must not replace the completed report or its PDF.
-    pdf, pdf_note = (
-        (None, "No PDF was produced for this partial report.")
-        if failures or reading_incomplete
-        else _write_pdf(file_text, saved, template, context)
-    )
     trace.emit(
         "tool.generate_paper_summary.saved",
         component="tool",
         data={"file": saved.as_posix()},
         turn_id=context.trace_turn_id,
+    )
+    # A partial draft must not replace the completed report or its PDF.
+    pdf, pdf_note = (
+        (None, "No PDF was produced for this partial report.")
+        if failures or reading_incomplete
+        else _write_pdf(file_text, saved, template, context,
+                        validate=chosen.validate)
     )
 
     # The answer says where the files are and then shows the saved file
@@ -2281,7 +2283,8 @@ def _trim_words(content: str, limit: int) -> str:
 
 
 def _write_pdf(
-    text: str, saved: Path, template: ReportTemplate, context: ToolContext
+    text: str, saved: Path, template: ReportTemplate, context: ToolContext,
+    *, validate: Callable[[], None] | None = None,
 ) -> tuple[Path | None, str | None]:
     """Write the PDF next to the Markdown when a PDF writer is available.
 
@@ -2295,6 +2298,8 @@ def _write_pdf(
         The report template, for the PDF's label.
     context: ToolContext
         KíLín's services (``write_pdf``).
+    validate: callable or None, optional
+        Verify the operation before publishing the rendered output.
 
     Returns
     -------
@@ -2317,9 +2322,13 @@ def _write_pdf(
             )
             if staged.stat().st_size == 0:
                 raise ValueError("The PDF renderer produced an empty file.")
+            if validate is not None:
+                validate()
             pdf = publish_output_file(
                 context.project_root, f"{saved.stem}.pdf", staged
             )
+    except SourceViewConflict:
+        raise
     except Exception as error:  # The Markdown is saved either way.
         return None, f"The PDF could not be written: {error}"
 

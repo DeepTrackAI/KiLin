@@ -940,3 +940,22 @@ All recorded prompts and outputs are local, unredacted experiment data.
 Review them before sharing. Neither an experiment nor a summary modifies
 packaged model defaults. Use measured evidence and independent validation
 before proposing a separate model-profile change.
+
+### Manual source mutations
+
+A prepared session detects changes made directly to its managed sources
+on open and before a question. Content or semantic changes detected through
+automatic synchronization emit the project event
+`source.synchronization.external`, with its reason, available previous and
+new content/semantic identities, and index delta. Turn parameters include
+`source_index_generation`. Index and lifecycle failures remain separately
+diagnosed. A hash-equal metadata touch does not create an external-change
+event or change the index generation.
+
+The strict replay validator reports `source.history.external` when these
+events are present. It cannot reconstruct arbitrary manually replaced or
+deleted historical bytes from the final source tree. It does not interpret
+a manual change as a recorded import or invent historical contents. Ordinary
+recorded additive imports and unchanged questions keep their existing replay
+policy. Preserve an independent source snapshot if exact historical
+reproduction is necessary.
