@@ -16,9 +16,11 @@ from its source file into:
 Lines that are not prose are left out: LaTeX setup, math and float
 environments, verbatim and code, Markdown code fences and tables. A
 paragraph ends at a blank line, a heading, a list item, or a line that
-prints nothing. Plain text has paragraphs and no sections. In a PDF's
-text, a sentence the layout cut with a blank line is one paragraph again
-(on the same page only), and words broken at a line end are rejoined.
+prints nothing. Plain text has paragraphs and no sections. A PDF's text
+has sections from the headings found in it (numbered in order, or usual
+names such as "Methods"); a sentence the layout cut with a blank line is
+one paragraph again (on the same page only), and words broken at a line
+end are rejoined.
 
 Key Features
 ------------
@@ -125,6 +127,18 @@ _HYPHENATED_WORD: Final[re.Pattern[str]] = re.compile(
 # The end of a PDF paragraph cut mid-sentence ("for the new"), not a page
 # header ending in a number ("Journal 12 (2024) 1234").
 _UNFINISHED: Final[re.Pattern[str]] = re.compile(r"(?:[^\W\d_]|[,;-])$")
+# A PDF's headings, found in its text: a short paragraph, either numbered
+# in order ("2. Methods", "2.1. Data") or a usual heading name, letters
+# possibly spaced ("A B S T R A C T").
+_PDF_HEADING_WORDS: Final[int] = 12
+_PDF_HEADING_NAMES: Final[frozenset[str]] = frozenset({
+    "abstract", "introduction", "background", "method", "methods",
+    "materials and methods", "results", "results and discussion",
+    "discussion", "conclusion", "conclusions", "acknowledgments",
+    "acknowledgements", "references", "data availability",
+    "code availability", "author contributions", "competing interests",
+})
+_SPACED_LETTER: Final[re.Pattern[str]] = re.compile(r"\b(\w) (?=\w\b)")
 # A heading title that starts with its number ("2.3 Data").
 _NUMBERED_TITLE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(\d+(?:\.\d+)*)\.?\s+"
@@ -289,7 +303,8 @@ def _read_pdf_document(source: SourceFile) -> Document:
                 pdf_extraction=metadata, page_line_offset=offset,
             ))
         offset += len(page.splitlines()) + 1
-    return Document(source.path, (), tuple(paragraphs))
+    sections, prose = _pdf_sections(paragraphs, offset)
+    return Document(source.path, tuple(sections), tuple(prose))
 
 
 def _joined_on_page(
@@ -332,6 +347,95 @@ def _joined_on_page(
         else:
             joined.append(paragraph)
     return joined
+
+
+def _pdf_sections(
+    paragraphs: list[Paragraph], last: int
+) -> tuple[list[Section], list[Paragraph]]:
+    """Return a PDF's sections from its headings, and its other paragraphs.
+
+    Parameters
+    ----------
+    paragraphs: list[Paragraph]
+        The PDF's paragraphs, headings included.
+    last: int
+        The last line.
+
+    Returns
+    -------
+    tuple[list[Section], list[Paragraph]]
+        Sections from the paragraphs that are headings (``_PDF_HEADING_*``;
+        numbered ones only when at least two follow in order, so a lone
+        "1 Signal" in a figure is not one), and the remaining
+        paragraphs with their section and position in it.
+
+    """
+
+    named, numbered = [], []
+    previous: tuple[int, ...] = ()
+    for index, paragraph in enumerate(paragraphs):
+        text = " ".join(_SPACED_LETTER.sub(r"\1", paragraph.text).split())
+        if len(text.split()) > _PDF_HEADING_WORDS or text.endswith(
+            (".", ",", ";")
+        ):
+            continue
+        number = _NUMBERED_TITLE.match(text)
+        if number:
+            parts = tuple(int(part) for part in number.group(1).split("."))
+            title = text[number.end():]
+            if title[:1].isupper() and _follows(previous, parts):
+                numbered.append((index, len(parts), title, number.group(1)))
+                previous = parts
+        elif text.strip(" :").casefold() in _PDF_HEADING_NAMES:
+            title = text.strip(" :")
+            named.append((index, 1, title.capitalize() if title.isupper()
+                          else title, ""))
+    headings = sorted(named + (numbered if len(numbered) > 1 else []))
+    sections = _sections([
+        (paragraphs[index].start_line, level, title, number)
+        for index, level, title, number in headings
+    ], last)
+    skipped = {index for index, _, _, _ in headings}
+    prose = []
+    counts: dict[int | None, int] = {}
+    for index, paragraph in enumerate(paragraphs):
+        if index in skipped:
+            continue
+        section = _innermost(sections, paragraph.start_line)
+        counts[section] = counts.get(section, 0) + 1
+        prose.append(replace(
+            paragraph, section=section, position=counts[section]
+        ))
+    return sections, prose
+
+
+def _follows(previous: tuple[int, ...], number: tuple[int, ...]) -> bool:
+    """Whether a heading number follows the one before in order.
+
+    Parameters
+    ----------
+    previous: tuple[int, ...]
+        The last heading number, ``()`` before the first.
+    number: tuple[int, ...]
+        This heading's number.
+
+    Returns
+    -------
+    bool
+        True for the first subsection ("2" then "2.1"), the next heading
+        at the same or a higher level ("2.1" then "2.2" or "3"), and "1"
+        as the first number.
+
+    """
+
+    if number == previous + (1,):
+        return True
+    depth = len(number)
+    return (
+        0 < depth <= len(previous)
+        and number[:-1] == previous[:depth - 1]
+        and number[-1] == previous[depth - 1] + 1
+    )
 
 
 def _pdf_text(source: str, hyphenated: frozenset[str]) -> str:

@@ -235,6 +235,33 @@ class TestPdf(unittest.TestCase):
             ],
         )
 
+    def test_headings_make_sections(self) -> None:
+        # Numbered headings count when they follow in order; a figure's
+        # "8 Signal" does not. Heading names may have spaced letters.
+        text = (
+            "A B S T R A C T\n\nKeywords: graphs\n\n1. Overview\n\n"
+            "We present a tool.\n\n2. Methods\n\nWe used graphs.\n\n"
+            "2.1. Data\n\nData text.\n\n8 Signal\n\nMore data.\n\n"
+            "References\n\n[1] A. B. A paper.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text, (PdfPageExtraction(1, "native"),),
+        ))
+        self.assertEqual(
+            [(section.number, section.title, section.level)
+             for section in document.sections],
+            [("", "Abstract", 1), ("1", "Overview", 1),
+             ("2", "Methods", 1), ("2.1", "Data", 2),
+             ("", "References", 1)],
+        )
+        self.assertEqual(
+            [(p.section, p.position, p.text) for p in document.paragraphs],
+            [(0, 1, "Keywords: graphs"), (1, 1, "We present a tool."),
+             (2, 1, "We used graphs."), (3, 1, "Data text."),
+             (3, 2, "8 Signal"), (3, 3, "More data."),
+             (4, 1, "[1] A. B. A paper.")],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
