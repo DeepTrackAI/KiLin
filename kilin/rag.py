@@ -2980,6 +2980,8 @@ class RAGSession:
                                 ],
                                 "relevance": hit.relevance,
                                 "score": hit.score,
+                                "matched": hit.matched,
+                                "turn_score": hit.turn_score,
                             }
                             for number, hit in enumerate(memory_hits, start=1)
                         ],

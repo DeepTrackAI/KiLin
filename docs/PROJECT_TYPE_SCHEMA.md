@@ -51,7 +51,7 @@ retrieval. The memory object accepts exactly:
 | `enabled` | Boolean. |
 | `questions` | `all` or `none`. |
 | `answers` | `none`, `selected`, or `all`. |
-| `max_hits` | Integer 1–20. |
+| `max_hits` | Integer 1–20; maximum distinct retrieved conversation turns, each with up to two eligible messages within `max_tokens`. |
 | `max_tokens` | Integer 128–20000. |
 
 ## Optional project-wide fields

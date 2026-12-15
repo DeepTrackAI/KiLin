@@ -772,8 +772,9 @@ error and recovery contract.
 
 Completed questions and answers have independent **Save**, **Like**, and
 **Dislike** buttons beneath the message. Save explicitly selects the message
-for memory without asserting correctness; Like can increase a relevant
-memory hit's priority; Dislike excludes it from memory and, by default,
+for memory without asserting correctness; Like substantially prioritizes a
+relevant memory turn and gives a liked reply more discretionary context.
+Dislike excludes the message from memory and, by default,
 removes its associated turn from future automatic chat context. Reactions
 and selection can be reversed. These controls save authoritative feedback
 in the project's `memory/feedback.json`, independently of conversation
@@ -782,6 +783,8 @@ feedback. Controls remain unavailable while an answer is in progress.
 
 When an answer uses conversation memory, its action row shows a compact
 memory icon with a count of retrieved messages next to the feedback controls.
+The Maximum memory turns setting limits distinct turns, not individual
+messages; a retrieved turn may contain its eligible question and answer.
 The details are collapsed by default; activating the icon expands the
 **Earlier conversation memory** references below the action row. The
 references navigate to the original saved conversation and highlight its

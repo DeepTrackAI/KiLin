@@ -398,7 +398,7 @@ class ConversationMemorySettings:
     answers: "none" | "selected" | "all"
         Whether answers are forbidden, explicitly selected, or automatic.
     max_hits: int
-        Maximum independently retrieved memory entries per answer.
+        Maximum distinct retrieved conversation turns per answer.
     max_tokens: int
         Memory-only context budget; never consumes source-evidence budget.
 

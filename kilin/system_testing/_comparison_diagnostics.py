@@ -139,8 +139,9 @@ def _context_payload(event: TraceEvent, op: TimelineOperation,
         return {"identity": [_memory_record(r, turns, conversations)
                              for r in entries],
                 "historical_lookup": data.get("historical_lookup"),
-                "scores": [{k: r.get(k) for k in ("relevance", "score")}
-                           for r in entries]}
+                "scores": [{k: r.get(k) for k in (
+                    "relevance", "score", "matched", "turn_score"
+                )} for r in entries]}
     entries = data.get("records")
     if not isinstance(entries, list):
         raise ValueError("Memory inventory was not recorded.")
