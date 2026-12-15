@@ -120,8 +120,8 @@ class TestConversationMemoryBenchmark(unittest.TestCase):
         self.assertEqual(results, ())
         self.assertEqual(self.embedding.calls, 0)
 
-    def test_four_matching_questions_return_two_complete_turns(self):
-        """Do not fill the four-hit budget with questions alone."""
+    def test_four_matching_questions_return_four_complete_turns(self):
+        """Count four turns rather than filling four message slots."""
 
         items = []
         for number in range(1, 5):
@@ -143,13 +143,12 @@ class TestConversationMemoryBenchmark(unittest.TestCase):
             self.embedding, max_hits=4, max_tokens=2200,
             recall_topic="optical tweezers",
         )
-        self.assertEqual([hit.record.role for hit in hits], [
-            "user", "assistant", "user", "assistant",
-        ])
-        self.assertEqual(hits[0].record.turn_uuid,
-                         hits[1].record.turn_uuid)
-        self.assertEqual(hits[2].record.turn_uuid,
-                         hits[3].record.turn_uuid)
+        self.assertEqual([hit.record.role for hit in hits],
+                         ["user", "assistant"] * 4)
+        self.assertEqual(len({hit.record.turn_uuid for hit in hits}), 4)
+        for question, answer in zip(hits[::2], hits[1::2]):
+            self.assertEqual(question.record.turn_uuid,
+                             answer.record.turn_uuid)
         self.assertEqual(self.embedding.calls, 0)
 
     def test_unavailable_replies_do_not_appear_as_decisions(self):
@@ -204,8 +203,8 @@ class TestConversationMemoryBenchmark(unittest.TestCase):
             recall_topic="optical tweezers",
         ), ())
 
-    def test_one_hit_policy_cannot_infer_a_missing_reply(self):
-        """When configured for one hit, present only the question."""
+    def test_one_turn_policy_keeps_reply_only_when_eligible(self):
+        """A one-turn limit keeps its eligible pair, never a missing reply."""
 
         question = self._record(1, "Optical tweezers test proposal")
         answer = self._record(
@@ -216,7 +215,14 @@ class TestConversationMemoryBenchmark(unittest.TestCase):
             "Did we discuss optical tweezers?", index, self.embedding,
             max_hits=1, max_tokens=700, recall_topic="optical tweezers",
         )
+        self.assertEqual([hit.record for hit in hits], [question, answer])
+        hits = search_memory(
+            "Did we discuss optical tweezers?",
+            MemoryIndex("synthetic", (question,), {}), self.embedding,
+            max_hits=1, max_tokens=700, recall_topic="optical tweezers",
+        )
         self.assertEqual([hit.record for hit in hits], [question])
+        self.assertEqual(self.embedding.calls, 0)
 
     def test_tight_token_budget_still_verifies_matching_question(self):
         """A pair too large for the prompt budget must not mean no match."""

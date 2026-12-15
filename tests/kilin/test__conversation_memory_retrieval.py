@@ -134,7 +134,7 @@ class TestConversationMemoryRetrieval(unittest.TestCase):
                         _answer_prompt("Question", (), memory_hits=h)
                         for h in hits
                     ])
-                    if topic and count == 2 and budget == 200:
+                    if count == 2 and budget == 200:
                         self.assertIn("Memory M1 | user | Turn T1", first)
                         self.assertIn("Memory M2 | assistant | Turn T1", first)
 
