@@ -15,7 +15,12 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from kilin.tools.writing_check._document import read_document
+from kilin.sources import SourceFile
+from kilin.sources._extraction import PdfPageExtraction
+from kilin.tools.writing_check._document import (
+    _read_pdf_document,
+    read_document,
+)
 from kilin.tools.writing_check._scope import (
     Scope,
     ScopeProblem,
@@ -140,6 +145,49 @@ class TestChooseScope(unittest.TestCase):
                 assert isinstance(problem, ScopeProblem)
                 self.assertEqual(problem.message, message)
                 self.assertEqual(problem.headings, HEADINGS)
+
+    def test_abstract_of_a_pdf(self) -> None:
+        # The abstract heading has spaced letters, and the first page's
+        # layout puts front matter and the next heading before its text.
+        abstract = " ".join(["Brain networks are studied."] * 10)
+        text = (
+            "A Title\n\nA B S T R A C T\n\n"
+            "Keywords: " + " ".join(["networks"] * 45) + "\n\n"
+            "1. Overview\n\n" + abstract + "\n\n2. Methods\n\nText.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text, (PdfPageExtraction(1, "native"),),
+        ))
+        scope = choose_scope(
+            "Check the grammar of the abstract of paper.pdf", document
+        )
+        self.assertEqual(scope, Scope((2,), "the abstract (line 9)"))
+
+    def test_abstract_without_headings(self) -> None:
+        abstract = " ".join(["Brain networks are studied."] * 10)
+        inline = read_document(Path("paper.txt"),
+                               "A Title\n\nAbstract: " + abstract + "\n")
+        self.assertEqual(choose_scope("check the abstract", inline),
+                         Scope((1,), "the abstract (line 3)"))
+        missing = choose_scope(
+            "check the abstract",
+            read_document(Path("paper.txt"), abstract + "\n"),
+        )
+        self.assertEqual(missing,
+                         ScopeProblem("I could not find the abstract.", ()))
+
+    def test_abstract_under_a_bold_heading(self) -> None:
+        # The abstract is a bold line, not a section, before the first.
+        abstract = " ".join(["Brain networks are studied."] * 10)
+        document = read_document(Path("paper.tex"), (
+            "\\begin{document}\n\\begin{center}\n\\textbf{Abstract}\n"
+            "\\end{center}\n\n" + abstract + "\n\\section{Introduction}\n"
+            "Text.\n\\end{document}\n"
+        ))
+        self.assertEqual(
+            choose_scope("check the abstract of paper.tex", document),
+            Scope((1,), "the abstract (line 6)"),
+        )
 
     def test_ambiguous_name(self) -> None:
         document = read_document(
