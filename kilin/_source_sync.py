@@ -4,11 +4,24 @@ A session records metadata for the exact source generation it prepared.
 Filesystem stamps accelerate change detection; SHA-256 remains the
 authority for accepting evidence. No source or cache is written here.
 
+Key Features
+------------
+- Capture immutable physical source identities without reading file bytes.
+- Verify accepted evidence against content digests before use.
+- Reject unavailable or unsafe sources instead of accepting stale evidence.
+
 Module Structure
 ----------------
 - `SourceSnapshot`: immutable session-local selection and file stamps.
 - `capture_snapshot`: capture a validated physical selection.
 - `verify_content`: verify selected file bytes against accepted digests.
+
+Examples
+--------
+Capture the physical identity of an empty managed source selection.
+
+>>> from kilin._source_sync import capture_snapshot
+>>> snapshot = capture_snapshot(project, [])  # doctest: +SKIP
 
 """
 
@@ -158,7 +171,16 @@ def verify_content(
     allowed = set(snapshot.names)
 
     def reject(path: Path, error: Exception) -> None:
-        """Reject a file-local failure instead of omitting evidence."""
+        """Reject a file-local failure instead of omitting evidence.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            Absolute path of the selected file that could not be read.
+        error: Exception
+            Underlying verification failure.
+
+        """
         raise SourceViewConflict(
             f"Cannot verify source: {path}"
         ) from error

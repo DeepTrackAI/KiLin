@@ -464,12 +464,6 @@ entries are counted separately and cannot contribute recognition statistics.
 The existing cache, index settings, and source-card representation digests
 remain unchanged, so this correction alone does not require OCR to rerun.
 
-## Related
-
-[Project workspaces](project_workspaces.md),
-[Retrieval pipeline](retrieval_pipeline.md),
-[GUI protocol](gui_protocol.md), [Security](security.md).
-
 ## Automatic synchronization of managed sources
 
 Opening a RAG session reconciles the selected inventory against the saved
@@ -522,3 +516,9 @@ or a transaction coordinating independent processes. Do not edit source
 files concurrently with preparation or generation when reproducibility
 matters. Incompatible index/model settings require the normal explicit
 refresh or reopen workflow.
+
+## Related
+
+[Project workspaces](project_workspaces.md),
+[Retrieval pipeline](retrieval_pipeline.md),
+[GUI protocol](gui_protocol.md), [Security](security.md).

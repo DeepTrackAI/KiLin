@@ -16,7 +16,7 @@ from kilin.tools import ToolResult, ToolUse
 from kilin.tools._contract import ToolRequest
 from kilin.tools.filter_results.tool import FilterSettings
 from kilin.tools.show_source.tool import SourceSettings
-from tests.kilin.test_rag__source_synchronization import _prepared
+from tests.kilin._source_sync_support import _prepared
 
 
 class TestToolSourceFreshness(unittest.TestCase):

@@ -4295,7 +4295,14 @@ class ChatEngine:
                     )
 
                     def observer(result: SourceLifecycleResult) -> None:
-                        """Notify only meaningful semantic outcomes."""
+                        """Notify only meaningful semantic outcomes.
+
+                        Parameters
+                        ----------
+                        result: SourceLifecycleResult
+                            Outcome of source organization reconciliation.
+
+                        """
                         if (result.changed or result.error
                                 or result.trace_error):
                             publish(result)
