@@ -535,14 +535,18 @@ labelled `*_summary_partial.md` files with placeholders for unfinished
 sections. Failed placeholders are never fed into later writing prompts.
 Surviving sections are checked after document-wide trimming. Partial drafts
 have `valid=false`, receive no PDF, and do not replace complete reports.
-When no usable notes or sections survive, no report is published. A fully
-generated single-document report with complete reading coverage and only
-template length violations may be saved after explicit user approval as
-`*_summary_with_warnings.md`, with a PDF if the writer is available.
-The report itself records the warnings and its summary retains
-`status="partial"`, `valid=false` and `validation_override=true`.
-Without approval or with structural, generation or evidence failures,
-the separate length-only approval path cannot publish the report.
+When no usable notes or sections survive, no report is published. An
+otherwise complete single-document report with complete reading coverage
+may be saved after explicit user approval as `*_summary_with_warnings.md`,
+with a PDF if the writer is available. Approvable warnings are template
+length violations and explicitly marked unavailable reference sections,
+provided at least one notes-based section survives when references are
+unavailable. The omission is not a completed section, a bibliographic
+entry or evidence of absence. The report itself records the warnings and
+its summary retains `status="partial"`, `valid=false` and
+`validation_override=true`. Without approval or with structural or model
+completion failures, invalid citations or incomplete reading, this separate
+approval path cannot publish the report.
 
 Schema repair is separate from completion recovery; a completion-failed
 classification batch is not sent through schema repair. Backend and

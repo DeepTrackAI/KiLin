@@ -33,8 +33,10 @@ of re-implementing them.
 
 A template or paper that cannot be read gives an answer saying so, without
 model calls. Problems that remain after the allowed fixes are recorded in
-the result summary and the trace. A complete report that fails only its
-length limits may be saved with explicit user approval and visible warnings.
+the result summary and the trace. With complete reading coverage and
+successful synthesis, a report with length violations or explicitly marked
+unavailable reference sections may be saved with user approval and visible
+warnings.
 The checks verify structure and length, not truth: the model can still misstate
 what the paper says. The citation uses PDF or Word metadata and the opening
 passages; without a metadata title it names the file. Reference entries are
@@ -1714,7 +1716,7 @@ def run(
     )
     written: list[tuple[str, str]] = []
     accepted: list[tuple[str, str]] = []
-    unsupported: list[str] = []
+    reference_omissions: list[str] = []
     for section in template.sections:
         try:
             if section.source == SECTION_SOURCE_CITATION:
@@ -1729,7 +1731,11 @@ def run(
                     template, section, path.name, notes, entries, context
                 )
                 if problem:
-                    unsupported.append(problem)
+                    # An omission belongs in the report, not in the list
+                    # of completed sections or later synthesis prompts.
+                    reference_omissions.append(problem)
+                    written.append((section.name, content))
+                    continue
             else:
                 content, section_fixes = _write_section(
                     template, section, path.name, notes, accepted, settings,
@@ -1780,7 +1786,7 @@ def run(
     context.progress("Checking the template")
     check = check_report(draft, template)
     repairs = len(fixes)
-    checks = [fixes, check.problems(), unsupported]
+    checks = [fixes, check.problems(), reference_omissions]
     trace.emit(
         "tool.generate_paper_summary.checked",
         component="tool",
@@ -1788,25 +1794,35 @@ def run(
         turn_id=context.trace_turn_id,
     )
 
-    problems = check.problems() + unsupported
-    # Approval is only for formatting limits, never missing or unverified
-    # material. An absent callback or cancellation cannot authorize saving.
+    problems = check.problems() + reference_omissions
+    # A missing bibliography can be disclosed without losing useful
+    # synthesis. Never approve a bibliography-only omission, structural
+    # errors, failed model calls, invalid citations or incomplete reading.
+    accepted_names = {name for name, _ in accepted}
+    has_summary = any(
+        section.source == SECTION_SOURCE_NOTES
+        and section.name in accepted_names
+        for section in template.sections
+    )
     can_approve = (
-        check.only_length_problems and not unsupported and not failures
-        and not reading_incomplete and bool(accepted)
+        bool(problems) and (check.valid or check.only_length_problems)
+        and not failures and not reading_incomplete and bool(accepted)
+        and (not reference_omissions or has_summary)
     )
     validation_override = False
     if can_approve and getattr(context, "choose", None) is not None:
         validation_override = ask_choice(
-            "The report was generated but did not meet these template "
-            "limits: " + " ".join(problems)
+            "The report has the following validation warnings: "
+            + " ".join(problems)
+            + (" Unavailable references will remain explicitly marked."
+               if reference_omissions else "")
             + " Save the report despite these warnings?",
             ("Save report anyway",), context,
         ) == 0
     if can_approve:
         summary["validation_override"] = validation_override
 
-    if (not check.valid or unsupported or failures) and not (
+    if (not check.valid or reference_omissions or failures) and not (
         (failures and accepted) or validation_override
     ):
         summary.update({
@@ -1858,7 +1874,7 @@ def run(
         file_text = (
             heading
             + "\n\n*Validation warning: this report was saved with user "
-            "approval despite the following template limits.*\n\n"
+            "approval despite the following problems.*\n\n"
             + "\n".join(f"- {problem}" for problem in problems)
             + "\n\n" + body
         )
@@ -1918,7 +1934,7 @@ def run(
         {
             "passages_read": read,
             "notes": sum(len(lines) for _, lines in notes),
-            "valid": (check.valid and not unsupported and not failures
+            "valid": (check.valid and not reference_omissions and not failures
                       and not reading_incomplete),
             "reading_complete": not reading_incomplete,
             "problems": problems,
@@ -2150,7 +2166,8 @@ def _fill_references(
     -------
     tuple[str, str | None]
         The content (one ``- `` line per entry) and a problem when the
-        paper has no readable reference list (then without a model call).
+        paper has no readable reference list. In that case the content is
+        a visible omission, not a list item, and no model call is made.
 
     Notes
     -----
@@ -2164,7 +2181,7 @@ def _fill_references(
     low, high = section.items or _DEFAULT_REFERENCE_ITEMS
     if not entries:
         return (
-            "- Not available: the paper's reference list could not be read.",
+            "*Not available: the paper's reference list could not be read.*",
             f"{section.name}: the paper's reference list could not be read.",
         )
 
