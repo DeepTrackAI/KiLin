@@ -558,6 +558,23 @@ def run(
                 "reason": "model_budget",
             })
     findings = _unique(findings)
+    if not findings:
+        # Say what was checked, so "No findings" does not read as nothing
+        # having been checked.
+        amount = len(scope.paragraphs)
+        words = sum(
+            len(document.paragraphs[index].text.split())
+            for index in scope.paragraphs
+        )
+        by_model = (
+            f"{' and '.join(levels)} by the model; "
+            if checked and checked == requested else ""
+        )
+        notes.insert(0, (
+            f"Checked {amount} paragraph{'' if amount == 1 else 's'} "
+            f"({words} words): {by_model}acronyms, terms, spelling and "
+            "sentence length by rules."
+        ))
     if dropped:
         notes.append(_dropped_note(dropped))
 
