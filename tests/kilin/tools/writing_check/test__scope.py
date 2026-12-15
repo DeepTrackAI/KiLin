@@ -79,6 +79,8 @@ class TestChooseScope(unittest.TestCase):
              "section 2.1 Data analysis"),
             ("check the style of the data", (5,),
              "section 2.1 Data analysis"),
+            ("check the grammar of the results section of draft.tex",
+             (6,), "section 3 Results"),
         ):
             with self.subTest(question=question):
                 scope = self._scope(question)

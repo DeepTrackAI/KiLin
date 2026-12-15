@@ -380,7 +380,9 @@ def _named_scope(name: str, document: Document) -> Scope | ScopeProblem:
     Parameters
     ----------
     name: str
-        The name in the question ("methods", "the data analysis").
+        The name in the question ("methods", "the data analysis", "the
+        grammar of the methods"); only the words after its last "the"
+        (or "this", "that", "my", "our") are the name.
     document: Document
         The document.
 
@@ -394,7 +396,11 @@ def _named_scope(name: str, document: Document) -> Scope | ScopeProblem:
 
     """
 
-    wanted = _words(re.sub(r"^\s*(?:the|this|that|my|our)\s+", "", name))
+    # The name follows the last "the" ("the grammar of the methods
+    # section" names "methods").
+    name = re.split(r"\b(?:the|this|that|my|our)\s+", name,
+                    flags=re.IGNORECASE)[-1]
+    wanted = _words(name)
     if not wanted:
         return ScopeProblem("Which section should I check?",
                             _headings(document))
