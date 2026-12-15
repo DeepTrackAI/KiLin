@@ -9,7 +9,7 @@ are found reliably by code:
   define its acronyms again.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
-  suggestion.
+  suggestion. URLs, file names and code names are not counted.
 - **US and UK spelling**: the variant used less is reported.
 - **Promotional words** ("novel", "unprecedented"), **repeated words**
   ("the the") and **long sentences**.
@@ -97,6 +97,11 @@ _SKIPPED_WORDS: Final[frozenset[str]] = frozenset({
     "of", "and", "the", "for", "in", "to", "a", "an", "with", "on", "by",
 })
 _WORD: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
+# Not words for the terms check: URLs, file names and code names
+# ("example.org/page", "run_model.py", "model2", "loadData").
+_CODE: Final[re.Pattern[str]] = re.compile(
+    r"\S*(?:://|www\.|\w\.\w|_|[A-Za-z]\d|\d[A-Za-z]|[a-z][A-Z])\S*"
+)
 _REPEATED: Final[re.Pattern[str]] = re.compile(
     r"\b(?P<word>[A-Za-z]+)\s+(?P=word)\b", re.IGNORECASE
 )
@@ -437,17 +442,20 @@ def _terms(
     tuple[dict[str, str], list[Finding]]
         Each less frequent form mapped to the most frequent one, and a
         finding for each use of a less frequent form. Ties are not
-        reported: there is no preferred form to suggest.
+        reported: there is no preferred form to suggest. URLs, file names
+        and code names (``_CODE``) are not counted.
 
     """
 
     counts: Counter[str] = Counter()
     for paragraph in paragraphs:
-        words = [word.casefold() for word in _WORD.findall(paragraph.text)]
-        counts.update(words)
-        counts.update(
-            f"{first} {second}" for first, second in zip(words, words[1:])
-        )
+        for part in _CODE.split(paragraph.text):
+            words = [word.casefold() for word in _WORD.findall(part)]
+            counts.update(words)
+            counts.update(
+                f"{first} {second}"
+                for first, second in zip(words, words[1:])
+            )
     forms: dict[str, str] = {}
     for word in list(counts):
         if "-" in word or " " in word or len(word) < 6:

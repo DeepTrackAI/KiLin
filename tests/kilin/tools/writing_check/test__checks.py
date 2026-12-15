@@ -140,6 +140,15 @@ class TestChecks(unittest.TestCase):
             [("analysed", "analyzed")],
         )
 
+    def test_code_names_and_urls_are_not_terms(self) -> None:
+        findings, glossary = check_document(read_document(
+            Path("a.txt"),
+            "The loadData file load_data.m will load data. "
+            "See https://example.org/loadData and loaddata.org.",
+        ))
+        self.assertEqual(glossary.terms, {})
+        self.assertNotIn("term", [finding.check for finding in findings])
+
     def test_long_sentences(self) -> None:
         limit = _configuration.LONG_SENTENCE_WORDS
         words = [("alpha", "beta", "gamma")[i % 3] for i in range(limit + 1)]
