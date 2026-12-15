@@ -98,6 +98,10 @@ class SourceReplay:
         self._origins: dict[str, str] = {}
         self._manifest: dict[str, dict] = {}
         for op in operations:
+            if op.matching("source.synchronization.external"):
+                raise ValueError(
+                    "Replay cannot reconstruct external source changes."
+                )
             if op.kind in ("create_project", "add_sources", "sync_sources",
                            "open_project"):
                 self.commands[op.start_sequence] = self._plan(op)

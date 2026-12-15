@@ -76,6 +76,11 @@ class ToolSourceHost:
         self._services = {}
         self._vectors: dict[str, list[float]] = {}
 
+    @property
+    def bound(self) -> bool:
+        """Whether the tool has captured a scoped source operation."""
+        return self._state is not None
+
     def validate(self) -> None:
         """Reject any change to a captured operation before using results.
 
@@ -85,6 +90,8 @@ class ToolSourceHost:
             If the accepted semantic or physical state no longer agrees.
 
         """
+        if getattr(self._session, "_source_snapshot", None) is not None:
+            self._session._validate_frozen_sources()
         if self._state is not None:
             current = self._session._source_operation_state()
             if current != self._state:
@@ -163,6 +170,8 @@ class ToolSourceHost:
         names = {path.as_posix() for path in allowed}
         chunks = tuple(chunk for chunk in session.chunks
                        if chunk.path.as_posix() in names)
+        if getattr(session, "_source_snapshot", None) is not None:
+            session._verify_source_paths(chunk.path for chunk in chunks)
         candidates = {path.as_posix() for path in view.candidates}
         scope = view.operation.scope
 
@@ -223,7 +232,12 @@ class ToolSourceHost:
             self.validate()
             if path.as_posix() not in candidates:
                 raise SourceViewConflict("Card is outside the source view.")
-            return session._card_fields(path)
+            fields = session._card_fields(path)
+            if (fields is not None
+                    and getattr(session, "_source_snapshot", None)
+                    is not None):
+                session._verify_source_paths((path,))
+            return fields
 
         def read_bytes(path: Path) -> bytes:
             """Return verified bytes of an authorized physical member.

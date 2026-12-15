@@ -8269,7 +8269,16 @@ function onEvent(raw) {
   } else if (data.event === "folder_changed") {
     renderWorkspace(data.workspace_files);
     setBusy(false);
+  } else if (data.event === "sources_synchronized") {
+    if (data.project !== openProjectPath) return;
+    skippedSourceFormats = new Set(data.skipped_source_formats || []);
+    sourceReadFailures = data.source_read_failures || [];
+    renderWorkspace(data.workspace_files);
   } else if (data.event === "answered") {
+    if (data.skipped_source_formats) {
+      skippedSourceFormats = new Set(data.skipped_source_formats);
+    }
+    if (data.source_read_failures) sourceReadFailures = data.source_read_failures;
     if (data.usage) usageTotals = data.usage;
     completeAfterAnswerStages(data.turn);
     renderUsage();

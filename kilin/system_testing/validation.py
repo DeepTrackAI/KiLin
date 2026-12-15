@@ -1643,6 +1643,16 @@ def validate_recording(recording: Recording) -> ValidationReport:
         GUI components, external source paths or generated indexes are opened.
 
     """
+    # External mutations have no recorded historical source bytes. Report
+    # this limitation before secondary semantic or inventory discrepancies.
+    for event in recording.events:
+        if event.event_type == "source.synchronization.external":
+            recording.issue(
+                "source.history.external",
+                "Replay cannot reconstruct external source changes "
+                f"detected at {event.details.get('reason', 'operation')}.",
+                event.path, event.sequence,
+            )
     _sequence_checks(recording)
     operations = build_timeline(recording)
     validate_semantic_history(recording, operations)

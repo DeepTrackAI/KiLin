@@ -469,3 +469,52 @@ remain unchanged, so this correction alone does not require OCR to rerun.
 [Project workspaces](project_workspaces.md),
 [Retrieval pipeline](retrieval_pipeline.md),
 [GUI protocol](gui_protocol.md), [Security](security.md).
+
+## Automatic synchronization of managed sources
+
+Opening a RAG session reconciles the selected inventory against the saved
+source organization. Before each new answer, `RAGSession.ensure_sources_current()`
+checks the managed `sources/` directory and the saved selection policy. A
+standalone caller should invoke this method before obtaining a new source view.
+`open_project()`, source inspection, and an existing source view do not
+perform an implicit refresh or write any metadata.
+
+The loaded session captures a complete selection, the root identity, relevant
+indexing configuration, and file device, inode, size, modification and change
+timestamps. An unchanged reliable snapshot requires no rehashing or indexing.
+A metadata-only change is confirmed by SHA-256; identical bytes reuse the
+existing generation, including its text, chunks, vectors and cards. Systems
+without reliable change timestamps use content verification. These identities
+are session-local; the portable index source manifest remains unchanged.
+
+Manual additions, removals and changed bytes use the existing incremental
+indexing and saved default role/rule policy. A rename is a removal and an
+addition, not a transfer of an accepted role. Removed semantic records and
+historical references are retained; reappearing files still require explicit
+role resolution. No original import location is synchronized automatically.
+A complete empty directory is valid. An unavailable directory or incomplete
+scan is not an empty project. An unreadable selected file retains its
+selection and organization, but no old passage or accepted content identity;
+it is retried at the next operation.
+
+Index preparation compares extraction hashes with the accepted manifest
+and rechecks the selection before publishing artifacts. Reusable settings
+are invalidated before replacing the retrieval bundle and content state, and
+published last. A failed refresh retains the previous loaded index identity
+but blocks its use until a successful refresh. Already committed semantic
+changes are not rolled back.
+
+Operations freeze one physical and semantic generation. Evidence files are
+verified by SHA-256 before use, including bound tool chunks and legacy tool
+inputs. Metadata is rechecked before accepting results and saving answers.
+Changes cause an explicit error and require a new question, not an automatic
+model retry. A report published while the generation was valid remains on
+disk if a subsequent check fails; the staged PDF receives an additional check
+before publication. Streamed text is a draft until the checkpoint commits.
+
+These are best-effort freshness checks for cooperative local filesystems and
+the session's sequential operation owner, not an OS-level atomic snapshot
+or a transaction coordinating independent processes. Do not edit source
+files concurrently with preparation or generation when reproducibility
+matters. Incompatible index/model settings require the normal explicit
+refresh or reopen workflow.

@@ -155,6 +155,7 @@ from kilin.gui.model_catalog import (
     thinking_switches,
 )
 from kilin import RAGSession, prepare_sources_workspace
+from kilin._source_sync import SourceSnapshot
 from kilin.workspace import (
     _source_records,
     add_project_sources,
@@ -4284,6 +4285,45 @@ class ChatEngine:
                 "gui.question.request", component="gui_engine",
                 data=requested,
             ):
+                self._answer_stop.clear()
+                self._answering = True
+                observer = None
+                if isinstance(getattr(self.session, "_source_snapshot", None),
+                              SourceSnapshot):
+                    publish = self._organization_observer(
+                        self.session.project, "automatic",
+                    )
+
+                    def observer(result: SourceLifecycleResult) -> None:
+                        """Notify only meaningful semantic outcomes."""
+                        if (result.changed or result.error
+                                or result.trace_error):
+                            publish(result)
+
+                    outcome = self.session.ensure_sources_current(
+                        on_organization=observer,
+                    )
+                    if outcome is not None:
+                        self._send(
+                            "status", message="Project sources synchronized."
+                        )
+                        self._send(
+                            "sources_synchronized",
+                            project=str(self.session.project.root),
+                            index_status=self.session.index_status,
+                            changes=self.session.source_changes,
+                            skipped_source_formats=list(
+                                self.session.skipped_source_formats
+                            ),
+                            source_read_failures=list(
+                                self.session.source_read_failures
+                            ),
+                            workspace_files=list_project_files(
+                                self.session.project
+                            ),
+                        )
+                if self._answer_stop.is_set():
+                    raise GenerationCancelled("Stopped by the user.")
                 # Answer settings belong to the project; every chat uses them.
                 self._save_answer_settings(generation_settings)
                 self._use_project_answer_settings()
@@ -4361,9 +4401,9 @@ class ChatEngine:
                     options["choice_callback"] = self._choose_option
                 # Reports such as research briefings also get a one-page PDF.
                 options["pdf_writer"] = write_report_pdf
+                if observer is not None:
+                    options["on_organization"] = observer
                 options["stop_requested"] = self._answer_stop.is_set
-                self._answer_stop.clear()
-                self._answering = True
                 try:
                     with self._live_usage():
                         self.session.ask(question, **options)
@@ -4408,8 +4448,18 @@ class ChatEngine:
                     turn=_turn_payloads(self.session.turns[-1:])[0],
                     usage=self._usage_totals(),
                     workspace_files=list_project_files(self.session.project),
+                    **({
+                        "skipped_source_formats": list(
+                            self.session.skipped_source_formats
+                        ),
+                        "source_read_failures": list(
+                            self.session.source_read_failures
+                        ),
+                    } if observer is not None else {}),
                 )
         except GenerationCancelled:
+            self._answering = False
+            self._answer_stop.clear()
             # Stop: no turn is saved, and models and project stay loaded.
             self.active_trace.emit(
                 "gui.answer.cancelled",
@@ -4424,6 +4474,8 @@ class ChatEngine:
             self._send("answer_cancelled", usage=self._usage_totals())
             return
         except Exception as error:
+            self._answering = False
+            self._answer_stop.clear()
             try:
                 self.project_trace.flush()
             except Exception as trace_error:
