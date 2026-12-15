@@ -260,12 +260,13 @@ Internal parsers never receive thinking or truncated output.
 
 A report with no usable cited notes is not written. Independent useful
 sections may survive an item failure as an explicitly marked partial draft,
-subject to the partial-completion rules below. A fully generated report
-that fails only character, word or item-count limits may instead be saved
-with explicit user approval; see **Validation warnings** below. Structural
-errors, unavailable references and generation or evidence failures cannot
-be overridden by that approval. No invalid result is promoted to a
-validated report. Existing files remain untouched.
+subject to the partial-completion rules below. An otherwise complete
+report with character, word or item-count violations or explicitly marked
+unavailable references may instead be saved with explicit user approval;
+see **Validation warnings** below. Structural errors, model-completion
+failures, invalid citations and incomplete reading cannot be overridden
+by that approval. No invalid result is promoted to a validated report.
+Existing files remain untouched.
 
 ## Validation warnings
 
@@ -276,13 +277,18 @@ If the budget is exhausted, the shortest nonempty headline is retained,
 not cut mechanically. An empty normalized headline is also retried; if
 none is usable it remains an incomplete item.
 
-When the entire report is generated and reading coverage is complete, but
-only template length limits remain unsatisfied, the tool uses the existing
-choice callback to list the problems and offer **Save report anyway**.
-The decision is independent of the pre-reading confirmation policy.
-Only explicit selection saves the existing draft, without more model calls.
-Cancellation, an invalid choice or no callback (for example a headless
-script) leaves no new report file.
+When reading coverage and generation are complete, the tool uses the
+existing choice callback to list residual template length violations and
+unavailable reference sections and offer **Save report anyway**. An
+unavailable reference list is replaced by an explicit notice, not an
+invented reference or a counted list item. Such a notice is not passed to
+later synthesis calls or counted as a completed section. Approval of a
+reference omission requires at least one usable section written from the
+paper's notes; a report containing only an unavailable bibliography (or
+only bibliographic metadata) is not sufficient. The decision is independent
+of the pre-reading confirmation policy. Only explicit selection saves the
+existing draft, without more model calls. Cancellation, an invalid choice
+or no callback (for example a headless script) leaves no new report file.
 
 Approved reports use `*_summary_with_warnings.md` and, when a PDF writer
 is available, a correspondingly named PDF. Both include the warnings below
@@ -319,8 +325,8 @@ Failed notes and section placeholders are never supplied as evidence to later
 sections. If useful checked sections remain, the tool saves a labelled
 `*_summary_partial.md` with `status: partial`, `valid: false`, omissions and no
 PDF. Existing complete outputs remain intact. With no usable notes/sections,
-no report is published. The separate approval path for length-only warnings
-does not bypass these partial-completion safeguards.
+no report is published. The separate approval path for length warnings and
+unavailable references does not bypass these partial-completion safeguards.
 
 ### Source organization settings
 
