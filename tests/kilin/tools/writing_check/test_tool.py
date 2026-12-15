@@ -373,6 +373,12 @@ class TestWritingCheckRun(unittest.TestCase):
         )
         self.assertIn("(section 2 Methods)", result.answer)
         self.assertEqual(choose.call_args.args[1][-1], "The whole document")
+        # The page is shown the question and its options before the wait.
+        shown = [
+            call.kwargs["choice"] for call in context.progress.call_args_list
+            if "choice" in call.kwargs
+        ]
+        self.assertEqual(shown[0]["options"][-1], "The whole document")
 
     def test_document_without_sections(self) -> None:
         (self.root / "sources" / "notes.txt").write_text(
