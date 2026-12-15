@@ -216,6 +216,15 @@ class TestLocate(unittest.TestCase):
                                  True)
         self.assertIsNone(locate("not here", paragraph))
 
+    def test_a_quote_cut_inside_a_word_is_not_found(self) -> None:
+        paragraph = "Graph analysis, statistical comparison and tests."
+        self.assertIsNone(locate("analysis, statisti", paragraph))
+        self.assertIsNone(locate("tatistical", paragraph))
+        # The same words later in the paragraph as a whole word are found.
+        self.assertEqual(
+            locate("test", "Tests and a test."), ("test", 12),
+        )
+
     def test_kept_finding_quotes_the_paragraph(self) -> None:
         document = read_document(
             Path("a.txt"), "We used “raw” data in the the analysis."
