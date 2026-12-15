@@ -506,7 +506,11 @@ changes are not rolled back.
 
 Operations freeze one physical and semantic generation. Evidence files are
 verified by SHA-256 before use, including bound tool chunks and legacy tool
-inputs. Metadata is rechecked before accepting results and saving answers.
+inputs. The built-in source-display and saved-list-filtering tools may also
+explicitly return historical excerpts; those are matched to the actual
+recorded turn, not verified against newer bytes at the same path. They
+are not granted current source provenance.
+Metadata is rechecked before accepting results and saving answers.
 Changes cause an explicit error and require a new question, not an automatic
 model retry. A report published while the generation was valid remains on
 disk if a subsequent check fails; the staged PDF receives an additional check

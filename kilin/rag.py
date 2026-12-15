@@ -5592,6 +5592,67 @@ class RAGSession:
         if verified is not None:
             verified.update(names)
 
+    def _verify_tool_result_sources(
+        self, use: ToolUse, request: ToolRequest, result: ToolResult,
+    ) -> None:
+        """Verify live tool evidence without relabeling historical excerpts.
+
+        Parameters
+        ----------
+        use: ToolUse
+            Executed tool identity.
+        request: ToolRequest
+            Request including the authorized earlier turns.
+        result: ToolResult
+            Registry-validated evidence dictionaries and summary.
+
+        Notes
+        -----
+        Only the two built-in historical-result tools may return explicitly
+        labeled saved excerpts. Check those against the recorded turn,
+        never against a newer file at the same path. All other returned
+        evidence must refer to the current accepted source bytes.
+
+        """
+        if getattr(self, "_source_snapshot", None) is None:
+            return
+
+        historical = ()
+        if use.name == "show_source":
+            historical = result.summary.get("historical_passages", ())
+        elif (use.name == "filter_results"
+              and result.summary.get("source_origin") == "earlier_turn"):
+            historical = tuple(item["citation"] for item in result.evidence)
+
+        saved = set()
+        if historical:
+            number = result.summary.get("turn")
+            if (type(number) is not int or not 1 <= number <= len(self.turns)
+                    or number not in {turn.number for turn in request.earlier}
+                    or not isinstance(historical, (list, tuple))
+                    or not set(historical) <= {
+                        item["citation"] for item in result.evidence
+                    }):
+                raise SourceViewConflict("Invalid historical tool evidence.")
+            for item in self.turns[number - 1].evidence:
+                # The source-display tool normalizes unknown first lines
+                # to 1 when showing an old saved excerpt.
+                if use.name == "show_source":
+                    item = replace(item, start_line=max(1, item.start_line))
+                saved.add(_exact_evidence_identity(item))
+
+        live = []
+        for item in result.evidence:
+            if item["citation"] in historical:
+                passage = Evidence(**_decode_passage_metadata(item))
+                if _exact_evidence_identity(passage) not in saved:
+                    raise SourceViewConflict(
+                        "Historical tool excerpt differs from saved evidence."
+                    )
+            else:
+                live.append(item["path"])
+        self._verify_source_paths(live)
+
     @contextmanager
     def _freeze_sources(
         self, committed_messages: list[dict],
@@ -7155,9 +7216,7 @@ class RAGSession:
                     self._verify_source_paths(
                         chunk.path for chunk in self.chunks
                     )
-                self._verify_source_paths(
-                    item.path for item in result.evidence
-                )
+                self._verify_tool_result_sources(use, request, result)
             except IncompleteModelResponse as error:
                 trace.emit(
                     "tool.generation.incomplete",
