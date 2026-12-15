@@ -402,6 +402,14 @@ def paragraph_prompt(
     parts.append(
         f'Paragraph to check:\n"""\n{paragraph.text}\n"""'
     )
+    if paragraph.caption:
+        parts.append(
+            "The paragraph is a figure or table caption. A single letter "
+            "such as a, b or c before a capital starts the description of "
+            "a panel: keep these letters as written. A panel's description "
+            "may be a phrase without a verb, as usual in captions: do not "
+            "report that."
+        )
     parts.append(
         f"{task} Check only the paragraph between the triple quotes. "
         "Keep the authors' acronyms, terms and spelling, field "

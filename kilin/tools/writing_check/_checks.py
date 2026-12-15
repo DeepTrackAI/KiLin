@@ -6,7 +6,7 @@ are found reliably by code:
 
 - **Acronyms**: used before they are defined, never defined, or defined
   twice. The abstract is read on its own, as journals expect it to
-  define its acronyms again.
+  define its acronyms again; captions are not read for acronyms.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
   suggestion. URLs, file names and code names are not counted.
@@ -111,6 +111,9 @@ _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])(?<!\bet al\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bFig\.)"
     r"(?<!\bEq\.)(?<!\bRef\.)(?<!\bvs\.)\s+(?=[A-Z0-9\[(])"
 )
+# A caption is often a list of panels or phrases ("a The model; b The
+# fit"), so the length rule counts each part between ".", ";" and ":".
+_CAPTION_PART: Final[re.Pattern[str]] = re.compile(r"(?<=[.;:])\s+")
 # Words shown at the start of a long sentence in its finding.
 _SENTENCE_START_WORDS: Final[int] = 8
 
@@ -269,7 +272,8 @@ def _acronyms(
     Returns
     -------
     tuple[dict[str, str], list[Finding]]
-        Each acronym's long form (from its first definition), and the
+        Captions not considered: each acronym's long form (from its first
+        definition), and the
         findings: the first use before a definition, the first use of
         an acronym never defined (unless commonly known), and each
         definition after the first.
@@ -278,9 +282,12 @@ def _acronyms(
 
     long_forms: dict[str, str] = {}
     findings = []
+    # Captions are left out: a caption may define its acronyms again, and
+    # where it is printed is not where it is read.
+    body = [i for i in range(len(paragraphs)) if not paragraphs[i].caption]
     for part in (
-        [i for i in range(len(paragraphs)) if i in abstract],
-        [i for i in range(len(paragraphs)) if i not in abstract],
+        [i for i in body if i in abstract],
+        [i for i in body if i not in abstract],
     ):
         # Paragraph index and offset of each acronym's first definition
         # and first use, so a use earlier in the same paragraph counts.
@@ -726,13 +733,18 @@ def _long_sentences(paragraphs: Sequence[Paragraph]) -> list[Finding]:
     Returns
     -------
     list[Finding]
-        One style finding per long sentence, quoting its first words.
+        One style finding per long sentence, quoting its first words; in
+        a caption, each part between ".", ";" and ":" is counted.
 
     """
 
     findings = []
     for index, paragraph in enumerate(paragraphs):
-        for start, sentence in sentences(paragraph.text):
+        parts = (
+            _caption_parts(paragraph.text) if paragraph.caption
+            else sentences(paragraph.text)
+        )
+        for start, sentence in parts:
             words = sentence.split()
             if len(words) > _config.LONG_SENTENCE_WORDS:
                 findings.append(make_finding(
@@ -742,6 +754,30 @@ def _long_sentences(paragraphs: Sequence[Paragraph]) -> list[Finding]:
                     start,
                 ))
     return findings
+
+
+def _caption_parts(text: str) -> list[tuple[int, str]]:
+    """Return a caption's parts between ".", ";" and ":".
+
+    Parameters
+    ----------
+    text: str
+        A caption's readable text.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        Each part's position in the text and its words.
+
+    """
+
+    found = []
+    start = 0
+    for match in _CAPTION_PART.finditer(text):
+        found.append((start, text[start:match.start()]))
+        start = match.end()
+    found.append((start, text[start:]))
+    return found
 
 
 def make_finding(

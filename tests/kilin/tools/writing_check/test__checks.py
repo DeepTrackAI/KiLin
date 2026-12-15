@@ -171,6 +171,34 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(findings[0].reason,
                          f"{limit + 1} words; consider splitting it.")
 
+    def test_caption_parts_are_counted_apart(self) -> None:
+        # A caption's panels or phrases, between ".", ";" and ":", are
+        # each counted; the same text outside a caption is one sentence.
+        panel = " ".join(["word"] * (_configuration.LONG_SENTENCE_WORDS // 2))
+        text = f"Steps: a {panel}; b {panel}; c {panel}.\n"
+        for prefix, flagged in (("", 1), ("Figure 1. ", 0)):
+            with self.subTest(prefix=prefix):
+                findings, _ = check_document(
+                    read_document(Path("a.txt"), prefix + text)
+                )
+                self.assertEqual(
+                    [f.check for f in findings].count("long sentence"),
+                    flagged,
+                )
+
+    def test_captions_are_not_read_for_acronyms(self) -> None:
+        # A caption may define an acronym again, and where it is printed
+        # is not where it is read; its acronyms count nowhere.
+        document = read_document(Path("a.md"), (
+            "Figure 1. Mean squared displacement (MSD) per cell.\n\n"
+            "The mean squared displacement (MSD) grew.\n\n"
+            "Figure 2: The MSD again.\n"
+        ))
+        findings, _ = check_document(document)
+        self.assertEqual(
+            [f for f in findings if f.check.startswith("acronym")], [],
+        )
+
     def test_caption_labels(self) -> None:
         document = read_document(Path("a.txt"), (
             "Figure 1. A.\n\nSupplementary Fig. 2b: B.\n\nTable 3 | C.\n\n"
