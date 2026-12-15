@@ -5407,7 +5407,22 @@ class RAGSession:
         before: Mapping | None = None, changes: Mapping | None = None,
         semantic_before: SourceManifestSnapshot | None = None,
     ) -> None:
-        """Record a non-replayable external lifecycle boundary."""
+        """Record a non-replayable external lifecycle boundary.
+
+        Parameters
+        ----------
+        reason: str
+            Cause of the external synchronization.
+        organization: SourceLifecycleResult
+            Semantic reconciliation outcome.
+        before: Mapping or None, optional
+            Previously accepted index source state. Defaults to None.
+        changes: Mapping or None, optional
+            Detected physical source changes. Defaults to None.
+        semantic_before: SourceManifestSnapshot or None, optional
+            Previous semantic manifest identity. Defaults to None.
+
+        """
         inspection = organization.inspection
         self._project_diagnostics().emit(
             "source.synchronization.external", component="rag",

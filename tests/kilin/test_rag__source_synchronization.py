@@ -11,54 +11,18 @@ incremental indexing, evidence checks and checkpoints are production code.
 
 from __future__ import annotations
 
-from contextlib import contextmanager, ExitStack
 import errno
 import json
 from pathlib import Path
 import os
-from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from kilin import prepare_sources_workspace, rag
+from kilin import rag
 from kilin.source_manifest import inspect_source_manifest
 from kilin.source_views import SourceViewConflict
-from kilin.trace_logging import TraceConfig
 from kilin.system_testing import Experiment
-from tests.kilin._rag_support import _session
-from tests.kilin.retrievals._support import FakeEmbeddings
-
-
-@contextmanager
-def _prepared(*, tracing=False):
-    """Open a model-free session with two manually added source files."""
-    with TemporaryDirectory() as temp, ExitStack() as stack:
-        root = Path(temp)
-        project = prepare_sources_workspace([], "code", root / "project")
-        a = project.source / "alpha.md"
-        b = project.source / "beta.md"
-        a.write_text("# Alpha\nThe original diffusion result.\n")
-        b.write_text("# Beta\nThe unchanged observation.\n")
-        embedding = FakeEmbeddings()
-        embedding.model_id = "test-model"
-        embedding.model_source = "test-source"
-        embedding.count_tokens = lambda text: len(text.split())
-        embedding.close = Mock()
-        chat = _session().chat_session
-        for name, response in (
-            ("choose_backend", "mlx"), ("create_llm", chat.llm),
-            ("ChatSession", chat), ("EmbeddingSession", embedding),
-            ("embedding_model_identity", "a" * 64),
-        ):
-            stack.enter_context(patch.object(rag, name,
-                                             return_value=response))
-        session = rag.RAGSession(
-            project.root, trace=TraceConfig(enabled=tracing),
-        )
-        try:
-            yield session, embedding, a, b
-        finally:
-            session.close()
+from tests.kilin._source_sync_support import _prepared
 
 
 class TestAutomaticSourceSynchronization(unittest.TestCase):

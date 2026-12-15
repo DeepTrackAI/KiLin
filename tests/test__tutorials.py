@@ -403,7 +403,10 @@ class TestTutorials(unittest.TestCase):
             self.assertEqual([turn["evidence"] for turn in state["turns"]],
                              [[], []])
             self.assertEqual(len(namespace["index"].records), 3)
-            self.assertFalse(namespace["embedding"].queries)
+            # Only ordinary semantic retrieval should embed a query.
+            self.assertEqual(namespace["embedding"].queries, [
+                "How could we use optical tweezers?",
+            ])
             self.assertTrue(all(
                 len(record.origins) == 1
                 for record in namespace["index"].records
