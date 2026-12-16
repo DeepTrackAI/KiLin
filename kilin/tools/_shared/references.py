@@ -13,7 +13,11 @@ Indexed passages overlap, so their shared lines are read once. Extracted
 PDF text can interleave the two columns of a reference list, so when the
 caller passes the PDF, its pages are read again in column order. Every
 entry is the paper's own text; an unusual layout can still split or join
-entries wrongly.
+entries wrongly. A paper whose list has no heading at all (Physical Review
+Letters prints it right after the acknowledgments) has it found by its
+shape instead: a run of entries numbered 1, 2, 3, ... at line starts that
+read like references. Papers with a heading are read as before, and a run
+that starts again at 1 is another list, never part of the one before.
 
 The numeric thresholds are not owned here: each caller passes a
 ``ReferenceLayout`` built from its own validated ``defaults.json``.
@@ -246,6 +250,163 @@ _CONTINUATION: Final[re.Pattern[str]] = re.compile(
 _PAGE_LINE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:page\s*)?\d{1,4}\s*$", flags=re.I
 )
+# A paper without a reference heading: an entry number at a line start
+# ("[12] D. J. Evans, ...", "12. Evans DJ, ...", or "[12]" printed alone),
+# the name such a list is given, and how many entries numbered 1, 2, 3 ...
+# in order, and which share of them with a year, make it a list. In-text
+# citations at a line start ("[35,38] and its saturation") form no run.
+_UNTITLED_ENTRY: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*(?:\[(\d{1,3})\]|(\d{1,3})\.)(?=[ \t]+\S|[ \t]*$)", re.M
+)
+_UNTITLED_HEADING: Final[str] = "References (no heading)"
+_UNTITLED_ENTRIES_MIN: Final[int] = 5
+_UNTITLED_YEAR_SHARE: Final[float] = 0.6
+_ANY_YEAR: Final[re.Pattern[str]] = re.compile(r"\b(?:19|20)\d\d[a-z]?\b")
+# Characters of an entry read to look for its year.
+_UNTITLED_ENTRY_CHARACTERS: Final[int] = 400
+
+
+@dataclass(frozen=True, slots=True)
+class _ListStart:
+    """Where a reference list starts in a text.
+
+    Attributes
+    ----------
+    start: int
+        Offset of its heading, or of its first entry without one.
+    end: int
+        Offset where its entries start: after the heading, or ``start``.
+    heading: str
+        The heading as printed, or ``_UNTITLED_HEADING``.
+
+    """
+
+    start: int
+    end: int
+    heading: str
+
+
+def _list_starts(text: str) -> list[_ListStart]:
+    """Return where the reference lists of a text start.
+
+    Parameters
+    ----------
+    text: str
+        A paper's text.
+
+    Returns
+    -------
+    list[_ListStart]
+        Every reference heading, in order. Only when the text has none,
+        the untitled numbered lists (``_untitled_starts``).
+
+    """
+
+    headings = [
+        _ListStart(
+            match.start(), match.end(),
+            " ".join(match.group(0).split()).strip("#: "),
+        )
+        for match in _REFERENCES_HEADING.finditer(text)
+    ]
+    if headings:
+        return headings
+    return [
+        _ListStart(offset, offset, _UNTITLED_HEADING)
+        for offset in _untitled_starts(text)
+    ]
+
+
+def _untitled_starts(text: str) -> list[int]:
+    """Find reference lists printed without a heading.
+
+    Parameters
+    ----------
+    text: str
+        A paper's text, which has no reference heading.
+
+    Returns
+    -------
+    list[int]
+        The offset of the first entry of each run of at least
+        ``_UNTITLED_ENTRIES_MIN`` entries numbered from 1 at line starts,
+        each number following the one before (at most ``_NUMBER_STEP_MAX``
+        ahead), with a year in at least ``_UNTITLED_YEAR_SHARE`` of them.
+        A number 1 starts a new run, so a supplementary list numbered from
+        1 again is a separate list.
+
+    """
+
+    runs: list[list[tuple[int, int]]] = []
+    for match in _UNTITLED_ENTRY.finditer(text):
+        number = int(match.group(1) or match.group(2))
+        if number == 1:
+            runs.append([(1, match.start())])
+        elif runs and runs[-1][-1][0] < number <= (
+            runs[-1][-1][0] + _NUMBER_STEP_MAX
+        ):
+            runs[-1].append((number, match.start()))
+    starts = []
+    for run in runs:
+        if len(run) < _UNTITLED_ENTRIES_MIN:
+            continue
+        offsets = [offset for _, offset in run] + [len(text)]
+        dated = sum(
+            bool(_ANY_YEAR.search(
+                text[begin:min(end, begin + _UNTITLED_ENTRY_CHARACTERS)]
+            ))
+            for begin, end in zip(offsets, offsets[1:])
+        )
+        if dated >= _UNTITLED_YEAR_SHARE * len(run):
+            starts.append(run[0][1])
+    return starts
+
+
+def _passage_starts(
+    passages: Sequence[Chunk],
+) -> list[tuple[int, _ListStart]]:
+    """Return where reference lists start in a paper's passages.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The paper's passages, in order.
+
+    Returns
+    -------
+    list[tuple[int, _ListStart]]
+        For each list, its passage and its start in that passage's text:
+        the reference headings; only when there is none, the first entry
+        of each untitled list of the joined text (``_untitled_starts``),
+        at the first line start that prints it, each list after the one
+        before.
+
+    """
+
+    found = [
+        (index, _ListStart(
+            match.start(), match.end(),
+            " ".join(match.group(0).split()).strip("#: "),
+        ))
+        for index, passage in enumerate(passages)
+        for match in _REFERENCES_HEADING.finditer(passage.text)
+    ]
+    if found:
+        return found
+    text = joined_text(passages)
+    first = 0
+    for offset in _untitled_starts(text):
+        line = text[offset:].split("\n", 1)[0].strip()
+        pattern = re.compile(rf"^[ \t]*{re.escape(line)}", re.M)
+        for index in range(first, len(passages)):
+            match = pattern.search(passages[index].text)
+            if match:
+                found.append((index, _ListStart(
+                    match.start(), match.start(), _UNTITLED_HEADING,
+                )))
+                first = index
+                break
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,19 +523,16 @@ def reference_body(
     -------
     tuple[Chunk, ...]
         The passages before that list's heading ("References",
-        "Supplementary References", ...); the passage holding the heading
+        "Supplementary References", ...), or before its first entry when
+        it has no heading (``_passage_starts``); the passage holding it
         is cut just before it. For a later list, only the text after the
         end of the list before it (a supplement citing its own list).
-        Every passage when there is no heading. Text after the list
-        (figure legends printed at the end, for example) is not included.
+        Every passage when there is no list. Text after the list (figure
+        legends printed at the end, for example) is not included.
 
     """
 
-    headings = [
-        (index, match)
-        for index, passage in enumerate(passages)
-        for match in _REFERENCES_HEADING.finditer(passage.text)
-    ]
+    headings = _passage_starts(passages)
     if not headings:
         return tuple(passages)
     try:
@@ -383,13 +541,20 @@ def reference_body(
         index, match = headings[-1]
     position = headings.index((index, match))
 
-    body = _cut_before(passages, index, match.start())
+    body = _cut_before(passages, index, match.start)
     if position == 0:
         return body
 
     # A later list's citing text starts where the list before it ends.
     previous_index, previous = headings[position - 1]
-    stop = _list_end(passages, previous_index, previous.end())
+    if previous.heading == _UNTITLED_HEADING:
+        # Nothing marks where an untitled list ends but its own entries;
+        # without a clear end, cite nothing rather than the list before.
+        stop = _untitled_end(passages, previous_index, previous.start)
+        if stop is None:
+            return ()
+    else:
+        stop = _list_end(passages, previous_index, previous.end)
     if stop is None:
         return body[previous_index:] if previous_index < len(body) else ()
     stop_index, offset = stop
@@ -473,6 +638,55 @@ def _list_end(
     return None
 
 
+def _untitled_end(
+    passages: Sequence[Chunk], index: int, offset: int
+) -> tuple[int, int] | None:
+    """Find where a reference list printed without a heading ends.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The paper's passages, in order.
+    index: int
+        The passage holding the list's first entry.
+    offset: int
+        The start of that entry in its text.
+
+    Returns
+    -------
+    tuple[int, int] | None
+        The passage and offset of the first line after an entry that ends
+        like a reference (``_ENTRY_END``: a year, pages, a DOI) that is not
+        the next entry (numbered at most ``_NUMBER_STEP_MAX`` ahead); a
+        list numbered from 1 again also ends the list. None when no such
+        line follows.
+
+    """
+
+    last, ended = 0, False
+    for number in range(index, len(passages)):
+        text = passages[number].text
+        position = offset if number == index else 0
+        for line in text[position:].splitlines(keepends=True):
+            stripped = line.strip()
+            entry = _UNTITLED_ENTRY.match(line)
+            if entry:
+                value = int(entry.group(1) or entry.group(2))
+                if value == 1 and last:
+                    return number, position
+                if last < value <= last + _NUMBER_STEP_MAX:
+                    last = value
+                    ended = bool(_ENTRY_END.search(stripped))
+                    position += len(line)
+                    continue
+            if stripped:
+                if ended:
+                    return number, position
+                ended = bool(_ENTRY_END.search(stripped))
+            position += len(line)
+    return None
+
+
 def _ends_list(line: str) -> bool:
     """Return whether a line ends a reference list.
 
@@ -530,16 +744,17 @@ def reference_list(
     -------
     str
         Text after that list's heading ("References", "Supplementary
-        References", "Bibliography", "Literature cited", "Works cited"), up
-        to the next list's heading and ``layout.max_characters`` at most;
-        empty when there is none. Lines that overlapping passages repeat
-        are included once. The passages are used when the PDF cannot be
-        read or has no such heading.
+        References", "Bibliography", "Literature cited", "Works cited"),
+        or from its first entry when the paper prints no heading
+        (``_list_starts``), up to the next list and
+        ``layout.max_characters`` at most; empty when there is none. Lines
+        that overlapping passages repeat are included once. The passages
+        are used when the PDF cannot be read or has no list.
 
     """
 
     text = _source_text(passages, file, cached_pdf=cached_pdf)
-    headings = list(_REFERENCES_HEADING.finditer(text))
+    headings = _list_starts(text)
     if not headings:
         return ""
     try:
@@ -548,9 +763,9 @@ def reference_list(
         heading = headings[-1]
     position = headings.index(heading)
 
-    start = heading.end()
+    start = heading.end
     stop = (
-        headings[position + 1].start()
+        headings[position + 1].start
         if position + 1 < len(headings) else len(text)
     )
     stop = min(stop, start + layout.max_characters)
@@ -597,17 +812,14 @@ def reference_lists(
 
     text = _source_text(passages, file, cached_pdf=cached_pdf)
     found: list[ReferenceList] = []
-    for index, heading in enumerate(_REFERENCES_HEADING.finditer(text)):
+    for index, heading in enumerate(_list_starts(text)):
         entries = numbered_reference_entries(
             passages, layout, file, accept_short=accept_short, which=index,
             cached_pdf=cached_pdf,
         )
         if entries:
             found.append(
-                ReferenceList(
-                    index, " ".join(heading.group(0).split()).strip("#: "),
-                    tuple(entries),
-                )
+                ReferenceList(index, heading.heading, tuple(entries))
             )
     return found
 
@@ -981,9 +1193,7 @@ def _source_text(
                 )
             ]
         merged = "\n\f\n".join(pages)
-        return merged if _REFERENCES_HEADING.search(merged) else (
-            cached_pdf.text.replace("\f", "\n")
-        )
+        return _with_list(merged, cached_pdf.text.replace("\f", "\n"))
     # Some callers only have indexed chunks. Do not recover native text
     # for omitted pages when the document has explicit page provenance.
     indexed: dict[int, list[Chunk]] = {}
@@ -1000,12 +1210,37 @@ def _source_text(
                 and record.method == "native"
             ) else joined_text(chunks))
         merged = "\n\f\n".join(pages)
-        if _REFERENCES_HEADING.search(merged):
-            return merged
-        return joined_text(passages)
-    if _REFERENCES_HEADING.search(text):
-        return text
-    return joined_text(passages)
+        return _with_list(merged, joined_text(passages))
+    return _with_list(text, joined_text(passages))
+
+
+def _with_list(preferred: str, fallback: str) -> str:
+    """Choose the text a paper's reference lists are read from.
+
+    Parameters
+    ----------
+    preferred: str
+        The text to read when it has a list (column-ordered PDF text).
+    fallback: str
+        The other text (indexed passages), and the default.
+
+    Returns
+    -------
+    str
+        The first text with a reference heading; when neither has one, the
+        first with an untitled list (``_untitled_starts``); otherwise
+        ``fallback``. A heading in either text always wins, so a paper
+        with a heading is read as before.
+
+    """
+
+    for text in (preferred, fallback):
+        if _REFERENCES_HEADING.search(text):
+            return text
+    for text in (preferred, fallback):
+        if _untitled_starts(text):
+            return text
+    return fallback
 
 
 def joined_text(passages: Sequence[Chunk]) -> str:
