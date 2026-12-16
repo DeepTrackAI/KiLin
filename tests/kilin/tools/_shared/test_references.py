@@ -572,6 +572,119 @@ class TestReferenceEntries(unittest.TestCase):
             LAYOUT.entry_min_words = 1  # type: ignore[misc]
 
 
+# A Physical Review Letters layout (PhysRevLett.124.120603): the list
+# follows the acknowledgments and "Note added" with no heading, and a body
+# line starts with a citation.
+UNTITLED_ENTRIES = """[1] D. J. Evans, E. G. D. Cohen, and G. P. Morriss,
+Probability of Second Law Violations in Shearing Steady States, Phys.
+Rev. Lett. 71, 2401 (1993).
+
+[2] D. J. Evans and D. J. Searles, Equilibrium microstates which
+generate second law violating steady states, Phys. Rev. E 50,
+1645 (1994).
+
+[3] D. J. Searles and D. J. Evans, Ensemble dependence of the
+transient fluctuation theorem, J. Chem. Phys. 113, 3503
+(2000).
+
+[4] D. J. Searles and D. J. Evans, Fluctuation theorem for heat
+flow, Int. J. Thermophys. 22, 123 (2001).
+
+[5] G. Gallavotti and E. G. D. Cohen, Dynamical Ensembles in
+Nonequilibrium Statistical Mechanics, Phys. Rev. Lett. 74,
+2694 (1995).
+
+[6] J. Kurchan, Fluctuation theorem for stochastic dynamics, J.
+Phys. A 31, 3719 (1998).
+"""
+UNTITLED_BODY = """The scheme is built upon the finite time thermodynamic
+uncertainty relation
+[35,38] and its saturation in the very short time limit [1,2].
+
+D. G. acknowledges the support from University of Padova.
+
+Note added.—Recently, Refs. [5,6] have independently found further
+proofs of the short-time inference scheme.
+
+"""
+
+
+class TestUntitledReferenceList(unittest.TestCase):
+    """Find a list printed without a heading, and nothing else."""
+
+    def test_list_without_a_heading_is_found(self) -> None:
+        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)]
+        self.assertTrue(
+            reference_list(passages, LAYOUT).startswith("[1] D. J. Evans")
+        )
+        entries = numbered_reference_entries(passages, LAYOUT)
+        self.assertEqual([entry.number for entry in entries],
+                         [1, 2, 3, 4, 5, 6])
+        self.assertTrue(entries[0].text.startswith("D. J. Evans"))
+        self.assertEqual(
+            [found.label for found in reference_lists(passages, LAYOUT)],
+            ["References (no heading) (6 entries, 1–6)"],
+        )
+        # In-text citations are read from the text before the list.
+        body = joined_text(reference_body(passages))
+        self.assertIn("Note added", body)
+        self.assertNotIn("Gallavotti", body)
+
+    def test_list_split_across_passages(self) -> None:
+        entries = UNTITLED_ENTRIES.split("[4]")
+        passages = [chunk("a", UNTITLED_BODY + entries[0]),
+                    chunk("b", "[4]" + entries[1], line=40)]
+        self.assertEqual(
+            len(numbered_reference_entries(passages, LAYOUT)), 6
+        )
+        body = reference_body(passages)
+        self.assertEqual([passage.identifier for passage in body], ["a"])
+        self.assertNotIn("Evans", body[0].text)
+
+    def test_heading_still_wins(self) -> None:
+        # A paper with a heading is read from its heading, as before.
+        text = (UNTITLED_BODY + "References\n"
+                + UNTITLED_ENTRIES.replace("[6] J. Kurchan", "[6] J. Kurch"))
+        found = reference_lists([chunk("a", text)], LAYOUT)
+        self.assertEqual([item.label for item in found],
+                         ["References (6 entries, 1–6)"])
+
+    def test_two_untitled_lists_stay_apart(self) -> None:
+        supplement = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES
+                          + "\nSupplemental text cites [1].\n\n"
+                          + supplement)]
+        found = reference_lists(passages, LAYOUT)
+        self.assertEqual(
+            [item.label for item in found],
+            ["References (no heading) (6 entries, 1–6)"] * 2,
+        )
+        self.assertNotIn("Ritort", " ".join(
+            entry.text for entry in found[0].entries
+        ))
+        self.assertIn("Ritort", found[1].entries[0].text)
+        # The second list's citing text starts after the first list.
+        later = joined_text(reference_body(passages, which=1))
+        self.assertIn("Supplemental text cites", later)
+        self.assertNotIn("Note added", later)
+
+    def test_numbered_text_that_is_not_a_list(self) -> None:
+        for text in (
+            # Numbered headings or steps, without years.
+            "1. Introduction\n2. Methods\n3. Results\n4. Discussion\n"
+            "5. Conclusions\n6. Outlook\n",
+            # Too short to tell from numbered notes.
+            UNTITLED_BODY + UNTITLED_ENTRIES.split("[5]")[0],
+            # Citations that start lines, not a run from 1.
+            "Text\n[35,38] and its saturation.\n[2] then\n[3] again\n",
+        ):
+            with self.subTest(text=text[:30]):
+                passages = [chunk("a", text)]
+                self.assertEqual(reference_list(passages, LAYOUT), "")
+                self.assertEqual(reference_lists(passages, LAYOUT), [])
+                self.assertEqual(len(reference_body(passages)), 1)
+
+
 class TestPdfText(unittest.TestCase):
     """Read PDF pages in column order."""
 
