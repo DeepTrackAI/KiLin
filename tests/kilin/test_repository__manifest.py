@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kilin import repository
 
@@ -236,6 +236,95 @@ class TestRepositoryManifestBuild(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "changed while hashing"):
                 repository.build_repository_manifest(report)
         self.assertEqual(calls, 2)
+
+
+    def _report(self, *selected: str) -> dict[str, object]:
+        """Return a complete report selecting the given paths."""
+
+        return {
+            "repository": str(self.root),
+            "complete": True,
+            "selected_files": list(selected),
+        }
+
+    def test_unsafe_paths_are_rejected_before_reading(self) -> None:
+        """An untrusted report cannot name files outside (issue 42)."""
+
+        outside = Path(self.temporary_directory.name) / "outside.py"
+        outside.write_bytes(b"secret\n")
+        for relative in (
+            "", "/etc/passwd", str(outside), "../outside.py",
+            "src/../../outside.py", "src/../code.py", "src//code.py",
+            "./README.md", "src/./code.py", "src\\code.py", "C:/code.py",
+        ):
+            for observer in (None, Mock()):
+                with self.subTest(path=relative, index=observer is not None):
+                    with patch.object(
+                        Path, "open", side_effect=AssertionError("read")
+                    ):
+                        with self.assertRaisesRegex(
+                            ValueError, "invalid path"
+                        ):
+                            repository.build_repository_manifest(
+                                self._report(relative),
+                                _on_unreadable=observer,
+                            )
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "needs symbolic links")
+    def test_links_cannot_redirect_reads(self) -> None:
+        """Neither a linked file nor a linked folder is read (issue 42)."""
+
+        outside = Path(self.temporary_directory.name) / "outside"
+        outside.mkdir()
+        (outside / "secret.py").write_bytes(b"secret\n")
+        try:
+            (self.root / "linked.py").symlink_to(outside / "secret.py")
+            (self.root / "linked").symlink_to(
+                outside, target_is_directory=True
+            )
+            (self.root / "inside.py").symlink_to(self.root / "README.md")
+        except OSError as error:
+            self.skipTest(f"cannot create links: {error}")
+        for relative in ("linked.py", "linked/secret.py", "inside.py"):
+            for observer in (None, Mock()):
+                with self.subTest(path=relative, index=observer is not None):
+                    with self.assertRaisesRegex(ValueError, "Linked"):
+                        repository.build_repository_manifest(
+                            self._report(relative), _on_unreadable=observer,
+                        )
+
+    def test_file_replaced_after_the_checks_is_not_read(self) -> None:
+        """The file opened must be the one checked (issue 42)."""
+
+        other = os.lstat(self.root / "notes.txt")
+        checked = repository.os.lstat
+
+        def replaced(path: object) -> os.stat_result:
+            """Report another file, as if the path changed meanwhile."""
+
+            return other if Path(path).name == "README.md" else checked(path)
+
+        with patch.object(repository.os, "lstat", side_effect=replaced):
+            with self.assertRaisesRegex(ValueError, "replaced"):
+                repository.build_repository_manifest(
+                    self._report("README.md")
+                )
+
+    def test_valid_report_is_unchanged_by_the_checks(self) -> None:
+        """Reports from scan_repository give the same manifest."""
+
+        report = repository.scan_repository(self.root)
+        manifest = repository.build_repository_manifest(report)
+        self.assertEqual(
+            sorted(manifest["files"]), sorted(report["selected_files"])
+        )
+        self.assertIn("src/code.py", manifest["files"])
+        self.assertEqual(
+            repository.build_repository_manifest(
+                report, _on_unreadable=Mock()
+            ),
+            manifest,
+        )
 
 
 class TestRepositoryManifestComparison(unittest.TestCase):
