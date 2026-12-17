@@ -265,6 +265,31 @@ inside `rag.py` or tools. The local web page constructs DOM nodes rather
 than rendering model-supplied HTML; that reduces one injection route but
 does not authenticate untrusted source content.
 
+### PDF source recognition
+
+Settings → Indexing includes a PDF processing section when the effective
+source extensions accept PDFs or an explicitly imported PDF is already
+selected. It hides when PDF processing is irrelevant, keeping the stored
+policy. The default is Automatic; Disabled and Always use OCR select the
+other core extraction policies. New projects use the chosen policy during
+preparation. For open projects, edits reuse the existing confirmation and
+indexing recovery workflow. Local-resource availability is descriptive;
+forced recognition requires the local runtime and validated weights.
+
+The existing activity display reports the PDF and physical page before an
+OCR attempt. After indexing, the settings panel reports recognized pages
+and documents and provides classified diagnostics. Shared runtime failures
+are summarized once across affected sources, rather than as repeated page
+warnings; individual page errors and warnings remain visible. Informational
+no-text results are available in Settings without alarming workspace badges.
+The workspace's View PDF diagnostics button opens the Indexing tab. These
+are reports about the accepted index generation, including reused extraction,
+not separate OCR operations. Current resource availability is distinct from
+historical failures recorded during indexing.
+Evidence retains an OCR label, and previews use saved evidence when the
+original extraction cannot be verified. No GUI operation starts OCR while
+answering a question or opening a reference.
+
 ## Known boundaries and tests
 
 - A local `file://` UI plus QWebChannel is not a web server or remotely

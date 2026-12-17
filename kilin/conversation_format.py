@@ -72,6 +72,7 @@ from typing import Final
 
 from kilin._trace_project import TRACE_FORMAT_VERSION
 from kilin.answer_timeline import _timeline_from_data
+from kilin.sources._extraction import _passage_extraction
 from kilin.conversation_memory.models import (
     require_saved_turn_ids,
     require_turn_uuid,
@@ -446,7 +447,9 @@ def _validate_evidence(value: object) -> None:
 
     fields = _EVIDENCE_FIELDS
     if isinstance(value, dict):
-        fields = fields | ({"page", "kind", "section"} & value.keys())
+        fields = fields | (
+            {"page", "kind", "section", "pdf_extraction"} & value.keys()
+        )
     item = _require_fields(value, fields, "evidence")
     for field in ("citation", "start_line", "end_line"):
         number = item[field]
@@ -480,6 +483,7 @@ def _validate_evidence(value: object) -> None:
             and re.fullmatch(r"Page [1-9][0-9]*", section)
             and section != f"Page {page}"):
         raise ValueError("The saved evidence page and section disagree.")
+    _passage_extraction(item)
     role = item["context_role"]
     if role is not None and (
         not isinstance(role, str)

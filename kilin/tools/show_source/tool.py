@@ -90,6 +90,7 @@ from kilin._evidence_provenance import (
     _html_as_code, _page_number, _source_location,
 )
 from kilin.chunking import Chunk
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.source_views import SourcePolicy, SourceScope
 from . import _configuration as _config
 from kilin.tools._shared.earlier_turns import newest_listed
@@ -283,11 +284,13 @@ def run(
         kind = turn.kinds[index] if turn.kinds else None
         section = turn.sections[index] if turn.sections else None
         symbol = turn.symbols[index] if turn.symbols else None
+        extraction = (turn.pdf_extractions[index]
+                      if turn.pdf_extractions else None)
         first = turn.lines[index] if turn.lines else 0
         sentences, focus, matched = _window(
             services.chunks, path, first, turn.texts[index], clue,
             settings.context_sentences, page=page, cell=cell,
-            kind=kind, section=section,
+            kind=kind, section=section, pdf_extraction=extraction,
         )
         numbers = []
         chunks = {
@@ -337,6 +340,7 @@ def run(
             label = _format_location(
                 path, first, last, name=path.name, page=page, cell=cell,
                 kind=kind, section=section, symbol=symbol,
+                pdf_extraction=extraction,
             )
             prompt_label = label
             evidence.append({
@@ -346,6 +350,8 @@ def run(
                 **({"page": page} if page is not None else {}),
                 **({"kind": kind} if kind is not None else {}),
                 **({"section": section} if section is not None else {}),
+                **({"pdf_extraction": extraction}
+                   if extraction is not None else {}),
             })
             if not matched:
                 historical.append(number)
@@ -487,6 +493,7 @@ def _window(
     cell: int | None = None,
     kind: str | None = None,
     section: str | None = None,
+    pdf_extraction: PdfPageExtraction | None = None,
 ) -> tuple[list[Sentence], int | None, bool]:
     """Return sentences, focus and whether current text matched.
 
@@ -519,6 +526,8 @@ def _window(
         Defaults to None.
     section: str | None, optional
         Original section used to disambiguate the match. Defaults to None.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Saved page extraction metadata. Defaults to None.
 
     Returns
     -------
@@ -537,6 +546,7 @@ def _window(
         and (cell is None or chunk.cell == cell)
         and (kind is None or chunk.kind == kind)
         and (section is None or chunk.section == section)
+        and chunk.pdf_extraction == pdf_extraction
         and not (path.suffix.lower() == ".html"
                  and _html_as_code(kind) is None)
         and normalized and normalized in " ".join(chunk.text.split())

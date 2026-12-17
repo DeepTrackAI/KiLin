@@ -21,6 +21,11 @@
       "summary": "Sets the maximum source-file size accepted for indexing, in bytes.",
       "description": "Files larger than this limit are excluded from ordinary ingestion. Increasing the limit may increase indexing time and memory use."
     },
+    "project.profile.ocr_mode": {
+      "title": "Optical character recognition (OCR)",
+      "summary": "Controls recognition of text in PDF sources during indexing.",
+      "description": "Automatic preserves usable native text and recognizes scanned pages when needed. Disabled reads native text only; always recognizes every page. OCR is local and optional. Changes refresh affected PDF indexes."
+    },
     "project.profile.backend": {
       "title": "Computation backend",
       "summary": "Selects automatic, MLX, or PyTorch execution for models.",

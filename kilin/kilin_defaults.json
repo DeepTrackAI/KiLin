@@ -219,6 +219,7 @@
     ]
   },
   "PROJECT_PROFILE": {
+    "OCR_MODE": "auto",
     "ALLOW_DOWNLOAD": true,
     "TARGET_TOKENS": 300,
     "MAX_TOKENS": 400,

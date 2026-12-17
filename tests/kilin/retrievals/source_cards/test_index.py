@@ -34,6 +34,7 @@ from kilin.retrievals.source_cards.index import (
 )
 from tests.kilin.retrievals.source_cards._support import (
     HASH,
+    _ExampleCardKind,
     _fixture,
     _vector,
 )
@@ -42,24 +43,11 @@ from tests.kilin.retrievals.source_cards._support import (
 NEW_HASH = sha256(b"changed").hexdigest()
 
 
-class TestKind:
-    identifier = "example"
-    schema_version = 1
-    validation_version = 1
-
-    def precheck(self, source):
-        return bool(source.chunk_ids)
-
-    def validate(self, card):
-        if card.statements[0].field != "finding":
-            raise ValueError("Expected the finding field.")
-
-
 class TestCardIndex(unittest.TestCase):
 
     def setUp(self):
         self.record, self.source, self.chunk = _fixture()
-        self.registry = SourceCardRegistry((TestKind(),))
+        self.registry = SourceCardRegistry((_ExampleCardKind(),))
         self.key = self.record.key
 
     def test_admit_current_cards_with_exact_original_provenance(self):

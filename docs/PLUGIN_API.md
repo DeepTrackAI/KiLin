@@ -291,8 +291,21 @@ inherit the exact scope; the host rejects scope changes. Query embeddings
 are reused across views within one run. Raw views cannot rank or retrieve
 passages. Cards are available only for eligible independent anchors, and
 lookup-only members are not document ranking evidence. `read_bytes` verifies the captured
-content digest and existing workspace containment. Validate before saving
-derived output. Changed operation identities cause an explicit conflict.
+content digest and existing workspace containment. The optional
+`read_pdf_text(path)` service exposes the verified cached text and page
+records for an OCR-aware PDF generation, or None for native-only indexes.
+It never initiates recognition; incompatible cached text requires a source
+refresh. Hosts without the optional callback remain supported. Validate
+before saving derived output. Changed operation identities cause an explicit conflict.
+
+Tool evidence may include the source-owned `pdf_extraction` record for a
+physical PDF page. Supply its original `page`, `kind="pdf_page"`, and
+`section="Page N"` coordinates, with no notebook cell. The tool registry
+validates and serializes that record centrally; tools need not implement
+OCR-specific JSON serialization. An already serialized complete record is
+also accepted. Arbitrary objects in evidence or summaries remain invalid.
+The normalized evidence returned by the registry retains its `Path`, with
+extraction metadata as a JSON dictionary.
 
 Tools may declare `source_policies(settings)` on their descriptor;
 `check_source_ids` validates arrays of distinct identifiers, and

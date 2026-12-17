@@ -227,6 +227,7 @@ from kilin.runtime import (
     choose_backend,
 )
 from kilin.sources.sources import _unsupported_format_reason
+from kilin.sources._text_cache import _ocr_available
 from kilin.tools import (
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_CHOICES,
@@ -255,7 +256,7 @@ ENGINE_PHASE_LOADING_MODEL: Final[str] = "loading_model"
 # Settings the index records: changing any of them rebuilds the index.
 _INDEXING_SETTINGS: Final[frozenset[str]] = frozenset(
     ("extensions", "max_file_bytes", "target_tokens", "max_tokens",
-     "overlap_tokens")
+     "overlap_tokens", "ocr_mode")
 )
 EventSink = Callable[[dict[str, object]], None]
 
@@ -1472,6 +1473,41 @@ class ChatEngine:
             "embedded": len(vectors.records) if vectors else 0,
         }
 
+    @staticmethod
+    def _pdf_ocr_status(
+        session: RAGSession | None = None,
+    ) -> dict[str, object]:
+        """Describe local OCR resources and the current index's outcomes.
+
+        Parameters
+        ----------
+        session: RAGSession | None, optional
+            Prepared project, if available. Defaults to None for new
+            projects, which have no accepted source index yet.
+
+        Returns
+        -------
+        dict[str, object]
+            Availability, selected PDF count, recognized document and page
+            counts, raw and classified diagnostics, grouped environment
+            failures and missing-cache count. Availability
+            verifies local resources, not binary runtime compatibility.
+
+        """
+
+        summary = {
+            "selected_pdf_count": 0, "recognized_documents": 0,
+            "recognized_pages": 0, "diagnostics": [],
+            "page_diagnostics": [], "environment_diagnostics": [],
+            "missing_cache_count": 0,
+        }
+        describe = getattr(session, "_pdf_ocr_summary", None)
+        if callable(describe):
+            current = describe()
+            if isinstance(current, dict):
+                summary.update(current)
+        return {**summary, "available": _ocr_available()}
+
     def settings(self, type_id: str, workspace: str) -> None:
         """Emit saved or default settings and cached model IDs.
 
@@ -1570,9 +1606,14 @@ class ChatEngine:
                 self._creation_defaults = (
                     type_id, json.loads(json.dumps(defaults))
                 )
+            session = getattr(self, "session", None)
             self._send(
                 "settings",
                 profile=asdict(profile),
+                pdf_ocr=self._pdf_ocr_status(
+                    session if session is not None and
+                    root == session.project.root else None
+                ),
                 llm_settings=read_llm_settings(root),
                 effort_levels=levels,
                 default_effort_levels={
@@ -2392,6 +2433,7 @@ class ChatEngine:
                 "suggestions": list(behavior.suggestions),
             },
             profile=asdict(project.profile),
+            pdf_ocr=self._pdf_ocr_status(session),
             llm_settings=read_llm_settings(project.root),
             effort_levels=_effort_levels_by_backend(
                 project.root, project.profile
@@ -5117,7 +5159,8 @@ class ChatEngine:
         ----------
         settings: object
             Changed values among ``extensions``, ``max_file_bytes``,
-            ``target_tokens``, ``max_tokens`` and ``overlap_tokens``.
+            ``target_tokens``, ``max_tokens``, ``overlap_tokens`` and
+            ``ocr_mode``.
 
         Notes
         -----

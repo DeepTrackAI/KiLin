@@ -146,6 +146,7 @@ from kilin.defaults import (
     require_default_int,
     require_default_nonnegative_int,
     require_default_number,
+    require_default_string,
 )
 from kilin.model_defaults import (
     DEFAULT_CHAT_MODEL_MLX,
@@ -183,6 +184,8 @@ from kilin.runtime import (
     SelectedBackend,
 )
 from kilin.trace_logging import NullTraceLogger, TraceLogger, TraceSink
+from kilin.sources._extraction import OCR_MODES, OcrMode
+from kilin.sources._text_cache import _ocr_available
 from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
 if TYPE_CHECKING:
@@ -209,9 +212,15 @@ __all__ = [
 # Deleted projects are moved here, beside the projects themselves.
 DELETED_PROJECTS_FOLDER: Final[str] = ".deleted"
 
-# These defaults are used only when generating a missing project profile;
-# existing ``profile.ini`` values always take precedence.
+# These defaults are used when generating a missing project profile;
+# existing ``profile.ini`` values always take precedence. Older profiles
+# without PDF policy use the fixed automatic fallback.
 _PROFILE_DEFAULTS = load_defaults_section("PROJECT_PROFILE")
+_PROFILE_OCR_MODE = require_default_string(
+    _PROFILE_DEFAULTS, "OCR_MODE", "PROJECT_PROFILE"
+)
+if _PROFILE_OCR_MODE not in OCR_MODES:
+    raise ValueError("PROJECT_PROFILE.OCR_MODE must be off, auto, or force.")
 _PROFILE_ALLOW_DOWNLOAD: Final[bool] = require_default_bool(
     _PROFILE_DEFAULTS, "ALLOW_DOWNLOAD", "PROJECT_PROFILE"
 )
@@ -260,6 +269,9 @@ source = {source}
 extensions = {extensions}
 max_file_bytes = {max_file_bytes}
 
+[pdf]
+ocr_mode = {ocr_mode}
+
 [models]
 backend = {backend}
 allow_download = {allow_download}
@@ -288,6 +300,7 @@ block_unrequested_cjk = {block_unrequested_cjk}
 _EDITABLE_SETTINGS = {
     "extensions": "project",
     "max_file_bytes": "project",
+    "ocr_mode": "pdf",
     "backend": "models",
     "allow_download": "models",
     "chat_mlx": "models",
@@ -344,6 +357,7 @@ def _default_profile_text(
         source=PROJECT_SOURCES_DIRECTORY,
         extensions=extensions,
         max_file_bytes=definition.max_file_bytes,
+        ocr_mode=_PROFILE_OCR_MODE,
         allow_download=str(_PROFILE_ALLOW_DOWNLOAD).lower(),
         target_tokens=_PROFILE_TARGET_TOKENS,
         max_tokens=_PROFILE_MAX_TOKENS,
@@ -507,8 +521,12 @@ def configure_project(
         option = "count" if key == "retrieval_count" else key
         if key == "extensions" and isinstance(value, (list, tuple)):
             value = ", ".join(value)
+        if section == "pdf" and not parser.has_section(section):
+            parser.add_section(section)
         parser.set(section, option, str(value))
-    _read_profile(parser)
+    updated = _read_profile(parser)
+    if "ocr_mode" in settings or "extensions" in settings:
+        _validate_pdf_policy(updated)
     path = project.root / "profile.ini"
     stream = StringIO()
     parser.write(stream)
@@ -555,6 +573,8 @@ class ProjectProfile:
         File extensions included during scanning.
     max_file_bytes: int
         Largest source file read by KíLín.
+    ocr_mode: {"off", "auto", "force"}
+        PDF extraction policy. Defaults to automatic page recognition.
     backend: "auto" | "mlx" | "torch"
         Preferred calculation backend.
     allow_download: bool
@@ -601,6 +621,8 @@ class ProjectProfile:
         File extensions included during scanning.
     max_file_bytes: int
         Largest source file read by KíLín.
+    ocr_mode: {"off", "auto", "force"}
+        PDF extraction policy. Defaults to automatic page recognition.
     backend: "auto" | "mlx" | "torch"
         Preferred calculation backend.
     allow_download: bool
@@ -647,7 +669,8 @@ class ProjectProfile:
     Notes
     -----
     Values normally come from the validated INI reader. Direct dataclass
-    construction requires every field and validates the source layout name.
+    construction defaults OCR to automatic and validates the source layout
+    name and OCR policy.
     Other setting values are validated by the INI reader. Model accessors
     return the configured MLX value only for backend="mlx" and the PyTorch
     value otherwise. Changes require constructing a new profile; the
@@ -675,19 +698,23 @@ class ProjectProfile:
     max_new_tokens: int | None
     block_unrequested_cjk: bool
     thinking_temperature: float
+    ocr_mode: OcrMode = "auto"
 
     def __post_init__(self) -> None:
-        """Reject noncanonical source names in directly constructed profiles.
+        """Validate the source name and PDF policy on direct construction.
 
         Raises
         ------
         ValueError
-            If the source directory name is not exactly ``sources``.
+            If the source directory name is not exactly ``sources`` or the
+            PDF OCR policy is invalid.
 
         """
 
         if self.source != PROJECT_SOURCES_DIRECTORY:
             raise ValueError("project.source must be exactly 'sources'.")
+        if self.ocr_mode not in OCR_MODES:
+            raise ValueError("pdf.ocr_mode must be off, auto, or force.")
 
     def temperature_for(self, thinking: bool) -> float:
         """Return the standard temperature for the requested mode.
@@ -1037,6 +1064,7 @@ def _prepared_profile(
                 value = ", ".join(value)
             parser.set(section, option, str(value))
     profile = _read_profile(parser)
+    _validate_pdf_policy(profile)
     provenance = _creation_provenance(type_id)
     parser["metadata"] = {
         key: str(value) for key, value in asdict(provenance).items()
@@ -1933,7 +1961,12 @@ def _read_profile(
             raise ValueError(f"generation.{key} must not exceed 2.")
         temperatures[key] = value
 
+    ocr_mode = parser.get("pdf", "ocr_mode", fallback="auto")
+    if ocr_mode not in OCR_MODES:
+        raise ValueError("pdf.ocr_mode must be off, auto, or force.")
+
     return ProjectProfile(
+        ocr_mode=cast(OcrMode, ocr_mode),
         type_id=type_id,
         source=cast('Literal["sources"]', source),
         extensions=extensions,
@@ -1972,6 +2005,31 @@ def _read_profile(
             parser, "generation", "block_unrequested_cjk",
         ),
     )
+
+
+def _validate_pdf_policy(profile: ProjectProfile) -> None:
+    """Reject forced recognition without validated local OCR resources.
+
+    Parameters
+    ----------
+    profile: ProjectProfile
+        Proposed project configuration.
+
+    Notes
+    -----
+    Opening existing profiles does not check availability, so a saved
+    force policy remains editable after the optional package is removed.
+    Index preparation also checks availability before any forced OCR.
+
+    """
+
+    if (".pdf" in profile.extensions and profile.ocr_mode == "force"
+            and not _ocr_available()):
+        raise ValueError(
+            "Forced PDF OCR requires the local OCR dependencies and models. "
+            "Repair the KíLín installation or choose automatic or "
+            "disabled OCR."
+        )
 
 
 def _require_creation_application_version(value: object) -> str:

@@ -140,8 +140,11 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/source_card_policy.py`](../kilin/source_card_policy.py) | Resolve core-owned source-card indexing policy for one project. | [Configuration](configuration.md) | [Policy tests](../tests/kilin/test_source_card_policy.py) |
 | [`kilin/source_eligibility.py`](../kilin/source_eligibility.py) | Distinguish bibliography containers from independent document candidates. | [Source pipeline](source_pipeline.md) | [Eligibility tests](../tests/kilin/test__bibliography_eligibility.py) |
 | [`kilin/sources/__init__.py`](../kilin/sources/__init__.py) | Expose source-file records and structured source extraction. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
+| [`kilin/sources/_extraction.py`](../kilin/sources/_extraction.py) | Own immutable extraction records, source-coordinate validation and passage metadata serialization. | [Source pipeline](source_pipeline.md) | [OCR evidence tests](../tests/kilin/test__ocr_tool_boundary.py) |
+| [`kilin/sources/_text_cache.py`](../kilin/sources/_text_cache.py) | Own extracted-text cache identity, representation reuse and accepted-manifest extraction summaries. | [Source pipeline](source_pipeline.md) | [OCR cache tests](../tests/kilin/test__ocr_cache_boundary.py) |
 | [`kilin/sources/_word_metadata.py`](../kilin/sources/_word_metadata.py) | Read optional title/author properties from Word files for citations and search. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
 | [`kilin/sources/extensions/__init__.py`](../kilin/sources/extensions/__init__.py) | Group optional suffix-specific source readers and extractors. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
+| [`kilin/sources/extensions/_pdf_ocr.py`](../kilin/sources/extensions/_pdf_ocr.py) | Assess candidate PDF pages and perform bounded, local OCR with extraction metadata. | [Source pipeline](source_pipeline.md) | [OCR tests](../tests/kilin/sources/extensions/test_sources_pdf__ocr.py) |
 | [`kilin/sources/extensions/sources_bib.py`](../kilin/sources/extensions/sources_bib.py) | Index BibTeX entries as individually searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
 | [`kilin/sources/extensions/sources_bbl.py`](../kilin/sources/extensions/sources_bbl.py) | Index compiled LaTeX bibliography entries as searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
 | [`kilin/sources/extensions/sources_doc.py`](../kilin/sources/extensions/sources_doc.py) | Read the body text of old binary Word `.doc` files. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
@@ -300,7 +303,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Project-type schema | 1 |
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
-| Source pipeline | 24 |
+| Source pipeline | 27 |
 | System testing | 23 |
 | Tool extension contracts | 29 |
 | Tool packages | 2 |
@@ -308,7 +311,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 260.**
+**Total production Python modules: 263.**
 
 ## Non-Python resources and UI assets
 

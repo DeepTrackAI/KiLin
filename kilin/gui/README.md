@@ -14,7 +14,8 @@ dependencies, launch from the repository with:
 uv run kilin --gui
 ```
 
-`uv run` synchronizes the project environment. The `kilin` command checks
+`uv run` synchronizes the project environment, including the core OCR
+runtime after a repository update. The `kilin` command checks
 the required modules and may invoke `uv sync --extra gui --extra mlx` on an
 Apple Silicon Mac, or `uv sync --extra gui --extra torch` on other supported
 platforms, when GUI/backend modules are missing. This can modify the local
@@ -28,6 +29,7 @@ uv run --no-sync python -m kilin.gui
 
 This bypasses both uv's initial synchronization and the KíLín CLI's optional
 dependency repair. Missing GUI modules will instead cause startup to fail.
+Use this bypass only with a fully synchronized installation.
 The `--no-sync` option is an **uv** option, not a `kilin` option. Running
 `uv run --no-sync kilin --gui` skips only uv's initial synchronization:
 KíLín's launcher can still call `uv sync` if dependencies are missing.

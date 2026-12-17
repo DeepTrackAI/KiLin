@@ -52,6 +52,7 @@ from kilin.project import open_project
 from kilin.project_layout import validate_project_sources
 from kilin.rag import Evidence
 from kilin.sources import SourceFile, SourceUnit, read_repository_files
+from kilin.sources._extraction import _decode_passage_metadata
 from kilin.sources.extensions.sources_ipynb import extract_source_units
 from kilin.workspace import _source_records
 
@@ -406,7 +407,17 @@ def _preview_saved_evidence(
         # HTML is the only adapter with distinct code and document readers.
         # Use the saved mode, not the current project's indexing policy.
         as_code = _html_as_code(evidence.kind) if suffix == ".html" else False
-        if as_code is None:
+        if (evidence.pdf_extraction is not None
+                and evidence.pdf_extraction.method == "ocr"):
+            # Never reinterpret OCR line coordinates using native extraction.
+            # The saved passage is safe even if current settings differ.
+            preview = _saved_reference_context(
+                evidence.text, evidence.start_line,
+                "OCR-derived text; showing the saved passage. Verify exact "
+                "wording and numerical values against the original PDF.",
+                page=evidence.page,
+            )
+        elif as_code is None:
             # A changed profile cannot determine the old reading mode.
             preview = _saved_reference_context(
                 evidence.text, evidence.start_line,
@@ -725,7 +736,7 @@ class _PreviewTurns:
             record.pop("location", None)
             _validate_evidence(record)
             record["path"] = Path(record["path"])
-            evidence = Evidence(**record)
+            evidence = Evidence(**_decode_passage_metadata(record))
             item["location"] = _source_location(evidence)
             items.append(evidence)
         return turn["conversation_turn_uuid"], tuple(items)

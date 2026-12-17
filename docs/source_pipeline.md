@@ -109,8 +109,10 @@ reader if one exists. Other inputs are decoded as UTF-8. Binary content is
 not automatically made readable by giving it a textual suffix. The PDF
 reader uses two required package dependencies: `pypdf` opens the PDF,
 checks encryption, counts pages and supplies fallback text; `pdfminer-six`
-provides the primary layout-aware extraction. Invalid, encrypted or entirely
-textless PDFs are rejected. Image-only pages are not subjected to OCR.
+provides the primary layout-aware extraction. Invalid and encrypted PDFs
+are rejected. The native-only reader rejects entirely textless PDFs; project
+indexing can recognize scanned pages automatically. Ordinary repository
+reading remains native-only by default; see [PDF OCR](#pdf-ocr).
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
 lines, and each table row becomes one line of cells separated by ` | `.
@@ -138,7 +140,7 @@ It does **not execute source files or notebook cells**.
 | `sources_m.py` | MATLAB declaration/section patterns in text |
 | `sources_md.py` | ATX Markdown headings and sections |
 | `sources_ipynb.py` | Notebook JSON, code/Markdown cell text and cell coordinates |
-| `sources_pdf.py` | Page-oriented selectable PDF text; page/section coordinates |
+| `sources_pdf.py` | Native and recognized PDF page text; physical page/section coordinates |
 | `sources_docx.py` | Word body text in reading order; Markdown heading sections |
 | `sources_doc.py` | Old Word 97-2003 body text in reading order; no headings |
 | `sources_html.py` | HTML page text with heading sections; as code, source markup split at main HTML elements |
@@ -225,9 +227,9 @@ coverage is in [bibliography eligibility tests](../tests/kilin/test__bibliograph
 
 The implementation uses the actual suffix-to-reader dispatch in
 `sources/sources.py` and its `extensions/` directory. An unsupported suffix
-may be decoded as text, but it is not thereby semantically parsed. PDF image
-OCR, exhaustive language parsers and executing notebooks are **not**
-implicit features of this pipeline.
+may be decoded as text, but it is not thereby semantically parsed. PDF OCR
+is governed by the explicit extraction policy. Exhaustive language parsing
+and executing notebooks are **not** features of this pipeline.
 
 **Coordinate conventions:** `Chunk.start_line`/`end_line` are one-based
 inclusive and refer to the source unit's coordinate system, not necessarily
@@ -318,6 +320,131 @@ The [source-selection suite](../tests/kilin/gui/test__source_selection.py)
 checks reason-code independence from human-readable wording. Real malformed
 PDFs and optional readers may require additional format-specific fixtures;
 no reader should execute notebook or source code to obtain text.
+
+## PDF OCR
+
+The PDF extension provides local recognition during project indexing, as
+well as a standalone explicit extraction entry point. PDFium, RapidOCR,
+ONNX Runtime and headless OpenCV are installed with the core package, also
+when using the desktop installers or the normal checkout setup. A normal
+checkout launch synchronizes these requirements after an update. OCR is
+optional to use, not a separately installed extra; recognition is initialized
+lazily and never installs dependencies while reading sources.
+
+The adapter renders candidate pages with PDFium and uses RapidOCR 3.10.0
+with ONNX Runtime CPU inference. OpenCV is pinned to 4.14.0.94 to retain a
+macOS 14-compatible Apple Silicon wheel and satisfy the existing NumPy
+requirement. This preserves the installer support target; wheel availability
+alone does not establish runtime compatibility.
+The pinned bundled PP-OCRv6 detector and recognizer and PP-OCRv4 orientation
+classifier are validated against their published SHA-256 checksums. Missing
+or corrupt models are reported, not downloaded. The recognition model must
+contain its character dictionary. No PDF text or images are sent to a service.
+The model hashes are taken from the
+[RapidOCR 3.10.0 registry](https://github.com/RapidAI/RapidOCR/blob/v3.10.0/python/rapidocr/default_models.yaml).
+
+```python
+from pathlib import Path
+from kilin.sources.extensions.sources_pdf import read_pdf_with_ocr
+
+result = read_pdf_with_ocr(
+    Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
+)
+print(result.source_file.text)
+for page in result.pages:
+    print(page.page, page.method, page.diagnostic)
+```
+
+The available policies are `off` (native text only), `auto` (assess sparse
+or severely corrupted native text and recognize candidate pages), and
+`force` (recognize all pages, without extracting native glyph text or falling
+back to native text). Auto
+mode keeps usable native text, preserves blank pages and records recognition
+failures without discarding existing native text. The standalone reader
+rejects a wholly unreadable PDF; automatic project ingestion retains an
+empty representation and page diagnostics so other sources can be indexed.
+Force mode raises on recognition errors; pages with no
+recognized text remain empty. Page records remain aligned with the physical
+page separators. OCR-derived text carries the engine version, model identity,
+effective rendering resolution and available line-recognition confidence.
+
+The initial auto policy uses a conservative threshold of 32 alphanumeric
+characters, a missing-glyph count, and approximately 60% raster-image coverage
+for sparse nonempty text. It uses top-level image bounds; unusual nested or
+inline images, tiled scans, watermarks and layout errors can defeat the
+heuristic. Force mode is the explicit override. Rendering targets 300 DPI
+with a 4096-pixel side limit and 16-million-pixel area limit; large pages are
+rendered at reduced resolution. These are implementation defaults, not user
+settings. The model's recognition order is used as returned; scientific
+columns, equations and exact quotations require independent verification.
+
+This entry point returns metadata separately from `SourceFile`. The explicit
+repository reader also accepts `pdf_ocr_mode="auto"` or `"force"`, and stores
+physical page records in `SourceFile.pdf_pages`. These records are propagated
+to source units and chunks as `pdf_extraction`; they are not inserted into
+source text or embedding input. The default repository reader remains `off`.
+The immutable record and its source-coordinate validation live in
+`sources/_extraction.py`, independently of the recognition backend. At the
+shared tool registry boundary, only this known source record is encoded
+as a JSON dictionary. The strict JSON validator still rejects arbitrary
+objects; the answering core restores typed metadata for saved evidence.
+The existing extraction fields and cache formats remain unchanged.
+
+The extraction-aware source-text cache records the PDF policy, extractor and
+local OCR resource identity separately from the original file hash. Explicit
+OCR preparation reuses compatible cached text and page metadata, and rejects
+stale or malformed PDF cache records. Other source types keep their existing
+cache identity.
+
+Project indexing applies `[pdf] ocr_mode`, defaulting to `auto` even for
+existing profiles without this optional setting. Installing, upgrading or
+repairing the local OCR runtime changes the extraction identity when its
+recorded resources differ. The next synchronization reads affected PDFs
+again and updates derived indexes without re-embedding unrelated
+files. Unchanged PDFs reuse their cached recognition. No tool or question
+initiates recognition. Reference checking combines indexed recognized pages
+with native column-ordered text when available; superscript glyph geometry
+is disabled for documents containing OCR passages because the matcher is
+not page-local. Writing checking uses verified cached PDF text, keeps
+paragraphs within physical pages, and records page-local evidence while
+using unique continuous review-line numbers for its reports and follow-ups.
+Saved OCR citations remain annotated even if the current extraction changes.
+
+Each source-reading batch lazily initializes PDFium and the recognition
+engine only when required. It reuses the successful runtime across PDFs
+and remembers initialization failures for that batch. A failed runtime
+is not repeatedly initialized for subsequent pages or documents. The next
+source-reading batch can try again. A failure opening or rendering a
+particular PDF is still reported as a document/page problem, not an
+installation-wide failure. Forced recognition continues to fail explicitly.
+
+Page records retain the original diagnostic strings and coordinates. The
+source layer groups shared runtime failures across accepted PDFs and
+classifies other outcomes as informational, warning or error. No-text
+results are informational when the document retains text, unless native
+glyph corruption was detected. Wholly unreadable documents remain warnings.
+A no-text result does not prove a visual page contains no meaningful text;
+inspect it if text was expected. Known missing-package messages in earlier
+caches are also grouped, without rereading their PDFs. This reporting change
+does not change the cache schema, extraction identity or saved evidence.
+After repairing an installation, refresh sources. If versions and model
+checksums have not changed, a failed extraction can remain cached; the
+normal identity-based refresh is not an explicit retry of all recognition
+failures. No-text-only information is not a reason to rebuild a usable
+index automatically.
+
+### Source-owned extraction cache
+
+The private `kilin.sources._text_cache` module owns the persisted text-cache
+codec, extraction identities, reuse checks, and page diagnostics. The
+retrieval coordinator requests these services and manages retrieval-vector
+reuse and index publication; it does not interpret page records or load OCR
+resources itself. Recognition is still performed only by source ingestion.
+The GUI summary uses the `files` mapping of the accepted repository manifest
+rather than the scanner's temporary `selected_files` list. Missing or stale
+entries are counted separately and cannot contribute recognition statistics.
+The existing cache, index settings, and source-card representation digests
+remain unchanged, so this correction alone does not require OCR to rerun.
 
 ## Related
 

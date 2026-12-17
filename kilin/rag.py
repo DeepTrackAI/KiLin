@@ -380,7 +380,19 @@ from kilin.sources import source_kinds as kinds
 from kilin.sources.extensions.sources_json import (
     JSON_SOURCE_UNITS_FORMAT,
 )
-from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
+from kilin.sources._extraction import (
+    OcrMode, PdfPageExtraction, _decode_passage_metadata,
+    _passage_extraction,
+)
+from kilin.sources._text_cache import (
+    PDF_TEXT_EXTRACTOR, _TEXT_CACHE, _cache_entry_matches,
+    _extraction_only_change,
+    _extraction_settings, _ocr_environment_identity, _pdf_cache_current,
+    _pdf_index_metadata, _pdf_ocr_summary, _pdf_source_names,
+    _pdf_text_cache_identity as _source_pdf_identity,
+    _cached_pdf_source, _read_text_cache, _source_extraction_report,
+    _source_from_text_cache, _source_text_cache_entry, _write_text_cache,
+)
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
     EarlierTurn,
@@ -481,10 +493,6 @@ _PROGRESS_TRACE_PERCENT_STEP: Final[float] = require_default_number(
 )
 if _PROGRESS_TRACE_PERCENT_STEP > 100:
     raise ValueError("RAG.PROGRESS_TRACE_PERCENT_STEP cannot exceed 100.")
-# File in the index folder caching each source file's extracted text with the
-# SHA-256 of its bytes, so unchanged files (slow PDFs above all) are not read
-# again when sources are re-indexed.
-_TEXT_CACHE: Final[str] = "source_text.json"
 # How indexed text is built from passages (``_retrieval_text``); a change
 # rebuilds saved indexes.
 RETRIEVAL_TEXT_FORMAT: Final[str] = "code-path-and-module-summary-v1"
@@ -866,6 +874,9 @@ class Evidence:
         Defaults to ``None`` when unknown.
     section: str | None, optional
         Original source-unit section or heading. Defaults to ``None``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Recorded extraction metadata for the cited PDF page.
+        Defaults to ``None`` when the extraction method is unknown.
 
     Attributes
     ----------
@@ -900,6 +911,8 @@ class Evidence:
         Original unit kind or the coordinate kind of a raw-document tool.
     section: str | None
         Original section label, not a model-generated heading.
+    pdf_extraction: PdfPageExtraction | None
+        Original page extraction metadata, when recorded.
 
     Notes
     -----
@@ -920,6 +933,7 @@ class Evidence:
     page: int | None = None
     kind: str | None = None
     section: str | None = None
+    pdf_extraction: PdfPageExtraction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3009,7 +3023,10 @@ class RAGSession:
                         incomplete_answers
                     )
                 answer = result.answer
-                evidence = tuple(Evidence(**item) for item in result.evidence)
+                evidence = tuple(
+                    Evidence(**_decode_passage_metadata(item))
+                    for item in result.evidence
+                )
                 effective["tool"] = result.summary
                 if result.summary.get("status") in ("incomplete", "partial"):
                     effective["completion"] = {
@@ -4216,6 +4233,9 @@ class RAGSession:
         embedding_session: EmbeddingSession,
         report: dict[str, object] | None = None,
         cached_chunks: dict[Path, list[Chunk]] | None = None,
+        *,
+        pdf_ocr_mode: OcrMode = "off",
+        pdf_identity: str | None = None,
     ) -> tuple[list[Chunk], CodeGraph]:
         """Read configured source and produce chunks and its code graph.
 
@@ -4231,6 +4251,12 @@ class RAGSession:
             Chunks of unchanged files from the saved index, by path; these
             files are not chunked again. Defaults to ``None`` (chunk every
             file).
+        pdf_ocr_mode: {"off", "auto", "force"}, optional
+            Explicit extraction policy. Native reading is the default
+            for standalone calls.
+        pdf_identity: str | None, optional
+            Extraction identity already established by index preparation.
+            None calculates the identity once for a direct source read.
 
         Returns
         -------
@@ -4262,7 +4288,7 @@ class RAGSession:
                 ),
             )
             report = include_explicit_imports(self.project, report)
-        cached_chunks = cached_chunks or {}
+        cached_chunks = dict(cached_chunks or {})
         selected = list(report.get("selected_files", []))
         use_code_graph = self._behavior_config().code_graph is not False
         as_code = self._reads_as_code()
@@ -4282,11 +4308,24 @@ class RAGSession:
             )
             for name in selected
         }
-        reused = {
-            name: SourceFile(Path(name), texts[name]["text"])
-            for name in selected
-            if texts.get(name, {}).get("sha256") == hashes[name]
-        }
+        # A PDF can change its extracted representation without changing
+        # its physical bytes. Never reuse a pre-OCR or differently extracted
+        # PDF text entry, or chunks derived from it.
+        pdf_names = _pdf_source_names(selected)
+        if pdf_names and pdf_identity is None:
+            pdf_identity = _pdf_text_cache_identity(pdf_ocr_mode)
+        reused = {}
+        for name in selected:
+            entry = texts.get(name, {})
+            if not _cache_entry_matches(
+                entry, hashes[name],
+                pdf_identity=pdf_identity if name in pdf_names else None,
+                require_pages=pdf_ocr_mode != "off",
+            ):
+                continue
+            reused[name] = _source_from_text_cache(Path(name), entry)
+        for name in pdf_names - reused.keys():
+            cached_chunks.pop(Path(name), None)
         # Only files without reusable text are passed on to the reader.
         report = {
             **report,
@@ -4297,6 +4336,48 @@ class RAGSession:
         selected_count = len(report["selected_files"])
 
         reading_started = perf_counter()
+        completed_files = 0
+
+        def read_progress(current: int, total: int) -> None:
+            """Report completed source files using the existing stage.
+
+            Parameters
+            ----------
+            current: int
+                Number of files already read.
+            total: int
+                Number of files to read in this preparation.
+
+            """
+
+            nonlocal completed_files
+            completed_files = current
+            self._emit_count_progress(
+                "reading_source", 35.0, 42.0, "Reading source files",
+                current, total, reading_started,
+            )
+
+        def ocr_progress(path: Path, page: int, total: int) -> None:
+            """Report the actual candidate, not an estimated page count.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                PDF source relative to the repository.
+            page: int
+                One-based physical page about to be recognized.
+            total: int
+                Physical page count, including native and blank pages.
+
+            """
+
+            percent = 35.0 + 7.0 * completed_files / max(1, selected_count)
+            self._emit_progress(
+                "recognizing_pdf", percent,
+                f"Recognizing PDF text (OCR): {path.as_posix()} "
+                f"· Page {page} of {total}",
+            )
+
         self._emit_count_progress(
             "reading_source",
             35.0,
@@ -4317,17 +4398,11 @@ class RAGSession:
                 else read_repository_files(
                     report,
                     as_code=as_code,
-                    progress_callback=(
-                        lambda current, total: self._emit_count_progress(
-                            "reading_source",
-                            35.0,
-                            42.0,
-                            "Reading source files",
-                            current,
-                            total,
-                            reading_started,
-                        )
-                    ),
+                    **({"pdf_ocr_mode": pdf_ocr_mode,
+                        "allow_empty_pdfs": True,
+                        "ocr_progress_callback": ocr_progress}
+                       if pdf_ocr_mode != "off" else {}),
+                    progress_callback=read_progress,
                 )
             )
         # Rewriting the cache from the selected files drops removed files.
@@ -4335,10 +4410,10 @@ class RAGSession:
         _write_text_cache(
             self.project.indexes,
             {
-                name: {
-                    "sha256": hashes[name],
-                    "text": (reused.get(name) or read[name]).text,
-                }
+                name: _source_text_cache_entry(
+                    reused.get(name) or read[name], hashes[name],
+                    pdf_identity if name in pdf_names else None,
+                )
                 for name in selected
                 if name in reused or name in read
             },
@@ -4348,12 +4423,20 @@ class RAGSession:
             for name in selected
             if name in reused or name in read
         ]
+        extraction_report = _source_extraction_report(source_files)
+        diagnostics = extraction_report["diagnostics"]
+        if diagnostics:
+            self._project_diagnostics().emit(
+                "source.pdf_ocr.diagnostics", component="rag",
+                data={"pages": diagnostics},
+            )
         self._project_diagnostics().emit(
             "source.read.summary",
             component="rag",
             data={
                 "reused_file_count": len(reused),
                 "file_count": len(source_files),
+                "ocr_page_count": extraction_report["recognized_pages"],
                 "files": [
                     {
                         "path": file.path,
@@ -4589,6 +4672,12 @@ class RAGSession:
         metadata_path = self.project.indexes / "settings.json"
         state_path = self.project.indexes / "index_source_state.json"
         expected_metadata = self._index_metadata()
+        expected_metadata.update(_pdf_index_metadata(
+            profile.extensions, getattr(profile, "ocr_mode", "off"),
+            report["selected_files"], identity_for=_pdf_text_cache_identity,
+        ))
+        pdf_mode = expected_metadata.get("pdf_ocr_mode", "off")
+        pdf_identity = expected_metadata.get("pdf_ocr_identity")
         saved_manifest: dict[str, object] | None = None
         saved_metadata: dict[str, object] | None = None
         if state_path.is_file():
@@ -4644,6 +4733,12 @@ class RAGSession:
         expected_metadata["embedding_model_identity"] = model_identity
 
         configuration_changed = saved_metadata != expected_metadata
+        # A usable saved retrieval index must also have the full PDF text
+        # needed by the specialized tools. Repair an absent or stale cache
+        # at refresh time, not by recognizing pages during a question.
+        pdf_cache_current = _pdf_cache_current(
+            self.project.indexes, current_manifest, pdf_identity,
+        )
         changes["configuration_changed"] = configuration_changed
         self._project_diagnostics().emit(
             "index.check.completed",
@@ -4661,6 +4756,7 @@ class RAGSession:
                     and saved_metadata is not None
                     and saved_manifest is not None
                     and not configuration_changed
+                    and pdf_cache_current
                     and bool(changes["matches"])
                 ),
             },
@@ -4676,6 +4772,7 @@ class RAGSession:
             and saved_metadata is not None
             and saved_manifest is not None
             and not configuration_changed
+            and pdf_cache_current
             and bool(changes["matches"])
         ):
             try:
@@ -4735,7 +4832,13 @@ class RAGSession:
         # Any problem with the saved index means embedding everything.
         cached_chunks: dict[Path, list[Chunk]] = {}
         cached_vectors: dict[str, tuple[Chunk, tuple[float, ...]]] = {}
-        if not configuration_changed and saved_manifest is not None:
+        # A change in the PDF policy cannot affect non-PDF chunks.
+        ocr_only_change = _extraction_only_change(
+            saved_metadata, expected_metadata,
+        )
+        if (not configuration_changed or ocr_only_change) and (
+            saved_manifest is not None
+        ):
             try:
                 saved = load_indexes(index_path)
                 if saved.embedding_model_identity != model_identity:
@@ -4764,6 +4867,8 @@ class RAGSession:
                     changes["modified"]
                 )
                 unchanged = set(report["selected_files"]) - changed_paths
+                if ocr_only_change:
+                    unchanged -= _pdf_source_names(unchanged)
                 cached_chunks = {Path(path): [] for path in unchanged}
                 for chunk, vector in zip(old_chunks, vectors):
                     if chunk.path in cached_chunks:
@@ -4777,6 +4882,8 @@ class RAGSession:
             embedding_session,
             report=report,
             cached_chunks=cached_chunks,
+            **({"pdf_ocr_mode": pdf_mode, "pdf_identity": pdf_identity}
+               if pdf_mode != "off" else {}),
         )
         if not chunks:
             result = self._empty_retrieval(changes, current_manifest)
@@ -5008,6 +5115,68 @@ class RAGSession:
         }
         return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"))
                       .encode("utf-8")).hexdigest()
+
+    def _pdf_ocr_summary(self: RAGSession) -> dict[str, object]:
+        """Summarize accepted PDF extractions for indexing status displays.
+
+        Returns
+        -------
+        dict[str, object]
+            Selected PDF count, recognized document and page counts,
+            per-page diagnostics and missing-cache count. Native-only
+            indexes do not consult OCR records from an older generation.
+
+        Notes
+        -----
+        No physical PDF reading, OCR inference or model validation is
+        performed. Only the current accepted manifest and its compatible
+        text-cache entries contribute to the summary.
+
+        """
+
+        return _pdf_ocr_summary(
+            self.project.indexes,
+            getattr(self, "_current_index_source_state", None) or {},
+            getattr(self, "_prepared_index_metadata", None) or {},
+        )
+
+    def _cached_pdf_source(
+        self: RAGSession, path: Path, digest: str,
+    ) -> SourceFile | None:
+        """Return the PDF text belonging to the accepted index generation.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            Authorized physical PDF member.
+        digest: str
+            SHA-256 of bytes verified by the calling source view.
+
+        Returns
+        -------
+        SourceFile | None
+            Cached text and page metadata; None for native-only indexes.
+
+        Raises
+        ------
+        SourceViewConflict
+            If OCR text for the loaded generation is missing or stale.
+
+        Notes
+        -----
+        Never initiate recognition or inspect model resources during a tool
+        operation. The prepared index identity is the authority.
+
+        """
+
+        try:
+            return _cached_pdf_source(
+                self.project.indexes,
+                getattr(self, "_prepared_index_metadata", None) or {},
+                path, digest,
+            )
+        except ValueError as error:
+            raise SourceViewConflict(str(error)) from error
 
     def _source_operation_state(
         self: RAGSession,
@@ -6641,6 +6810,9 @@ class RAGSession:
                     kinds=tuple(item.kind for item in turn.evidence),
                     sections=tuple(item.section for item in turn.evidence),
                     symbols=tuple(item.symbol for item in turn.evidence),
+                    pdf_extractions=tuple(
+                        item.pdf_extraction for item in turn.evidence
+                    ),
                 )
             )
         return tuple(earlier)
@@ -7764,10 +7936,9 @@ class RAGSession:
             or ".html" in extensions and self._reads_as_code()
         ):
             metadata["code_graph_format"] = CODE_GRAPH_FORMAT
-        # Projects that read PDFs re-index when the PDF text extractor
-        # changes; other projects are unaffected.
-        if ".pdf" in profile.extensions:
-            metadata["pdf_text_extractor"] = PDF_TEXT_EXTRACTOR
+        metadata.update(_pdf_index_metadata(
+            profile.extensions, getattr(profile, "ocr_mode", "off"),
+        ))
         # Recorded only for paper projects, so other indexes stay valid.
         if self._uses_document_headers():
             metadata["document_headers"] = DOCUMENT_HEADER_FORMAT
@@ -7978,6 +8149,9 @@ class RAGSession:
         profile = self.project.profile
         return {
             **self._index_metadata(),
+            **_extraction_settings(
+                getattr(self, "_prepared_index_metadata", None) or {},
+            ),
             "project_type_id": profile.type_id,
             "source": str(self.project.source),
             "backend_preference": profile.backend,
@@ -8398,53 +8572,24 @@ def _check_conversation_trace(
         raise RuntimeError("The conversation trace logger has no file lock.")
 
 
-def _read_text_cache(indexes: Path) -> dict[str, dict[str, str]]:
-    """Read cached extracted source text, ignoring invalid cache entries.
+def _pdf_text_cache_identity(mode: OcrMode) -> str:
+    """Request a source-owned cache identity for the selected policy.
 
     Parameters
     ----------
-    indexes: pathlib.Path
-        Folder containing the source-text cache JSON file.
+    mode: OcrMode
+        Effective PDF extraction policy.
 
     Returns
     -------
-    dict[str, dict[str, str]]
-        Cached entries containing ``sha256`` and ``text`` strings, keyed by
-        source path. Missing, unreadable, or invalid records are omitted.
+    str
+        Stable extracted-source cache identity.
 
     """
 
-    try:
-        data = json.loads((indexes / _TEXT_CACHE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {
-        str(name): entry
-        for name, entry in (data.items() if isinstance(data, dict) else ())
-        if isinstance(entry, dict)
-        and isinstance(entry.get("sha256"), str)
-        and isinstance(entry.get("text"), str)
-    }
-
-
-def _write_text_cache(
-    indexes: Path, entries: dict[str, dict[str, str]]
-) -> None:
-    """Save the current source-text cache with an atomic file replacement.
-
-    Parameters
-    ----------
-    indexes: pathlib.Path
-        Index folder in which the cache is stored; created if necessary.
-    entries: dict[str, dict[str, str]]
-        Current source paths and extracted text metadata. Deleted source
-        files are absent from this mapping and so drop out of the cache.
-
-    """
-
-    indexes.mkdir(parents=True, exist_ok=True)
-    path = indexes / _TEXT_CACHE
-    atomic_write_text(path, json.dumps(entries))
+    return _source_pdf_identity(
+        mode, environment_identity=_ocr_environment_identity,
+    )
 
 
 def _document_evidence(selection: DocumentSelection) -> tuple[Evidence, ...]:
@@ -8999,7 +9144,7 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
         "evidence": [
             {
                 **{key: value for key, value in asdict(item).items()
-                   if key not in ("page", "kind", "section")
+                   if key not in ("page", "kind", "section", "pdf_extraction")
                    or value is not None},
                 "path": item.path.as_posix(),
             }
@@ -9051,6 +9196,7 @@ def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
             page=item.get("page"),
             kind=item.get("kind"),
             section=item.get("section"),
+            pdf_extraction=_passage_extraction(item),
         )
         for item in data["evidence"]
     )

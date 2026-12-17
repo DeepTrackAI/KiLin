@@ -49,7 +49,8 @@ class TestWindowsRuntime(unittest.TestCase):
         self.metadata = self.info / "METADATA"
         self.metadata.write_text("Name: kilin\nVersion: 0.1.0b2\n",
                                  encoding="utf-8")
-        for name in ("PySide6", "torch", "transformers"):
+        for name in ("cv2", "onnxruntime", "pypdfium2", "PySide6",
+                     "rapidocr", "torch", "transformers"):
             (self.site / f"{name}.py").write_text(
                 '__version__ = "test"\n', encoding="utf-8",
             )
@@ -111,3 +112,10 @@ class TestWindowsRuntime(unittest.TestCase):
         result = self._run()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("No module named 'torch'", result.stderr)
+
+    def test_missing_ocr_runtime_rejected(self):
+        """A normal application install must contain the OCR runtime."""
+        (self.site / "pypdfium2.py").unlink()
+        result = self._run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No module named 'pypdfium2'", result.stderr)
