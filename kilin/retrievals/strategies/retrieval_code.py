@@ -62,6 +62,7 @@ from kilin.retrievals.code_graph.code_graph import (
     CodeEntity,
     CodeGraph,
     module_names,
+    plain_name,
 )
 
 __all__ = [
@@ -275,7 +276,11 @@ def _entity_leaf_name(entity: CodeEntity) -> str:
 
     """
 
-    return _r_dotted_function_name(entity) or entity.name.rsplit(".", 1)[-1]
+    # A qualified module (pkg.utils:py) matches the words of its plain name.
+    return (
+        _r_dotted_function_name(entity)
+        or plain_name(entity).rsplit(".", 1)[-1]
+    )
 
 
 def _r_dotted_name_matches(query_text: str, entity: CodeEntity) -> bool:

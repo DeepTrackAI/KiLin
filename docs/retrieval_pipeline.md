@@ -104,11 +104,21 @@ Cross-language calls are explicitly declared by each language extension.
 For example, MATLAB `py.pkg.module.func(...)` resolves to a Python symbol
 only when the qualified name or a unique qualified suffix matches. An
 unrelated function with the same final name is **not** evidence of a call.
-Graph relations currently identify entities by qualified name alone: two
-files such as `pkg/utils.py` and `pkg/utils.js` can therefore share graph
-relation endpoints if they define equally named functions. These graph
-edges do not distinguish the languages; their callers and callees must
-be verified against source paths in that situation.
+Graph relations identify entities by their qualified name, which is
+unique in the graph. A name is built from the file's path without its
+extension (`pkg/utils.py` gives module `pkg.utils` and function
+`pkg.utils.helper`). Files whose module names would be the same get a
+qualifier after a colon: their file type when that tells them apart
+(`pkg/utils.py` and `pkg/utils.js` give `pkg.utils:py.helper` and
+`pkg.utils:js.helper`), otherwise their whole path (`a.b.py` and `a/b.py`
+give `a.b:a.b.py` and `a.b:a/b.py`). All other names are unchanged.
+Language extensions still read and resolve plain names, per language;
+`build_code_graph` qualifies afterwards the names a colliding file defines
+and the relation targets naming them, but only when exactly one colliding
+file, in a language the caller can reach, defines the target. Ambiguous
+references stay as written. Matching names against question words uses
+the plain name (`plain_name`), so `pkg.utils:py` still matches "utils";
+`module_names(path)` lists the three forms a file's module can take.
 
 JavaScript entities (`js_function`, `js_method`, `js_class`) participate in
 explicit-name, caller/callee, and class-method expansion. Retrieved
