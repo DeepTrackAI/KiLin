@@ -94,6 +94,7 @@ from kilin.tools import (
     PLAN_CHOICE_QUICK,
     ConfirmationPolicy,
     ToolPlan,
+    ask_choice,
     confirm_plan,
 )
 from kilin.tools import (
@@ -557,6 +558,23 @@ def run(
                 "reason": "model_budget",
             })
     findings = _unique(findings)
+    if not findings:
+        # Say what was checked, so "No findings" does not read as nothing
+        # having been checked.
+        amount = len(scope.paragraphs)
+        words = sum(
+            len(document.paragraphs[index].text.split())
+            for index in scope.paragraphs
+        )
+        by_model = (
+            f"{' and '.join(levels)} by the model; "
+            if checked and checked == requested else ""
+        )
+        notes.insert(0, (
+            f"Checked {amount} paragraph{'' if amount == 1 else 's'} "
+            f"({words} words): {by_model}acronyms, terms, spelling and "
+            "sentence length by rules."
+        ))
     if dropped:
         notes.append(_dropped_note(dropped))
 
@@ -970,7 +988,8 @@ def _scope(
     Scope | str
         The part to check; or, when the question names a part the
         document does not have and nobody can be asked or the user
-        cancels, a message listing the headings.
+        cancels, a message listing the headings (or, when it has none,
+        how to quote the text or give its lines).
 
     """
 
@@ -980,8 +999,10 @@ def _scope(
     choose = getattr(context, "choose", None)
     options = (*found.headings, _WHOLE_DOCUMENT)
     if choose is not None and found.headings:
-        picked = choose(f"{found.message} Which part should I check?",
-                        options)
+        # Shown on the page before waiting, as every tool's choice is.
+        picked = ask_choice(
+            f"{found.message} Which part should I check?", options, context,
+        )
         if picked is not None and 0 <= picked < len(options):
             if options[picked] == _WHOLE_DOCUMENT:
                 return Scope(tuple(range(len(document.paragraphs))),
@@ -989,7 +1010,13 @@ def _scope(
             names = [f"{s.number} {s.title}".strip()
                      for s in document.sections]
             return section_scope(names.index(options[picked]), document)
-    listed = "; ".join(found.headings) or "none"
+    if not found.headings:
+        return (
+            f"{found.message} Quote the text to check, or give its lines, "
+            "for example: check lines 30-45 of "
+            f"{document.path.name}."
+        )
+    listed = "; ".join(found.headings)
     return (
         f"{found.message} The headings of {document.path.name} are: "
         f"{listed}. Name one, for example: check the grammar of section "

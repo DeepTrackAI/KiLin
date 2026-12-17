@@ -103,6 +103,15 @@ class TestChecks(unittest.TestCase):
             ("the magnetic resonance", "MR", True),
             ("graph theory", "GTX", False),
             ("magnetic resonance imaging", "fMRI", False),
+            # A hyphenated word's later parts may give no letter.
+            ("non-negative matrix factorization", "NMF", True),
+            ("Findable, Accessible, Interoperable, and Re-usable", "FAIR",
+             True),
+            # Letters from inside a word, in order.
+            ("multilayer perceptron", "MLP", True),
+            ("deoxyribonucleic acid", "DNA", True),
+            ("perceptron", "MLP", False),
+            ("the model classifier", "MLP", False),
         ):
             with self.subTest(words=words):
                 self.assertEqual(_initials_match(words, short), expected)
@@ -126,6 +135,29 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual((glossary.terms, glossary.spelling), ({}, ""))
 
+    def test_plural_analyses_is_not_uk_spelling(self) -> None:
+        # "analyses" is also the plural noun in US English; "analysed"
+        # is still reported in a US document.
+        findings, glossary = check_document(read_document(
+            Path("a.txt"),
+            "We analyzed the color. The analyses were analysed again.",
+        ))
+        self.assertEqual(glossary.spelling, "US")
+        self.assertEqual(
+            [(f.original, f.suggestion) for f in findings
+             if f.check == "spelling"],
+            [("analysed", "analyzed")],
+        )
+
+    def test_code_names_and_urls_are_not_terms(self) -> None:
+        findings, glossary = check_document(read_document(
+            Path("a.txt"),
+            "The loadData file load_data.m will load data. "
+            "See https://example.org/loadData and loaddata.org.",
+        ))
+        self.assertEqual(glossary.terms, {})
+        self.assertNotIn("term", [finding.check for finding in findings])
+
     def test_long_sentences(self) -> None:
         limit = _configuration.LONG_SENTENCE_WORDS
         words = [("alpha", "beta", "gamma")[i % 3] for i in range(limit + 1)]
@@ -138,6 +170,44 @@ class TestChecks(unittest.TestCase):
         )
         self.assertEqual(findings[0].reason,
                          f"{limit + 1} words; consider splitting it.")
+
+    def test_caption_parts_are_counted_apart(self) -> None:
+        # A caption's panels or phrases, between ".", ";" and ":", are
+        # each counted; the same text outside a caption is one sentence.
+        panel = " ".join(["word"] * (_configuration.LONG_SENTENCE_WORDS // 2))
+        text = f"Steps: a {panel}; b {panel}; c {panel}.\n"
+        for prefix, flagged in (("", 1), ("Figure 1. ", 0)):
+            with self.subTest(prefix=prefix):
+                findings, _ = check_document(
+                    read_document(Path("a.txt"), prefix + text)
+                )
+                self.assertEqual(
+                    [f.check for f in findings].count("long sentence"),
+                    flagged,
+                )
+
+    def test_captions_are_not_read_for_acronyms(self) -> None:
+        # A caption may define an acronym again, and where it is printed
+        # is not where it is read; its acronyms count nowhere.
+        document = read_document(Path("a.md"), (
+            "Figure 1. Mean squared displacement (MSD) per cell.\n\n"
+            "The mean squared displacement (MSD) grew.\n\n"
+            "Figure 2: The MSD again.\n"
+        ))
+        findings, _ = check_document(document)
+        self.assertEqual(
+            [f for f in findings if f.check.startswith("acronym")], [],
+        )
+
+    def test_caption_labels(self) -> None:
+        document = read_document(Path("a.txt"), (
+            "Figure 1. A.\n\nSupplementary Fig. 2b: B.\n\nTable 3 | C.\n\n"
+            "Box 4. D.\n\nFig. 1 shows E.\n\nStep 1. F.\n"
+        ))
+        self.assertEqual(
+            [p.caption for p in document.paragraphs],
+            [True, True, True, True, False, False],
+        )
 
 
 class TestConfiguration(unittest.TestCase):

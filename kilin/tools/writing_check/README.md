@@ -66,9 +66,11 @@ validates the operation and verifies the physical file has not changed.
   `\end{document}` (the whole file for an `\input` chapter). Sections come
   from `\part` to `\subsubsection`, numbered as LaTeX prints them, and from
   the `abstract` environment. Math, float, verbatim and bibliography
-  environments, and display math, are not prose. Each line is reduced to
-  the text it prints with `kilin/tools/_shared/latex_text.py`; citations
-  become `[cite]`, `\citeauthor` and `\citeyear` `[author]` and `[year]`.
+  environments, and display math, are not prose, except the `\caption` of
+  a figure, table or other float, read as its own paragraph. Each line is
+  reduced to the text it prints with `kilin/tools/_shared/latex_text.py`;
+  citations become `[cite]`, `\citeauthor` and `\citeyear` `[author]` and
+  `[year]`.
 - **Markdown** (`.md`): ATX headings, numbered when the title starts with
   a number ("2.1 Data"); code fences and table rows are not prose; links
   and emphasis are reduced to their words.

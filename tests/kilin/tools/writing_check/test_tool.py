@@ -373,6 +373,12 @@ class TestWritingCheckRun(unittest.TestCase):
         )
         self.assertIn("(section 2 Methods)", result.answer)
         self.assertEqual(choose.call_args.args[1][-1], "The whole document")
+        # The page is shown the question and its options before the wait.
+        shown = [
+            call.kwargs["choice"] for call in context.progress.call_args_list
+            if "choice" in call.kwargs
+        ]
+        self.assertEqual(shown[0]["options"][-1], "The whole document")
 
     def test_document_without_sections(self) -> None:
         (self.root / "sources" / "notes.txt").write_text(
@@ -387,6 +393,23 @@ class TestWritingCheckRun(unittest.TestCase):
         report = (self.root / "outputs" / "notes_writing_check.md")
         self.assertIn("## Findings", report.read_text(encoding="utf-8"))
         self.assertNotIn("**", result.answer.split("\n", 2)[2])
+
+    def test_clean_text_says_what_was_checked(self) -> None:
+        (self.root / "sources" / "notes.txt").write_text(
+            "We track particles.\n\nThey move fast.\n", encoding="utf-8"
+        )
+        context = self._context(
+            chunks=[chunk("n1", "notes", path="notes.txt")],
+            source_files=lambda: {Path("notes.txt"): 1},
+            card=Mock(return_value={"title": "Notes"}),
+        )
+        result, _ = self._run("check the grammar of notes.txt", context)
+        self.assertIn("No findings.", result.answer)
+        self.assertIn(
+            "*Checked 2 paragraphs (6 words): grammar by the model; "
+            "acronyms, terms, spelling and sentence length by rules.*",
+            result.answer,
+        )
 
     def test_absolute_call_cap_without_confirmation(self) -> None:
         """Stop at a hard limit even in a script without callbacks.
