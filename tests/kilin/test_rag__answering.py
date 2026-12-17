@@ -126,6 +126,44 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual("".join(emitted), answer)
         self.assertEqual(session.turns[-1].answer, answer)
 
+    def test_answer_without_evidence_cites_nothing(self) -> None:
+        """No "[1]" is streamed or saved without evidence (issue 190)."""
+
+        raw = (
+            "It prints 55 [1]. The loop reads `values[1]` [source 2].\n"
+            "```python\nprint(sum(range(1, 11)))  # [1]\n```"
+        )
+        expected = (
+            "It prints 55. The loop reads `values[1]`.\n"
+            "```python\nprint(sum(range(1, 11)))  # [1]\n```"
+        )
+        for evidence, saved in (((), expected),
+                                ((_evidence(),), rag._numbered_citations(
+                                    raw))):
+            with self.subTest(evidence=len(evidence)):
+                session = _session()
+                emitted: list[str] = []
+
+                def reply(_prompt: str, **options: object) -> str:
+                    """Simulate a model yielding one character at a time."""
+
+                    callback = options["token_callback"]
+                    for char in raw:
+                        callback(char)
+                    return raw
+
+                session.chat_session.reply.side_effect = reply
+                session.chat_session.last_finish_reason = "stop"
+                with _answer_patches(session, _intent()) as mocks:
+                    mocks.retrieve.return_value = evidence
+                    answer = session.ask(
+                        "Explain this code: print(sum(range(1, 11)))",
+                        use_router=False, token_callback=emitted.append,
+                    )
+                self.assertEqual(answer, saved)
+                self.assertEqual("".join(emitted), answer)
+                self.assertEqual(session.turns[-1].answer, answer)
+
     def test_model_summary_comes_from_the_core(self) -> None:
         """Keep the model label with the saved turn, not in the GUI."""
         session = _session()
@@ -611,16 +649,19 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             "Supported [1]. Unknown [source] and [SRC]. "
             "Literal `array[source]`."
         )
-        for mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_NONE):
+        # Without evidence, "[1]" itself is removed (issue 190).
+        uncited = answer.replace(" [1]", "")
+        for mode, saved in ((RETRIEVAL_MODE_SEARCH, answer),
+                            (RETRIEVAL_MODE_NONE, uncited)):
             with self.subTest(mode=mode):
                 session = _session()
                 session.chat_session.reply.return_value = answer
                 with _answer_patches(session, _intent(mode)):
                     self.assertEqual(
-                        session.ask("Question", use_router=False), answer
+                        session.ask("Question", use_router=False), saved
                     )
                 turn = session.turns[-1]
-                self.assertEqual(turn.answer, answer)
+                self.assertEqual(turn.answer, saved)
                 self.assertEqual(
                     turn.parameters["unresolved_citation_placeholders"], 2
                 )
