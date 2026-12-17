@@ -19,7 +19,9 @@ from kilin.tools._shared.sentences import Sentence
 from kilin.tools._shared._rating import (
     SuitabilityRating,
     citation_suitability,
+    quote_check,
     suitability_stars,
+    unconfirmed,
 )
 from kilin.tools.suggest_reference.tool import chat_answer
 from tests.kilin.tools._shared._support import chunk
@@ -35,6 +37,7 @@ class TestSuitabilityRating(unittest.TestCase):
     def _support(
         self, verdict: str, *, quote: bool = True,
         passages: bool = True, statement: str = STATEMENT,
+        evidence_status: str = "not checked",
     ) -> Support:
         return Support(
             statement=statement,
@@ -44,6 +47,7 @@ class TestSuitabilityRating(unittest.TestCase):
             quote_chunk=PASSAGE if quote else None,
             comment="",
             passages=(PASSAGE,) if passages else (),
+            evidence_status=evidence_status,
         )
 
     def test_supported_and_confirmed_earns_five_stars(self) -> None:
@@ -51,12 +55,68 @@ class TestSuitabilityRating(unittest.TestCase):
         self.assertEqual(result.stars, 5)
         self.assertGreaterEqual(result.score, 85)
 
-    def test_unconfirmed_support_is_capped_below_five(self) -> None:
+    def test_unchecked_quote_is_capped_below_five(self) -> None:
+        # A result built without a quotation check is rated from passage
+        # overlap, below the band's top. Since issue 133, a checked quote
+        # that was not found gives no rating at all (tested below).
         result = citation_suitability(
             self._support("supported", quote=False)
         )
         self.assertEqual(result.stars, 4.5)
         self.assertLess(result.score, 85)
+
+    def test_support_without_a_found_quote_is_unrated(self) -> None:
+        # Issue 133: the verdict rests on the model alone.
+        for verdict in ("supported", "partly supported", "background"):
+            for status in ("missing", "rejected"):
+                with self.subTest(verdict=verdict, status=status):
+                    self.assertIsNone(citation_suitability(self._support(
+                        verdict, quote=False, evidence_status=status,
+                    )))
+
+    def test_found_and_close_quotes_are_rated_alike(self) -> None:
+        for verdict, stars in (
+            ("supported", 5), ("partly supported", 3.5), ("background", 2),
+        ):
+            for status in ("exact", "approximate"):
+                with self.subTest(verdict=verdict, status=status):
+                    rating = citation_suitability(self._support(
+                        verdict, evidence_status=status,
+                    ))
+                    self.assertEqual(rating.stars, stars)
+
+    def test_only_support_without_a_found_quote_is_to_check(self) -> None:
+        for verdict, status, expected in (
+            ("supported", "rejected", True),
+            ("supported", "missing", True),
+            ("partly supported", "rejected", True),
+            ("partly supported", "missing", True),
+            # Background may rest on a described method, without a quote.
+            ("background", "missing", False),
+            ("background", "rejected", False),
+            ("supported", "exact", False),
+            ("supported", "approximate", False),
+            ("supported", "not checked", False),
+            ("not supported", "not required", False),
+            # A failed generation stays failed, not support to check.
+            ("failed", "missing", False),
+            ("unclear", "not required", False),
+        ):
+            with self.subTest(verdict=verdict, status=status):
+                self.assertIs(unconfirmed(self._support(
+                    verdict, quote=False, evidence_status=status,
+                )), expected)
+
+    def test_quote_check_words(self) -> None:
+        for status, words in (
+            ("exact", "quote found"), ("approximate", "quote close"),
+            ("rejected", "quote not found"), ("missing", "no quote"),
+            ("not required", ""), ("not checked", ""),
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(quote_check(self._support(
+                    "supported", evidence_status=status,
+                )), words)
 
     def test_partial_and_background_have_separate_bands(self) -> None:
         partial = citation_suitability(self._support("partly supported"))
@@ -130,6 +190,37 @@ class TestSuitabilityRating(unittest.TestCase):
         )
         self.assertLess(answer.index("cited.md"), answer.index("weak.md"))
         self.assertEqual(len(evidence), 2)
+
+    def test_support_to_check_is_listed_but_not_counted(self) -> None:
+        # Issue 133: a mixed batch, then a batch with nothing confirmed.
+        found = self._support("supported", evidence_status="exact")
+        unfound = Support(
+            statement=STATEMENT, cited=Path("unfound.md"),
+            verdict="partly supported", quote="", quote_chunk=None,
+            comment="Its quote is not in the passages.",
+            passages=(PASSAGE,), evidence_status="rejected",
+        )
+        answer, evidence = chat_answer(STATEMENT, [unfound, found])
+        self.assertIn(
+            "**1 of the 2 papers checked could be cited for it, and 1 more "
+            "may be, if you check it:**", answer,
+        )
+        self.assertLess(answer.index("cited.md"), answer.index("**To check"))
+        self.assertLess(answer.index("**To check"), answer.index("unfound"))
+        self.assertIn(
+            "2. **Partly supported** · `unfound.md` · quote not found · "
+            "☆☆☆☆☆ (unrated)", answer,
+        )
+        self.assertIn("Its quote is not in the passages.", answer)
+        self.assertEqual(len(evidence), 1)
+
+        answer, evidence = chat_answer(STATEMENT, [unfound])
+        self.assertIn(
+            "**No paper checked is confirmed by a quotation, but 1 of the 1 "
+            "may support it, if you check it:**", answer,
+        )
+        self.assertNotIn("**To check:**", answer)
+        self.assertEqual(evidence, ())
 
     def test_formatter_prints_raw_score_not_star_fraction(self) -> None:
         for score, stars, expected in (

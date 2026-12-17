@@ -153,7 +153,9 @@ from kilin.tools import (
 from . import _configuration as _config
 from kilin.tools._shared._rating import (
     citation_suitability,
+    quote_check,
     suitability_stars,
+    unconfirmed,
 )
 
 __all__ = [
@@ -662,7 +664,13 @@ def chat_answer(
             -(ratings[s.cited].score if ratings[s.cited] else 0),
         ),
     )
-    suggested = [s for s in ordered if s.verdict in _SUGGESTED]
+    # Support without a found quotation rests on the model alone: it is
+    # listed after the confirmed papers, as to check, and not counted.
+    confirmed = [
+        s for s in ordered if s.verdict in _SUGGESTED and not unconfirmed(s)
+    ]
+    to_check = [s for s in ordered if unconfirmed(s)]
+    suggested = confirmed + to_check
     background = [s for s in ordered if s.verdict == VERDICT_BACKGROUND]
     others = [
         s for s in ordered
@@ -676,18 +684,27 @@ def chat_answer(
     evidence: list[Chunk] = []
 
     if suggested:
-        lines.append(
-            f"**{len(suggested)} of the {len(ordered)} papers checked could "
-            "be cited for it:**"
-        )
+        lines.append(_suggestion_heading(
+            len(confirmed), len(to_check), len(ordered)
+        ))
         for index, support in enumerate(suggested, start=1):
+            if to_check and support is to_check[0]:
+                why = (
+                    "judged to support it, but no quote from the paper's "
+                    "passages confirms it, so the verdict rests on the "
+                    "model alone and is not rated."
+                )
+                lines += [
+                    "", f"**To check:** {why}" if confirmed
+                    else f"*{why.capitalize()}*",
+                ]
             label = verdict_label(support.verdict).capitalize()
-            rating = ratings[support.cited]
-            assert rating is not None  # Each suggested verdict is rated.
-            stars = suitability_stars(rating)
+            check = quote_check(support)
+            stars = suitability_stars(ratings[support.cited])
             lines += [
                 "", f"{index}. **{label}** · "
-                f"`{support.cited.as_posix()}` · {stars}"
+                f"`{support.cited.as_posix()}` · "
+                + (f"{check} · " if check else "") + stars
             ]
             if support.quote and support.quote_chunk is not None:
                 evidence.append(support.quote_chunk)
@@ -699,13 +716,6 @@ def chat_answer(
                     f"   *{label}:* “{_escape(support.quote)}” "
                     f"[{len(evidence)}]"
                 )
-            if support.evidence_status in ("missing", "rejected"):
-                lines.append(
-                    "   *Provisional: no independently verified quotation "
-                    f"(evidence {support.evidence_status}).*"
-                )
-            elif support.evidence_status == "approximate":
-                lines.append("   *Evidence: approximate quotation match.*")
             if support.comment:
                 lines.append(f"   {_escape(support.comment)}")
         lines += [
@@ -753,6 +763,43 @@ def chat_answer(
     if note:
         lines += ["", f"*{note}*"]
     return "\n".join(lines), tuple(evidence)
+
+
+def _suggestion_heading(confirmed: int, to_check: int, checked: int) -> str:
+    """Return the heading of the papers that could be cited.
+
+    Parameters
+    ----------
+    confirmed: int
+        Papers whose support a found quotation confirms.
+    to_check: int
+        Papers judged to support the statement without a found quotation.
+    checked: int
+        All papers checked.
+
+    Returns
+    -------
+    str
+        Bold Markdown counting the two groups separately.
+
+    """
+
+    pronoun = "it" if to_check == 1 else "them"
+    if not to_check:
+        return (
+            f"**{confirmed} of the {checked} papers checked could be cited "
+            "for it:**"
+        )
+    if not confirmed:
+        return (
+            "**No paper checked is confirmed by a quotation, but "
+            f"{to_check} of the {checked} may support it, if you check "
+            f"{pronoun}:**"
+        )
+    return (
+        f"**{confirmed} of the {checked} papers checked could be cited "
+        f"for it, and {to_check} more may be, if you check {pronoun}:**"
+    )
 
 
 def run(
@@ -908,6 +955,7 @@ def run(
                 "verdict": support.verdict,
                 "quote_found": support.quote_chunk is not None,
                 "evidence_status": support.evidence_status,
+                "unconfirmed": unconfirmed(support),
                 "quote_passage_id": (
                     support.quote_chunk.identifier
                     if support.quote_chunk is not None else None
@@ -951,7 +999,12 @@ def run(
             "evidence_statuses": dict(Counter(
                 support.evidence_status for support in supports
             )),
-            "suggested": sum(verdicts[v] for v in _SUGGESTED),
+            # Support without a found quotation is counted apart.
+            "suggested": sum(
+                support.verdict in _SUGGESTED and not unconfirmed(support)
+                for support in supports
+            ),
+            "unconfirmed": sum(map(unconfirmed, supports)),
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
             "suitability": {
                 support.cited.as_posix(): {
