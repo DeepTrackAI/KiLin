@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=6wfU62j9si4">
+  <a href="https://play.ki.se/media/t/0_vkyrp51c">
     <img src="assets/demo/kilin_demo_poster.jpg"
          alt="Watch the KíLín demo video (6 min)" width="640"></a>
 </p>
