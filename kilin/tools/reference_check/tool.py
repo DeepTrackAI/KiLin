@@ -2292,7 +2292,20 @@ def _attention(report: ReferenceReport, limit: int | None) -> list[Verdict]:
     """
 
     def rank(verdict: Verdict) -> float:
-        """Return the group of one claim in the attention order."""
+        """Return the group of one claim in the attention order.
+
+        Parameters
+        ----------
+        verdict: Verdict
+            A checked claim.
+
+        Returns
+        -------
+        float
+            Its verdict's position, with supported claims to check placed
+            just before the confirmed supported ones.
+
+        """
 
         if verdict.verdict == "supported" and unconfirmed(verdict):
             return _ORDER["supported"] - 0.5
