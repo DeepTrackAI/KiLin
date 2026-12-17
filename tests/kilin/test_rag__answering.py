@@ -11,7 +11,9 @@ Answer processing uses controlled offline model substitutes.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+import itertools
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -42,6 +44,14 @@ from tests.kilin._rag_support import (
     _turn,
     _type_config,
 )
+
+
+# Every project type that KíLín ships.
+BUNDLED_TYPES = tuple(sorted(
+    path.stem for path in (
+        Path(rag.__file__).resolve().parent / "project_types"
+    ).glob("*.json")
+))
 
 
 class TestRAGAnswerOrchestration(unittest.TestCase):
@@ -126,43 +136,63 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual("".join(emitted), answer)
         self.assertEqual(session.turns[-1].answer, answer)
 
-    def test_answer_without_evidence_cites_nothing(self) -> None:
-        """No "[1]" is streamed or saved without evidence (issue 190)."""
+    def test_citations_are_requested_only_with_evidence(self) -> None:
+        """A turn that retrieves nothing is not asked for "[1]" (#190).
 
-        raw = (
-            "It prints 55 [1]. The loop reads `values[1]` [source 2].\n"
-            "```python\nprint(sum(range(1, 11)))  # [1]\n```"
-        )
-        expected = (
-            "It prints 55. The loop reads `values[1]`.\n"
-            "```python\nprint(sum(range(1, 11)))  # [1]\n```"
-        )
-        for evidence, saved in (((), expected),
-                                ((_evidence(),), rag._numbered_citations(
-                                    raw))):
-            with self.subTest(evidence=len(evidence)):
-                session = _session()
-                emitted: list[str] = []
+        The evidence prompt is the only place that asks for citation
+        numbers. The instructions of the bundled types, which reach every
+        turn, ask for none, so a search that finds nothing sends no order
+        to cite; with evidence, the evidence prompt asks for them.
+        """
 
-                def reply(_prompt: str, **options: object) -> str:
-                    """Simulate a model yielding one character at a time."""
+        order = "Put [1], [2], and so on"
+        for type_id in BUNDLED_TYPES:
+            config = project_type(type_id)
+            searching = [
+                intent_id for intent_id, intent in config.intents.items()
+                if intent.tool is None
+                and intent.retrieval_mode == RETRIEVAL_MODE_SEARCH
+            ]
+            self.assertTrue(searching, type_id)
+            for intent_id, evidence in itertools.product(
+                searching, ((), (_evidence(),)),
+            ):
+                with self.subTest(type=type_id, intent=intent_id,
+                                  evidence=len(evidence)):
+                    session = _session()
+                    session.chat_session.last_finish_reason = "stop"
+                    with _answer_patches(
+                        session, config.intents[intent_id],
+                        RouteDecision(intent_id, True),
+                    ) as mocks, patch.object(
+                        rag, "project_type", return_value=config,
+                    ):
+                        mocks.retrieve.return_value = evidence
+                        session.ask("What do the notes say?",
+                                    use_router=False)
+                    history = session.chat_session.restore_history
+                    system = history.call_args_list[0].args[0][0]["content"]
+                    prompt = session.chat_session.reply.call_args.args[0]
+                    self.assertIsNone(re.search(r"\[\d+\]", system))
+                    self.assertEqual(order in prompt, bool(evidence))
+                    if not evidence:
+                        self.assertIsNone(re.search(r"\[\d+\]", prompt))
 
-                    callback = options["token_callback"]
-                    for char in raw:
-                        callback(char)
-                    return raw
+    def test_bundled_instructions_print_no_citation_numbers(self) -> None:
+        """No type or answering-intent instruction shows "[1]" (#190)."""
 
-                session.chat_session.reply.side_effect = reply
-                session.chat_session.last_finish_reason = "stop"
-                with _answer_patches(session, _intent()) as mocks:
-                    mocks.retrieve.return_value = evidence
-                    answer = session.ask(
-                        "Explain this code: print(sum(range(1, 11)))",
-                        use_router=False, token_callback=emitted.append,
+        for type_id in BUNDLED_TYPES:
+            config = project_type(type_id)
+            texts = {"system_prompt": config.system_prompt,
+                     "answer_guidance": config.answer_guidance or ""}
+            for intent_id, intent in config.intents.items():
+                if intent.tool is None:
+                    texts[intent_id] = " ".join(
+                        (intent.system_prompt, intent.answer_guidance or "")
                     )
-                self.assertEqual(answer, saved)
-                self.assertEqual("".join(emitted), answer)
-                self.assertEqual(session.turns[-1].answer, answer)
+            for name, text in texts.items():
+                with self.subTest(type=type_id, text=name):
+                    self.assertIsNone(re.search(r"\[\d+\]", text))
 
     def test_model_summary_comes_from_the_core(self) -> None:
         """Keep the model label with the saved turn, not in the GUI."""
@@ -649,19 +679,16 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             "Supported [1]. Unknown [source] and [SRC]. "
             "Literal `array[source]`."
         )
-        # Without evidence, "[1]" itself is removed (issue 190).
-        uncited = answer.replace(" [1]", "")
-        for mode, saved in ((RETRIEVAL_MODE_SEARCH, answer),
-                            (RETRIEVAL_MODE_NONE, uncited)):
+        for mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_NONE):
             with self.subTest(mode=mode):
                 session = _session()
                 session.chat_session.reply.return_value = answer
                 with _answer_patches(session, _intent(mode)):
                     self.assertEqual(
-                        session.ask("Question", use_router=False), saved
+                        session.ask("Question", use_router=False), answer
                     )
                 turn = session.turns[-1]
-                self.assertEqual(turn.answer, saved)
+                self.assertEqual(turn.answer, answer)
                 self.assertEqual(
                     turn.parameters["unresolved_citation_placeholders"], 2
                 )
