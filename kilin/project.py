@@ -182,7 +182,7 @@ from kilin.runtime import (
     Backend,
     SelectedBackend,
 )
-from kilin.trace_logging import NullTraceLogger, TraceSink
+from kilin.trace_logging import NullTraceLogger, TraceLogger, TraceSink
 from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
 if TYPE_CHECKING:
@@ -478,9 +478,11 @@ def configure_project(
 
     Notes
     -----
-    The profile is validated before replacing profile.ini. A trace error after
-    writing does not roll back the file. This updates configuration only; it
-    does not reconfigure a loaded RAGSession or rebuild indexes in place.
+    The profile is validated before replacing profile.ini. A project trace
+    publishes pending diagnostics after the configuration observations. A
+    trace error after writing does not roll back the file. This updates
+    configuration only; it does not reconfigure a loaded RAGSession or
+    rebuild indexes in place.
 
     """
 
@@ -529,6 +531,13 @@ def configure_project(
         after=effective,
         data={"profile_path": str(path)},
     )
+    # Publish both observations together, including saves with no effective
+    # change. Do not alter conversation trace publication scheduling.
+    if (
+        isinstance(active_trace, TraceLogger)
+        and active_trace.scope == "project"
+    ):
+        active_trace.flush()
     return configured
 
 

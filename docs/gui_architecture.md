@@ -197,11 +197,15 @@ disables relevant controls during model/index operations to reduce
 conflicting requests.
 
 A numeric citation becomes a source-preview link only when it corresponds
-to the answer's saved evidence record. Preview requests carry turn index
-and citation number. The engine attempts to read current source context,
-falling back to the saved evidence when needed. Notebook previews use saved
-cell-local excerpts. A `reference_error` reports an invalid or unresolved
-citation identity.
+to the answer's saved evidence record. Browser previews carry the exact
+conversation ID, committed turn UUID, turn index, citation and a per-click
+request ID. The desktop retains evidence snapshots from committed engine
+turns and the one read-only chat it has loaded, not from arbitrary browser
+paths. A dedicated single-worker Qt pool reads current source context using
+the validated, cached preview operation in `gui/_reference_preview.py`, with
+saved-passage fallback. It never uses the answering command queue. Both bridge
+and browser discard outdated replies. A `reference_error` affects only its
+preview, never the generating answer.
 
 ## Conversations, Stop and recovery
 
@@ -217,7 +221,9 @@ can reopen an unused empty chat instead of adding another file.
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends
 `conversation_viewed`, and the page shows it read-only, keeping the running
-answer in its own chat. An answer that finishes meanwhile marks its chat
+answer in its own chat. Evidence previews in either chat run independently
+of the answer, without rereading the conversation trace on each click.
+An answer that finishes meanwhile marks its chat
 unread in the sidebar until it is opened.
 Existing answer-model sessions and indexes are reused when
 switching conversations within the same project, subject to backend state.

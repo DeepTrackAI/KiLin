@@ -15,8 +15,9 @@ separately stored artifact files.
 
 Event writes are serialized within one logger. Conversation traces retain
 an exclusive companion-file lock. Project traces and the shared numbering
-counter take short write leases instead. These locks are not a multi-file
-transaction or protection against nonparticipating programs.
+counter take short write leases instead. Project diagnostics accumulate
+without dropping events between publication checkpoints. These locks are
+not a multi-file transaction or protection against nonparticipating programs.
 I/O failure handling applies to event writes according to the configuration.
 Direct conversation-state updates propagate write failures and restore their
 previous in-memory state, preventing later events from committing an aborted
@@ -135,7 +136,7 @@ from pathlib import Path
 import platform
 import re
 import sys
-from threading import Lock
+from threading import RLock
 from time import perf_counter
 import traceback
 from typing import Final, Literal, TypeAlias
@@ -209,6 +210,25 @@ TRACE_EVENT_LLM_CALL_INPUT: Final[str] = "llm.call.input"
 TRACE_EVENT_LLM_CALL_OUTPUT: Final[str] = "llm.call.output"
 TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS: Final[str] = "llm.call.output.tokens"
 TRACE_EVENT_PROGRESS_UPDATED: Final[str] = "progress.updated"
+
+# Seconds between rewrites of progress and answer-activity events.
+_READABLE_INTERVAL: Final[float] = 0.5
+# Rewriting the shared project trace is proportional to its full history
+# (issue 223). Ordinary events trigger publication only when the interval
+# since the last successful publication has elapsed. Checkpoints, failures,
+# GUI events and explicit flushes bypass this interval; there is no timer.
+_PROJECT_REWRITE_INTERVAL: Final[float] = 2.0
+_PROJECT_CHECKPOINTS: Final[frozenset[str]] = frozenset({
+    "trace.started",
+    "trace.closed",
+    "session.ready",
+    "session.closed",
+    "indexing.completed",
+    "workspace.prepare.completed",
+    "workspace.sync.completed",
+    "project.source_cards.regenerate.completed",
+    "project.llm_settings.changed",
+})
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _EXACT_CONTENT_SECTIONS = {
@@ -476,7 +496,9 @@ class TraceLogger:
         self.trace_id = self.new_id("trace")
         self._started_at = perf_counter()
         self._sequence = 0
-        self._lock = Lock()
+        # Close emits its terminal event while holding the same lock as
+        # ordinary writers, so no event can be appended after that boundary.
+        self._lock = RLock()
         self._closed = False
         self._failed = False
         self._events: list[dict[str, object]] = []
@@ -724,11 +746,13 @@ class TraceLogger:
         -----
         Closed or failed loggers return before validation. Enabled tracing
         retains all supplied event types, including token diagnostics. Event
-        sequencing is serialized within this logger. Progress and activity
-        updates can be throttled; other events trigger a refresh. Effective
-        project configuration and source observations may reference unchanged
-        persisted snapshot fields. Arbitrary payload content is not
-        automatically redacted.
+        sequencing is serialized within this logger. Conversation progress
+        and activity updates may defer publication. Ordinary project events
+        accumulate until a publication checkpoint, an eligible later event,
+        or an explicit flush. Effective project configuration and source
+        observations may reference unchanged persisted snapshot fields and
+        publish immediately under the project lease. Arbitrary payload
+        content is not automatically redacted.
 
         """
 
@@ -1197,10 +1221,11 @@ class TraceLogger:
             self._conversation_operation_offset = 0
 
     def flush(self) -> None:
-        """Publish pending diagnostics before moving the trace file.
+        """Publish pending diagnostics at an explicit operation boundary.
 
-        Already published traces are left byte-for-byte unchanged. Optional
-        diagnostic failures follow the configured policy.
+        Already published traces are left byte-for-byte unchanged. Closed
+        and failed sinks are not retried. Optional diagnostic failures follow
+        the configured policy. Publication does not force stable storage.
 
         """
 
@@ -1219,27 +1244,29 @@ class TraceLogger:
         Parameters
         ----------
         emit_event: bool, optional
-            Whether to write the final ``trace.closed`` event. Set False
-            when detaching an already persisted conversation for archival.
-            Defaults to True.
+            Whether to write the final ``trace.closed`` event and publish
+            pending diagnostics. Set False only when detaching an already
+            persisted conversation or abandoning a failed operation without
+            further writes. Defaults to True.
 
         Notes
         -----
         Releases the OS and process-local locks even when strict event-write
-        handling raises. Repeated calls do not write or release again.
+        handling raises. Serializes the terminal event and closed flag with
+        ordinary emitters. Repeated calls do not write or release again.
         Caller-owned sinks must be closed by their owner, not by RAGSession.
 
         """
 
-        if self._closed:
-            return
-        try:
-            if emit_event:
-                self.emit("trace.closed", component="trace")
-        finally:
-            with self._lock:
+        with self._lock:
+            if self._closed:
+                return
+            try:
+                if emit_event:
+                    self.emit("trace.closed", component="trace")
+            finally:
                 self._closed = True
-            self._file_lock.release()
+                self._file_lock.release()
 
     def _write_event(
         self, event: dict[str, object], *,
@@ -1258,11 +1285,16 @@ class TraceLogger:
 
         Notes
         -----
-        Progress updates and answer-activity starts share one bounded
-        rewrite interval; other events rewrite immediately. The checkpoint
-        flushes all queued events. OSError propagates to emit, which applies
-        the configured failure policy. The event remains in memory when
-        writing fails.
+        Conversation progress and answer-activity events share a rewrite
+        interval; other conversation events rewrite immediately. Ordinary
+        project events publish when an event arrives at least
+        ``_PROJECT_REWRITE_INTERVAL`` seconds after the last successful
+        publication. Checkpoints, ``gui.*`` events, failures, explicit
+        flushes, and snapshot publications bypass this interval. Every
+        publication includes the complete accumulated history of this run.
+        No timer runs during inactivity. OSError propagates to emit, which
+        applies the configured failure policy. The event remains in memory
+        when writing fails.
 
         """
 
@@ -1270,18 +1302,33 @@ class TraceLogger:
         self._pending_events = True
         now = perf_counter()
         event_type = str(event["event_type"])
-        if (
-            event_type not in (
-                TRACE_EVENT_PROGRESS_UPDATED,
-                TRACE_EVENT_ANSWER_ACTIVITY,
+        elapsed = now - self._last_readable_write
+        if self.scope == "project" and publish_project is None:
+            due = (
+                event_type in _PROJECT_CHECKPOINTS
+                or event_type.startswith("gui.")
+                or event.get("status") == "failed"
+                or event_type.endswith((".failed", ".error"))
+                or elapsed >= _PROJECT_REWRITE_INTERVAL
             )
-            or now - self._last_readable_write >= 0.5
-        ):
+        else:
+            due = publish_project is not None or (
+                event_type not in (
+                    TRACE_EVENT_PROGRESS_UPDATED,
+                    TRACE_EVENT_ANSWER_ACTIVITY,
+                )
+                or elapsed >= _READABLE_INTERVAL
+            )
+        if due:
             if publish_project is None:
                 self._write_readable_trace()
             else:
                 self._write_readable_trace(publish_project=publish_project)
-            self._last_readable_write = now
+            # Expensive project serialization must not consume the next
+            # batching interval. Preserve conversation scheduling.
+            self._last_readable_write = (
+                perf_counter() if self.scope == "project" else now
+            )
 
     def _write_readable_trace(
         self, *, publish_project: ProjectTracePublisher | None = None,
@@ -1542,6 +1589,8 @@ class NullTraceLogger:
         Accept resumable state without writing it.
     reset_conversation_state()
         Keep resetting conversation state harmless while disabled.
+    flush()
+        Accept a publication boundary without writing.
     close()
         Keep closing a disabled trace harmless.
 
@@ -1700,6 +1749,9 @@ class NullTraceLogger:
         trace records, so there is nothing to clear.
 
         """
+
+    def flush(self) -> None:
+        """Accept a publication boundary without writing diagnostics."""
 
     def close(self) -> None:
         """Keep closing a disabled trace harmless."""

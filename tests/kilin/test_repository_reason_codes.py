@@ -32,7 +32,7 @@ class TestRepositoryReasonCodes(unittest.TestCase):
         )
         definitions = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(dict(codes.SELECTION_REASON_CODES), definitions)
-        self.assertEqual(len(definitions), 12)
+        self.assertEqual(len(definitions), 13)
         for name, value in definitions.items():
             with self.subTest(name=name):
                 self.assertEqual(

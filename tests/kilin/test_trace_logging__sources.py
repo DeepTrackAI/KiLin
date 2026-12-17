@@ -240,6 +240,8 @@ class TestSourceSnapshotRecording(unittest.TestCase):
             self._emit(logger, "index.empty", observation(INDEX))
         self.assertEqual([row["details"] for row in self._rows(SCAN)],
                          [scan, scan])
+        # The project trace is written at checkpoints; flush the rest.
+        logger.flush()
         recording = read_recording(self.root)
         self.assertEqual([event.details for event in recording.events
                           if event.event_type == "index.empty"],

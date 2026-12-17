@@ -238,7 +238,10 @@ class TestRun(_Project):
         self.assertEqual(locations["2"]["start_line"], 19)
         self.assertEqual(locations["3"]["cell"], 3)
         self.assertEqual(locations["3"]["start_line"], 47)
-        self.assertEqual(result.evidence[1]["symbol"], "Page 7")
+        self.assertIsNone(result.evidence[1]["symbol"])
+        self.assertEqual(result.evidence[1]["section"], "Page 7")
+        self.assertEqual(result.evidence[1]["page"], 7)
+        self.assertEqual(result.evidence[1]["kind"], "pdf")
         self.assertEqual(result.evidence[2]["cell"], 3)
 
     def test_unindexed_logical_anchor_makes_no_model_call(self):

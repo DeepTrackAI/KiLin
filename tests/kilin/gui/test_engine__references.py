@@ -11,15 +11,17 @@ Tests use lightweight event and turn objects, without Qt or models.
 from __future__ import annotations
 
 from configparser import ConfigParser
+from dataclasses import asdict
 from pathlib import Path
 import json
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from kilin.gui.engine import (
-    ChatEngine, _reference_context, _turn_payloads
+from kilin.gui.engine import _turn_payloads
+from kilin.gui._reference_preview import (
+    _PreviewTurns, _ReferencePreviewCache, _preview_saved_evidence,
+    _reference_context,
 )
 from kilin.answer_timeline import AnswerTimeline, AnswerTimelineStep
 from kilin.rag import ConversationTurn, Evidence
@@ -71,7 +73,7 @@ class TestReferencePreview(unittest.TestCase):
             [2, 3],
         )
 
-    def test_engine_opens_only_saved_evidence(self) -> None:
+    def test_preview_opens_only_saved_evidence(self) -> None:
         """Reject unknown citations and fall back to saved evidence."""
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -89,26 +91,24 @@ class TestReferencePreview(unittest.TestCase):
                 None,
                 "memory\ncapacity",
             )
-            events: list[dict[str, object]] = []
-            engine = ChatEngine(source, events.append)
-            engine.session = SimpleNamespace(
-                project=project,
-                turns=[SimpleNamespace(evidence=(evidence,))],
-                _reads_as_code=lambda: False,
-            )
-
-            engine.preview_reference(0, 1)
-            self.assertEqual(events[-1]["event"], "reference_preview")
-            self.assertEqual(events[-1]["path"], "notes.md")
-            self.assertEqual(events[-1]["lines"][0]["text"], "before")
-            engine.preview_reference(0, 2)
-            self.assertEqual(events[-1]["event"], "reference_error")
+            turns = _PreviewTurns()
+            turns.set_active("chat", [{
+                "conversation_turn_uuid": "a" * 32,
+                "evidence": [dict(asdict(evidence), path="notes.md")],
+            }])
+            cache = _ReferencePreviewCache()
+            item = turns.evidence("chat", "a" * 32, 0, 1)
+            preview = _preview_saved_evidence(cache, project.root, item)
+            self.assertEqual(preview["path"], "notes.md")
+            self.assertEqual(preview["lines"][0]["text"], "before")
+            with self.assertRaises(ValueError):
+                turns.evidence("chat", "a" * 32, 0, 2)
 
             file.unlink()
-            engine.preview_reference(0, 1)
-            self.assertIn("saved passage", events[-1]["note"])
+            preview = _preview_saved_evidence(cache, project.root, item)
+            self.assertIn("saved passage", preview["note"])
             self.assertTrue(
-                all(line["highlighted"] for line in events[-1]["lines"])
+                all(line["highlighted"] for line in preview["lines"])
             )
 
     def test_invalid_source_root_uses_saved_passage_without_reading(self):
@@ -119,29 +119,30 @@ class TestReferencePreview(unittest.TestCase):
             outside.mkdir()
             (outside / "notes.md").write_text("unrelated", encoding="utf-8")
             evidence = Evidence(1, Path("notes.md"), 1, 1, None, "saved")
-            events = []
-            engine = ChatEngine(root, events.append)
-            engine.session = SimpleNamespace(
-                project=SimpleNamespace(root=project.root, source=outside),
-                turns=[SimpleNamespace(evidence=(evidence,))],
-                _reads_as_code=lambda: False,
-            )
+            cache = _ReferencePreviewCache()
+            original = project.source.with_name("original_sources")
+            project.source.rename(original)
+            project.source.symlink_to(outside, target_is_directory=True)
             for changed_profile in (False, True):
                 with self.subTest(changed_profile=changed_profile):
                     if changed_profile:
-                        engine.session.project = project
+                        project.source.unlink()
+                        original.rename(project.source)
                         profile = project.root / "profile.ini"
                         config = ConfigParser()
                         config.read(profile, encoding="utf-8")
                         config.set("project", "source", str(outside))
                         with profile.open("w", encoding="utf-8") as stream:
                             config.write(stream)
-                    with patch("kilin.gui.engine.read_repository_files",
-                               side_effect=AssertionError("Unexpected read")):
-                        engine.preview_reference(0, 1)
-                    self.assertEqual(events[-1]["event"], "reference_preview")
-                    self.assertIn("saved passage", events[-1]["note"])
-                    self.assertEqual(events[-1]["lines"][0]["text"], "saved")
+                    with patch.object(cache, "read",
+                                      side_effect=AssertionError(
+                                          "Unexpected read")) as reader:
+                        preview = _preview_saved_evidence(
+                            cache, project.root, evidence,
+                        )
+                    reader.assert_not_called()
+                    self.assertIn("saved passage", preview["note"])
+                    self.assertEqual(preview["lines"][0]["text"], "saved")
 
 
 class TestAnswerTimelines(unittest.TestCase):

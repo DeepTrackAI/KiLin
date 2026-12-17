@@ -96,6 +96,7 @@ from time import perf_counter
 from typing import Final
 
 from kilin.tools import partial_result
+from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.citations import inspect_citations
@@ -271,7 +272,9 @@ def fact_prompt(
     system = (
         f"You answer a factual question for KíLín from {material} about "
         "documents. Use only them, cite passage numbers exactly as given, "
-        "like [12], and never guess a number or name they do not state."
+        "like [12], and never guess a number or name they do not state. "
+        "Citation numbers are not page or cell numbers; use only explicit "
+        "source coordinates."
     )
     blocks = "\n\n".join(
         f"{name}:\n" + ("\n".join(lines) if lines else "NOTHING FOUND")
@@ -475,6 +478,7 @@ def run(
             context,
             whole=False,
             failures=failures,
+            passages=passages,
         )
         read = len(hits)
         given = sorted(hits)
@@ -484,7 +488,7 @@ def run(
         ranked, searches = rank_until_answered(
             request.question,
             ranking,
-            texts,
+            [_located_text(chunk) for chunk in passages],
             page=context.retrieval_count,
             rounds=settings.extra_searches,
             ask=context.ask_check or context.ask_router,
@@ -498,7 +502,7 @@ def run(
         material = []
         for path in files:
             lines = [
-                f"[{number}] {texts[index].strip()}"
+                f"[{number}] {_located_text(passages[index]).strip()}"
                 for number, index in numbering.items()
                 if passages[index].path == path
             ]
@@ -520,6 +524,7 @@ def run(
             context,
             whole=True,
             failures=failures,
+            passages=passages,
         )
         read = sum(len(part) for part in budget)
         given = sorted(index for part in budget for index in part)
@@ -604,15 +609,7 @@ def run(
         for number in failure["passage_numbers"]
     }
     evidence = tuple(
-        {
-            "citation": number,
-            "path": passages[index].path,
-            "start_line": passages[index].start_line,
-            "end_line": passages[index].end_line,
-            "symbol": passages[index].symbol,
-            "text": passages[index].text,
-            "cell": passages[index].cell,
-        }
+        _chunk_evidence(passages[index], number)
         for number, index in numbering.items()
         if number in cited and index in given
     )
@@ -629,6 +626,7 @@ def _notes(
     *,
     whole: bool,
     failures: list[dict[str, object]] | None = None,
+    passages: Sequence[Chunk] | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Take notes on each file's parts; return the note lines per file.
 
@@ -649,6 +647,8 @@ def _notes(
         Whether to use the complete source text.
     failures: list[dict[str, object]] | None, optional
         Collect failed parts while keeping validated notes from other parts.
+    passages: Sequence[Chunk] | None, optional
+        Original indexed passages, used for physical source coordinates.
 
     Returns
     -------
@@ -665,7 +665,7 @@ def _notes(
         notes = take_notes(
             question, path.name, texts, parts, context,
             what="paper" if path.suffix.lower() == ".pdf" else "file",
-            whole=whole, failures=failures,
+            whole=whole, failures=failures, passages=passages,
         )
         if notes:
             material.append(

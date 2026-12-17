@@ -56,6 +56,7 @@ Examples
 
 from __future__ import annotations
 
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.tools import partial_result
 from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.document_notes import (
@@ -474,6 +475,7 @@ def run(
         ),
         failures=failures,
         paths=[c.path for c in passages],
+        passages=passages,
     )
     read = sorted(index for number, _ in notes for index in runs[number - 1])
     summary["member_coverage"] = reading.coverage(read)
@@ -554,15 +556,7 @@ def run(
         turn_id=context.trace_turn_id,
     )
     evidence = tuple(
-        {
-            "citation": index + 1,
-            "path": chunk.path,
-            "start_line": chunk.start_line,
-            "end_line": chunk.end_line,
-            "symbol": chunk.symbol,
-            "text": chunk.text,
-            "cell": chunk.cell,
-        }
+        _chunk_evidence(chunk, index + 1)
         for index, chunk in enumerate(passages)
         if index in read
     )

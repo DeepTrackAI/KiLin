@@ -401,7 +401,8 @@ def _validate_evidence(value: object) -> None:
     Parameters
     ----------
     value: object
-        Candidate evidence mapping with all eight current fields.
+        Candidate evidence mapping with the required fields and optional
+        page, source-unit kind and section. Earlier records remain valid.
 
     Raises
     ------
@@ -415,7 +416,10 @@ def _validate_evidence(value: object) -> None:
 
     """
 
-    item = _require_fields(value, _EVIDENCE_FIELDS, "evidence")
+    fields = _EVIDENCE_FIELDS
+    if isinstance(value, dict):
+        fields = fields | ({"page", "kind", "section"} & value.keys())
+    item = _require_fields(value, fields, "evidence")
     for field in ("citation", "start_line", "end_line"):
         number = item[field]
         if type(number) is not int or number <= 0:
@@ -433,6 +437,21 @@ def _validate_evidence(value: object) -> None:
     cell = item["cell"]
     if cell is not None and (type(cell) is not int or cell <= 0):
         raise ValueError("The saved evidence cell is invalid.")
+    page = item.get("page")
+    if page is not None and (
+        type(page) is not int or page <= 0 or cell is not None
+        or not path.lower().endswith(".pdf")
+    ):
+        raise ValueError("The saved evidence page is invalid.")
+    for field in ("kind", "section"):
+        metadata = item.get(field)
+        if metadata is not None and not isinstance(metadata, str):
+            raise ValueError(f"The saved evidence {field} is invalid.")
+    section = item.get("section")
+    if (page is not None and isinstance(section, str)
+            and re.fullmatch(r"Page [1-9][0-9]*", section)
+            and section != f"Page {page}"):
+        raise ValueError("The saved evidence page and section disagree.")
     role = item["context_role"]
     if role is not None and (
         not isinstance(role, str)

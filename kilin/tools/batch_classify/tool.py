@@ -888,15 +888,7 @@ def classification_evidence(
     """
 
     return tuple(
-        {
-            "citation": number,
-            "path": mention.path,
-            "start_line": mention.context_start,
-            "end_line": mention.context_end,
-            "symbol": mention.symbol,
-            "text": mention.context,
-            "cell": mention.cell,
-        }
+        mention.evidence(number)
         for number, (_, mention) in enumerate(
             _listed(scan, labels, categories, limit), start=1
         )

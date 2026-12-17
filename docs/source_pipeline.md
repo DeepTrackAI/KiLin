@@ -50,10 +50,16 @@ The directory scanner's exclusions are project/source-selection defaults,
 not a guarantee that every secret has been identified. Especially important:
 **direct file selection has a separate rule from automatic directory scans**.
 An explicitly imported regular file may have an excluded-looking name or
-extension. The managed import inventory (`sources.json`) records the selection, and
-`workspace.include_explicit_imports()` keeps eligible snapshots in the RAG
-index scope; unsupported content can still fail extraction. Do not add a
-security prohibition to the GUI by reinterpreting a scanner explanation.
+extension. The managed import inventory (`sources.json`) records the selection.
+The workspace applies a format check after metadata-only scanning, including
+explicit imports and retained versions: a source must have an installed
+extension module or contain valid UTF-8 text without NUL characters. The
+text fallback is checked in bounded blocks, without extracting documents or
+importing reader dependencies. Unsupported formats are excluded with reason
+code `unsupported_source_format`; existing copies and ownership records are
+preserved. Supported-format extraction errors and filesystem errors still
+propagate. Do not add a security prohibition to the GUI by reinterpreting a
+scanner explanation.
 
 Packaged `REPOSITORY` exclusions and default suffixes are documented in
 [Package defaults](package_defaults.md). A project type and saved profile
@@ -229,6 +235,12 @@ a single physical file-wide line number. Notebook positions are cell-local;
 PDF text is page-local with section provenance. Word (`.docx` and `.doc`)
 line numbers refer to the extracted Markdown-style text, not to Word
 pages. Citations and source previews must preserve these distinctions.
+`Evidence` retains the source-unit `kind`, `section`, symbol, cell and
+physical PDF page where available. `kind` distinguishes raw HTML units
+from extracted Markdown-style units; unknown historical modes are not
+inferred from current project settings. Raw-document tools can record
+`raw_text` or `extracted_text` for their actual file-wide coordinate system.
+These are evidence metadata, not changes to index formats or chunk identity.
 Altering a reader's coordinate convention is a compatibility-sensitive
 change; update tests and evidence consumers.
 

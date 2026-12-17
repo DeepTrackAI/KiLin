@@ -123,6 +123,7 @@ from kilin.tools._shared.model_results import (
     partial_result,
 )
 from kilin.source_eligibility import is_bibliography
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
 from kilin.tools import (
     SourcePolicy,
@@ -838,7 +839,25 @@ def _same_paragraph(left: Sentence, right: Sentence) -> bool:
         return False
     first = " ".join(left.text.split()).casefold()
     second = " ".join(right.text.split()).casefold()
-    for paragraph in re.split(r"\n\s*\n", left.chunk.text):
+    text = left.chunk.text
+    if right.continuation_chunks and right.source_offset is not None:
+        # Use the known start of a reconstructed sentence rather than
+        # guessing from a minimum-length word prefix. Restrict context to
+        # its original paragraph, not intervening captions or headings.
+        if left.source_offset is None:
+            return False
+        start = 0
+        for boundary in re.finditer(r"\n\s*\n", text):
+            if boundary.start() >= right.source_offset:
+                break
+            start = boundary.end()
+        if not start <= left.source_offset < right.source_offset:
+            return False
+        preceding = " ".join(
+            text[left.source_offset:right.source_offset].split()
+        ).casefold()
+        return preceding.startswith(first)
+    for paragraph in re.split(r"\n\s*\n", text):
         passage = " ".join(paragraph.split()).casefold()
         if first in passage and second in passage:
             return passage.index(first) < passage.index(second)
@@ -1279,15 +1298,7 @@ def run(
             "meant another one.*"
         )
     evidence = tuple(
-        {
-            "citation": number,
-            "path": chunk.path,
-            "start_line": chunk.start_line,
-            "end_line": chunk.end_line,
-            "symbol": chunk.symbol,
-            "text": chunk.text,
-            "cell": chunk.cell,
-        }
+        _chunk_evidence(chunk, number)
         for number, chunk in enumerate(quoted, start=1)
     )
     return partial_result(

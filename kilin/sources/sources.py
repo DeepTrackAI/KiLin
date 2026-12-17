@@ -75,6 +75,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 
@@ -450,6 +451,67 @@ def _extension_module(path: Path) -> ModuleType | None:
         if error.name == module_name:
             return None
         raise
+
+
+def _has_source_adapter(path: Path) -> bool:
+    """Whether the suffix has an installed source extension module.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        File whose suffix selects the extension.
+
+    Returns
+    -------
+    bool
+        True if the module exists, without importing its reader.
+
+    """
+
+    suffix = path.suffix.lower().lstrip(".")
+    return bool(suffix and find_spec(f"{EXTENSION_PACKAGE}.sources_{suffix}"))
+
+
+def _unsupported_format_reason(path: Path) -> str | None:
+    """Check whether an unrecognized source can use the text fallback.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Existing regular file whose containment and size have been checked.
+
+    Returns
+    -------
+    str | None
+        Reason to exclude an unsupported binary source, or None when an
+        extension module exists or the fallback can read plain UTF-8 text.
+
+    Notes
+    -----
+    Discover installed extension modules without importing their optional
+    dependencies or extracting their contents. An existing adapter is not
+    a guarantee that a document is valid: extraction errors still propagate.
+    For other suffixes, inspect the entire text stream in bounded blocks.
+    NUL characters also exclude a file (some binary data decodes as UTF-8).
+    Filesystem errors propagate; an unreadable file is not an unsupported
+    format. This is a conservative text check, not a general file detector.
+
+    """
+
+    if _has_source_adapter(path):
+        return None
+    reason = (
+        "unsupported source format: no extraction adapter and not plain "
+        "UTF-8 text"
+    )
+    try:
+        with path.open(encoding="utf-8") as stream:
+            for block in iter(lambda: stream.read(64 * 1024), ""):
+                if "\x00" in block:
+                    return reason
+    except UnicodeDecodeError:
+        return reason
+    return None
 
 
 def _read_text_file(target: Path, relative_path: Path) -> SourceFile:

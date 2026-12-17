@@ -62,9 +62,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Final, Generic, Literal, Protocol, TypeVar
 
+from kilin._evidence_provenance import (
+    _exact_evidence_identity, _source_location,
+)
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.source_views import SourceGroup
 
@@ -102,6 +105,14 @@ class _EvidenceItem(Protocol):
         Source end line.
     symbol: str | None
         Optional section or code symbol.
+    cell: int | None
+        Notebook cell, when known.
+    page: int | None
+        Physical PDF page, when known.
+    kind: str | None
+        Source-unit kind, when known.
+    section: str | None
+        Source-unit section, when known.
     context_role: str | None
         Role shown in the prompt when present.
     text: str
@@ -115,6 +126,10 @@ class _EvidenceItem(Protocol):
     symbol: str | None
     context_role: str | None
     text: str
+    cell: int | None
+    page: int | None
+    kind: str | None
+    section: str | None
 
 
 _EvidenceT = TypeVar("_EvidenceT", bound=_EvidenceItem)
@@ -212,16 +227,12 @@ def evidence_block(item: _EvidenceItem, citation: int) -> str:
 
     """
 
-    location = (
-        f"{PureWindowsPath(str(item.path)).as_posix()}:"
-        f"{item.start_line}-{item.end_line}"
-    )
-    symbol = f" ({item.symbol})" if item.symbol else ""
+    location = _source_location(item)
     role = (
         f" [context: {item.context_role}]"
         if item.context_role else ""
     )
-    return f"[{citation}] {location}{symbol}{role}\n{item.text}"
+    return f"[{citation}] {location}{role}\n{item.text}"
 
 
 def evidence_tokens(items: Sequence[_EvidenceItem]) -> int:
@@ -410,8 +421,7 @@ def allocate_group_evidence(
     for item in items:
         # Coordinates include notebook cell/page information and exact
         # text, not the citation number or context label of a past turn.
-        key = (item.path, item.start_line, item.end_line, item.symbol,
-               getattr(item, "cell", None), item.text)
+        key = _exact_evidence_identity(item)
         if item.path in members and key not in seen:
             seen.add(key)
             ordered.append(item)

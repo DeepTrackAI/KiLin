@@ -25,7 +25,9 @@ uses, in order:
 ``document_scope`` uses the same first two steps, but the router model
 chooses between the whole project (ALL), the earlier file (SAME), and a
 different file (DIFFERENT); anything but a clear SAME means the whole
-project, and it never asks the user.
+project, and it never asks the user. Ordinary RAG callers can disable
+author-prefix inference in both the current and earlier questions via
+``authors=False``; explicit file names and earlier evidence still apply.
 
 The router model only confirms or rejects a file found by these rules; it
 never names a file itself. When the router call fails, ``choose_document``
@@ -341,7 +343,8 @@ def choose_document(
 
 
 def earlier_file(
-    request: ToolRequest, sources: list[Path], known: set[Path]
+    request: ToolRequest, sources: list[Path], known: set[Path],
+    *, authors: bool = True,
 ) -> tuple[Path, str] | None:
     """Return the file the newest earlier turn names or clearly discusses.
 
@@ -353,6 +356,10 @@ def earlier_file(
         Indexed files.
     known: set[pathlib.Path]
         The same files, as a set.
+    authors: bool, optional
+        Allow author-prefix inference in earlier questions. Defaults to
+        ``True``. Explicit filenames and evidence-based focus are
+        considered independently of this setting.
 
     Returns
     -------
@@ -362,7 +369,7 @@ def earlier_file(
     """
 
     for turn in request.earlier:
-        named = named_paths(turn.question, sources, authors=True)
+        named = named_paths(turn.question, sources, authors=authors)
         if len(named) == 1:
             return named[0], f"named in turn {turn.number}"
 
@@ -426,6 +433,7 @@ def document_scope(
     ask_router: Callable[[str, str, int], str],
     sources: list[Path],
     cards: Mapping[Path, Mapping[str, str]] | None = None,
+    *, authors: bool = True,
 ) -> tuple[list[Path], str | None]:
     """Return the documents a request is limited to, if any.
 
@@ -442,6 +450,11 @@ def document_scope(
         Source-card metadata (``title``, ``year``) by file, for documents
         the question describes ("the 2017 paper", "the earlier BRAPH
         framework"). Defaults to None: descriptions are not resolved.
+    authors: bool, optional
+        Allow author-prefix inference in both the current and earlier
+        questions. Defaults to ``True``. Code-oriented callers can disable
+        this inference while retaining explicit filenames, described
+        documents and evidence-based focus.
 
     Returns
     -------
@@ -465,7 +478,7 @@ def document_scope(
 
     if paper_request(request.question):
         sources = [path for path in sources if document_candidate(path)]
-    named = named_paths(request.question, sources, authors=True)
+    named = named_paths(request.question, sources, authors=authors)
     indexed = set(sources)
     described = described_sources(
         request.question,
@@ -480,7 +493,9 @@ def document_scope(
             not named or _COMPARISON.search(request.question)
             or _MULTIPLE_TARGETS.search(request.question)
         ):
-            earlier = earlier_file(request, sources, indexed)
+            earlier = earlier_file(
+                request, sources, indexed, authors=authors
+            )
             if earlier is not None and earlier[0] not in targets:
                 targets.insert(0, earlier[0])
         # An unresolved comparison target must not disappear merely
@@ -495,7 +510,9 @@ def document_scope(
         )
         return targets, reason
 
-    earlier = earlier_file(request, sources, set(sources))
+    earlier = earlier_file(
+        request, sources, indexed, authors=authors
+    )
     if earlier is None:
         return [], None
 

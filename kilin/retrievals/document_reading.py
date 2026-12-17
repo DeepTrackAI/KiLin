@@ -360,11 +360,15 @@ def named_paths(
         of file, see ``_names_stem``); otherwise,
         with ``authors``, by a name that starts an author-year file stem
         ("smith", "Smith's paper", or "smith20" for ``smith2020.pdf``;
-        "lee25" for ``lee25networks.pdf``). A stem without digits
-        (``smith_review.pdf``) is matched by an author name only when the
-        question uses the word as one: possessive, or followed by a
-        document noun ("Smith's", "smith paper"). Matching ignores case
-        and needs a boundary on both sides.
+        "lee25" for ``lee25networks.pdf``). Author names match only
+        documents (``.pdf``, ``.md``, ``.docx``, ...), never code or
+        notebooks: "a tool's output" does not select ``tool_runner.py``.
+        Author candidates must be complete words, not identifier parts
+        ("model" in ``download_model`` or ``package.model``).
+        A stem without digits (``smith_review.pdf``) is matched by an
+        author name only when the question uses the word as one: see
+        ``_cites_author``. Matching ignores case and needs a boundary on
+        both sides.
 
     """
 
@@ -387,16 +391,26 @@ def named_paths(
         return stems
 
     # Candidate author names: words of three or more letters, optionally
-    # followed by digits ("lee25").
-    words = set(re.findall(r"(?<![a-z0-9])[a-z]{3,}\d*(?![a-z])", text))
+    # followed by digits ("lee25"), that are not part of an identifier
+    # ("model" in download_model). Include digits in the end boundary
+    # so backtracking cannot extract a shorter numeric identifier prefix.
+    # A dot followed by a word character is qualification, not punctuation.
+    words = set(
+        re.findall(r"(?<![\w.])[a-z]{3,}\d*(?!\w|\.\w)", text)
+    )
     # A stem without a year ("source_pipeline") is matched only by a word
     # used as an author name, so ordinary words ("the source folder") do
     # not select a file.
-    cited = {word for word in words if _cites_author(text, word)}
+    cited = {
+        word for word in words if _cites_author(text, word, question)
+    }
+    # Code files are named after what they do, not who wrote them, so a
+    # word of the question ("tool's", "model") never names one (#222).
     return [
         path
         for path in paths
-        if _starts_stem(
+        if path.suffix.casefold() in _DOCUMENT_SUFFIXES
+        and _starts_stem(
             path.stem,
             words if any(c.isdigit() for c in path.stem) else cited,
         )
@@ -453,7 +467,7 @@ def _names_stem(text: str, path: Path) -> bool:
     return bool(re.search(rf"{name}\s+{markers}", text))
 
 
-def _cites_author(text: str, word: str) -> bool:
+def _cites_author(text: str, word: str, question: str = "") -> bool:
     """Whether a word is used as an author name in a question.
 
     Parameters
@@ -462,25 +476,38 @@ def _cites_author(text: str, word: str) -> bool:
         Case-folded question.
     word: str
         Candidate author word, possibly with year digits ("lee25").
+    question: str, optional
+        The question as typed, to see capitals. Defaults to ``""``.
 
     Returns
     -------
     bool
-        True when the word has digits, is possessive ("smith's"), or is
-        followed, possibly after "et al", by a document noun such as
-        "paper", "article", or "study" ("smith paper", "lee et al.
-        review").
+        True when the word has digits; is a capitalized possessive
+        ("Smith's", "SMITH's", "McDonald's"); or is followed, possibly
+        after "'s" or "et al", by a document noun such as "paper",
+        "article", or "study" ("smith paper", "smith's review",
+        "lee et al. review"). A lowercase possessive alone
+        ("a tool's output") is an ordinary word.
 
     """
 
     if any(character.isdigit() for character in word):
         return True
-    name = rf"(?<![a-z0-9]){re.escape(word)}"
-    if re.search(rf"{name}(?:'s|\u2019s)(?![a-z])", text):
+    possessive = r"(?:'s|\u2019s)"
+    name = rf"(?<![\w.]){re.escape(word)}(?!\w|\.\w)"
+    # Inspect the original token instead of constructing a particular
+    # spelling of the author name (for example, McDonald or SMITH).
+    if any(
+        match.group(0)[0].isupper()
+        for match in re.finditer(
+            rf"{name}{possessive}(?!\w|\.\w)", question, re.IGNORECASE
+        )
+    ):
         return True
     return bool(
         re.search(
-            rf"{name}(?:\s+et\s+al\.?)?\s+{_DOCUMENT_NOUNS}",
+            rf"{name}(?:{possessive}|\s+et\s+al\.?)?\s+"
+            rf"{_DOCUMENT_NOUNS}(?!\w|\.\w)",
             text,
         )
     )
@@ -541,7 +568,7 @@ def _mentions(text: str, name: str) -> bool:
     """
 
     return bool(
-        re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", text)
+        re.search(rf"(?<![\w.]){re.escape(name)}(?!\w|\.\w)", text)
     )
 
 

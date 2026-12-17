@@ -139,11 +139,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
                 "preview",
             ),
             (
-                {"action": "preview_reference", "turn_index": 0,
-                 "citation": 1},
-                "preview_reference",
-            ),
-            (
                 {"action": "open", "sources": ["/inputs"],
                  "type_id": "code", "workspace": ""},
                 "open_project",
@@ -233,6 +228,18 @@ class TestGUIProtocolCommands(unittest.TestCase):
         worker.list_saved_projects.assert_called_once_with("")
         worker.startup.assert_not_called()
         worker.find_saved_project.assert_not_called()
+
+    def test_reference_preview_is_not_an_engine_command(self):
+        """The desktop reader has replaced the former session command."""
+
+        worker, events = self._run([
+            json.dumps({"action": "preview_reference", "turn_index": 0,
+                        "citation": 1}),
+        ])
+        self.assertEqual(events, [
+            {"event": "error", "message": "Unknown command."},
+        ])
+        worker.preview_reference.assert_not_called()
 
     def test_semantic_source_command_forwards_exact_request(self):
         """Preserve the command envelope through the JSON-line dispatcher."""

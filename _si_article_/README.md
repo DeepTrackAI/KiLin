@@ -8,8 +8,8 @@ explicit safety rules to its children:
 | `benchmarks/` | Include Git-tracked source notebooks, gold data, and helpers; export `sandbox/` and `results/` empty. |
 | `code_repo/` | Export an empty directory; keep the populated corpus in Git. |
 | `literature_repo/` | Export an empty directory; keep the populated corpus in Git. |
-| `code_analysis/` | Include Git-tracked analysis files and manuscripts. |
-| `reference_analysis/` | Include only `.gitkeep` until analysis is added. |
+| `code_analysis/` | Include Git-tracked analysis files and manuscripts; export `results/` with only the runs committed for the article. |
+| `reference_analysis/` | Include Git-tracked analysis files; export `results/` with only the runs committed for the article. |
 
 The two populated source corpora remain eligible for Git tracking. Their
 contents are omitted only from the ZIP to keep it small; no `.gitignore`
@@ -29,7 +29,10 @@ uv run --no-sync python _si_article_/code_analysis/paper_numbers.py
 Both scripts support `--help` without loading a model. They index a
 committed revision (`--ref HEAD` by default), so a Git checkout is
 required for a measurement run; an extracted source ZIP alone has no
-revision history. Results are written to `code_analysis/results/`.
+revision history. Results are written to `code_analysis/results/`,
+which Git ignores apart from its `.gitkeep`, so test runs stay local. The
+runs reported in the article are committed on purpose, with
+`git add -f`, in the change that updates the article's numbers.
 The question file is `code_analysis/code_questions.json`, and the shared
 workspace remains at the repository-root `sandbox/paper_numbers/`.
 These paths are resolved from the scripts, not the working directory.

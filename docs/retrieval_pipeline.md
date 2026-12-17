@@ -368,10 +368,32 @@ Card text is never answer evidence: answers cite original source chunks.
 Explicit requests for all sources ("all five papers", "each study",
 "across the articles") are recognized independently of source ranking
 by `retrievals/source_coverage.py`. Such requests activate exhaustive
-coverage for source-first answers; simply mentioning "two papers" does
-not request the entire collection. A paper named in a question is
-searched, not appended in full: code-oriented full-file expansion
-applies only to code files.
+coverage for source-first answers. The quantifier must apply to the
+document noun, allowing common modifiers ("each relevant peer-reviewed
+paper", "all the works"). Quantified entities ("all functions in the
+sources", "each study participant") do not request exhaustive document
+coverage. "Two papers" or "across the five papers" specifies a bounded
+document count unless there is also a document quantifier. Non-document
+uses such as "two sources of error" do not count as documentary subsets.
+Filename tokens and backticked literals are not natural-language cues.
+
+For "all of them" or "each of them", a preceding explicit question
+target takes precedence over incidental mentions: "which functions read
+documents, and what each of them does" concerns functions, not documents.
+With no recognized antecedent, ordinary documentary follow-ups retain
+the implicit-document behavior; intents with `prefer_source_code = true`
+do not assume that an unresolved pronoun refers to documents. Explicit
+document requests remain valid for those intents. This is a conservative
+English wording heuristic, not general grammatical or cross-turn
+coreference resolution. It does not introduce another model call.
+
+The exhaustive-request decision is shared by scope widening, exhaustive
+coverage and ungrouped answer formatting. Numeric subsets still request
+per-document treatment without switching to exhaustive mode. For such
+documentary requests, an ungrouped answer with multiple represented sources
+receives an instruction to cite numbered evidence under each source heading.
+Headings are not citations. A paper named in a question is searched, not
+appended in full: code-oriented full-file expansion applies only to code files.
 
 A file is named in a question (`named_paths` in
 `retrievals/document_reading.py`) by its path, its file name, a stem that
@@ -382,8 +404,28 @@ documents ("the hinton paper", "the architecture document"), "notebook" for
 notebooks, "module" or "script" for other files ("the chat module"). "File"
 is not enough: "the configuration file" in a question, or in text pasted
 into it, does not name `configuration.md`, and "the config file" does not
-name `config.py`. Explicit names affect final scope resolution, so weak
-matches could incorrectly narrow or prioritize the search.
+name `config.py`. Author-prefix inference (issue 222) matches only
+documents, never code files or notebooks. For stems without digits, a
+candidate counts as an author name when it includes digits ("lee25"),
+starts with a capital letter in a possessive ("Smith's", "SMITH's",
+"McDonald's"), or precedes a document noun ("smith paper", "smith's
+review"). Existing bare-author matching for stems containing digits
+("smith" for `smith2020.pdf`) remains available when inference is enabled;
+it does not establish that a filename actually contains an author and year.
+Author candidates must be complete tokens, not parts of numeric,
+underscore-separated or dotted identifiers ("model" in `download_model`,
+`model2024_loader` or `package.model`).
+
+Ordinary RAG intents with `prefer_source_code = true` disable author-prefix
+inference throughout source-scope resolution, including earlier-turn
+questions and fallback search. This prevents incidental words such as
+"model" or "tool's" from selecting unrelated documentation with versioned
+filenames. Explicit paths, filenames, marked stems, source-card descriptions
+and earlier evidence remain available; the accepted source view still
+determines which files are eligible. Other intents and document-oriented
+tools retain the default author-matching behavior. Explicit names affect
+final scope resolution, so weak matches could incorrectly narrow or
+prioritize the search.
 
 Which document a follow-up means (`document_scope` in
 `tools/_shared/choose_document.py`) is decided by its wording when that is

@@ -318,12 +318,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .sidebar-logo:disabled { opacity: .55; }
 /* In an open project, use the full mascot only, without a wordmark. */
 .sidebar-logo-mark { display: block; flex: 0 0 118px; height: 66px; background: var(--logo-image) center / contain no-repeat; }
+.sidebar-lists { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; overflow-y: auto; }
 .sidebar-section { display: flex; flex-direction: column; min-height: 0; }
 /* Conversations take the space left, down to three rows; only then does
    the project list shrink. */
 .sidebar-section[data-section="conversations"] { flex: 1 1 0; }
 .sidebar-section[data-section="conversations"]:not(.collapsed) { min-height: calc(42px + 3 * 34px + 2 * 3px); }
-.sidebar-section-head { display: flex; align-items: center; gap: 2px; margin: 10px 0 4px; }
+.sidebar-section-head { display: flex; flex: none; align-items: center; gap: 2px; margin: 10px 0 4px; }
 .sidebar-section-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; margin-right: auto; padding: 2px 6px 2px 10px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 13px; font-weight: 500; }
 .sidebar-section-toggle:hover { color: var(--text); }
 .sidebar-chevron { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
@@ -343,7 +344,18 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
    the list shrinks, and scrolls, down to one row below its 42px header,
    instead of spilling under Conversations. */
 .sidebar-section[data-section="projects"]:not(.collapsed) { min-height: calc(42px + 34px); }
-.project-list { display: grid; gap: 3px; flex: 0 1 auto; min-height: 0; max-height: calc(5 * 34px + 4 * 3px); overflow-y: auto; }
+.project-list { display: grid; align-content: start; gap: 3px; flex: 0 1 auto; min-height: 0; max-height: calc(5 * 34px + 4 * 3px); overflow-y: auto; }
+/* A dragged split is relative to the space below the logo. Folded sections
+   keep only their headers, without losing the remembered split. */
+@media (min-width: 641px) {
+  .sidebar-lists.resized > .sidebar-section[data-section="projects"]:not(.collapsed) { flex: 0 1 var(--projects-share); }
+  .sidebar-lists.resized > .sidebar-section[data-section="conversations"]:not(.collapsed) { min-height: calc(42px + 34px); }
+  .sidebar-lists.resized .project-list,
+  .sidebar-lists:has(> [data-section="conversations"].collapsed) .project-list { flex: 1 1 auto; max-height: none; }
+  .sidebar-lists:has(> [data-section="conversations"].collapsed) > [data-section="projects"]:not(.collapsed) { flex: 1 1 0; }
+}
+.sidebar-section.collapsed { flex: none; }
+.sidebar-lists:has(> .sidebar-section.collapsed) > .side-divider { display: none; }
 .project-list [draggable="true"], .conversation-list [draggable="true"] { cursor: grab; }
 .dragging { opacity: .4; }
 /* A row's highlight spans the panel, like a project's; on hover it shortens
@@ -680,6 +692,7 @@ button.question-attachment:hover, button.question-attachment:focus-visible { bor
 @media (max-width: 640px) {
   .app-shell, .app-shell.chat-open, .app-shell.chat-open.sidebar-open { display: block; }
   .conversations-panel { position: static; width: 100%; height: auto; padding: 10px 18px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .sidebar-lists { flex: none; overflow: visible; }
   .conversation-list { display: flex; max-height: none; overflow-x: auto; }
   .conversation-item { width: auto; max-width: 190px; flex: 0 0 auto; }
   .sidebar-section[data-section="projects"] { display: none; }
