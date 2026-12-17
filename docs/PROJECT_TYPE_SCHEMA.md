@@ -162,6 +162,15 @@ Every intent requires a nonblank `description` for the router. An ordinary
 (non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
 own answer, so that prompt may be omitted for tool-backed intents.
 
+KíLín itself asks for citation numbers, in the evidence prompt of each
+answer that has evidence ([answering pipeline](answering_pipeline.md)).
+Do not ask for citations, or show "[1]"-style numbers, in a type's or an
+intent's `system_prompt` or `answer_guidance`: those instructions reach
+every answer, including one without evidence (small talk, or a search
+that found nothing), where small models then add numbers that cite
+nothing. Instructions may still say how evidence is used, such as where
+citations go or that a citation does not establish a new hypothesis.
+
 | Field | Accepted values and defaults |
 | --- | --- |
 | `description` | Required nonblank text describing when to select this intent. |

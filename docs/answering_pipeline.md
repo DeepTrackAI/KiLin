@@ -589,6 +589,14 @@ text are the documents' own references: passages of scientific papers
 carry their reference markers ("... memory capacity [23]"), which the
 model otherwise copies as citations.
 
+This evidence prompt is the only instruction that asks for citation
+numbers. An answer without evidence, such as small talk or a search that
+found nothing, receives the question as written and is asked for none.
+The bundled project types therefore do not ask for citations in their
+own instructions and guidance, which every answer receives: small models
+followed them and cited sources that did not exist (#190). Numbers a model writes
+anyway are still recorded as `invalid_citations`.
+
 The GUI's citation previews are derived from saved exact evidence and source
 coordinates. They must not silently substitute a different file or invent
 supporting text if the source has changed since indexing.
