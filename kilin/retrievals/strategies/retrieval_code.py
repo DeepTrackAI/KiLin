@@ -58,7 +58,11 @@ from kilin.defaults import (
     load_defaults_section,
     require_default_nonnegative_int,
 )
-from kilin.retrievals.code_graph.code_graph import CodeEntity, CodeGraph
+from kilin.retrievals.code_graph.code_graph import (
+    CodeEntity,
+    CodeGraph,
+    module_names,
+)
 
 __all__ = [
     "CodeResult",
@@ -245,9 +249,12 @@ def _r_dotted_function_name(entity: CodeEntity) -> str | None:
 
     if entity.kind != "r_function":
         return None
-    module = ".".join(entity.path.with_suffix("").parts)
-    prefix = f"{module}."
-    if not entity.name.startswith(prefix):
+    # The module may be qualified by its file type (pkg.utils:R).
+    prefix = next((
+        f"{module}." for module in module_names(entity.path)
+        if entity.name.startswith(f"{module}.")
+    ), None)
+    if prefix is None:
         return None
     symbol = entity.name[len(prefix):]
     return symbol if "." in symbol else None
@@ -583,8 +590,9 @@ def _chunk_symbol_matches(entity: str, chunk: Chunk) -> bool:
     if chunk.symbol is None:
         return False
     if chunk.kind == "r_function":
-        module = ".".join(chunk.path.with_suffix("").parts)
-        return entity == f"{module}.{chunk.symbol}"
+        return entity in {
+            f"{module}.{chunk.symbol}" for module in module_names(chunk.path)
+        }
     return _symbols_match(entity, chunk.symbol)
 
 

@@ -23,6 +23,11 @@ Key Features
 
     Deduplicate records and return a reproducibly sorted graph for fixed input.
 
+- **Distinct names**
+
+    Files that would share a module name, such as ``pkg/utils.py`` and
+    ``pkg/utils.js``, are told apart by their file type: ``pkg.utils:py``.
+
 Module Structure
 ----------------
 
@@ -41,6 +46,10 @@ Module Structure
 - ``build_code_graph``
 
     Build a code graph without relying on directory roles.
+
+- ``module_names``
+
+    The names a file's module can have in a graph.
 
 Private helpers implement the normalization, validation, and bookkeeping
 used by these operations; they are not added to the package-level API.
@@ -69,6 +78,7 @@ __all__ = [
     "CodeRelation",
     "CodeGraph",
     "build_code_graph",
+    "module_names",
 ]
 
 _EXTENSION_PACKAGE = "kilin.retrievals.code_graph.extensions"
@@ -268,8 +278,16 @@ def build_code_graph(
     structural entities/containment only. Relations may target external or
     unresolved names not represented by graph.entities. Fixed inputs produce
     sorted deduplicated records; this is not a complete runtime call graph.
-    Entities are ordered by name, kind, and path because distinct source
-    entities can share the same qualified name.
+    Entities are ordered by name, kind, and path.
+
+    Files whose module names would be the same, such as ``pkg/utils.py``
+    and ``pkg/utils.js``, get their file type after a colon
+    (``pkg.utils:py``, ``pkg.utils:js.helper``), so that their entities
+    and relations stay apart. Every other name is unchanged. Language hooks
+    still read and resolve plain names, per language; the names a colliding
+    file defines, and relation targets naming them, are qualified
+    afterwards. A target is qualified only when exactly one colliding file,
+    in a language the calling file can reach, defines it.
 
     A plain call is matched only to names of the caller's own language. A
     language hook that calls into another language declares it in
@@ -284,7 +302,8 @@ def build_code_graph(
         raise ValueError("Source files and source units are required.")
 
     entities: set[CodeEntity] = set()
-    relations: set[CodeRelation] = set()
+    # Relations are kept per file, to qualify colliding names afterwards.
+    relations_of: dict[Path, set[CodeRelation]] = {}
     # Names are kept per language, so a call in one language is never
     # matched to a same-named function in another by accident.
     known: dict[str, dict[str, set[str]]] = {}
@@ -301,7 +320,7 @@ def build_code_graph(
             unit,
             _module_name(unit.path),
             entities,
-            relations,
+            relations_of.setdefault(unit.path, set()),
             known.setdefault(_language(unit.path), {}),
         )
 
@@ -343,10 +362,13 @@ def build_code_graph(
             not isinstance(item, CodeRelation) for item in extracted
         ):
             raise RuntimeError(f"Invalid code-graph extension: {suffix}.")
-        relations.update(extracted)
+        relations_of.setdefault(source_file.path, set()).update(extracted)
 
-    # Different source entities can share a name; all identity fields must
-    # participate in sorting to keep graph fingerprints reproducible.
+    entities, relations = _distinct_names(
+        files, entities, relations_of, extensions,
+    )
+    # All identity fields participate in sorting to keep graph fingerprints
+    # reproducible.
     return CodeGraph(
         tuple(
             sorted(
@@ -369,6 +391,159 @@ def build_code_graph(
             )
         ),
     )
+
+
+def module_names(path: Path) -> tuple[str, str, str]:
+    """Return the names a file's module can have in a code graph.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Repository-relative source-file path.
+
+    Returns
+    -------
+    tuple[str, str, str]
+        The plain name (``pkg.utils``), used unless another file would
+        share it; the name qualified by the file type (``pkg.utils:py``),
+        used when that tells the files apart; and the name qualified by
+        the whole path (``pkg.utils:pkg/utils.py``), used otherwise, as for
+        ``a.b.py`` and ``a/b.py``.
+
+    """
+
+    plain = _module_name(path)
+    return (
+        plain,
+        f"{plain}:{path.suffix.lstrip('.')}",
+        f"{plain}:{path.as_posix()}",
+    )
+
+
+def _distinct_names(
+    files: list[SourceFile],
+    entities: set[CodeEntity],
+    relations_of: dict[Path, set[CodeRelation]],
+    extensions: dict[Path, object],
+) -> tuple[set[CodeEntity], set[CodeRelation]]:
+    """Qualify the names of files that would share a module name.
+
+    Parameters
+    ----------
+    files: list[SourceFile]
+        Source files of the graph.
+    entities: set[CodeEntity]
+        Entities with plain names.
+    relations_of: dict[pathlib.Path, set[CodeRelation]]
+        Relations with plain names, by the file that produced them.
+    extensions: dict[pathlib.Path, object]
+        Language hook of each file that has one.
+
+    Returns
+    -------
+    tuple[set[CodeEntity], set[CodeRelation]]
+        Entities and relations, with the names defined by colliding files
+        qualified by their file type, and every other name unchanged.
+
+    """
+
+    paths: dict[str, list[Path]] = {}
+    for source_file in files:
+        paths.setdefault(_module_name(source_file.path), []).append(
+            source_file.path
+        )
+    # Each colliding file's module name: its file type when that tells the
+    # files apart, otherwise its whole path.
+    modules: dict[Path, str] = {}
+    for shared in paths.values():
+        if len(shared) < 2:
+            continue
+        typed = len({path.suffix for path in shared}) == len(shared)
+        for path in shared:
+            modules[path] = module_names(path)[1 if typed else 2]
+    colliding = set(modules)
+    relations: set[CodeRelation] = set().union(*relations_of.values())
+    if not colliding:
+        return entities, relations
+
+    defined: dict[Path, set[str]] = {path: set() for path in colliding}
+    for entity in entities:
+        if entity.path in defined:
+            defined[entity.path].add(entity.name)
+
+    def qualified(name: str, path: Path) -> str:
+        """Return a name a colliding file defines, with its module qualified.
+
+        Parameters
+        ----------
+        name: str
+            Plain name defined by the file.
+        path: pathlib.Path
+            The colliding file.
+
+        Returns
+        -------
+        str
+            The name with the file's qualified module name as its prefix;
+            a name outside the file's module is unchanged.
+
+        """
+
+        plain, module = _module_name(path), modules[path]
+        if name != plain and not name.startswith(f"{plain}."):
+            return name
+        return module + name[len(plain):]
+
+    def target(name: str, path: Path) -> str:
+        """Qualify a target only when one reachable colliding file owns it.
+
+        Parameters
+        ----------
+        name: str
+            Plain relation target.
+        path: pathlib.Path
+            File whose relation names the target.
+
+        Returns
+        -------
+        str
+            The qualified name, or the target unchanged.
+
+        """
+
+        if path in defined and name in defined[path]:
+            return qualified(name, path)
+        reachable = {_language(path)} | set(getattr(
+            extensions.get(path), "CALLS_INTO", {}
+        ).values())
+        owners = [
+            other for other, names in defined.items()
+            if name in names and _language(other) in reachable
+        ]
+        return qualified(name, owners[0]) if len(owners) == 1 else name
+
+    renamed = {
+        CodeEntity(
+            qualified(entity.name, entity.path)
+            if entity.path in defined else entity.name,
+            entity.kind,
+            entity.path,
+        )
+        for entity in entities
+    }
+    relations = {
+        CodeRelation(
+            qualified(relation.source, path)
+            if path in defined and relation.source in defined[path]
+            else relation.source,
+            relation.relation,
+            target(relation.target, path),
+        )
+        for path, produced in relations_of.items()
+        for relation in produced
+    }
+    return renamed, relations
+
 
 
 def _add_unit(
