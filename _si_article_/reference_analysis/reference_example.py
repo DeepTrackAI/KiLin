@@ -881,6 +881,9 @@ def suggestion_rank(
         verdict and score share a position), or None when none was
         suggested; ``tied``, whether another paper shares that position;
         and ``expected_suggested``, how many expected works were suggested.
+        A paper the trace marks ``unconfirmed`` (support without a found
+        quotation, listed as to check after the others) is not suggested;
+        traces recorded before that flag existed have none.
 
     """
 
@@ -894,7 +897,10 @@ def suggestion_rank(
 
     papers = trace_details(trace_path, "tool_suggest_reference_paper")
     ordered = sorted(papers, key=key)
-    suggested = [p for p in ordered if p.get("verdict") in _SUGGESTED]
+    suggested = [
+        p for p in ordered
+        if p.get("verdict") in _SUGGESTED and not p.get("unconfirmed")
+    ]
     wanted = set(expected)
     hits = [p for p in suggested if Path(p["paper"]).name in wanted]
     rank = tied = None
@@ -909,7 +915,8 @@ def suggestion_rank(
         "papers": [
             {"paper": p["paper"], "verdict": p.get("verdict"),
              "score": p.get("suitability_score"),
-             "evidence_status": p.get("evidence_status")}
+             "evidence_status": p.get("evidence_status"),
+             "unconfirmed": bool(p.get("unconfirmed"))}
             for p in ordered
         ],
         "expected_checked": sum(
