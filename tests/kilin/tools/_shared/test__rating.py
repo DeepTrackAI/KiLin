@@ -222,6 +222,38 @@ class TestSuitabilityRating(unittest.TestCase):
         self.assertNotIn("**To check:**", answer)
         self.assertEqual(evidence, ())
 
+    def test_background_is_listed_once_as_context(self) -> None:
+        # A background paper is context, not a paper to cite: it is not
+        # counted or numbered among them, and is listed once, with its
+        # quote and comment.
+        cited = self._support("supported", evidence_status="exact")
+        method = chunk("m", QUOTE, path="method.md")
+        background = Support(
+            statement=STATEMENT, cited=Path("method.md"),
+            verdict="background", quote=QUOTE, quote_chunk=method,
+            comment="Source of the method.", passages=(method,),
+            evidence_status="exact",
+        )
+        answer, evidence = chat_answer(STATEMENT, [background, cited])
+        self.assertIn(
+            "**1 of the 2 papers checked could be cited for it:**", answer
+        )
+        self.assertNotIn("2. **Background**", answer)
+        self.assertEqual(answer.count("`method.md`"), 1)
+        context = answer.index("**Contextual or methodological")
+        self.assertLess(answer.index("1. **Supported**"), context)
+        self.assertIn("- `method.md` · quote found · ★", answer)
+        self.assertIn(f"  *It says:* “{QUOTE}” [2]", answer)
+        self.assertIn("Source of the method.", answer)
+        self.assertEqual(len(evidence), 2)
+        self.assertLess(context, answer.index("*Stars and scores"))
+
+        answer, evidence = chat_answer(STATEMENT, [background])
+        self.assertIn("No direct or partial support", answer)
+        self.assertIn("- `method.md` · quote found · ★", answer)
+        self.assertIn("*Stars and scores", answer)
+        self.assertEqual(len(evidence), 1)
+
     def test_formatter_prints_raw_score_not_star_fraction(self) -> None:
         for score, stars, expected in (
             (0, 0.5, "½☆☆☆☆"), (9, 0.5, "½☆☆☆☆"),
