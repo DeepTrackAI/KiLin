@@ -11,6 +11,7 @@ replacement, deletion, containment, and project inventory without models.
 
 from __future__ import annotations
 
+from collections import UserList
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -283,6 +284,55 @@ class TestProjectFiles(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             add_project_files(self.project, "sources", [self.original])
+
+    def test_any_sequence_of_paths_is_accepted(self) -> None:
+        """Sequences other than lists behave like a list (issue 140)."""
+
+        for selection in (UserList, tuple):
+            with self.subTest(selection=selection.__name__):
+                paths = add_project_files(
+                    self.project, "outputs",
+                    selection([self.original]),
+                )
+                self.assertEqual(paths, ["outputs/report.md"])
+                paths = add_project_files(
+                    self.project, "templates",
+                    selection([str(self.original)]),
+                )
+                self.assertEqual(paths, ["templates/report.md"])
+                self.assertEqual(
+                    remove_project_files(
+                        self.project,
+                        selection(["outputs/report.md", *paths]),
+                    ),
+                    ["outputs/report.md", "templates/report.md"],
+                )
+                for folder in ("outputs", "templates"):
+                    self.assertFalse(
+                        (self.project.root / folder / "report.md").exists()
+                    )
+
+    def test_selections_that_are_not_path_sequences_are_rejected(
+        self,
+    ) -> None:
+        """Strings are never read as one name per character (issue 140)."""
+
+        path = add_project_files(
+            self.project, "outputs", [self.original]
+        )[0]
+        for selection in (
+            path, path.encode(), {path: True}, {path}, [], UserList(),
+            None, [None], [123],
+        ):
+            with self.subTest(selection=selection):
+                with self.assertRaises(ValueError):
+                    add_project_files(self.project, "templates", selection)
+                with self.assertRaises(ValueError):
+                    remove_project_files(self.project, selection)
+        self.assertTrue((self.project.root / path).is_file())
+        self.assertEqual(
+            list((self.project.root / "templates").iterdir()), []
+        )
 
 
 if __name__ == "__main__":

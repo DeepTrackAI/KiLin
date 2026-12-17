@@ -45,10 +45,10 @@ True
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 from tempfile import NamedTemporaryFile
-from typing import Sequence
 
 from kilin.project import QAProject, _read_project
 from kilin.project_layout import (
@@ -199,6 +199,39 @@ def _target(root: Path, value: str) -> Path:
     return destination
 
 
+def _selection(paths: object, message: str) -> list[object]:
+    """Return a nonempty selection of paths as a list.
+
+    Parameters
+    ----------
+    paths: object
+        Selection supplied by the caller.
+    message: str
+        Error message for a selection that is not a sequence of paths.
+
+    Returns
+    -------
+    list[object]
+        Elements of the selection, in their original order.
+
+    Raises
+    ------
+    ValueError
+        If the selection is empty, is not a sequence, or is a single string
+        or byte string, which would otherwise be read character by
+        character.
+
+    """
+
+    if (
+        not isinstance(paths, Sequence)
+        or isinstance(paths, (str, bytes, bytearray, memoryview))
+        or not paths
+    ):
+        raise ValueError(message)
+    return list(paths)
+
+
 def _inputs(paths: Sequence[str | Path]) -> list[Path]:
     """Validate a nonempty collection of external copy sources.
 
@@ -221,10 +254,8 @@ def _inputs(paths: Sequence[str | Path]) -> list[Path]:
 
     """
 
-    if not isinstance(paths, (list, tuple)) or not paths:
-        raise ValueError("Choose files or folders.")
     result = []
-    for value in paths:
+    for value in _selection(paths, "Choose files or folders."):
         if not isinstance(value, (str, Path)) or not str(value):
             raise ValueError("Choose files or folders.")
         path = Path(value).expanduser()
@@ -504,8 +535,7 @@ def remove_project_files(
 
     """
 
-    if not isinstance(paths, (list, tuple)) or not paths:
-        raise ValueError("Choose files or folders to delete.")
+    paths = _selection(paths, "Choose files or folders to delete.")
     root = _project_root(project)
     targets = [_target(root, item) for item in paths]
     if any(not target.exists() for target in targets):
