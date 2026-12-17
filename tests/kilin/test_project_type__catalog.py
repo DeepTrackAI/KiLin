@@ -69,17 +69,17 @@ class TestProjectTypeCatalog(unittest.TestCase):
         self._write("alpha", _type_data())
         (self.types / "broken.json").write_text("{", encoding="utf-8")
         self._write("missing-tools", self._missing_tool_type())
-        self._write("bad-version", {**_type_data(), "schema_version": 2})
+        self._write("bad-version", {**_type_data(), "schema_version": 1})
         self._write("bad-intent", {**_type_data(), "default_intent": []})
-        self._write("zeta", {**_type_data(), "schema_version": 1})
+        self._write("zeta", {**_type_data(), "schema_version": 2})
         catalog = kilin.project_type_catalog()
         self.assertEqual(list(catalog), sorted(catalog))
         self.assertEqual(kilin.project_type_ids(), ("alpha", "zeta"))
         self.assertEqual(catalog["alpha"].origin, "distribution")
         self.assertEqual(catalog["alpha"].path, self.types / "alpha.json")
         self.assertEqual(catalog["alpha"].version, "0.1.0")
-        self.assertEqual(catalog["alpha"].schema_version, 1)
-        self.assertEqual(catalog["bad-version"].schema_version, 2)
+        self.assertEqual(catalog["alpha"].schema_version, 2)
+        self.assertEqual(catalog["bad-version"].schema_version, 1)
         self.assertIn("schema_version", catalog["bad-version"].error)
         self.assertIn("not valid JSON", catalog["broken"].error)
         self.assertIn("default_intent", catalog["bad-intent"].error)
@@ -98,14 +98,14 @@ class TestProjectTypeCatalog(unittest.TestCase):
         self.assertEqual(kilin.project_type_ids(), ("alpha", "zeta"))
 
     def test_schema_version_is_independent_and_strict(self):
-        for index, value in enumerate((True, False, None, 1.0, "1", 0, 2)):
+        for index, value in enumerate((True, False, None, 2.0, "2", 0, 1, 3)):
             with self.subTest(value=value):
                 self._write(f"bad-{index}", {
                     **_type_data(), "schema_version": value,
                 })
-        self._write("good", {**_type_data(), "schema_version": 1})
+        self._write("good", {**_type_data(), "schema_version": 2})
         catalog = kilin.project_type_catalog()
-        self.assertEqual(kilin.PROJECT_TYPE_SCHEMA_VERSION, 1)
+        self.assertEqual(kilin.PROJECT_TYPE_SCHEMA_VERSION, 2)
         self.assertEqual(kilin.project_type_ids(), ("good",))
         self.assertTrue(all(not info.available for key, info in catalog.items()
                             if key != "good"))

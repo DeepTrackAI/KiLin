@@ -16,7 +16,6 @@ reported separately and never classified as negative matches.
 - `WHOLE_WORDS` (default `true`): Whether a term must not continue into adjacent letters or digits.
 - `CONTEXT_LINES` (default `2`): Lines around each mention that the model sees (0-5). Allowed range: 0–5.
 - `MAX_LISTED` (default `100`): Mentions listed with citations (1-1000); counts include all. Allowed range: 1–1000.
-- `CANDIDATES` (default `"mentions"`): How items are collected; only ``mentions``. Allowed values: mentions.
 - `CATEGORIES` (default `[]`): Fixed labels (two to eight distinct names of at most 40 characters). Empty lets the router suggest labels, which are shown in the plan before execution. Project types may override this list.
 - `BATCH_TOKENS` (default `2500`): Estimated tokens of mentions per model call (500-8000). Allowed range: 500–8000.
 - `MAX_MODEL_CALLS` (default `30`): Most model calls one answer may make (1-200); mentions beyond them are reported as not classified. Allowed range: 1–200.

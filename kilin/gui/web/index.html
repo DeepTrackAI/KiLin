@@ -17,22 +17,25 @@
     <div class="app-shell">
       <aside id="conversations-panel" class="conversations-panel hidden" aria-label="Conversations">
         <button id="home-logo" type="button" class="sidebar-logo" aria-label="Back to the start screen" title="Back to the start screen"><span class="sidebar-logo-mark" aria-hidden="true"></span><span class="application-version" data-kilin-version></span></button>
-        <section class="sidebar-section" data-section="projects">
-          <div class="sidebar-section-head">
-            <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="project-list">Projects<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
-            <button id="sort-projects" type="button" class="sidebar-section-action" aria-label="Sort projects" title="Sort projects"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
-            <button id="new-project" type="button" class="sidebar-section-action" aria-label="New project" title="New project"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-          </div>
-          <nav id="project-list" class="project-list" aria-label="Saved projects"></nav>
-        </section>
-        <section class="sidebar-section" data-section="conversations">
-          <div class="sidebar-section-head">
-            <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="conversation-list">Conversations<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
-            <button id="sort-conversations" type="button" class="sidebar-section-action" aria-label="Sort conversations" title="Sort conversations"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
-            <button id="new-chat" type="button" class="sidebar-section-action" aria-label="New chat" title="New chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-          </div>
-          <nav id="conversation-list" class="conversation-list" aria-label="Saved conversations"></nav>
-        </section>
+        <div id="sidebar-lists" class="sidebar-lists">
+          <section class="sidebar-section" data-section="projects">
+            <div class="sidebar-section-head">
+              <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="project-list">Projects<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+              <button id="sort-projects" type="button" class="sidebar-section-action" aria-label="Sort projects" title="Sort projects"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
+              <button id="new-project" type="button" class="sidebar-section-action" aria-label="New project" title="New project"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>
+            <nav id="project-list" class="project-list" aria-label="Saved projects"></nav>
+          </section>
+          <div id="sidebar-divider" class="side-divider" role="separator" aria-orientation="horizontal" aria-label="Resize Projects and Conversations" title="Drag to resize; double-click to reset"></div>
+          <section class="sidebar-section" data-section="conversations">
+            <div class="sidebar-section-head">
+              <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="conversation-list">Conversations<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+              <button id="sort-conversations" type="button" class="sidebar-section-action" aria-label="Sort conversations" title="Sort conversations"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
+              <button id="new-chat" type="button" class="sidebar-section-action" aria-label="New chat" title="New chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>
+            <nav id="conversation-list" class="conversation-list" aria-label="Saved conversations"></nav>
+          </section>
+        </div>
       </aside>
       <main class="workspace">
       <header class="topbar">
@@ -166,6 +169,9 @@
             <button id="source-org-open" class="secondary" type="button" disabled>Organize sources…</button>
             <p id="source-org-workspace-status" class="hint" role="status"></p>
           </div>
+          <p id="source-read-warning" class="hint hidden" role="status"></p>
+          <p id="pdf-ocr-warning" class="hint hidden" role="status"></p>
+          <button id="pdf-ocr-open-details" class="secondary hidden" type="button">View PDF diagnostics</button>
           <div id="workspace-tree" class="file-tree"></div>
         </details>
       </aside>
@@ -353,6 +359,15 @@
               <label for="extensions" data-settings-key="project.profile.extensions">Additional UTF-8 file types</label><input id="extensions" type="text" placeholder=".html, .css">
               <label for="max-file-bytes" data-settings-key="project.profile.max_file_bytes">Maximum file size (bytes)</label><input id="max-file-bytes" type="number" min="1">
               <div class="settings-grid"><label data-settings-key="project.profile.target_tokens">Target chunk tokens<input id="target-tokens" type="number" min="1"></label><label data-settings-key="project.profile.max_tokens">Maximum chunk tokens<input id="max-tokens" type="number" min="1"></label><label data-settings-key="project.profile.overlap_tokens">Overlap tokens<input id="overlap-tokens" type="number" min="0"></label></div>
+              <section id="pdf-ocr-settings" class="source-card-settings hidden" aria-labelledby="pdf-ocr-title">
+                <h4 id="pdf-ocr-title">PDF processing</h4>
+                <label for="pdf-ocr-mode" data-settings-key="project.profile.ocr_mode">Optical character recognition (OCR)</label>
+                <select id="pdf-ocr-mode"><option value="auto">Automatic (recommended)</option><option value="off">Disabled</option><option value="force">Always use OCR</option></select>
+                <p id="pdf-ocr-description" class="hint"></p>
+                <p id="pdf-ocr-availability" class="hint" role="status"></p>
+                <p id="pdf-ocr-summary" class="hint" role="status"></p>
+                <details id="pdf-ocr-details" class="hidden"><summary>OCR diagnostics</summary><ul id="pdf-ocr-diagnostics"></ul></details>
+              </section>
               <section class="source-card-settings" aria-labelledby="index-capabilities-title">
                 <h4 id="index-capabilities-title">Advanced indexing</h4>
                 <p class="hint">These project-specific capabilities affect indexed data. Saving changes rebuilds affected indexes.</p>
@@ -393,7 +408,7 @@
                 <label for="memory-answers" data-settings-key="project_behavior.memory.answers">Index answers
                   <select id="memory-answers"><option value="none">None</option><option value="selected">Saved or liked only</option><option value="all">All eligible answers</option></select>
                 </label>
-                <label for="memory-max-hits" data-settings-key="project_behavior.memory.max_hits">Maximum memory hits
+                <label for="memory-max-hits" data-settings-key="project_behavior.memory.max_hits">Maximum memory turns
                   <input id="memory-max-hits" type="number" min="1" step="1">
                 </label>
                 <label for="memory-max-tokens" data-settings-key="project_behavior.memory.max_tokens">Memory token budget

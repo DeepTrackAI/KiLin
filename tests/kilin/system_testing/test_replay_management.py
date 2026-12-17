@@ -17,12 +17,12 @@ from unittest.mock import patch
 from kilin.system_testing import (
     Experiment, execution_provenance, inspect_receipt, publish_receipt,
 )
-from tests.kilin.system_testing import test_replay, test_experiment
+from tests.kilin.system_testing import _replay_support as replay_fixtures
 
 
 class TestReplayManagement(unittest.TestCase):
     def setUp(self):
-        fixture = test_replay.TestReplay()
+        fixture = replay_fixtures.ReplayFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         fixture.fixture._ask("Reference question")
@@ -37,7 +37,7 @@ class TestReplayManagement(unittest.TestCase):
         self.addCleanup(self._clean_archive)
         self.report = self.experiment.validate()
         self.assertTrue(self.report.valid, self.report.issues)
-        self.before = test_experiment._snapshot(self.root)
+        self.before = replay_fixtures._snapshot(self.root)
 
     def _clean_archive(self):
         if self.archive.exists():
@@ -60,21 +60,21 @@ class TestReplayManagement(unittest.TestCase):
                          self.report.event_count)
         self.assertEqual(len(provenance["recorded"]["environment"][
             "package_sha256"]), 64)
-        prior = test_experiment._snapshot(self.target)
+        prior = replay_fixtures._snapshot(self.target)
         with patch.object(self.experiment, "replay") as replay:
             retained = self.run_action()
             replay.assert_not_called()
         self.assertEqual(retained.status, "retained")
         self.assertEqual(retained.provenance, provenance)
-        self.assertEqual(prior, test_experiment._snapshot(self.target))
+        self.assertEqual(prior, replay_fixtures._snapshot(self.target))
         refused = self.run_action("error")
         self.assertEqual(refused.status, "error")
-        self.assertEqual(prior, test_experiment._snapshot(self.target))
+        self.assertEqual(prior, replay_fixtures._snapshot(self.target))
         second = self.run_action("archive")
         self.assertEqual(second.status, "completed", second.error)
-        self.assertEqual(prior, test_experiment._snapshot(
+        self.assertEqual(prior, replay_fixtures._snapshot(
             second.archived_workspace))
-        self.assertEqual(self.before, test_experiment._snapshot(self.root))
+        self.assertEqual(self.before, replay_fixtures._snapshot(self.root))
         data = self.experiment.compare().data
         self.assertEqual(data["alignment"]["status"], "complete")
         self.assertEqual(data["replay_execution"],
@@ -83,20 +83,20 @@ class TestReplayManagement(unittest.TestCase):
     def test_invalid_original_preserves_previous(self):
         first = self.run_action()
         self.assertEqual(first.status, "completed", first.error)
-        prior = test_experiment._snapshot(self.target)
+        prior = replay_fixtures._snapshot(self.target)
         with patch.object(self.experiment, "validate") as validate:
             validate.return_value.raise_for_errors.side_effect = ValueError(
                 "Invalid reference")
             result = self.run_action("archive")
         self.assertEqual(result.status, "error")
         self.assertIsNone(result.archived_workspace)
-        self.assertEqual(prior, test_experiment._snapshot(self.target))
-        self.assertEqual(self.before, test_experiment._snapshot(self.root))
+        self.assertEqual(prior, replay_fixtures._snapshot(self.target))
+        self.assertEqual(self.before, replay_fixtures._snapshot(self.root))
 
     def test_failed_fresh_replay_preserves_archive_and_partial(self):
         first = self.run_action()
         self.assertEqual(first.status, "completed", first.error)
-        prior = test_experiment._snapshot(self.target)
+        prior = replay_fixtures._snapshot(self.target)
 
         def fail(destination, **kwargs):
             destination.mkdir()
@@ -107,10 +107,10 @@ class TestReplayManagement(unittest.TestCase):
         with patch.object(self.experiment, "replay", side_effect=fail):
             result = self.run_action("archive")
         self.assertEqual(result.status, "error")
-        self.assertEqual(prior, test_experiment._snapshot(
+        self.assertEqual(prior, replay_fixtures._snapshot(
             result.archived_workspace))
         self.assertTrue((self.target / "partial.txt").is_file())
-        self.assertEqual(self.before, test_experiment._snapshot(self.root))
+        self.assertEqual(self.before, replay_fixtures._snapshot(self.root))
 
     def test_reference_receipt_and_gui_inspection(self):
         receipt = publish_receipt(self.root, self.report, ["REVIEW: test"])
@@ -160,11 +160,11 @@ class TestReplayManagement(unittest.TestCase):
             self.experiment.run_replay(existing_replay="replace")
         first = self.run_action()
         self.assertEqual(first.status, "completed", first.error)
-        prior = test_experiment._snapshot(self.target)
+        prior = replay_fixtures._snapshot(self.target)
         result = self.experiment.run_replay(
             existing_replay="archive", archive_directory=self.root.parent)
         self.assertEqual(result.status, "error")
-        self.assertEqual(prior, test_experiment._snapshot(self.target))
+        self.assertEqual(prior, replay_fixtures._snapshot(self.target))
 
 
 if __name__ == "__main__":

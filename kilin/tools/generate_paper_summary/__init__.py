@@ -75,7 +75,6 @@ from .tool import (
     REFERENCE_LAYOUT,
     TEMPLATE_CHOOSE,
     SummarySettings,
-    choose_paper,
     choose_template,
     fix_prompt,
     headline_prompt,
@@ -109,7 +108,6 @@ __all__ = [
     "TEMPLATE_CHOOSE",
     "TemplateSection",
     "check_report",
-    "choose_paper",
     "choose_template",
     "count_items",
     "count_words",
@@ -141,6 +139,6 @@ PLUGIN = Tool(
     run=run,
     routing=routing,
     workspace_resources=workspace_resources,
-    version="0.1.0",
+    version="0.2.0",
     api_version=1,
 )

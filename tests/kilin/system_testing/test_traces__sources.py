@@ -15,12 +15,11 @@ from unittest.mock import patch
 from kilin import rag
 from kilin._trace_snapshots import SOURCE_SNAPSHOT_FIELDS
 from kilin.gui.engine import ChatEngine
-from kilin.gui.preferences import DEFAULTS_ENVIRONMENT
+from kilin.gui._paths import PREFERENCES_ENVIRONMENT
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.system_testing.reference import inspect_receipt, publish_receipt
 from kilin.system_testing.traces import read_recording
-from tests.kilin import test_trace_logging__sources as writer_tests
-from tests.kilin.system_testing import test_traces__configuration as models
+from tests.kilin.system_testing import _trace_support as writer_tests
 
 REFERENCE = writer_tests.REFERENCE
 SCAN = writer_tests.SCAN
@@ -32,7 +31,7 @@ class TestSourceReferenceResolution(unittest.TestCase):
     """Reject invalid source references without repairing the trace."""
 
     def setUp(self):
-        fixture = writer_tests.TestSourceSnapshotRecording()
+        fixture = writer_tests.SourceSnapshotFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.fixture = fixture
@@ -145,13 +144,14 @@ class TestSourceSnapshotInspection(unittest.TestCase):
         self.events = []
         for patcher in (
             patch.dict(os.environ, {
-                DEFAULTS_ENVIRONMENT: str(self.root / "preferences.json"),
+                PREFERENCES_ENVIRONMENT: str(self.root / "preferences.json"),
             }),
             patch.object(rag, "choose_backend", return_value="mlx"),
-            patch.object(rag, "create_llm", side_effect=models.fake_llm),
-            patch.object(rag, "ChatSession", side_effect=models._chat_model),
+            patch.object(rag, "create_llm", side_effect=writer_tests.fake_llm),
+            patch.object(rag, "ChatSession",
+                         side_effect=writer_tests._chat_model),
             patch.object(rag, "EmbeddingSession",
-                         side_effect=models._embedding_model),
+                         side_effect=writer_tests._embedding_model),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -208,19 +208,19 @@ class TestSourceSnapshotInspection(unittest.TestCase):
             rows = writer_tests.observations(payload, kind)
             self.assertIn(REFERENCE, rows[-1]["details"], kind)
             self.assertNotIn(REFERENCE, rows[0]["details"], kind)
-        before = models._snapshot(self.workspace)
+        before = writer_tests._snapshot(self.workspace)
         report = self._report()
         self.assertEqual(inspect_receipt(self.workspace, report)["status"],
                          "inspection_only")
         self.assertEqual(receipt_before, receipt.read_bytes())
-        self.assertEqual(models._snapshot(self.workspace), before)
+        self.assertEqual(writer_tests._snapshot(self.workspace), before)
         replay = self.experiment.replay(self.target)
         self.assertTrue(replay.validation.valid, replay.validation.issues)
         self.assertEqual(replay.operation_count, len(report.operations))
         self.assertEqual(replay.differences, ())
         comparison = self.experiment.compare(self.target)
         self.assertTrue(comparison.complete, comparison.data["alignment"])
-        self.assertEqual(models._snapshot(self.workspace), before)
+        self.assertEqual(writer_tests._snapshot(self.workspace), before)
         full = self._full_payload(payload, report)
         compact_bytes = len(json.dumps(payload, indent=2, ensure_ascii=False)
                             .encode("utf-8"))
@@ -266,7 +266,7 @@ class TestSourceSnapshotInspection(unittest.TestCase):
                 rows = writer_tests.observations(payload, kind)
                 rows[-1]["details"][REFERENCE]["sha256"] = "0" * 64
                 self.path.write_text(json.dumps(payload), "utf-8")
-                before = models._snapshot(self.workspace)
+                before = writer_tests._snapshot(self.workspace)
                 report = self.experiment.validate()
                 self.assertFalse(report.valid)
                 self.assertIn("source_snapshot.reference",
@@ -276,7 +276,8 @@ class TestSourceSnapshotInspection(unittest.TestCase):
                 with self.assertRaises(InvalidRecordingError):
                     self.experiment.replay(self.target)
                 self.assertFalse(self.target.exists())
-                self.assertEqual(models._snapshot(self.workspace), before)
+                self.assertEqual(writer_tests._snapshot(self.workspace),
+                                 before)
 
 
 if __name__ == "__main__":

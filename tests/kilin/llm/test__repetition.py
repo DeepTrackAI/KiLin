@@ -24,8 +24,7 @@ from kilin.llm._repetition import (
 )
 from kilin.llm._preferences import resolve_overrides
 from kilin.trace_logging import NullTraceLogger
-from tests.kilin._llm_fakes import fake_llm
-from tests.kilin.llm.test__calls import _trace
+from tests.kilin._llm_fakes import fake_llm, _trace
 
 
 # Dedicated markers are deliberately outside the synthetic ordinary tokens.

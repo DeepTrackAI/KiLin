@@ -35,7 +35,7 @@ from kilin.tools.show_source import tool as source_tool
 from kilin.tools.reference_check import tool as reference_tool
 from kilin.tools.suggest_reference import tool as suggest_tool
 from tests.kilin.tools._shared._support import bind_sources, chunk
-from tests.kilin.tools.reference_check import test_tool as reference_fixture
+from tests.kilin.tools.reference_check import _support as reference_fixture
 
 
 def _failure():

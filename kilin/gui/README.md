@@ -14,7 +14,8 @@ dependencies, launch from the repository with:
 uv run kilin --gui
 ```
 
-`uv run` synchronizes the project environment. The `kilin` command checks
+`uv run` synchronizes the project environment, including the core OCR
+runtime after a repository update. The `kilin` command checks
 the required modules and may invoke `uv sync --extra gui --extra mlx` on an
 Apple Silicon Mac, or `uv sync --extra gui --extra torch` on other supported
 platforms, when GUI/backend modules are missing. This can modify the local
@@ -28,6 +29,7 @@ uv run --no-sync python -m kilin.gui
 
 This bypasses both uv's initial synchronization and the KíLín CLI's optional
 dependency repair. Missing GUI modules will instead cause startup to fail.
+Use this bypass only with a fully synchronized installation.
 The `--no-sync` option is an **uv** option, not a `kilin` option. Running
 `uv run --no-sync kilin --gui` skips only uv's initial synchronization:
 KíLín's launcher can still call `uv sync` if dependencies are missing.
@@ -94,10 +96,15 @@ The page's local-content access to remote URLs is disabled in the Qt view.
 That setting does not prevent the Python engine from downloading models.
 Answers and source excerpts are inserted as text rather than executed as
 HTML. Answers are rendered as Markdown (headings, lists, quotes, code,
-tables, bold, italics, LaTeX maths) by building DOM nodes, never by parsing HTML, so model
-output cannot inject markup; plain answers simply become paragraphs. Markdown is rendered
-while the answer streams, and citation links are added when it completes. Numeric citations are made clickable only when they refer to evidence
-records supplied with that answer.
+tables, bold, italics, LaTeX maths) by building DOM nodes, never by parsing
+HTML, so model output cannot inject markup; plain answers simply become
+paragraphs. Attribute-free `<br>`, `<br/>` and `<br />` tags create line
+breaks in inline Markdown, including in table headers and cells. They
+remain literal in code spans and fenced code blocks. Other raw HTML is
+not interpreted. Markdown is rendered while the answer streams, and
+citation links are added when it completes. Numeric citations are made
+clickable only when they refer to evidence records supplied with that
+answer.
 LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the bundled
 KaTeX (`web/katex/`, MIT) as MathML, without fonts or network access;
 LaTeX it cannot read stays as text.
@@ -150,6 +157,11 @@ other workspace item) offers deletion. Selected source files also offer
 **Organize this source** when the source-root binding matches the tree. After confirmation the workspace copy
 is deleted and the project is reopened, so the index drops the removed files;
 originals outside the workspace and saved chats are untouched.
+
+The right-hand Workspace tree hides dot-prefixed files and directories
+(including everything below `.deleted/`), as well as conversation lock
+files under `logs/`. This affects only the display, not the workspace
+inventory, stored files, source indexing or conversation recovery.
 
 The `outputs` and `templates` folders are always shown and can be edited
 from their right-click menus: **Add files to …** copies files in (a taken
@@ -725,6 +737,20 @@ floating top bar show only the open chat's name and turn count. The left
 panel lists projects; right-click the open project to rename it, and its
 settings icon opens its Settings. Other projects have no settings icon,
 because Settings save into the open project.
+
+Drag the horizontal divider between Projects and Conversations to adjust
+their heights. Both lists scroll independently. Double-click the divider
+to restore the default (up to five projects, with the remaining space for
+conversations). Folding either section gives the other the available space;
+unfolding restores the remembered split.
+
+The two section menus offer Last updated, Alphabetical (A–Z), and Manual
+order. Alphabetical sorting uses the displayed title, ignores case, and
+orders numbers naturally (for example, Project 2 before Project 10).
+Manual ordering enables dragging rows; switching modes retains the manual
+order. The two sort choices and the split are remembered locally, with
+manual conversation order kept separately for each project.
+
 Renaming a project moves
 its workspace folder, reloads the conversation registry, and restores the
 selected chat. If reopening fails, KíLín attempts to restore the old folder. Changing conversation retains already loaded
@@ -746,8 +772,9 @@ error and recovery contract.
 
 Completed questions and answers have independent **Save**, **Like**, and
 **Dislike** buttons beneath the message. Save explicitly selects the message
-for memory without asserting correctness; Like can increase a relevant
-memory hit's priority; Dislike excludes it from memory and, by default,
+for memory without asserting correctness; Like substantially prioritizes a
+relevant memory turn and gives a liked reply more discretionary context.
+Dislike excludes the message from memory and, by default,
 removes its associated turn from future automatic chat context. Reactions
 and selection can be reversed. These controls save authoritative feedback
 in the project's `memory/feedback.json`, independently of conversation
@@ -756,6 +783,8 @@ feedback. Controls remain unavailable while an answer is in progress.
 
 When an answer uses conversation memory, its action row shows a compact
 memory icon with a count of retrieved messages next to the feedback controls.
+The Maximum memory turns setting limits distinct turns, not individual
+messages; a retrieved turn may contain its eligible question and answer.
 The details are collapsed by default; activating the icon expands the
 **Earlier conversation memory** references below the action row. The
 references navigate to the original saved conversation and highlight its
@@ -777,6 +806,10 @@ Pressing Enter or Space on
 a focused answer also explicitly opens its references. Reference responses
 are matched to the currently selected turn and citation before being
 displayed, so a late response does not overwrite a newer selection.
+Surrounding source lines are shown only when the saved excerpt can be
+verified at its recorded coordinates. If the passage has moved or can
+no longer be verified, the preview shows the saved passage with a note
+instead of highlighting unrelated current text.
 
 The interface displays backend phases as they happen: loading a model,
 identifying intent, retrieving or reusing references, and reading the

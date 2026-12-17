@@ -79,7 +79,7 @@ uses the global README to define its settings.
 | --- | --- | --- |
 | `TEMPLATE` | `research_briefing` | Default template ID when no format is named; a safe filename stem, without `.md` or directory separators, or `choose` for automatic selection of the only valid template or an explicit choice. |
 | `PART_TOKENS` | 6000 | Approximate paper tokens read per model call; integer, 1000–16000. |
-| `REPAIR_ATTEMPTS` | 1 | Allowed targeted revisions of a nonconforming section; integer, 0–4. |
+| `REPAIR_ATTEMPTS` | 1 | Allowed targeted revisions per nonconforming headline or section; integer, 0–4. |
 | `MAX_MODEL_CALLS` | 20 | Limit on paper-reading parts; integer, 1–200. |
 | `CONFIRMATION` | `when_large` | Confirmation policy: `always`, `when_large`, or `never`. |
 | `LARGE_BATCHES` | 3 | Reading parts above which `when_large` requests confirmation; integer, 0–100. |
@@ -151,8 +151,8 @@ silicon. Model-speed calibration is a separate concern.
 
 ## Report formatting and PDF output
 
-This tool always writes the validated Markdown report to the project's
-`outputs/` folder. Its private `_report_format.py` converts the supported
+This tool writes a validated or explicitly approved warning report to the
+project's `outputs/` folder. Its private `_report_format.py` converts the supported
 report Markdown to escaped, styled HTML and extracts the report title. It
 has no GUI or PySide6 dependency. Formatting options are arguments of the
 formatter, not tool defaults.
@@ -258,12 +258,44 @@ not a zero-match result. The shared adapter may retry unfinished exhausted
 thinking once without thinking; failed items remain explicitly incomplete.
 Internal parsers never receive thinking or truncated output.
 
-A report with no usable cited notes is not written. Without recoverable item
-failures, reports that fail final template or reference checks still return
-`status: incomplete`, `valid: false` and no new report file. Independent useful
+A report with no usable cited notes is not written. Independent useful
 sections may survive an item failure as an explicitly marked partial draft,
-subject to the partial-completion rules below; no invalid result is promoted
-to a completed report. Existing files remain untouched.
+subject to the partial-completion rules below. An otherwise complete
+report with character, word or item-count violations or explicitly marked
+unavailable references may instead be saved with explicit user approval;
+see **Validation warnings** below. Structural errors, model-completion
+failures, invalid citations and incomplete reading cannot be overridden
+by that approval. No invalid result is promoted to a validated report.
+Existing files remain untouched.
+
+## Validation warnings
+
+The headline is checked immediately after each model call. The same
+`REPAIR_ATTEMPTS` budget used for sections governs headline rewrites. A
+repair names the measured character count and aims below the exact limit.
+If the budget is exhausted, the shortest nonempty headline is retained,
+not cut mechanically. An empty normalized headline is also retried; if
+none is usable it remains an incomplete item.
+
+When reading coverage and generation are complete, the tool uses the
+existing choice callback to list residual template length violations and
+unavailable reference sections and offer **Save report anyway**. Each
+validation problem appears on its own bulleted line in the dialog. An
+unavailable reference list is replaced by an explicit notice, not an
+invented reference or a counted list item. Such a notice is not passed to
+later synthesis calls or counted as a completed section. Approval of a
+reference omission requires at least one usable section written from the
+paper's notes; a report containing only an unavailable bibliography (or
+only bibliographic metadata) is not sufficient. The decision is independent
+of the pre-reading confirmation policy. Only explicit selection saves the
+existing draft, without more model calls. Cancellation, an invalid choice
+or no callback (for example a headless script) leaves no new report file.
+
+Approved reports use `*_summary_with_warnings.md` and, when a PDF writer
+is available, a correspondingly named PDF. Both include the warnings below
+the headline. The result remains `status: partial`, `valid: false`,
+`reason: report_validation` and records `validation_override: true` and
+the original validation problems. Existing outputs are never overwritten.
 
 
 ## Generation settings
@@ -294,7 +326,8 @@ Failed notes and section placeholders are never supplied as evidence to later
 sections. If useful checked sections remain, the tool saves a labelled
 `*_summary_partial.md` with `status: partial`, `valid: false`, omissions and no
 PDF. Existing complete outputs remain intact. With no usable notes/sections,
-no report is published. Normal report validation remains unchanged.
+no report is published. The separate approval path for length warnings and
+unavailable references does not bypass these partial-completion safeguards.
 
 ### Source organization settings
 

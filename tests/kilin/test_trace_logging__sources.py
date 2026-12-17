@@ -6,104 +6,31 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from hashlib import sha256
 import json
-from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 from unittest.mock import patch
 import warnings
 
 from kilin import _trace_project
-from kilin._trace_snapshots import (
-    SOURCE_SNAPSHOT_FIELDS,
-    SOURCE_SNAPSHOT_REFERENCE,
-)
+from kilin._trace_snapshots import SOURCE_SNAPSHOT_FIELDS
 from kilin.system_testing.traces import read_recording
-from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
+from kilin.trace_logging import NullTraceLogger
+from tests.kilin.system_testing._trace_support import (
+    SCAN,
+    INDEX,
+    SEMANTIC,
+    observation,
+    SourceSnapshotFixture,
+    REFERENCE,
+    observations,
+    reference_for,
+)
 
-SCAN = "source.scan.completed"
-INDEX = "index.check.completed"
-SEMANTIC = "gui.source_organization.observed"
-REFERENCE = SOURCE_SNAPSHOT_REFERENCE
-
-
-def observation(kind, value=1, reason="open"):
-    """Supply large stable groups with independent operation-specific data."""
-    files = {f"source_{i}.txt": {"size_bytes": value, "sha256": "a" * 64}
-             for i in range(6)}
-    if kind == SCAN:
-        return {"repository": reason, "complete": True,
-                "selected_file_count": len(files),
-                "selected_files": list(files),
-                "entries": [{"path": name, **data}
-                            for name, data in files.items()]}
-    if kind == INDEX:
-        return {"index_path": reason, "source_manifest": {"files": files},
-                "expected_metadata": {"embedding_model": "model"},
-                "saved_metadata": {"embedding_model": "model"},
-                "changes": {"matches": reason == "open"},
-                "reusable": reason == "open"}
-    return {"project": reason, "reason": reason, "revision": value,
-            "sha256": "b" * 64, "source_organization": {"files": files},
-            "selected": list(files), "pending": [], "pending_roles": [],
-            "retained_versions": [], "binding_matches": True,
-            "changed": reason != "open", "error": None}
-
-
-def observations(payload, kind=None):
-    """Locate only top-level source observation operation nodes."""
-    return sorted([
-        node for session in payload["sessions"].values()
-        for node in session.get("operations", {}).values()
-        if node["event"]["event_type"] in SOURCE_SNAPSHOT_FIELDS
-        and (kind is None or node["event"]["event_type"] == kind)
-    ], key=lambda node: node["event"]["sequence"])
-
-
-def reference_for(node):
-    """Compute the required digest independently of production helpers."""
-    fields = SOURCE_SNAPSHOT_FIELDS[node["event"]["event_type"]]
-    data = {field: node["details"][field] for field in fields}
-    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"),
-                         ensure_ascii=False, allow_nan=False).encode("utf-8")
-    return {"sequence": node["event"]["sequence"],
-            "sha256": sha256(encoded).hexdigest()}
-
-
-class TestSourceSnapshotRecording(unittest.TestCase):
+class TestSourceSnapshotRecording(SourceSnapshotFixture):
     """Check writer/reader equivalence without downloading model weights."""
-
-    def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
-        self.directory = self.root / "logs" / "traces"
-        self.directory.mkdir(parents=True)
-        (self.root / "profile.ini").touch()
-        self.path = self.directory / "project.json"
-
-    def _logger(self, policy="raise", scope="project", name="project.json"):
-        logger = TraceLogger(
-            TraceConfig(enabled=True, output_path=self.directory / name,
-                        failure_policy=policy),
-            default_directory=self.directory, project_directory=self.root,
-            scope=scope,
-        )
-        self.addCleanup(logger.close)
-        return logger
-
-    def _emit(self, logger, kind, data, **kwargs):
-        logger.emit(kind, component="fixture", data=data, **kwargs)
-
-    def _raw(self):
-        return json.loads(self.path.read_text(encoding="utf-8"))
-
-    def _rows(self, kind=None):
-        return observations(self._raw(), kind)
 
     def _assert_resolved(self, expected):
         before = self.path.read_bytes()
@@ -240,6 +167,8 @@ class TestSourceSnapshotRecording(unittest.TestCase):
             self._emit(logger, "index.empty", observation(INDEX))
         self.assertEqual([row["details"] for row in self._rows(SCAN)],
                          [scan, scan])
+        # The project trace is written at checkpoints; flush the rest.
+        logger.flush()
         recording = read_recording(self.root)
         self.assertEqual([event.details for event in recording.events
                           if event.event_type == "index.empty"],
@@ -331,7 +260,7 @@ class TestSourceSnapshotRecording(unittest.TestCase):
 import json, sys
 from pathlib import Path
 from kilin.trace_logging import TraceConfig, TraceLogger
-from tests.kilin.test_trace_logging__sources import observation, SCAN
+from tests.kilin.system_testing._trace_support import observation, SCAN
 root = Path(sys.argv[1])
 path = root / 'logs' / 'traces' / 'project.json'
 logger = TraceLogger(TraceConfig(enabled=True, output_path=path,

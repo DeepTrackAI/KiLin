@@ -77,7 +77,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
             ),
             ({"action": "use_installed_models"}, "use_installed_models"),
             ({"action": "close"}, "close"),
-            ({"action": "reset"}, "reset"),
             ({"action": "new_conversation"}, "create_conversation"),
             ({"action": "settings_info"}, "settings_info"),
             ({"action": "project_behavior"}, "behavior_settings"),
@@ -137,11 +136,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
                     "max_file_bytes": 1200,
                 },
                 "preview",
-            ),
-            (
-                {"action": "preview_reference", "turn_index": 0,
-                 "citation": 1},
-                "preview_reference",
             ),
             (
                 {"action": "open", "sources": ["/inputs"],
@@ -233,6 +227,31 @@ class TestGUIProtocolCommands(unittest.TestCase):
         worker.list_saved_projects.assert_called_once_with("")
         worker.startup.assert_not_called()
         worker.find_saved_project.assert_not_called()
+
+    def test_reset_is_not_a_desktop_command(self) -> None:
+        """Reject the retired route without blocking a new conversation."""
+
+        worker, events = self._run([
+            json.dumps({"action": "reset"}),
+            json.dumps({"action": "new_conversation"}),
+        ])
+        self.assertEqual(events, [
+            {"event": "error", "message": "Unknown command."},
+        ])
+        worker.reset.assert_not_called()
+        worker.create_conversation.assert_called_once_with()
+
+    def test_reference_preview_is_not_an_engine_command(self):
+        """The desktop reader has replaced the former session command."""
+
+        worker, events = self._run([
+            json.dumps({"action": "preview_reference", "turn_index": 0,
+                        "citation": 1}),
+        ])
+        self.assertEqual(events, [
+            {"event": "error", "message": "Unknown command."},
+        ])
+        worker.preview_reference.assert_not_called()
 
     def test_semantic_source_command_forwards_exact_request(self):
         """Preserve the command envelope through the JSON-line dispatcher."""
@@ -444,7 +463,7 @@ class TestGUIProtocolCommands(unittest.TestCase):
             json.dumps({"action": "ask", "question": "Question"}),
             "broken JSON",
             json.dumps({"action": "plan_choice", "choice": "quick"}),
-            json.dumps({"action": "reset"}),
+            json.dumps({"action": "new_conversation"}),
         ]
         with (
             patch.object(engine, "ChatEngine", side_effect=make_worker),
@@ -463,7 +482,7 @@ class TestGUIProtocolCommands(unittest.TestCase):
             [json.loads(line) for line in output.getvalue().splitlines()],
             [{"event": "error", "message": "Unreadable command."}],
         )
-        worker.reset.assert_called_once_with()
+        worker.create_conversation.assert_called_once_with()
 
     def test_correlated_answer_settings_command(self) -> None:
         """Forward a save ID and project without losing their identity."""
@@ -791,8 +810,9 @@ class TestGUIProtocolEvents(unittest.TestCase):
             "question_suggestions",
             "projects_folder_cancelled", "projects_folder_failed",
             "reference_error",
-            "reference_preview", "reset", "settings", "source_changes",
-            "sources_checked", "status", "stopped", "tool_settings",
+            "reference_preview", "settings", "source_changes",
+            "sources_checked", "sources_synchronized", "status",
+            "stopped", "tool_settings",
             "source_organization", "source_organization_lifecycle",
             "settings_info", "settings_info_failed", "project_behavior",
             "terms_acceptance_failed", "terms_acceptance_saved",
@@ -1212,6 +1232,97 @@ class TestGUIProtocolBridge(unittest.TestCase):
         ):
             self.bridge.useDefaultProjectsFolder()
         self.assertEqual(chosen, [str(Path("/sandbox"))])
+        self.assertEqual(self.commands, [])
+
+    def test_source_picker_exposes_only_the_combined_slot(self) -> None:
+        """Keep the old reset and picker methods out of the web channel."""
+
+        meta = self.bridge.metaObject()
+        self.assertGreaterEqual(meta.indexOfSlot("chooseSources()"), 0)
+        self.assertGreaterEqual(meta.indexOfSlot("newConversation()"), 0)
+        for name in ("chooseFolder", "chooseFiles", "resetConversation",
+                     "_choose_folder", "_choose_files"):
+            with self.subTest(name=name):
+                self.assertEqual(meta.indexOfSlot(f"{name}()"), -1)
+        for name in ("chooseFolder", "chooseFiles", "resetConversation"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(self.bridge, name))
+
+    def test_source_menu_chooses_folder(self) -> None:
+        """Forward one selected folder through the common source signal."""
+
+        window = importlib.import_module("kilin.gui.window")
+        selected: list[list[str]] = []
+        self.bridge.pathsSelected.connect(selected.append)
+        folder, files = object(), object()
+        with (
+            patch.object(window, "QMenu") as menu,
+            patch.object(window, "QCursor") as cursor,
+            patch.object(window, "QFileDialog") as picker,
+        ):
+            menu.return_value.addAction.side_effect = [folder, files]
+            menu.return_value.exec.return_value = folder
+            path = str(Path("/sources"))
+            picker.getExistingDirectory.return_value = path
+            self.bridge.chooseSources()
+            menu.return_value.exec.assert_called_once_with(
+                cursor.pos.return_value,
+            )
+            picker.getExistingDirectory.assert_called_once_with(
+                None, "Choose project folder",
+            )
+            picker.getOpenFileNames.assert_not_called()
+        self.assertEqual(selected, [[path]])
+        self.assertEqual(self.commands, [])
+
+    def test_source_menu_chooses_files(self) -> None:
+        """Forward all selected files through the common source signal."""
+
+        window = importlib.import_module("kilin.gui.window")
+        selected: list[list[str]] = []
+        self.bridge.pathsSelected.connect(selected.append)
+        folder, files = object(), object()
+        with (
+            patch.object(window, "QMenu") as menu,
+            patch.object(window, "QCursor"),
+            patch.object(window, "QFileDialog") as picker,
+        ):
+            menu.return_value.addAction.side_effect = [folder, files]
+            menu.return_value.exec.return_value = files
+            paths = [str(Path("/sources/a.md")), str(Path("/sources/b.py"))]
+            picker.getOpenFileNames.return_value = (paths, "")
+            self.bridge.chooseSources()
+            picker.getOpenFileNames.assert_called_once_with(
+                None, "Choose source files",
+            )
+            picker.getExistingDirectory.assert_not_called()
+        self.assertEqual(selected, [paths])
+        self.assertEqual(self.commands, [])
+
+    def test_source_menu_and_picker_cancellation(self) -> None:
+        """Cancelling the menu or either picker emits no source paths."""
+
+        window = importlib.import_module("kilin.gui.window")
+        selected: list[list[str]] = []
+        self.bridge.pathsSelected.connect(selected.append)
+        folder, files = object(), object()
+        for choice in (None, folder, files):
+            with (
+                self.subTest(choice=choice),
+                patch.object(window, "QMenu") as menu,
+                patch.object(window, "QCursor"),
+                patch.object(window, "QFileDialog") as picker,
+            ):
+                menu.return_value.addAction.side_effect = [folder, files]
+                menu.return_value.exec.return_value = choice
+                picker.getExistingDirectory.return_value = ""
+                picker.getOpenFileNames.return_value = ([], "")
+                self.bridge.chooseSources()
+                self.assertEqual(picker.getExistingDirectory.call_count,
+                                 int(choice is folder))
+                self.assertEqual(picker.getOpenFileNames.call_count,
+                                 int(choice is files))
+        self.assertEqual(selected, [])
         self.assertEqual(self.commands, [])
 
     def test_browse_accepts_an_explicit_existing_folder(self) -> None:

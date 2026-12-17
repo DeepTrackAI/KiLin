@@ -1628,13 +1628,18 @@ class TestIntentFields(ProjectTypeFixture):
         data["intents"]["delegate"]["tool"] = {
             "name": "batch_classify",
             "categories": ["one", "two"],
-            "candidates": "mentions",
         }
         result = self._load("classifyvalid", data)
         self.assertEqual(
             result.intents["delegate"].tool.settings.categories,
             ("one", "two"),
         )
+        obsolete = deepcopy(data)
+        obsolete["intents"]["delegate"]["tool"]["candidates"] = "mentions"
+        with self.assertRaisesRegex(
+            ValueError, "unknown settings.*candidates"
+        ):
+            self._load("classifyobsolete", obsolete)
         data["intents"]["delegate"]["tool"]["categories"] = ["one"]
         with self.assertRaisesRegex(ValueError, "2-8"):
             self._load("classifybad", data)

@@ -59,7 +59,7 @@ def _type_data():
     """Define a minimal user type that only invokes the test plugin."""
     return {
         "version": "0.1.0",
-        "schema_version": 1,
+        "schema_version": 2,
         "display_name": "Provenance example",
         "description": "A deterministic test project.",
         "extensions": [".txt"], "max_file_bytes": 4096,

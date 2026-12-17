@@ -34,7 +34,9 @@ from pathlib import Path
 import re
 from typing import Protocol
 
+from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools._shared.search_sources import (
     restrict_sources, search_sources, unindexed_sources,
 )
@@ -116,6 +118,11 @@ class Mention:
         after ``end_line``, joined with newlines.
     offset: int
         Where the occurrence starts within ``context``.
+    kind: str | None, optional
+        Original source-unit kind at the occurrence's first line. Defaults
+        to None for independently constructed mentions.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Recorded PDF page extraction metadata. Defaults to None.
 
     """
 
@@ -130,6 +137,8 @@ class Mention:
     context_start: int
     context: str
     offset: int
+    kind: str | None = None
+    pdf_extraction: PdfPageExtraction | None = None
 
     @property
     def context_end(self) -> int:
@@ -157,11 +166,11 @@ class Mention:
         dict[str, object]
             ``citation``, ``path``, ``start_line``, ``end_line``,
             ``symbol``, ``text`` (the exact context lines, so a preview can
-            locate them), and ``cell``.
+            locate them), ``cell``, and known page, kind and section.
 
         """
 
-        return {
+        fields: dict[str, object] = {
             "citation": citation,
             "path": self.path,
             "start_line": self.context_start,
@@ -170,6 +179,16 @@ class Mention:
             "text": self.context,
             "cell": self.cell,
         }
+        page = _page_from_section(self.path, self.section)
+        if page is not None:
+            fields["page"] = page
+        if self.kind is not None:
+            fields["kind"] = self.kind
+        if self.section is not None:
+            fields["section"] = self.section
+        if self.pdf_extraction is not None:
+            fields["pdf_extraction"] = self.pdf_extraction
+        return fields
 
 
 @dataclass(frozen=True, slots=True)
@@ -579,25 +598,16 @@ def mention_location(mention: Mention, name: str) -> str:
     Returns
     -------
     str
-        For example ``"smith2020.pdf, page 3, line 12"``.
+        Common location label, with the original occurrence's coordinates.
 
     """
 
-    parts = [name]
-    if mention.section and mention.section.startswith("Page "):
-        parts.append(mention.section.lower())
-    if mention.cell is not None:
-        parts.append(f"cell {mention.cell}")
-    lines = (
-        f"line {mention.line}"
-        if mention.line == mention.end_line
-        else f"lines {mention.line}-{mention.end_line}"
+    return _format_location(
+        mention.path, mention.line, mention.end_line, name=name,
+        page=_page_from_section(mention.path, mention.section),
+        cell=mention.cell, kind=mention.kind, section=mention.section,
+        symbol=mention.symbol, pdf_extraction=mention.pdf_extraction,
     )
-    parts.append(lines)
-    if mention.symbol:
-        parts.append(f"in {mention.symbol}")
-
-    return ", ".join(parts)
 
 
 def mention_snippet(mention: Mention, width: int = 60) -> str:
@@ -701,10 +711,14 @@ class _Unit:
         Line texts, one per number.
     symbols: tuple[str | None, ...]
         Code symbol of each line, from the first chunk that had it.
+    kinds: tuple[str, ...]
+        Original source-unit kind of each line, from that same chunk.
     starts: tuple[int, ...]
         Where each line starts within ``text``.
     text: str
         The lines joined with newlines; this is what is scanned.
+    pdf_extraction: PdfPageExtraction | None
+        Common extraction metadata for this physical PDF page.
 
     """
 
@@ -714,8 +728,10 @@ class _Unit:
     numbers: tuple[int, ...]
     lines: tuple[str, ...]
     symbols: tuple[str | None, ...]
+    kinds: tuple[str, ...]
     starts: tuple[int, ...]
     text: str
+    pdf_extraction: PdfPageExtraction | None = None
 
     def mention(
         self, term: str, match: re.Match[str], context_lines: int
@@ -754,6 +770,8 @@ class _Unit:
             context_start=self.numbers[low],
             context="\n".join(self.lines[low:high]),
             offset=match.start() - self.starts[low],
+            kind=self.kinds[first],
+            pdf_extraction=self.pdf_extraction,
         )
 
 
@@ -773,15 +791,16 @@ def _units(chunks: Iterable[Chunk]) -> list[_Unit]:
 
     """
 
-    collected: dict[tuple, dict[int, tuple[str, str | None]]] = {}
+    collected: dict[tuple, dict[int, tuple[str, str | None, str]]] = {}
     for chunk in chunks:
-        key = (chunk.path, chunk.section, chunk.cell)
+        key = (chunk.path, chunk.section, chunk.cell, chunk.pdf_extraction)
         lines = collected.setdefault(key, {})
         for offset, line in enumerate(chunk.text.splitlines()):
-            lines.setdefault(chunk.start_line + offset, (line, chunk.symbol))
+            lines.setdefault(chunk.start_line + offset,
+                             (line, chunk.symbol, chunk.kind))
 
     units = []
-    for (path, section, cell), lines in collected.items():
+    for (path, section, cell, extraction), lines in collected.items():
         numbers = tuple(sorted(lines))
         texts = tuple(lines[number][0] for number in numbers)
         starts, offset = [], 0
@@ -796,8 +815,10 @@ def _units(chunks: Iterable[Chunk]) -> list[_Unit]:
                 numbers=numbers,
                 lines=texts,
                 symbols=tuple(lines[number][1] for number in numbers),
+                kinds=tuple(lines[number][2] for number in numbers),
                 starts=tuple(starts),
                 text="\n".join(texts),
+                pdf_extraction=extraction,
             )
         )
 

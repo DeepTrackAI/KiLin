@@ -117,7 +117,10 @@ reference exists. An ambiguous or unavailable revision yields an unknown
 result rather than using an arbitrary older template.
 It renders the template once with `enable_thinking=True` and once with
 `enable_thinking=False`, using one short sample prompt and a Jinja sandbox.
-It does not load a tokenizer or model, run inference, or use a model-name
+The shared renderer belongs to the core LLM implementation; Jinja2 is a
+core dependency so metadata-only inspection also works without the GUI
+or a model backend. It does not load a tokenizer or model, run inference,
+or use a model-name
 heuristic. A `True` result means that the two rendered prompts differ; a
 `False` result means they are identical for this test. If no template can
 be rendered successfully, the result is unknown. Neither result verifies

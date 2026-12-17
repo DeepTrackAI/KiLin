@@ -13,7 +13,7 @@ Python tool plugin and its project-type JSON are independent artifacts; the
 JSON selects the tool by ID and supplies settings. They use the same contracts
 as bundled components. User plugins do not require changes to KíLín itself.
 
-The [Python API v1](PLUGIN_API.md) and [project-type schema v1](PROJECT_TYPE_SCHEMA.md)
+The [Python API v1](PLUGIN_API.md) and [project-type schema v2](PROJECT_TYPE_SCHEMA.md)
 are the authoring contracts. The [example pack](../examples/plugins/README.md)
 contains complete source packages and matching JSON. It is included in the
 source distribution, not installed as executable tools in the wheel.
@@ -93,7 +93,7 @@ A useful starting prompt (replace the placeholders):
 
 ```text
 Implement a KíLín user plugin for [task] using the supplied Python tool API
-v1, project-type JSON schema v1, and examples. Do not modify the host package.
+v1, project-type JSON schema v2, and examples. Do not modify the host package.
 Return a folder named [tool_id] with __init__.py exposing PLUGIN, any local
 modules/resources, and a separate [type-id].json. Use only public kilin.tools
 imports and the standard library unless I approve another dependency.
@@ -105,7 +105,7 @@ Failure and cancellation behavior: [what must be preserved, what to report].
 
 Use a JSON-compatible settings dataclass and explicit validators. Declare
 api_version=1 and version="0.1.0" (strict SemVer). The project-type JSON
-must also declare version="0.1.0" and schema_version=1. No network access,
+must also declare version="0.1.0" and schema_version=2. No network access,
 package installation, subprocesses or filesystem writes at import time. Do not
 introduce private host imports or dependencies on other plugins. Use safe
 workspace resource and output helpers. Do not invent evidence.

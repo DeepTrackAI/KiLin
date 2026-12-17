@@ -31,15 +31,19 @@ from kilin.project import default_project_profile
 class TestModelCatalog(unittest.TestCase):
     """Suggested choices must agree with KíLín's project defaults."""
 
-    def test_thinking_probe_has_declared_gui_dependencies(self) -> None:
-        """Keep template rendering available in both desktop extras."""
+    def test_thinking_probe_has_declared_core_dependency(self) -> None:
+        """Keep template rendering available without desktop extras."""
 
         manifest = Path(__file__).resolve().parents[3] / "pyproject.toml"
         with manifest.open("rb") as stream:
-            extras = tomllib.load(stream)["project"]["optional-dependencies"]
-        for name in ("gui", "app"):
+            project = tomllib.load(stream)["project"]
+        self.assertIn("jinja2==3.1.6", project["dependencies"])
+        for name, requirements in project["optional-dependencies"].items():
             with self.subTest(extra=name):
-                self.assertIn("jinja2==3.1.6", extras[name])
+                self.assertFalse(any(
+                    item.lower().startswith("jinja2")
+                    for item in requirements
+                ))
 
     @patch("kilin.gui.model_catalog.version")
     def test_backend_packages_are_checked_separately(

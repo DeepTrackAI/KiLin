@@ -95,13 +95,22 @@ class TestModelCallSettings(unittest.TestCase):
             "find_passages", "generate_paper_summary", "writing_check",
             "project_summary",
         }
+        no_policy = {"assistant_guide", "project_inventory", "scan_and_list"}
         self.assertEqual(len(registered_tools()), 15)
         for name, tool in registered_tools().items():
             with self.subTest(tool=name):
                 config = importlib.import_module(
                     f"kilin.tools.{name}._configuration"
                 )
-                self.assertEqual(tool.model_calls, config.MODEL_CALLS)
+                if name in no_policy:
+                    self.assertFalse(hasattr(config, "MODEL_CALLS"))
+                    self.assertNotIn("MODEL_CALLS", config.__all__)
+                    self.assertNotIn("MODEL_CALLS", tool.internal_defaults)
+                    self.assertIsNone(tool.model_calls.thinking_override())
+                else:
+                    self.assertIn("MODEL_CALLS", tool.internal_defaults)
+                    self.assertIn("MODEL_CALLS", config.__all__)
+                    self.assertEqual(tool.model_calls, config.MODEL_CALLS)
                 expected = (
                     ModelCallSettings("off") if name in off else
                     ModelCallSettings()

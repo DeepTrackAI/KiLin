@@ -155,7 +155,7 @@ from kilin.project import (
     open_project,
 )
 from kilin.project_layout import validate_project_sources
-from kilin.repository import scan_repository
+from kilin.repository import _source_access_error, scan_repository
 from kilin.source_manifest import (
     SourceLifecycleResult, _reconcile_source_operation,
 )
@@ -163,6 +163,12 @@ from kilin.repository_reason_codes import (
     SELECTION_REASON_EMPTY_FILE,
     SELECTION_REASON_FILE_TOO_LARGE,
     SELECTION_REASON_FILE_TYPE_NOT_SELECTED,
+    SELECTION_REASON_INSPECTION_FAILED,
+    SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
+)
+from kilin.sources.sources import (
+    _has_source_adapter,
+    _unsupported_format_reason,
 )
 from kilin._trace_project import ProjectTraceSequence
 from kilin.conversation_ownership import ConversationFileLock
@@ -502,7 +508,8 @@ def add_project_sources(
 
 
 def preview_project_sources(
-    project: QAProject, source_paths: Sequence[str | Path]
+    project: QAProject, source_paths: Sequence[str | Path], *,
+    _skip_unreadable: bool = False,
 ) -> dict[str, list]:
     """Preview cumulative source imports without modifying the workspace.
 
@@ -512,6 +519,10 @@ def preview_project_sources(
         Opened project with a managed ``sources/`` directory.
     source_paths: Sequence[str | pathlib.Path]
         Candidate direct files and folders, in user-selected order.
+    _skip_unreadable: bool, optional
+        Internal GUI policy: leave inaccessible selections out of a mixed
+        batch, while retaining strict ownership and destination checks.
+        Defaults to False.
 
     Returns
     -------
@@ -533,7 +544,8 @@ def preview_project_sources(
     -----
     The plan shares destination allocation and profile limits with the core
     importer, but does not reserve paths. Copying revalidates these rules.
-    Explicit files bypass directory extension and protected-name filters.
+    Explicit files bypass directory extension and protected-name filters,
+    but must have an installed adapter or contain plain UTF-8 text.
 
     """
 
@@ -547,73 +559,101 @@ def preview_project_sources(
         SELECTION_REASON_FILE_TYPE_NOT_SELECTED,
         SELECTION_REASON_FILE_TOO_LARGE,
         SELECTION_REASON_EMPTY_FILE,
+        SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
     }
     plan: dict[str, list] = {
         "add": [], "sources": [], "files": [], "skipped": []
     }
     seen: set[Path] = set()
     paths = []
+    unavailable = []
     for value in source_paths:
         if not isinstance(value, (str, Path)) or not str(value).strip():
             raise ValueError("Choose source files or folders.")
-        requested = Path(value).expanduser()
-        if requested.is_symlink():
-            raise ValueError(f"Do not add a symbolic link: {requested}")
-        source = requested.resolve(strict=True)
-        if not source.is_file() and not source.is_dir():
-            raise ValueError(f"Choose a regular file or folder: {source}")
-        if source in seen:
-            continue
-        seen.add(source)
-        if (source == root or source.is_relative_to(root)) and not any(
-            source.is_relative_to(root / folder)
-            and source != root / folder
-            for folder in _COPYABLE_WORKSPACE_FOLDERS
-        ):
-            raise ValueError("Do not add the workspace as its own source.")
-        kind = "file" if source.is_file() else "folder"
-        record = imported.get(str(source))
-        if record is not None and record["kind"] != kind:
-            raise ValueError(f"Original source kind changed: {source}")
-        if source.is_file():
-            size = source.stat().st_size
-            if not _eligible_file_size(source, project.profile.max_file_bytes):
-                plan["files"].append({
-                    "path": source.name,
-                    "reason_code": (
-                        SELECTION_REASON_EMPTY_FILE if size == 0
-                        else SELECTION_REASON_FILE_TOO_LARGE
-                    ),
-                })
+        try:
+            requested = Path(value).expanduser()
+            if requested.is_symlink():
+                raise ValueError(f"Do not add a symbolic link: {requested}")
+            source = requested.resolve(strict=True)
+            if not source.is_file() and not source.is_dir():
+                raise ValueError(f"Choose a regular file or folder: {source}")
+            if source in seen:
                 continue
-            files = [source.name]
-            selected = 1
-        else:
-            excluded = (
-                (root.relative_to(source).as_posix(),)
-                if root.is_relative_to(source) else ()
-            )
-            report = scan_repository(
-                source,
-                extensions=project.profile.extensions,
-                max_file_bytes=project.profile.max_file_bytes,
-                exclude_paths=excluded,
-            )
-            if not report["complete"]:
-                raise ValueError(
-                    f"Could not completely scan source folder: {source}"
+            seen.add(source)
+            if (source == root or source.is_relative_to(root)) and not any(
+                source.is_relative_to(root / folder)
+                and source != root / folder
+                for folder in _COPYABLE_WORKSPACE_FOLDERS
+            ):
+                raise ValueError("Do not add the workspace as its own source.")
+            kind = "file" if source.is_file() else "folder"
+            record = imported.get(str(source))
+            if record is not None and record["kind"] != kind:
+                raise ValueError(f"Original source kind changed: {source}")
+            if source.is_file():
+                size = source.stat().st_size
+                if not _eligible_file_size(
+                    source, project.profile.max_file_bytes,
+                ):
+                    plan["files"].append({
+                        "path": source.name,
+                        "reason_code": (
+                            SELECTION_REASON_EMPTY_FILE if size == 0
+                            else SELECTION_REASON_FILE_TOO_LARGE
+                        ),
+                    })
+                    continue
+                if _skip_unreadable:
+                    with source.open("rb") as stream:
+                        stream.read(1)
+                reason = _unsupported_format_reason(source)
+                if reason is not None:
+                    plan["files"].append({
+                        "path": source.name,
+                        "reason_code": (
+                            SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+                        ),
+                    })
+                    continue
+                files = [source.name]
+                selected = 1
+            else:
+                excluded = (
+                    (root.relative_to(source).as_posix(),)
+                    if root.is_relative_to(source) else ()
                 )
-            plan["files"].extend({
-                "path": f"{source.name}/{row['path']}",
-                "reason_code": row["reason_code"],
-            } for row in report["entries"] if (
-                row["kind"] == "file" and row["reason_code"] in shown
-            ))
-            files = report["selected_files"]
-            selected = len(files)
-            if not selected:
-                plan["skipped"].append(str(value))
-                continue
+                report = scan_repository(
+                    source,
+                    extensions=project.profile.extensions,
+                    max_file_bytes=project.profile.max_file_bytes,
+                    exclude_paths=excluded,
+                )
+                if not report["complete"]:
+                    raise ValueError(
+                        f"Could not completely scan source folder: {source}"
+                    )
+                report = _filter_source_formats(report)
+                plan["files"].extend({
+                    "path": f"{source.name}/{row['path']}",
+                    "reason_code": row["reason_code"],
+                } for row in report["entries"] if (
+                    row["kind"] == "file" and row["reason_code"] in shown
+                ))
+                files = report["selected_files"]
+                selected = len(files)
+                if not selected:
+                    plan["skipped"].append(str(value))
+                    continue
+        except OSError as error:
+            if not _skip_unreadable or not _source_access_error(error):
+                raise
+            unavailable.append((str(value), error))
+            plan["files"].append({
+                "path": str(value),
+                "reason_code": SELECTION_REASON_INSPECTION_FAILED,
+                "reason": str(error),
+            })
+            continue
         if record is None:
             name = _unique_name(
                 source, used, root / PROJECT_SOURCES_DIRECTORY
@@ -632,6 +672,10 @@ def preview_project_sources(
             "state": state,
         })
         plan["sources"].append(str(value))
+    if unavailable and not plan["sources"]:
+        raise unavailable[0][1]
+    if unavailable:
+        plan["unreadable"] = [value for value, _ in unavailable]
     _validate_import_paths(
         root / PROJECT_SOURCES_DIRECTORY, records, paths, reserved=used,
     )
@@ -1072,6 +1116,76 @@ def _eligible_file_size(source: Path, max_file_bytes: int) -> bool:
     return 0 < source.stat().st_size <= max_file_bytes
 
 
+def _filter_source_formats(
+    report: dict[str, object], *, _retain_unreadable: bool = False,
+) -> dict[str, object]:
+    """Exclude selected binary files that have no source extension adapter.
+
+    Parameters
+    ----------
+    report: dict[str, object]
+        Repository scan with the final candidate selection, including any
+        explicit imports and retained versions.
+    _retain_unreadable: bool, optional
+        Preserve safe selected files with inaccessible content for project
+        inventory and indexing. Defaults to False for strict previews.
+
+    Returns
+    -------
+    dict[str, object]
+        Scan report with unsupported paths marked skipped and removed from
+        the selected paths and byte count. The input is not modified.
+
+    Notes
+    -----
+    The scanner itself remains metadata-only. Check containment before
+    reading candidate contents. Do not follow linked entries. With the
+    project policy, file-local content access failures remain selected so
+    they can be excluded from evidence without losing source ownership.
+
+    """
+
+    selected = report["selected_files"]
+    if not selected:
+        return report
+    root = Path(report["repository"]).resolve(strict=True)
+    excluded = {}
+    for name in selected:
+        relative = canonical_path(name)
+        target = root / relative
+        # Installed adapters need no content probe. In particular, do not
+        # repeat PDF extraction or read ordinary code at each source view.
+        if _has_source_adapter(target):
+            continue
+        if (not _is_regular_snapshot(root, relative)
+                or not target.resolve(strict=True).is_relative_to(root)):
+            raise ValueError(f"Unsafe or missing selected source: {name!r}.")
+        try:
+            reason = _unsupported_format_reason(target)
+        except OSError as error:
+            if not _retain_unreadable or not _source_access_error(error):
+                raise
+            continue
+        if reason is not None:
+            excluded[name] = reason
+    if not excluded:
+        return report
+    rows = [
+        {**row, "status": "skipped",
+         "reason_code": SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
+         "reason": excluded[row["path"]]}
+        if row["path"] in excluded else row
+        for row in report["entries"]
+    ]
+    return {
+        **report,
+        "entries": rows,
+        "selected_files": [name for name in selected if name not in excluded],
+        "selected_bytes": sum(int(row["size_bytes"]) for row in rows
+                              if row["status"] == "selected"),
+    }
+
+
 def _selected_source_files(
     source: Path,
     project: QAProject,
@@ -1112,7 +1226,9 @@ def _selected_source_files(
     -----
     The directory path applies scan_repository rules and excludes a nested
     workspace. Explicitly selected files bypass extension and protected-name
-    selection filters but retain size and containment safeguards.
+    selection filters but retain size, containment and format safeguards.
+    Explicitly requested unsupported files are rejected before copying;
+    default directory selections omit them.
 
     """
 
@@ -1126,6 +1242,9 @@ def _selected_source_files(
             raise ValueError(
                 f"File is empty or exceeds the size limit: {source}"
             )
+        reason = _unsupported_format_reason(source)
+        if reason is not None:
+            raise ValueError(f"{reason}: {source}")
         return [canonical_path(source.name)]
 
     excludes: tuple[str, ...] = ()
@@ -1139,8 +1258,16 @@ def _selected_source_files(
     )
     if not report["complete"]:
         raise ValueError(f"Could not completely scan source folder: {source}")
+    report = _filter_source_formats(report)
     selected = report["selected_files"]
     if selected_files is not None:
+        unsupported = [
+            row["path"] for row in report["entries"]
+            if row["reason_code"] == SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+            and row["path"] in selected_files
+        ]
+        if unsupported:
+            raise ValueError(f"Unsupported source format: {unsupported}")
         requested = set(selected_files)
         if not requested or not requested.issubset(set(selected)):
             raise ValueError(f"Invalid file selection: {source}")
@@ -1308,11 +1435,11 @@ def _is_regular_snapshot(destination: Path, relative: str) -> bool:
     """
 
     path = destination / relative
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or path.is_junction() or not path.is_file():
         return False
     parent = path.parent
     while parent != destination:
-        if parent.is_symlink():
+        if parent.is_symlink() or parent.is_junction():
             return False
         parent = parent.parent
     return True
@@ -2154,6 +2281,10 @@ def sync_project_sources(
                 f"Source is empty or exceeds the file-size limit: {source}"
             )
         if action in ("import", "replace", "keep_both"):
+            if _regular_original(source):
+                reason = _unsupported_format_reason(source)
+                if reason is not None:
+                    raise ValueError(f"{reason}: {source}")
             canonical_path(relative)
             paths.append(copy.relative_to(project.source).as_posix())
             if action == "keep_both" and not _same_contents(source, copy):
@@ -2642,6 +2773,7 @@ def _differences(
                 and _eligible_file_size(
                     original, project.profile.max_file_bytes
                 )
+                and _unsupported_format_reason(original) is None
             ):
                 group = (
                     "changed" if _is_regular_snapshot(
@@ -2666,6 +2798,7 @@ def _differences(
                 raise OSError(
                     f"Could not completely scan source folder: {original}"
                 )
+            report = _filter_source_formats(report)
             tracked = set(record["files"])
             for relative in report["selected_files"]:
                 if relative not in tracked:
@@ -2712,7 +2845,9 @@ def include_explicit_imports(
     normal extension and protected-name rules. Folder imports retain the
     ordinary scanner policy. Unrecorded files in the reserved version folder
     are never selected. File-size and symlink restrictions still apply, and
-    an unsupported format may fail during text extraction.
+    files without an adapter must contain plain UTF-8 text. Unsupported
+    snapshots remain on disk and in ownership records, but are marked
+    skipped. Inaccessible content remains selected for index diagnostics.
 
     """
 
@@ -2720,7 +2855,7 @@ def include_explicit_imports(
     managed = root / PROJECT_SOURCES_DIRECTORY
     records = _source_records(root, allow_mirror=True)
     if not (root / "sources.json").exists():
-        return report
+        return _filter_source_formats(report, _retain_unreadable=True)
     rows = report.get("entries")
     if not isinstance(rows, list):
         raise ValueError("Invalid project source scan report.")
@@ -2772,7 +2907,7 @@ def include_explicit_imports(
             }
             selected.add(path)
     rows = [indexed[name] for name in sorted(indexed)]
-    return {
+    return _filter_source_formats({
         **report,
         "entries": rows,
         "selected_files": sorted(selected),
@@ -2780,4 +2915,4 @@ def include_explicit_imports(
             int(row["size_bytes"]) for row in rows
             if row["status"] == "selected"
         ),
-    }
+    }, _retain_unreadable=True)

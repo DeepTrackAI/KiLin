@@ -60,6 +60,10 @@ const expandedFolders = new Set();
 const collapsedWorkspaceFolders = new Set();
 // Paths shown in the workspace tree, to warn before replacing files.
 let workspacePaths = new Set();
+let skippedSourceFormats = new Set();
+let sourceReadFailures = [];
+// Local-resource status and diagnostics from the accepted index generation.
+let pdfOcrStatus = { available: false, selected_pdf_count: 0, diagnostics: [] };
 // The user's last show/hide choice for the side panels; null before any.
 let sidePanelChoice = null;
 // The Settings tab shown when Settings open; kept while KíLín runs.
@@ -124,6 +128,7 @@ let applyingSourceCards = false;
 let downloadingModel = null;
 let selectedTurn = null;
 let activeReference = null;
+let referenceRequestId = 0;
 let installedBackends = {};
 let requiredModels = [];
 let readinessEnvironmentReady = false;
@@ -504,13 +509,28 @@ function makeReorderable(row, id, ids, save) {
 }
 
 /**
+ * Sort by the displayed title, ignoring case and treating numbers naturally.
+ * Equal titles retain their input order (normally most recent first).
+ *
+ * @param items Items in their default order.
+ * @param nameOf Returns an item's displayed title.
+ * @returns New list of the same items.
+ */
+function alphabeticalOrder(items, nameOf = (item) => item.name) {
+  const collator = new Intl.Collator(undefined, {
+    sensitivity: "accent", numeric: true,
+  });
+  return [...items].sort((a, b) => collator.compare(nameOf(a), nameOf(b)));
+}
+
+/**
  * Order the projects for the left panel.
  *
  * @param projects Saved projects ordered by recent use.
  * @param current Folder of the open project, listed first when it is not
  *   among the saved projects.
  * @param currentType Project type of the open project.
- * @param mode "updated" keeps recent use; "manual" uses ``saved``.
+ * @param mode "updated", "alphabetical", or "manual" (uses ``saved``).
  * @param saved Project folders in the user's dragged order.
  * @returns New list of projects to show.
  */
@@ -518,6 +538,7 @@ function sidebarProjectOrder(projects, current, currentType = "", mode = "update
   const listed = !current || projects.some((project) => project.project === current)
     ? [...projects]
     : [{ project: current, name: current.split(/[\\/]/).pop(), type_id: currentType }, ...projects];
+  if (mode === "alphabetical") return alphabeticalOrder(listed);
   return mode === "manual" ? manualOrder(listed, (project) => project.project, saved) : listed;
 }
 
@@ -525,21 +546,21 @@ function sidebarProjectOrder(projects, current, currentType = "", mode = "update
  * Order the conversations for the left panel.
  *
  * @param items Conversation records with ``updated_at_utc``.
- * @param mode "updated" puts the latest change first; "manual" uses
- *   ``saved``.
+ * @param mode "updated", "alphabetical", or "manual" (uses ``saved``).
  * @param saved Conversation identifiers in the user's dragged order.
+ * @param nameOf Returns the displayed title, including provisional titles.
  * @returns New list of conversations.
  */
-function sidebarConversationOrder(items, mode = "updated", saved = []) {
+function sidebarConversationOrder(items, mode = "updated", saved = [], nameOf = (item) => item.name) {
   const recent = [...items].sort((a, b) =>
     (Date.parse(b.updated_at_utc) || 0) - (Date.parse(a.updated_at_utc) || 0));
+  if (mode === "alphabetical") return alphabeticalOrder(recent, nameOf);
   return mode === "manual" ? manualOrder(recent, (item) => item.conversation_id, saved) : recent;
 }
 
 /**
- * List the most recent projects in the left panel, each with its type, the
- * open one highlighted; clicking another one switches to it, and More shows
- * the rest.
+ * List projects in the left panel, each with its type, with the open
+ * project highlighted. Clicking another project switches to it.
  *
  * @param projects Saved projects ordered by recent use.
  * @param current Folder of the open project.
@@ -551,7 +572,7 @@ function renderSidebarProjects(projects, current) {
   const ordered = sidebarProjectOrder(
     projects, current, activeProjectTypeId, mode, sidebarPref("projects-order", []));
   const ids = ordered.map((project) => project.project);
-  // Five projects show; the list scrolls for the rest (see styles.css).
+  // The list scrolls within its available height (see styles.css).
   for (const project of ordered) {
     const row = document.createElement("div");
     row.className = "project-row";
@@ -641,8 +662,8 @@ function renameProjectInSidebar(button, project) {
 }
 
 /**
- * Show the ⋯ menu of a left-panel section: sort by last update, or in the
- * user's own dragged order.
+ * Show the ⋯ menu of a left-panel section: sort by last update, title,
+ * or the user's own dragged order.
  *
  * @param anchor The ⋯ button.
  * @param section "projects" or "conversations".
@@ -653,7 +674,11 @@ function showSidebarSortMenu(anchor, section, refresh) {
   const heading = document.createElement("div");
   heading.className = "menu-heading";
   heading.textContent = "Sort by";
-  const options = [["updated", "Last updated"], ["manual", "Manual order"]].map(([value, label]) => {
+  const options = [
+    ["updated", "Last updated"],
+    ["alphabetical", "Alphabetical (A–Z)"],
+    ["manual", "Manual order"],
+  ].map(([value, label]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.setAttribute("role", "menuitemradio");
@@ -675,9 +700,12 @@ function showSidebarSortMenu(anchor, section, refresh) {
   sourceMenu.replaceChildren(heading, ...options);
   sourceMenu.classList.remove("hidden");
   const box = anchor.getBoundingClientRect();
-  const { width } = sourceMenu.getBoundingClientRect();
+  const { width, height } = sourceMenu.getBoundingClientRect();
   sourceMenu.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
-  sourceMenu.style.top = `${box.bottom + 4}px`;
+  // A low conversation header may need its menu above the anchor.
+  const top = box.bottom + 4;
+  sourceMenu.style.top = `${top + height <= window.innerHeight - 8
+    ? top : Math.max(8, box.top - height - 4)}px`;
 }
 
 /**
@@ -723,11 +751,67 @@ function projectFileTypes() {
  */
 function previewSources() {
   if (bridge && profile && selectedSources.length) {
+    clearError();
     setBusy(true, "Scanning selected sources…");
     bridge.previewSources(
       JSON.stringify(selectedSources), JSON.stringify(projectFileTypes()),
       Number(byId("max-file-bytes").value), "",
     );
+  }
+}
+
+/**
+ * Discard only failed or unvalidated roots after a source preview.
+ *
+ * @param failed Backend failure rows indexed by the requested selection.
+ * @param rejected Whether the complete preview was rejected.
+ */
+function discardFailedPreview(failed, rejected = false) {
+  const indices = new Set(failed.map((item) => item.index));
+  for (let index = selectedSources.length - 1; index >= 0; index--) {
+    const path = selectedSources[index];
+    if (!indices.has(index) && (!rejected || previewRoots.has(path))) continue;
+    selectedSources.splice(index, 1);
+    previewRoots.delete(path);
+    previewSkipped.delete(path);
+    checkedFiles.delete(path);
+  }
+}
+
+/**
+ * Accept a successful or partial source preview without losing old checks.
+ *
+ * @param data The preview event containing ordered roots and failures.
+ */
+function receiveSourcePreview(data) {
+  const failed = data.failed_sources || [];
+  discardFailedPreview(failed);
+  data.roots.forEach((root, index) => {
+    const original = selectedSources[index];
+    const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
+    selectedSources[index] = root.path;
+    if (original !== root.path) {
+      previewRoots.delete(original);
+      previewSkipped.delete(original);
+      checkedFiles.delete(original);
+    }
+    previewRoots.set(root.path, root.files);
+    previewSkipped.set(root.path, root.skipped || []);
+    const offered = [
+      ...root.files,
+      ...(root.skipped || []).filter((item) => isOversizedSkippedFile(item)).map((item) => item.path),
+    ];
+    checkedFiles.set(
+      root.path,
+      previous ? new Set(offered.filter((file) => previous.has(file))) : new Set(root.files),
+    );
+  });
+  renderPreview();
+  setBusy(false);
+  if (failed.length) {
+    showError("Could not inspect selected sources: " + failed.map((item) => `${item.path}: ${item.message}`).join("; "));
+  } else {
+    clearError();
   }
 }
 
@@ -3027,6 +3111,9 @@ function indexingEdits() {
     max_tokens: Number(byId("max-tokens").value),
     overlap_tokens: Number(byId("overlap-tokens").value),
   };
+  if (profile.ocr_mode && pdfOcrApplies(extensions)) {
+    values.ocr_mode = byId("pdf-ocr-mode").value;
+  }
   const same = (key, value) => (key === "extensions"
     ? JSON.stringify([...value].sort()) === JSON.stringify([...profile[key]].sort())
     : value === profile[key]);
@@ -3044,6 +3131,9 @@ function indexingProblem() {
   if (!Number.isInteger(target) || target < 1) return "Target chunk tokens must be a whole number of at least 1.";
   if (!Number.isInteger(most) || most < target) return "Maximum chunk tokens must be at least the target.";
   if (!Number.isInteger(overlap) || overlap < 0 || overlap >= target) return "Overlap tokens must be below the target.";
+  if (profile?.ocr_mode && pdfOcrApplies() && byId("pdf-ocr-mode").value === "force" && !pdfOcrStatus.available) {
+    return "Always use OCR requires a working local OCR runtime. Repair the KíLín installation or choose Automatic or Disabled.";
+  }
   return "";
 }
 
@@ -3188,6 +3278,7 @@ function showSettings(data) {
   }
   selectionReasonCodes = data.selection_reason_codes;
   profile = data.profile;
+  if (data.pdf_ocr) pdfOcrStatus = data.pdf_ocr;
   savedLLMOverrides = data.llm_settings || {};
   savedLevels = data.effort_levels || {};
   defaultLevels = data.default_effort_levels || defaultLevels;
@@ -3237,12 +3328,103 @@ function showSettings(data) {
 }
 
 /**
+ * Is PDF extraction relevant to the effective source-selection policy?
+ * Direct imports may be accepted outside the profile's ordinary suffixes.
+ * @param extensions Effective edited suffixes, or null to derive them.
+ * @returns Whether to offer project-level PDF processing controls.
+ */
+function pdfOcrApplies(extensions = null) {
+  if (!profile) return false;
+  const accepted = extensions ?? (ready
+    ? [...profile.extensions.filter((suffix) => supportedExtensions.has(suffix)), ...fileTypes()]
+    : projectFileTypes());
+  return accepted.includes(".pdf") || (ready && pdfOcrStatus.selected_pdf_count > 0);
+}
+
+/**
+ * Show local PDF resources and page outcomes without initiating extraction.
+ */
+function showPdfOcrFields() {
+  const applicable = pdfOcrApplies();
+  byId("pdf-ocr-settings").classList.toggle("hidden", !applicable);
+  if (!applicable) return;
+  const mode = byId("pdf-ocr-mode").value;
+  byId("pdf-ocr-description").textContent = {
+    auto: "Recognize scanned pages when needed; keep usable native text.",
+    off: "Extract native selectable text only.",
+    force: "Recognize every PDF page. This can be slower and less accurate than native text extraction.",
+  }[mode] || "";
+  const indexedOcr = ready && profile.ocr_mode !== "off";
+  const diagnostics = indexedOcr ? (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []) : [];
+  const environment = indexedOcr ? (pdfOcrStatus.environment_diagnostics || []) : [];
+  const missing = indexedOcr ? (pdfOcrStatus.missing_cache_count || 0) : 0;
+  const attention = diagnostics.filter((page) => page.severity !== "info").length;
+  const informational = diagnostics.length - attention;
+  const affected = environment.reduce((count, issue) => count + issue.page_count, 0);
+  byId("pdf-ocr-availability").textContent = environment.length
+    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín, then refresh sources."
+    : pdfOcrStatus.available
+      ? "Local OCR resources available · RapidOCR, CPU"
+      : "Local OCR resources unavailable. Repair or update the KíLín installation to recognize scans.";
+  byId("pdf-ocr-summary").textContent = indexedOcr
+    ? `Current index: ${pdfOcrStatus.recognized_pages || 0} pages recognized in ${pdfOcrStatus.recognized_documents || 0} PDFs.`
+      + (affected ? ` ${affected} pages could not be assessed or recognized because of runtime failures.` : "")
+      + (attention ? ` ${attention} pages have extraction warnings or errors.` : "")
+      + (informational ? ` ${informational} pages produced no recognized text; inspect them if text was expected.` : "")
+      + (missing ? ` Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "")
+    : "";
+  const list = byId("pdf-ocr-diagnostics");
+  list.replaceChildren();
+  byId("pdf-ocr-details").classList.toggle("hidden", !diagnostics.length && !environment.length);
+  // Report shared runtime failures once, retaining the affected physical
+  // page numbers. Bound both the source list and individual page list.
+  for (const issue of environment.slice(0, 10)) {
+    const item = document.createElement("li");
+    item.textContent = `Runtime error: ${issue.message} (${issue.page_count} affected pages in ${issue.sources.length} PDFs).`;
+    list.append(item);
+    for (const source of issue.sources.slice(0, 20)) {
+      const affectedSource = document.createElement("li");
+      affectedSource.textContent = `${source.path} · Pages ${source.pages.slice(0, 20).join(", ")}`
+        + (source.pages.length > 20 ? ` (+${source.pages.length - 20} more)` : "");
+      list.append(affectedSource);
+    }
+    if (issue.sources.length > 20) {
+      const more = document.createElement("li");
+      more.textContent = `${issue.sources.length - 20} further affected PDFs (see the source-text cache or indexing trace).`;
+      list.append(more);
+    }
+  }
+  if (environment.length > 10) {
+    const more = document.createElement("li");
+    more.textContent = `${environment.length - 10} further runtime errors (see the source-text cache or indexing trace).`;
+    list.append(more);
+  }
+  // Keep page-specific diagnostic details compact, showing warnings first.
+  const ordered = [...diagnostics].sort((a, b) => Number(a.severity === "info") - Number(b.severity === "info"));
+  for (const diagnostic of ordered.slice(0, 50)) {
+    const item = document.createElement("li");
+    const severity = {info: "Info", warning: "Warning", error: "Error"}[diagnostic.severity] || "Warning";
+    item.textContent = `${diagnostic.path} · Page ${diagnostic.page}: ${severity}: ${diagnostic.message}`;
+    list.append(item);
+  }
+  if (diagnostics.length > 50) {
+    const item = document.createElement("li");
+    item.textContent = `${diagnostics.length - 50} further page diagnostics (see the source-text cache or indexing trace).`;
+    list.append(item);
+  }
+}
+
+/**
  * Show the profile's indexing settings in the Indexing tab.
  */
 function showIndexingFields() {
   byId("extensions").value = profile.extensions.filter((extension) => !supportedExtensions.has(extension)).join(", ");
   for (const key of ["max_file_bytes", "target_tokens", "max_tokens", "overlap_tokens"]) {
     byId(key.replaceAll("_", "-")).value = profile[key] ?? "";
+  }
+  if (profile.ocr_mode) {
+    byId("pdf-ocr-mode").value = profile.ocr_mode;
+    showPdfOcrFields();
   }
   showIndexingCapabilities();
   showMemoryPolicy();
@@ -3269,6 +3451,7 @@ function collectSettings() {
     embedding_mlx: profile.embedding_mlx, embedding_torch: profile.embedding_torch,
     query_format: byId("query-format").value,
     extensions: projectFileTypes(),
+    ocr_mode: byId("pdf-ocr-mode").value,
     max_file_bytes: selectedFileSizeLimit(),
     target_tokens: Number(byId("target-tokens").value),
     max_tokens: Number(byId("max-tokens").value),
@@ -3633,16 +3816,15 @@ function newProjectAnswerSettings() {
 /**
  * Tell whether the workspace tree shows a file.
  *
- * The core keeps a lock file next to each open conversation, so that only
- * one window writes it, and macOS adds .DS_Store files to folders it shows
- * in Finder. Neither is the user's file, so both are hidden.
+ * Hide dot-prefixed files and directories, including all their descendants.
+ * Conversation lock files under logs/ are also hidden, even if not
+ * dot-prefixed. The backend inventory is not changed.
  *
- * @param path Workspace-relative file path reported by the backend.
- * @returns False for a conversation lock under logs/ or a .DS_Store file,
- *   true otherwise.
+ * @param path Workspace-relative file or directory path from the backend.
+ * @returns True for a visible workspace entry, false otherwise.
  */
 function shownInWorkspace(path) {
-  if (path.split("/").pop() === ".DS_Store") return false;
+  if (path.split("/").some((part) => part.startsWith("."))) return false;
   return !(path.startsWith("logs/") && path.endsWith(".json.lock"));
 }
 
@@ -3655,14 +3837,56 @@ function renderWorkspace(paths) {
   workspacePaths = new Set(paths);
   const host = byId("workspace-tree");
   host.replaceChildren();
-  // The core lists every file; the tree leaves out conversation locks.
+  // Keep the full inventory for file operations; filter only the tree.
   const root = fileTree(paths.filter(shownInWorkspace));
+  const reasons = Object.fromEntries([...skippedSourceFormats].map(
+    (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
+  ));
+  const failures = typeof sourceReadFailures === "undefined" ? [] : sourceReadFailures;
+  for (const failure of failures) {
+    reasons[`sources/${failure.path}`] = `Not indexed · ${failure.message}`;
+  }
+  if (typeof sourceReadFailures !== "undefined") {
+    const unavailable = byId("source-read-warning");
+    unavailable.classList.toggle("hidden", !failures.length);
+    unavailable.textContent = failures.length
+      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Refresh sources after correcting the files.` : "";
+  }
+  const diagnostics = (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []).filter((page) => page.severity !== "info");
+  const environment = pdfOcrStatus.environment_diagnostics || [];
+  const missing = pdfOcrStatus.missing_cache_count || 0;
+  const counts = new Map();
+  for (const page of diagnostics) {
+    counts.set(page.path, (counts.get(page.path) || 0) + 1);
+  }
+  for (const [path, count] of counts) {
+    reasons[`sources/${path}`] = `OCR · ${count} page${count === 1 ? " needs" : "s need"} attention`;
+  }
+  const affected = new Set();
+  for (const issue of environment) {
+    for (const source of issue.sources) affected.add(source.path);
+  }
+  for (const path of affected) {
+    const key = `sources/${path}`;
+    reasons[key] = "OCR incomplete · runtime error" + (counts.has(path)
+      ? `; ${counts.get(path)} other page issue${counts.get(path) === 1 ? "" : "s"}` : "");
+  }
+  const warning = byId("pdf-ocr-warning");
+  const hidden = !environment.length && !diagnostics.length && !missing;
+  warning.classList.toggle("hidden", hidden);
+  byId("pdf-ocr-open-details").classList.toggle("hidden", hidden);
+  const affectedPages = environment.reduce((count, issue) => count + issue.page_count, 0);
+  warning.textContent = (affectedPages
+    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín, then refresh sources. ` : "")
+    + (diagnostics.length
+      ? `PDF OCR: ${diagnostics.length} page${diagnostics.length === 1 ? " needs" : "s need"} attention in ${counts.size} PDF${counts.size === 1 ? "" : "s"}. ` : "")
+    + (missing ? `Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "");
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
     const files = allFiles(node);
     // Plain rows: the delete button added below must not act as a label's
     // control, or clicking a file's name would also ask to delete it.
-    const item = branch(name, node, files, new Set(), 0, null, {}, false);
+    const item = branch(name, node, files, new Set(), 0, null, reasons, false);
     // Sources and outputs start open; the other folders stay folded.
     const key = `${name}|${files[0] || name}`;
     const startsOpen = name === "sources" || name === "outputs";
@@ -4402,6 +4626,8 @@ function sourceAddSummary(check) {
 function sourceAddReason(file) {
   if (file.reason_code === selectionReasonCodes?.FILE_TOO_LARGE) return "Too large";
   if (file.reason_code === selectionReasonCodes?.EMPTY_FILE) return "Empty file";
+  if (file.reason_code === selectionReasonCodes?.UNSUPPORTED_SOURCE_FORMAT) return "Unsupported source format";
+  if (file.reason_code === selectionReasonCodes?.INSPECTION_FAILED) return file.reason || "Cannot access source";
   return "File type not included";
 }
 
@@ -4554,7 +4780,7 @@ function updateSendButton() {
 function setBusy(value, message = "") {
   busy = value;
   byId("backend").disabled = ready || value;
-  for (const id of ["chat-model", "embedding-model", "query-format"]) byId(id).disabled = value;
+  for (const id of ["chat-model", "embedding-model", "query-format", "pdf-ocr-mode"]) byId(id).disabled = value;
   // Closing Settings is independent of new-project readiness.
   showSetupLock();
   byId("conversation-name").contentEditable = String(!value);
@@ -4759,18 +4985,24 @@ function makeSourcePreview() {
 }
 
 /**
- * Toggle a citation preview or request its source lines from the engine.
+ * Toggle a citation preview or request it from the read-only worker.
  *
  * @param item Conversation article containing the answer.
  * @param source Evidence record carrying a citation number and provenance.
  * @param button Reference button whose active state is updated.
  * @param holder Container in which to place the preview.
+ * @param turnUuid UUID of the committed turn owning the citation.
  */
-function openReference(item, source, button, holder) {
+function openReference(item, source, button, holder, turnUuid) {
+  const conversationId = item.dataset.conversationId;
+  if (conversationId !== (reading?.id || activeConversationId)) return;
   byId("references-section").open = true;
   const turnIndex = Number(item.dataset.turnIndex);
   const citation = Number(source.citation);
-  if (activeReference?.turnIndex === turnIndex && activeReference?.citation === citation) {
+  if (activeReference?.conversationId === conversationId
+      && activeReference?.turnUuid === turnUuid
+      && activeReference?.turnIndex === turnIndex
+      && activeReference?.citation === citation) {
     clearSourcePreview();
     return;
   }
@@ -4781,13 +5013,11 @@ function openReference(item, source, button, holder) {
   holder.append(nodes.preview);
   holder.classList.add("expanded");
   button.classList.add("active");
-  activeReference = { turnIndex, citation, button, holder, ...nodes };
-  if (reading) {
-    // The engine looks up lines in the chat it has open, not this one.
-    nodes.note.textContent = "Open this chat to see the source lines.";
-    return;
-  }
-  bridge?.previewReference(turnIndex, activeReference.citation);
+  const requestId = ++referenceRequestId;
+  activeReference = { project: openProjectPath, conversationId, turnUuid,
+    turnIndex, citation, requestId, button, holder, ...nodes };
+  bridge?.previewReference(conversationId, turnUuid, turnIndex,
+    citation, requestId);
   nodes.preview.scrollIntoView({ block: "nearest" });
 }
 
@@ -4841,18 +5071,39 @@ function selectTurn(item, turn, citation = null) {
     number.textContent = String(labels.get(Number(source.citation)));
     const path = document.createElement("span");
     path.className = "reference-path";
-    path.textContent = `${source.path}:${source.start_line}-${source.end_line}`;
+    path.textContent = source.location;
     button.append(number, path);
-    button.addEventListener("click", () => openReference(item, source, button, holder));
+    button.addEventListener("click", () => openReference(
+      item, source, button, holder, turn.conversation_turn_uuid));
     holder.append(button);
     list.append(holder);
   }
   if (citation !== null) {
     const source = (turn.evidence || []).find((entry) => Number(entry.citation) === citation);
     const button = list.querySelector(`[data-citation="${citation}"]`);
-    if (source && button) openReference(item, source, button, button.parentElement);
+    if (source && button) openReference(item, source, button,
+      button.parentElement, turn.conversation_turn_uuid);
   }
 }
+/**
+ * Reject late replies, including those from an earlier click on the same
+ * citation or a different conversation with identical citation numbers.
+ *
+ * @param data Correlated preview success or error event.
+ * @returns Whether this is still the exact displayed request.
+ */
+function matchesReference(data) {
+  return Boolean(activeReference
+    && activeReference.project === openProjectPath
+    && activeReference.conversationId === (reading?.id || activeConversationId)
+    && data.project === activeReference.project
+    && data.conversation_id === activeReference.conversationId
+    && data.turn_uuid === activeReference.turnUuid
+    && data.turn_index === activeReference.turnIndex
+    && data.citation === activeReference.citation
+    && data.request_id === activeReference.requestId);
+}
+
 /**
  * Render numbered source lines only for the currently active reference.
  *
@@ -4860,11 +5111,8 @@ function selectTurn(item, turn, citation = null) {
  *   and lines.
  */
 function renderSourcePreview(data) {
-  if (!activeReference || data.turn_index !== activeReference.turnIndex
-      || data.citation !== activeReference.citation) return;
-  const location = data.page
-    ? `Page ${data.page} · lines ${data.start_line}–${data.end_line}`
-    : `Lines ${data.start_line}–${data.end_line}`;
+  if (!matchesReference(data)) return;
+  const location = data.location;
   activeReference.note.textContent = data.note
     ? `${location} · ${data.note}` : location;
   const host = activeReference.lines;
@@ -5325,8 +5573,8 @@ function mathNode(tex, source, display) {
  * Render model text as Markdown using DOM nodes only, never HTML parsing.
  *
  * Supports headings, paragraphs, bullet and numbered lists, block quotes,
- * fenced code, rules, tables, and inline bold, italics, and code. Plain
- * text simply becomes paragraphs.
+ * fenced code, rules, tables, and inline bold, italics, code and explicit
+ * line breaks. Plain text simply becomes paragraphs.
  *
  * @param host Element that receives the blocks.
  * @param text Model output without thinking text.
@@ -5468,8 +5716,8 @@ function renderMarkdown(host, text, linkCitation = null) {
 // external https links such as [text](https://…), citation markers such as
 // [1] or [2, 3], and maths: $$…$$, \(…\), or $…$ with no space just inside,
 // so prices such as "$5 and $10" stay text. Groups: 1 code, 2 bold,
-// 3 italics, 4 link, 5 citation, 6 maths.
-const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))/g;
+// 3 italics, 4 link, 5 citation, 6 maths, 7 explicit line break.
+const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))|((?<!\\)<[bB][rR][ \t]*\/?>)/g;
 
 /**
  * Render escaped inline Markdown and optionally link evidence citations.
@@ -5522,6 +5770,9 @@ function appendInlineMarkdown(element, text, linkCitation) {
       } else {
         element.append(match[4]);
       }
+    } else if (match[7]) {
+      // Recognize only the attribute-free break tag, never arbitrary HTML.
+      element.append(before, document.createElement("br"));
     } else {
       const link = linkCitation ? linkCitation(match[5]) : null;
       // A linked citation sits right after its claim.
@@ -6218,7 +6469,13 @@ function renderConversations(data) {
   let activeEmpty = false;
   const mode = sidebarPref("conversations-sort", "updated");
   const orderKey = `conversations-order:${openProjectPath}`;
-  const ordered = sidebarConversationOrder(data.conversations || [], mode, sidebarPref(orderKey, []));
+  // Until the generated title arrives, use the question for display and sort.
+  const isProvisional = (item) => askingConversation?.id === item.conversation_id
+    && /^Conversation \d+$/.test(item.name);
+  const nameOf = (item) => isProvisional(item)
+    ? provisionalTitle(askingConversation.question) : item.name;
+  const ordered = sidebarConversationOrder(
+    data.conversations || [], mode, sidebarPref(orderKey, []), nameOf);
   const rows = [];
   for (const item of ordered) {
     if (item.conversation_id === activeConversationId) {
@@ -6227,9 +6484,8 @@ function renderConversations(data) {
     }
     const asking = askingConversation?.id === item.conversation_id;
     if (item.empty && !asking) continue;
-    // Until the generated title arrives, label the chat with its question.
-    const provisional = asking && /^Conversation \d+$/.test(item.name);
-    const name = provisional ? provisionalTitle(askingConversation.question) : item.name;
+    const provisional = isProvisional(item);
+    const name = nameOf(item);
     const row = document.createElement("div");
     row.className = "conversation-row";
     const button = document.createElement("button");
@@ -6315,6 +6571,7 @@ function readConversation(item) {
   if (reading?.id !== id) {
     // The engine is busy answering, so Qt reads the saved file.
     reading = { ...reading, id, name: item.name };
+    clearReferences();
     bridge.viewConversation(id);
   }
   return true;
@@ -7721,27 +7978,7 @@ function onEvent(raw) {
     byId("activity-text").textContent = "Conversation removed. Preserving its trace and opening the next chat…";
     byId("activity-detail").textContent = "The archived trace remains in logs/traces/.deleted/.";
   } else if (data.event === "preview") {
-    data.roots.forEach((root, index) => {
-      const original = selectedSources[index];
-      const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
-      selectedSources[index] = root.path;
-      if (original !== root.path) {
-        previewRoots.delete(original);
-        checkedFiles.delete(original);
-      }
-      previewRoots.set(root.path, root.files);
-      previewSkipped.set(root.path, root.skipped || []);
-      const offered = [
-        ...root.files,
-        ...(root.skipped || []).filter((item) => isOversizedSkippedFile(item)).map((item) => item.path),
-      ];
-      checkedFiles.set(
-        root.path,
-        previous ? new Set(offered.filter((file) => previous.has(file))) : new Set(root.files),
-      );
-    });
-    renderPreview();
-    setBusy(false);
+    receiveSourcePreview(data);
   } else if (data.event === "status") {
     setBusy(true, data.message);
   } else if (data.event === "answer_delta") {
@@ -7872,6 +8109,7 @@ function onEvent(raw) {
     usageTotals = data.usage || usageTotals;
     renderUsage();
     ready = true;
+    if (data.pdf_ocr) pdfOcrStatus = data.pdf_ocr;
     if (data.profile) {
       profile = data.profile;
       byId("query-format").value = profile.query_format;
@@ -7939,6 +8177,8 @@ function onEvent(raw) {
     // A renamed project keeps Settings open: show its new name.
     showProjectSettings();
     if (bridge) bridge.listSavedProjects("");
+    skippedSourceFormats = new Set(data.skipped_source_formats || []);
+    sourceReadFailures = data.source_read_failures || [];
     renderWorkspace(data.workspace_files);
     // Open by default, unless the user closed the panel.
     showWorkspace(sidePanelChoice ?? true);
@@ -8011,8 +8251,7 @@ function onEvent(raw) {
   } else if (data.event === "reference_preview") {
     renderSourcePreview(data);
   } else if (data.event === "reference_error") {
-    if (activeReference && data.turn_index === activeReference.turnIndex
-        && data.citation === activeReference.citation) {
+    if (matchesReference(data)) {
       activeReference.note.textContent = data.message;
     }
   } else if (data.event === "source_changes") {
@@ -8030,7 +8269,16 @@ function onEvent(raw) {
   } else if (data.event === "folder_changed") {
     renderWorkspace(data.workspace_files);
     setBusy(false);
+  } else if (data.event === "sources_synchronized") {
+    if (data.project !== openProjectPath) return;
+    skippedSourceFormats = new Set(data.skipped_source_formats || []);
+    sourceReadFailures = data.source_read_failures || [];
+    renderWorkspace(data.workspace_files);
   } else if (data.event === "answered") {
+    if (data.skipped_source_formats) {
+      skippedSourceFormats = new Set(data.skipped_source_formats);
+    }
+    if (data.source_read_failures) sourceReadFailures = data.source_read_failures;
     if (data.usage) usageTotals = data.usage;
     completeAfterAnswerStages(data.turn);
     renderUsage();
@@ -8088,12 +8336,6 @@ function onEvent(raw) {
     // show it again after.
     stoppedTurn = null;
     restoreUnansweredQuestion();
-    setBusy(false);
-  } else if (data.event === "reset") {
-    renderConversationEmpty();
-    clearReferences();
-    updateChatSummary(0);
-    updateFloatingHeader();
     setBusy(false);
   } else if (data.event === "stopped") {
     globalThis.kilinModelGenerationPanel?.interrupted();
@@ -8211,6 +8453,16 @@ function onEvent(raw) {
       }
     });
   } else if (data.event === "error") {
+    if (data.source_import_warning) {
+      // The opened event already published the usable index.
+      error.textContent = data.message;
+      error.classList.remove("hidden");
+      return;
+    }
+    if (data.source_preview_failed) {
+      discardFailedPreview(data.failed_sources || [], true);
+      renderPreview();
+    }
     // A transport failure may not have a correlated plugin reply. Do not
     // retry a mutation; allow an explicit inventory refresh instead.
     if (globalThis.kilinPluginPanel?.request) globalThis.kilinPluginPanel.interrupted(false);
@@ -8336,6 +8588,17 @@ byId("delete-project").addEventListener("click", deleteOpenProject);
 for (const id of ["extensions", "max-file-bytes", "target-tokens", "max-tokens", "overlap-tokens"]) {
   saveOnEnter(byId(id), saveIndexingEdits);
 }
+byId("pdf-ocr-open-details").addEventListener("click", () => {
+  showSettingsTab("indexing");
+  openModels();
+  byId("pdf-ocr-details").open = true;
+});
+byId("extensions").addEventListener("input", showPdfOcrFields);
+rememberValue(byId("pdf-ocr-mode"));
+byId("pdf-ocr-mode").addEventListener("change", async (event) => {
+  await saveIndexingEdits(event);
+  showPdfOcrFields();
+});
 const dropZone = byId("drop-zone");
 dropZone.addEventListener("click", () => bridge?.chooseSources());
 dropZone.addEventListener("dragover", (event) => { event.preventDefault(); dropZone.classList.add("drag-over"); });
@@ -8441,6 +8704,13 @@ byId("project-form").addEventListener("submit", (event) => {
     openModels();
     byId("model-download-status").textContent = "Download the selected models in Settings before preparing the project.";
     return;
+  }
+  if (profile.ocr_mode) {
+    const problem = indexingProblem();
+    if (problem) {
+      openModels();
+      return showError(problem);
+    }
   }
   const cardProblem = sourceCardProblem();
   if (cardProblem) {
@@ -9186,7 +9456,7 @@ panelObserver.observe(byId("conversations-panel"));
 panelObserver.observe(document.querySelector(".side-panels"));
 window.addEventListener("resize", positionPanelResizers);
 
-// Draggable border between the Workspace and References panels.
+// Draggable horizontal borders within the two side columns.
 const WORKSPACE_SHARE_LIMITS = [15, 85];
 const sideDivider = byId("side-divider");
 
@@ -9206,40 +9476,91 @@ function setWorkspaceShare(share) {
   panels.style.setProperty("--workspace-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
 }
 
-let sideDividerPress = 0;
-sideDivider.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  // Detect double-clicks here: pointer capture can suppress dblclick.
-  if (event.timeStamp - sideDividerPress < 400) {
-    sideDividerPress = 0;
-    setWorkspaceShare(null);
-    try { localStorage.removeItem("kilin-workspace-share"); } catch {}
+const PROJECTS_SHARE_LIMITS = [15, 85];
+
+/**
+ * Apply a remembered or dragged Projects height below the logo.
+ *
+ * @param share Requested percentage of the list area for Projects;
+ *   null restores the default five-project cap.
+ */
+function setProjectsShare(share) {
+  const panels = byId("sidebar-lists");
+  if (share === null) {
+    panels.style.removeProperty("--projects-share");
+    panels.classList.remove("resized");
     return;
   }
-  sideDividerPress = event.timeStamp;
-  sideDivider.setPointerCapture(event.pointerId);
-  sideDivider.classList.add("dragging");
-  document.body.classList.add("resizing-panels", "resizing-rows");
-});
-sideDivider.addEventListener("pointermove", (event) => {
-  if (!sideDivider.hasPointerCapture(event.pointerId)) return;
-  sideDividerPress = 0;  // A drag is not the first half of a double-click.
-  const box = document.querySelector(".side-panels").getBoundingClientRect();
-  setWorkspaceShare(((event.clientY - box.top) / box.height) * 100);
-});
-const finishSideDivider = (event) => {
-  if (!sideDivider.hasPointerCapture(event.pointerId)) return;
-  sideDivider.releasePointerCapture(event.pointerId);
-  sideDivider.classList.remove("dragging");
-  document.body.classList.remove("resizing-panels", "resizing-rows");
+  const [min, max] = PROJECTS_SHARE_LIMITS;
+  panels.style.setProperty("--projects-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
+  panels.classList.add("resized");
+}
+
+/**
+ * Bind a horizontal divider to its containing column and local preference.
+ *
+ * @param divider Draggable separator.
+ * @param panels Container whose usable height is split.
+ * @param property CSS property holding the current percentage.
+ * @param storageKey Local-storage key for the split.
+ * @param setShare Applies a percentage, or null to restore the default.
+ * @param onFinish Optional layout notification after dragging or resetting.
+ */
+function bindRowDivider(divider, panels, property, storageKey, setShare, onFinish = () => {}) {
+  let lastPress = null;
+  let activePointer = null;
+  let moved = false;
+  divider.addEventListener("pointerdown", (event) => {
+    if (activePointer !== null || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    // Detect double-clicks here: pointer capture can suppress dblclick.
+    if (lastPress !== null && event.timeStamp - lastPress < 400) {
+      lastPress = null;
+      setShare(null);
+      try { localStorage.removeItem(storageKey); } catch {}
+      onFinish();
+      return;
+    }
+    lastPress = event.timeStamp;
+    activePointer = event.pointerId;
+    moved = false;
+    divider.setPointerCapture(activePointer);
+    divider.classList.add("dragging");
+    document.body.classList.add("resizing-panels", "resizing-rows");
+  });
+  divider.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== activePointer || !divider.hasPointerCapture(activePointer)) return;
+    lastPress = null;
+    const box = panels.getBoundingClientRect();
+    if (box.height <= 0) return;
+    setShare(((event.clientY - box.top) / box.height) * 100);
+    moved = true;
+  });
+  const finish = (event) => {
+    if (event.pointerId !== activePointer) return;
+    activePointer = null;
+    if (divider.hasPointerCapture(event.pointerId)) {
+      divider.releasePointerCapture(event.pointerId);
+    }
+    divider.classList.remove("dragging");
+    document.body.classList.remove("resizing-panels", "resizing-rows");
+    if (event.type !== "pointerup") lastPress = null;
+    if (moved) {
+      try { localStorage.setItem(storageKey, panels.style.getPropertyValue(property)); } catch {}
+    }
+    onFinish();
+  };
+  divider.addEventListener("pointerup", finish);
+  divider.addEventListener("pointercancel", finish);
+  divider.addEventListener("lostpointercapture", finish);
   try {
-    localStorage.setItem("kilin-workspace-share", document.querySelector(".side-panels").style.getPropertyValue("--workspace-share"));
+    const saved = parseFloat(localStorage.getItem(storageKey));
+    if (Number.isFinite(saved)) setShare(saved);
   } catch {}
-  syncSourceDropTarget();
-};
-sideDivider.addEventListener("pointerup", finishSideDivider);
-sideDivider.addEventListener("pointercancel", finishSideDivider);
-try {
-  const saved = parseFloat(localStorage.getItem("kilin-workspace-share"));
-  if (Number.isFinite(saved)) setWorkspaceShare(saved);
-} catch {}
+}
+
+bindRowDivider(sideDivider, document.querySelector(".side-panels"),
+  "--workspace-share", "kilin-workspace-share", setWorkspaceShare,
+  syncSourceDropTarget);
+bindRowDivider(byId("sidebar-divider"), byId("sidebar-lists"),
+  "--projects-share", "kilin-projects-share", setProjectsShare);

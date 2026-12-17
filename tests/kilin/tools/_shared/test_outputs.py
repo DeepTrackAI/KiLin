@@ -123,6 +123,21 @@ class TestOutputFilePublication(unittest.TestCase):
             ["report-2.md", "report-3.md", "report.md"],
         )
 
+    def test_validation_failure_cleans_stage_before_publication(self) -> None:
+        """Keep an existing report and discard a rejected staged result."""
+
+        original = save_output_file(self.root, "report.md", "old")
+
+        def reject():
+            self.assertFalse((self.folder / "report-2.md").exists())
+            raise ValueError("Stale source content")
+
+        with self.assertRaisesRegex(ValueError, "Stale source content"):
+            save_output_file(self.root, "report.md", "new", validate=reject)
+        self.assertEqual(list(self.folder.iterdir()),
+                         [self.root / original])
+        self.assertEqual((self.root / original).read_text(), "old")
+
     def test_rejects_unsafe_filenames_without_writing(self) -> None:
         """Reject traversal and ambiguous names on every platform.
 

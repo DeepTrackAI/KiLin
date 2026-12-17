@@ -48,3 +48,10 @@ _si_article_/benchmarks/sandbox/*
 !_si_article_/benchmarks/sandbox/.gitkeep
 _si_article_/benchmarks/results/*
 !_si_article_/benchmarks/results/.gitkeep
+
+# Code- and reference-example run outputs; runs reported in the article
+# are added with -f
+_si_article_/code_analysis/results/*
+!_si_article_/code_analysis/results/.gitkeep
+_si_article_/reference_analysis/results/*
+!_si_article_/reference_analysis/results/.gitkeep

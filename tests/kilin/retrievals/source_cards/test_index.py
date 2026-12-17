@@ -15,79 +15,39 @@ from hashlib import sha256
 from pathlib import Path
 import unittest
 
-from kilin.chunking import Chunk
 from kilin.retrievals.source_cards import (
     CARD_STATUS_FAILED,
     CARD_STATUS_NOT_APPLICABLE,
-    CARD_STATUS_VALID,
     CardStatement,
-    SourceCard,
     SourceCardRegistry,
     SourceCardResult,
-    SourceDescriptor,
 )
 from kilin.retrievals.source_cards.index import (
     IndexedSourceCard,
     SourceCardIndex,
-    SourceCardVector,
     SourceCardVectorIndex,
-    card_digest,
     plan_source_card_updates,
     plan_source_card_vectors,
     prepare_source_card_index,
     prepare_source_card_vectors,
     search_source_cards,
-    search_text_digest,
+)
+from tests.kilin.retrievals.source_cards._support import (
+    HASH,
+    _ExampleCardKind,
+    _fixture,
+    _vector,
 )
 
 
-HASH = sha256(b"original").hexdigest()
 NEW_HASH = sha256(b"changed").hexdigest()
-
-
-class TestKind:
-    identifier = "example"
-    schema_version = 1
-    validation_version = 1
-
-    def precheck(self, source):
-        return bool(source.chunk_ids)
-
-    def validate(self, card):
-        if card.statements[0].field != "finding":
-            raise ValueError("Expected the finding field.")
-
-
-def _fixture(name="a.pdf", *, content="Evidence A"):
-    """Create a complete source card with an original provenance chunk."""
-    path = Path(name)
-    source = SourceDescriptor(path, path.stem, path.suffix, ("c1",))
-    chunk = Chunk("c1", path, content, 1, 1, "pdf_page", None, "Page 1")
-    card = SourceCard(
-        path, "example", 1, 1, HASH, (),
-        (CardStatement("finding", content, ("c1",)),),
-        model_id="model:a", generation_settings="temp:0",
-    )
-    record = IndexedSourceCard(
-        SourceCardResult(path, "example", CARD_STATUS_VALID, card),
-        HASH, 1, 1, "model:a", "temp:0",
-    )
-    return record, source, chunk
-
-
-def _vector(record, texts=("search a",), values=((1.0, 0.0),)):
-    """Create a card-bound vector group from precomputed embeddings."""
-    return SourceCardVector(
-        record.result.path, record.result.kind,
-        card_digest(record.result.card), search_text_digest(texts), values,
-    )
 
 
 class TestCardIndex(unittest.TestCase):
 
     def setUp(self):
         self.record, self.source, self.chunk = _fixture()
-        self.registry = SourceCardRegistry((TestKind(),))
+        self.registry = SourceCardRegistry((_ExampleCardKind(),))
         self.key = self.record.key
 
     def test_admit_current_cards_with_exact_original_provenance(self):

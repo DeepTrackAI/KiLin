@@ -245,8 +245,9 @@ def passage_identity(record: dict) -> dict:
     Returns
     -------
     dict
-        Source coordinates, symbol, optional section/cell, and SHA-256 of
-        the exact text. Generated chunk identifiers and scores are excluded.
+        Source coordinates, symbol, section, cell, page, kind, and SHA-256
+        of the exact text. Missing metadata is retained as None. Generated
+        chunk identifiers and scores are excluded.
 
     """
     path = record["path"]
@@ -264,11 +265,12 @@ def passage_identity(record: dict) -> dict:
         raise ValueError("Missing exact passage content hash.")
     return {"path": path, "start_line": start, "end_line": end,
             "symbol": record.get("symbol"), "cell": record.get("cell"),
-            "section": record.get("section"), "text_sha256": digest}
+            "section": record.get("section"), "page": record.get("page"),
+            "kind": record.get("kind"), "text_sha256": digest}
 
 
 def _key(item: dict) -> tuple:
-    """Build a hashable passage identity without comparing ranking scores.
+    """Build the legacy passage identity used by existing rank metrics.
 
     Parameters
     ----------
@@ -286,6 +288,57 @@ def _key(item: dict) -> tuple:
                                       "text_sha256"))
 
 
+def _provenance_overlap(original: list[dict], replayed: list[dict],
+                        *, structural: bool) -> float | None:
+    """Compare recorded passage sets at one explicit provenance level.
+
+    Parameters
+    ----------
+    original: list[dict]
+        Passage identities in the original recording. Source-only
+        ranking records cannot measure passage agreement.
+    replayed: list[dict]
+        Passage identities in the replay recording, subject to the
+        same requirements as the original identities.
+    structural: bool
+        Include all recorded structural metadata in addition to path and
+        exact text hash. Otherwise compare only path and exact text hash.
+
+    Returns
+    -------
+    float or None
+        Set Jaccard similarity, unavailable for empty unions or source-only
+        records. Missing structural fields are not inferred or wildcarded.
+
+    """
+    if any(item.get("text_sha256") is None
+           for item in (*original, *replayed)):
+        return None
+
+    def identity(item):
+        """Return the identity at the requested comparison level.
+
+        Parameters
+        ----------
+        item: dict
+            Recorded passage identity.
+
+        Returns
+        -------
+        tuple
+            Identity fields at the selected provenance level.
+
+        """
+        if structural:
+            return (*_key(item), item.get("page"), item.get("kind"))
+        return item["path"], item["text_sha256"]
+
+    first, second = ({identity(item) for item in items}
+                     for items in (original, replayed))
+    union = first | second
+    return len(first & second) / len(union) if union else None
+
+
 def overlap(original: list[dict], replayed: list[dict]) -> dict:
     """Measure exact and source-level overlap, including rank displacement.
 
@@ -299,9 +352,9 @@ def overlap(original: list[dict], replayed: list[dict]) -> dict:
     Returns
     -------
     dict
-        Unique set overlap and mean absolute displacement of common exact
-        passages, based on first occurrence positions. Empty unions and no
-        common ranks have no measured similarity or displacement.
+        Legacy overlap and rank displacement, plus structural, content,
+        and source-level Jaccard similarities. Empty unions and no common
+        ranks have no measured similarity or displacement.
 
     """
     ranks = []
@@ -325,6 +378,10 @@ def overlap(original: list[dict], replayed: list[dict]) -> dict:
         "original_unique": len(first), "replayed_unique": len(second),
         "common": len(common), "union": len(union),
         "jaccard": len(common) / len(union) if union else None,
+        "structural_jaccard": _provenance_overlap(
+            original, replayed, structural=True),
+        "content_jaccard": _provenance_overlap(
+            original, replayed, structural=False),
         "source_jaccard": (len(paths_a & paths_b) / len(paths)
                            if paths else None),
         "prefix_depth": depth,

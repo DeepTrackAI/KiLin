@@ -6,10 +6,10 @@ are found reliably by code:
 
 - **Acronyms**: used before they are defined, never defined, or defined
   twice. The abstract is read on its own, as journals expect it to
-  define its acronyms again.
+  define its acronyms again; captions are not read for acronyms.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
-  suggestion.
+  suggestion. URLs, file names and code names are not counted.
 - **US and UK spelling**: the variant used less is reported.
 - **Promotional words** ("novel", "unprecedented"), **repeated words**
   ("the the") and **long sentences**.
@@ -97,6 +97,11 @@ _SKIPPED_WORDS: Final[frozenset[str]] = frozenset({
     "of", "and", "the", "for", "in", "to", "a", "an", "with", "on", "by",
 })
 _WORD: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
+# Not words for the terms check: URLs, file names and code names
+# ("example.org/page", "run_model.py", "model2", "loadData").
+_CODE: Final[re.Pattern[str]] = re.compile(
+    r"\S*(?:://|www\.|\w\.\w|_|[A-Za-z]\d|\d[A-Za-z]|[a-z][A-Z])\S*"
+)
 _REPEATED: Final[re.Pattern[str]] = re.compile(
     r"\b(?P<word>[A-Za-z]+)\s+(?P=word)\b", re.IGNORECASE
 )
@@ -106,6 +111,9 @@ _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])(?<!\bet al\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bFig\.)"
     r"(?<!\bEq\.)(?<!\bRef\.)(?<!\bvs\.)\s+(?=[A-Z0-9\[(])"
 )
+# A caption is often a list of panels or phrases ("a The model; b The
+# fit"), so the length rule counts each part between ".", ";" and ":".
+_CAPTION_PART: Final[re.Pattern[str]] = re.compile(r"(?<=[.;:])\s+")
 # Words shown at the start of a long sentence in its finding.
 _SENTENCE_START_WORDS: Final[int] = 8
 
@@ -264,7 +272,8 @@ def _acronyms(
     Returns
     -------
     tuple[dict[str, str], list[Finding]]
-        Each acronym's long form (from its first definition), and the
+        Captions not considered: each acronym's long form (from its first
+        definition), and the
         findings: the first use before a definition, the first use of
         an acronym never defined (unless commonly known), and each
         definition after the first.
@@ -273,9 +282,12 @@ def _acronyms(
 
     long_forms: dict[str, str] = {}
     findings = []
+    # Captions are left out: a caption may define its acronyms again, and
+    # where it is printed is not where it is read.
+    body = [i for i in range(len(paragraphs)) if not paragraphs[i].caption]
     for part in (
-        [i for i in range(len(paragraphs)) if i in abstract],
-        [i for i in range(len(paragraphs)) if i not in abstract],
+        [i for i in body if i in abstract],
+        [i for i in body if i not in abstract],
     ):
         # Paragraph index and offset of each acronym's first definition
         # and first use, so a use earlier in the same paragraph counts.
@@ -369,21 +381,61 @@ def _initials_match(words: str, short: str) -> bool:
     -------
     bool
         True when the first letters of the words (hyphenated parts and
-        capitalized parts counted as words, small words optional) are the
-        acronym's letters, case ignored.
+        capitalized parts counted as words; small words and a hyphenated
+        word's later parts optional) are the acronym's letters, or when
+        the acronym's first letter starts the words and its other
+        letters follow in order inside them ("multilayer perceptron
+        (MLP)", "deoxyribonucleic acid (DNA)"), case ignored.
 
     """
 
     letters = [c.casefold() for c in short if c.isalpha()]
-    pieces = [
-        piece for piece in _PIECES.findall(words.replace("-", " "))
-    ]
+    # A hyphenated word's later parts may give a letter or not:
+    # "single-particle tracking (SPT)", "non-negative matrix
+    # factorization (NMF)".
     initials = [
-        (piece[0].casefold(), piece.casefold() in _SKIPPED_WORDS)
-        for piece in pieces
+        (piece[0].casefold(), part > 0 or piece.casefold() in _SKIPPED_WORDS)
+        for word in words.split()
+        for part, text in enumerate(word.split("-"))
+        for piece in _PIECES.findall(text)
     ]
 
-    return bool(letters) and _spells(letters, initials, 0, 0)
+    return bool(letters) and (
+        _spells(letters, initials, 0, 0) or _in_order(letters, words)
+    )
+
+
+def _in_order(letters: list[str], words: str) -> bool:
+    """Whether words start with an acronym's letter and hold the rest.
+
+    Parameters
+    ----------
+    letters: list[str]
+        The acronym's letters, case-folded.
+    words: str
+        Candidate long form.
+
+    Returns
+    -------
+    bool
+        True when the words' first letter is the acronym's first and its
+        other letters follow in order, each after the one before, and
+        the last word holds the last letter: the usual rule for an
+        acronym taking letters from inside its words (Schwartz and
+        Hearst, 2003).
+
+    """
+
+    text = "".join(c for c in words.casefold() if c.isalpha() or c == " ")
+    if not text or text[0] != letters[0]:
+        return False
+    last_word = len(text) - len(text.split()[-1])
+    at = 1
+    for letter in letters[1:]:
+        at = text.find(letter, at) + 1
+        if not at:
+            return False
+    return at > last_word
 
 
 def _spells(
@@ -437,17 +489,20 @@ def _terms(
     tuple[dict[str, str], list[Finding]]
         Each less frequent form mapped to the most frequent one, and a
         finding for each use of a less frequent form. Ties are not
-        reported: there is no preferred form to suggest.
+        reported: there is no preferred form to suggest. URLs, file names
+        and code names (``_CODE``) are not counted.
 
     """
 
     counts: Counter[str] = Counter()
     for paragraph in paragraphs:
-        words = [word.casefold() for word in _WORD.findall(paragraph.text)]
-        counts.update(words)
-        counts.update(
-            f"{first} {second}" for first, second in zip(words, words[1:])
-        )
+        for part in _CODE.split(paragraph.text):
+            words = [word.casefold() for word in _WORD.findall(part)]
+            counts.update(words)
+            counts.update(
+                f"{first} {second}"
+                for first, second in zip(words, words[1:])
+            )
     forms: dict[str, str] = {}
     for word in list(counts):
         if "-" in word or " " in word or len(word) < 6:
@@ -532,7 +587,8 @@ def _spelling_forms() -> list[tuple[str, str]]:
     -------
     list[tuple[str, str]]
         Each configured pair, and for "-ize"/"-ise" and "-yze"/"-yse"
-        verbs their "-d", "-s", "-ing" and "-ation" forms; for "-or"/"-our"
+        verbs their "-d", "-s", "-ing" and "-ation" forms ("-s" for
+        "-ize" only: "analyses" is also a plural noun); for "-or"/"-our"
         and "-er"/"-re" nouns their plural.
 
     """
@@ -541,7 +597,11 @@ def _spelling_forms() -> list[tuple[str, str]]:
     for us, uk in _config.SPELLING_PAIRS:
         forms.append((us, uk))
         if us.endswith(("ize", "yze")) and uk.endswith(("ise", "yse")):
-            forms += [(us + "d", uk + "d"), (us + "s", uk + "s"),
+            # "-yses" is also the plural of a noun in both spellings
+            # ("analyses", "paralyses"), so it is not a UK form.
+            if us.endswith("ize"):
+                forms.append((us + "s", uk + "s"))
+            forms += [(us + "d", uk + "d"),
                       (us[:-1] + "ing", uk[:-1] + "ing"),
                       (us[:-1] + "ation", uk[:-1] + "ation"),
                       (us[:-1] + "ations", uk[:-1] + "ations"),
@@ -673,13 +733,18 @@ def _long_sentences(paragraphs: Sequence[Paragraph]) -> list[Finding]:
     Returns
     -------
     list[Finding]
-        One style finding per long sentence, quoting its first words.
+        One style finding per long sentence, quoting its first words; in
+        a caption, each part between ".", ";" and ":" is counted.
 
     """
 
     findings = []
     for index, paragraph in enumerate(paragraphs):
-        for start, sentence in sentences(paragraph.text):
+        parts = (
+            _caption_parts(paragraph.text) if paragraph.caption
+            else sentences(paragraph.text)
+        )
+        for start, sentence in parts:
             words = sentence.split()
             if len(words) > _config.LONG_SENTENCE_WORDS:
                 findings.append(make_finding(
@@ -689,6 +754,30 @@ def _long_sentences(paragraphs: Sequence[Paragraph]) -> list[Finding]:
                     start,
                 ))
     return findings
+
+
+def _caption_parts(text: str) -> list[tuple[int, str]]:
+    """Return a caption's parts between ".", ";" and ":".
+
+    Parameters
+    ----------
+    text: str
+        A caption's readable text.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        Each part's position in the text and its words.
+
+    """
+
+    found = []
+    start = 0
+    for match in _CAPTION_PART.finditer(text):
+        found.append((start, text[start:match.start()]))
+        start = match.end()
+    found.append((start, text[start:]))
+    return found
 
 
 def make_finding(

@@ -15,7 +15,12 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from kilin.tools.writing_check._document import read_document
+from kilin.sources import SourceFile
+from kilin.sources._extraction import PdfPageExtraction
+from kilin.tools.writing_check._document import (
+    _read_pdf_document,
+    read_document,
+)
 
 LATEX = r"""\documentclass{article}
 \usepackage{amsmath}
@@ -32,7 +37,7 @@ It has many uses, as \citeauthor{b} showed.
 A second paragraph with math $x^2$ and a
 reference to Fig.~\ref{f}.
 \begin{figure}
-\caption{Not prose here.}
+\caption{A figure caption.}\label{fig:not-prose}
 \end{figure}
 \section{Methods}
 \subsection{Data}
@@ -78,10 +83,36 @@ class TestLatex(unittest.TestCase):
               "many uses, as [author] showed."),
              (1, 2, 13, 14, "A second paragraph with math x^2 and a "
               "reference to Fig. (ref)."),
+             (1, 3, 16, 16, "A figure caption."),
              (3, 1, 21, 21, "First item text."),
              (3, 2, 22, 23, "Second item continues here."),
              (3, 3, 28, 28, "After the equation."),
              (3, 4, 32, 32, "Final words.")],
+        )
+
+    def test_only_the_caption_of_a_float_is_prose(self) -> None:
+        self.assertEqual(
+            [p.text for p in self.document.paragraphs if p.caption],
+            ["A figure caption."],
+        )
+        document = read_document(Path("a.tex"), (
+            "\\begin{table}\n\\caption[Short]{Values per\n"
+            "\\textbf{group} \\cite{a}.}\\label{t}\n"
+            "\\begin{tabular}{cc} 1 & 2 \\end{tabular}\n\\end{table}\n"
+            "After.\n"
+        ))
+        self.assertEqual(
+            [(p.caption, p.text) for p in document.paragraphs],
+            [(True, "Values per group [cite]."), (False, "After.")],
+        )
+        # The caption's text may start on the line after "\\caption{".
+        document = read_document(Path("a.tex"), (
+            "\\begin{figure}\n\t\\caption{\n\t{\\bf Title.}\n\tText.\n"
+            "\t}\n\\end{figure}\n"
+        ))
+        self.assertEqual(
+            [(p.caption, p.text) for p in document.paragraphs],
+            [(True, "Title. Text.")],
         )
 
     def test_source_lines_are_kept(self) -> None:
@@ -93,7 +124,7 @@ class TestLatex(unittest.TestCase):
 
     def test_what_is_not_prose(self) -> None:
         text = " ".join(p.text for p in self.document.paragraphs)
-        for left_out in ("usepackage", "Not prose here", "mc^2",
+        for left_out in ("usepackage", "not-prose", "mc^2",
                          "a = b", "Notes after the end"):
             with self.subTest(left_out=left_out):
                 self.assertNotIn(left_out, text)
@@ -176,6 +207,99 @@ class TestMarkdownAndText(unittest.TestCase):
             [(p.section, p.position, p.start_line, p.end_line, p.text)
              for p in document.paragraphs],
             [(None, 1, 1, 2, "One. Two."), (None, 2, 4, 4, "Three.")],
+        )
+
+
+class TestPdf(unittest.TestCase):
+
+    def test_caption_cut_by_the_layout_stays_one_caption(self) -> None:
+        text = (
+            "Body text.\n\n"
+            "Fig. 1. A caption that the layout\n\ncuts in two.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text, (PdfPageExtraction(1, "native"),),
+        ))
+        self.assertEqual(
+            [(p.caption, p.text) for p in document.paragraphs],
+            [(False, "Body text."),
+             (True, "Fig. 1. A caption that the layout cuts in two.")],
+        )
+
+    def test_words_broken_at_line_ends_are_rejoined(self) -> None:
+        text = (
+            "The data analy-\nsis is a long-\nterm goal for each "
+            "region-of-\ninterest.\n"
+            "A long-term view.\n\n"
+            "Code: https://example.org/sof\ntware/page\n"
+            "https://example.com/arch\nive/1/v1\n"
+            "See https://example.org\nThe next sentence.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text, (PdfPageExtraction(1, "native"),),
+        ))
+        self.assertEqual(
+            [paragraph.text for paragraph in document.paragraphs],
+            [
+                "The data analysis is a long-term goal for each "
+                "region-of-interest. "
+                "A long-term view.",
+                "Code: https://example.org/software/page "
+                "https://example.com/archive/1/v1 "
+                "See https://example.org The next sentence.",
+            ],
+        )
+        # The source lines are kept as extracted, for the evidence.
+        self.assertIn("analy-\nsis", document.paragraphs[0].source)
+
+    def test_sentences_cut_by_a_blank_line_are_joined(self) -> None:
+        # Within a page only, and not after a page header's number.
+        text = (
+            "• Setup: makes the folder for the new\n\ndistribution.\n\n"
+            "• Tests: keep it working.\n\nThe minimal setup is\f"
+            "Journal 12 (2024) 1234\n\nrequired to build it.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text,
+            (PdfPageExtraction(1, "native"), PdfPageExtraction(2, "native")),
+        ))
+        self.assertEqual(
+            [(p.start_line, p.end_line, p.text) for p in document.paragraphs],
+            [
+                (1, 3, "• Setup: makes the folder for the new distribution."),
+                (5, 5, "• Tests: keep it working."),
+                (7, 7, "The minimal setup is"),
+                # The page break counts as one line.
+                (9, 9, "Journal 12 (2024) 1234"),
+                (11, 11, "required to build it."),
+            ],
+        )
+
+    def test_headings_make_sections(self) -> None:
+        # Numbered headings count when they follow in order; a figure's
+        # "8 Signal" does not. Heading names may have spaced letters.
+        text = (
+            "A B S T R A C T\n\nKeywords: graphs\n\n1. Overview\n\n"
+            "We present a tool.\n\n2. Methods\n\nWe used graphs.\n\n"
+            "2.1. Data\n\nData text.\n\n8 Signal\n\nMore data.\n\n"
+            "References\n\n[1] A. B. A paper.\n"
+        )
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), text, (PdfPageExtraction(1, "native"),),
+        ))
+        self.assertEqual(
+            [(section.number, section.title, section.level)
+             for section in document.sections],
+            [("", "Abstract", 1), ("1", "Overview", 1),
+             ("2", "Methods", 1), ("2.1", "Data", 2),
+             ("", "References", 1)],
+        )
+        self.assertEqual(
+            [(p.section, p.position, p.text) for p in document.paragraphs],
+            [(0, 1, "Keywords: graphs"), (1, 1, "We present a tool."),
+             (2, 1, "We used graphs."), (3, 1, "Data text."),
+             (3, 2, "8 Signal"), (3, 3, "More data."),
+             (4, 1, "[1] A. B. A paper.")],
         )
 
 

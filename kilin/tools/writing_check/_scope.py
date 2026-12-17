@@ -16,6 +16,11 @@ code, without a model call, in this order:
 5. **A section by name**: "the methods section", "section on data", or a
    heading's title used in the question ("check the results").
 
+In a PDF, or a document whose abstract is not a section (a bold
+"Abstract" line), the abstract is the paragraph after its heading, front
+matter such as "Keywords:" skipped: a journal's first page often puts
+other boxes between the heading and the text.
+
 A part the question names but the document does not have (a section
 number or name with no heading) is not replaced by the whole document:
 the result is a problem that lists the headings, so the user can choose.
@@ -124,6 +129,23 @@ _NOT_SECTIONS: Final[frozenset[str]] = frozenset({
 # A file name in the question ("draft.tex"), removed before names are
 # matched so "methods.tex" does not name a section.
 _FILE_NAME: Final[re.Pattern[str]] = re.compile(r"\S+\.[A-Za-z]{1,5}\b")
+# The abstract of a PDF, or of a document without an Abstract section:
+# named in the question, its heading or first words ("Abstract: ..."),
+# front matter a PDF's layout may put between heading and text, and the
+# fewest words of the abstract's paragraph.
+_ABSTRACT: Final[re.Pattern[str]] = re.compile(r"\babstract\b", re.I)
+_ABSTRACT_HEADING: Final[re.Pattern[str]] = re.compile(
+    r"^abstract\b[\s:.—–-]*", re.I
+)
+_FRONT_MATTER: Final[re.Pattern[str]] = re.compile(
+    r"^(?:key\s?words|citation|editor|received|accepted|published"
+    r"|copyright|data availability|funding|competing interests"
+    r"|highlights|article info|doi)\b",
+    re.I,
+)
+_ABSTRACT_WORDS_MIN: Final[int] = 40
+# Paragraphs after the heading searched for the abstract's text.
+_ABSTRACT_REACH: Final[int] = 15
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +219,13 @@ def choose_scope(question: str, document: Document) -> Scope | ScopeProblem:
     number = _SECTION_NUMBER.search(asked)
     if number:
         return _numbered_scope(number.group(1), document)
+    if _ABSTRACT.search(asked) and (
+        document.path.suffix.lower() == ".pdf" or not any(
+            _words(section.title) == ["abstract"]
+            for section in document.sections
+        )
+    ):
+        return _abstract_scope(document)
     for pattern in _NAMED_SECTION:
         named = pattern.search(asked)
         if named:
@@ -380,7 +409,9 @@ def _named_scope(name: str, document: Document) -> Scope | ScopeProblem:
     Parameters
     ----------
     name: str
-        The name in the question ("methods", "the data analysis").
+        The name in the question ("methods", "the data analysis", "the
+        grammar of the methods"); only the words after its last "the"
+        (or "this", "that", "my", "our") are the name.
     document: Document
         The document.
 
@@ -394,7 +425,11 @@ def _named_scope(name: str, document: Document) -> Scope | ScopeProblem:
 
     """
 
-    wanted = _words(re.sub(r"^\s*(?:the|this|that|my|our)\s+", "", name))
+    # The name follows the last "the" ("the grammar of the methods
+    # section" names "methods").
+    name = re.split(r"\b(?:the|this|that|my|our)\s+", name,
+                    flags=re.IGNORECASE)[-1]
+    wanted = _words(name)
     if not wanted:
         return ScopeProblem("Which section should I check?",
                             _headings(document))
@@ -417,6 +452,58 @@ def _named_scope(name: str, document: Document) -> Scope | ScopeProblem:
     return ScopeProblem(
         f"There is no section called “{name.strip()}”.", _headings(document)
     )
+
+
+def _abstract_scope(document: Document) -> Scope | ScopeProblem:
+    """Return the abstract of a PDF or of a document without its section.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+
+    Returns
+    -------
+    Scope | ScopeProblem
+        The first paragraph of at least ``_ABSTRACT_WORDS_MIN`` words
+        within ``_ABSTRACT_REACH`` after the "Abstract" heading (a section,
+        or a paragraph saying only "Abstract"), front matter ("Keywords:
+        ...") skipped; without that heading, the paragraph starting with
+        "Abstract" and its text. A problem listing the headings when there
+        is neither.
+
+    """
+
+    paragraphs = document.paragraphs
+    heading = next((
+        section.start_line for section in document.sections
+        if _words(section.title) == ["abstract"]
+    ), None) or next((
+        paragraph.end_line for paragraph in paragraphs
+        if _words(paragraph.text) == ["abstract"]
+    ), None)
+    if heading is None:
+        found = next((
+            index for index, paragraph in enumerate(paragraphs)
+            if (start := _ABSTRACT_HEADING.match(paragraph.text))
+            and len(paragraph.text[start.end():].split())
+            >= _ABSTRACT_WORDS_MIN
+        ), None)
+    else:
+        after = [
+            index for index, paragraph in enumerate(paragraphs)
+            if paragraph.start_line > heading
+        ][:_ABSTRACT_REACH]
+        found = next((
+            index for index in after
+            if len(paragraphs[index].text.split()) >= _ABSTRACT_WORDS_MIN
+            and not _FRONT_MATTER.match(paragraphs[index].text)
+        ), None)
+    if found is None:
+        return ScopeProblem("I could not find the abstract.",
+                            _headings(document))
+    line = paragraphs[found].start_line
+    return Scope((found,), f"the abstract (line {line})")
 
 
 def _titles_used(question: str, document: Document) -> list[int]:

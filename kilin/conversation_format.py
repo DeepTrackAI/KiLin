@@ -72,6 +72,7 @@ from typing import Final
 
 from kilin._trace_project import TRACE_FORMAT_VERSION
 from kilin.answer_timeline import _timeline_from_data
+from kilin.sources._extraction import _passage_extraction
 from kilin.conversation_memory.models import (
     require_saved_turn_ids,
     require_turn_uuid,
@@ -291,6 +292,45 @@ def _require_fields(
     return value
 
 
+def _parse_utc_timestamp(value: object) -> datetime:
+    """Validate and parse a persisted UTC conversation timestamp.
+
+    Parameters
+    ----------
+    value: object
+        Candidate ISO 8601 timestamp from saved metadata.
+
+    Returns
+    -------
+    datetime.datetime
+        Timezone-aware UTC datetime; the saved string is not modified.
+
+    Raises
+    ------
+    ValueError
+        If the timestamp is not a valid UTC date and time.
+
+    Notes
+    -----
+    Both ``Z`` and ``+00:00`` are accepted. New metadata uses ``Z``.
+    Validation and chronological ordering share this parser.
+
+    """
+
+    if (
+        not isinstance(value, str)
+        or _UTC_TIMESTAMP_PATTERN.fullmatch(value) is None
+    ):
+        raise ValueError("The saved conversation timestamp is invalid.")
+
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError(
+            "The saved conversation timestamp is invalid."
+        ) from error
+
+
 def validate_conversation_metadata(
     state: dict[str, object],
 ) -> dict[str, object]:
@@ -341,18 +381,7 @@ def validate_conversation_metadata(
     if count is not None and (type(count) is not int or count < 0):
         raise ValueError("The saved conversation branch point is invalid.")
     for field in ("created_at_utc", "updated_at_utc"):
-        value = metadata[field]
-        if (
-            not isinstance(value, str)
-            or _UTC_TIMESTAMP_PATTERN.fullmatch(value) is None
-        ):
-            raise ValueError("The saved conversation timestamp is invalid.")
-        try:
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError as error:
-            raise ValueError(
-                "The saved conversation timestamp is invalid."
-            ) from error
+        _parse_utc_timestamp(metadata[field])
     return metadata
 
 
@@ -401,7 +430,8 @@ def _validate_evidence(value: object) -> None:
     Parameters
     ----------
     value: object
-        Candidate evidence mapping with all eight current fields.
+        Candidate evidence mapping with the required fields and optional
+        page, source-unit kind and section. Earlier records remain valid.
 
     Raises
     ------
@@ -415,7 +445,12 @@ def _validate_evidence(value: object) -> None:
 
     """
 
-    item = _require_fields(value, _EVIDENCE_FIELDS, "evidence")
+    fields = _EVIDENCE_FIELDS
+    if isinstance(value, dict):
+        fields = fields | (
+            {"page", "kind", "section", "pdf_extraction"} & value.keys()
+        )
+    item = _require_fields(value, fields, "evidence")
     for field in ("citation", "start_line", "end_line"):
         number = item[field]
         if type(number) is not int or number <= 0:
@@ -433,6 +468,22 @@ def _validate_evidence(value: object) -> None:
     cell = item["cell"]
     if cell is not None and (type(cell) is not int or cell <= 0):
         raise ValueError("The saved evidence cell is invalid.")
+    page = item.get("page")
+    if page is not None and (
+        type(page) is not int or page <= 0 or cell is not None
+        or not path.lower().endswith(".pdf")
+    ):
+        raise ValueError("The saved evidence page is invalid.")
+    for field in ("kind", "section"):
+        metadata = item.get(field)
+        if metadata is not None and not isinstance(metadata, str):
+            raise ValueError(f"The saved evidence {field} is invalid.")
+    section = item.get("section")
+    if (page is not None and isinstance(section, str)
+            and re.fullmatch(r"Page [1-9][0-9]*", section)
+            and section != f"Page {page}"):
+        raise ValueError("The saved evidence page and section disagree.")
+    _passage_extraction(item)
     role = item["context_role"]
     if role is not None and (
         not isinstance(role, str)

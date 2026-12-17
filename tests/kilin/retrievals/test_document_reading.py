@@ -126,6 +126,68 @@ class TestDocumentPathMatching(unittest.TestCase):
             [Path("papers/smith2020.pdf")],
         )
 
+    def test_author_names_never_select_code_files(self) -> None:
+        """Words read as author names do not limit the search to code.
+
+        Reproduced in issue 222: "a tool's output" selected the
+        ``tool_*`` modules and "the downloaded model files" the
+        ``model_*`` modules, leaving out the functions asked about.
+
+        """
+        code = [
+            Path("mini_app/__init__.py"),
+            Path("mini_app/tool_registry.py"),
+            Path("mini_app/tool_runner.py"),
+            Path("mini_app/tool_settings.py"),
+            Path("mini_app/outputs.py"),
+            Path("mini_app/model_catalog.py"),
+            Path("mini_app/model_loader.py"),
+            Path("mini_app/hub.py"),
+            Path("notebooks/smith2020_analysis.ipynb"),
+            Path("scripts/lee25_fit.py"),
+        ]
+        for question in (
+            "Explain how save_output_file writes a tool's output into the "
+            "project without overwriting an existing file.",
+            "Explain how download_model reports download progress to its "
+            "caller, and where the downloaded model files are stored.",
+            "Explain how save_output_file writes an output file into the "
+            "project without overwriting an existing file.",
+            "What does Smith's analysis compute?",
+            "Run the lee25 fit.",
+        ):
+            with self.subTest(question=question[:40]):
+                self.assertEqual(
+                    dr.named_paths(question, code, authors=True), []
+                )
+        # Code is still named by its file name or a marked stem.
+        self.assertEqual(
+            dr.named_paths("What does tool_runner.py do?", code,
+                           authors=True),
+            [code[2]],
+        )
+        # Documentation named after what it covers is not selected by
+        # ordinary words either: these are the questions of the paper's
+        # code example, in KíLín's own repository.
+        docs = [Path("docs/tool_packages.md"),
+                Path("docs/model_management.md"), Path("kilin/rag.py")]
+        for question in (
+            "Explain how save_output_file writes a tool's output into the "
+            "project without overwriting an existing file.",
+            "Explain how download_model reports download progress to its "
+            "caller, and where the downloaded model files are stored.",
+        ):
+            with self.subTest(question=question[:40]):
+                self.assertEqual(
+                    dr.named_paths(question, docs, authors=True), []
+                )
+        # In a mixed project, the author name selects only the document.
+        mixed = code + [Path("papers/smith2020.pdf")]
+        self.assertEqual(
+            dr.named_paths("Summarize Smith's paper", mixed, authors=True),
+            [Path("papers/smith2020.pdf")],
+        )
+
     def test_plain_word_stems_need_a_file_marker(self) -> None:
         """A plain-word stem names its file only when marked as one.
 
@@ -221,6 +283,25 @@ class TestDocumentPathMatching(unittest.TestCase):
                     dr.named_paths(question, papers, authors=True), expected
                 )
 
+    def test_author_use_needs_a_name_or_a_document_noun(self) -> None:
+        """Possessives and identifiers are read as names only when apt.
+
+        """
+        papers = [Path("papers/smith_review.pdf"),
+                  Path("papers/model_survey.pdf")]
+        for question, expected in (
+            ("Summarize Smith's findings.", [papers[0]]),
+            ("summarize smith\u2019s review", [papers[0]]),
+            ("What does the smith paper report?", [papers[0]]),
+            ("How does the smith model handle noise?", []),
+            ("How is a model's output checked?", []),
+            ("Why does load_model report errors?", []),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, papers, authors=True), expected
+                )
+
     def test_author_boundary_cases(self) -> None:
         """Do not match author prefixes inside unrelated words.
 
@@ -237,6 +318,116 @@ class TestDocumentPathMatching(unittest.TestCase):
         """
         paths = [Path("b/train.py"), Path("a/train.py")]
         self.assertEqual(dr.named_paths("train.py", paths), paths)
+
+    def test_overlapping_extensions_and_independent_mentions(self) -> None:
+        """A longer name does not also request the shorter historical one.
+
+        """
+
+        old = Path("Hum_Castro.pdf")
+        current = Path("Hum_Castro.pdf.pdf")
+        summary = Path("Hum_Castro.pdf_summary.pdf")
+        criteria = Path("Review instructions, VR-BUL-call3.docx")
+        paths = [old, criteria, current, summary]
+        for question, expected in (
+            ("Read Hum_Castro.pdf.pdf.", [current]),
+            ("Read Hum_Castro.pdf_summary.pdf.", [summary]),
+            ("Read Hum_Castro.pdf.", [old]),
+            ("Compare Hum_Castro.pdf.pdf with Hum_Castro.pdf.",
+             [old, current]),
+            ("Compare Hum_Castro.pdf.pdf using the criteria in "
+             "Review instructions, VR-BUL-call3.docx.", [criteria, current]),
+            ("Read Hum_Castro.pdf.pdf and Hum_Castro.pdf_summary.pdf.",
+             [current, summary]),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(dr.named_paths(question, paths), expected)
+                self.assertEqual(
+                    dr.named_paths(question, paths[::-1]), expected[::-1],
+                )
+
+    def test_explicit_aliases_are_resolved_at_each_mention(self) -> None:
+        """Qualified paths disambiguate only the mentions they overlap.
+
+        """
+
+        root = Path("train.py")
+        first = Path("code/train.py")
+        second = Path("examples/train.py")
+        other = Path("papers/other.pdf")
+        paths = [root, first, second, other]
+        for question, expected in (
+            ("Read code/train.py.", [first]),
+            ("Read CODE\\TRAIN.PY.", [first]),
+            ("Read ./train.py and examples/train.py.", [root, second]),
+            ("Read code/train.py and other.pdf.", [first, other]),
+            ("Read /workspace/code/train.py.", [first]),
+            ("Read code/train.py and train.py.", [root, first]),
+            ("Read examples/train.py and code/train.py.", [first, second]),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(dr.named_paths(question, paths), expected)
+        # Without a root-level file, the bare name remains ambiguous.
+        self.assertEqual(
+            dr.named_paths("Read train.py and other.pdf.", paths[1:]),
+            paths[1:],
+        )
+        self.assertEqual(
+            dr.named_paths("Read code/train.py and train.py.", paths[1:]),
+            [first, second],
+        )
+
+    def test_filename_boundaries_include_hyphens_and_paths(self) -> None:
+        """Words inside a different filename are not explicit operands.
+
+        """
+
+        old = Path("data_loader.pdf")
+        nested = Path("papers/model2024.pdf")
+        paths = [old, nested]
+        for question in (
+            "Read unrelateddata_loader.pdf.",
+            "Read data_loader.pdf.pdf.",
+            "Read data_loader.pdf-summary.pdf.",
+            "Read pre-data_loader.pdf.",
+            "Read pre-data_loader.",
+            "Read data_loader-old.pdf.",
+            "Read data_loader.pdf/child.md.",
+            "Read unrelated-papers/model2024.pdf.",
+            "Read other/model2024.pdf.",
+            "Read model2024-analysis.pdf.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True), [],
+                )
+        for question in (
+            "Read (data_loader.pdf).",
+            "Read `data_loader.pdf`!",
+            "Read data_loader.pdf, please.",
+            "Read data_loader.pdf...",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(dr.named_paths(question, paths), [old])
+
+    def test_competing_names_with_spaces_and_unicode(self) -> None:
+        """Choose the longest named span and preserve original paths.
+
+        """
+
+        short = Path("Doe.pdf")
+        long = Path("John Doe.pdf")
+        unicode = Path("papers/Analys omgång 1.pdf")
+        paths = [short, long, unicode]
+        self.assertEqual(dr.named_paths("Read John Doe.pdf.", paths), [long])
+        self.assertEqual(
+            dr.named_paths("Read John Doe.pdf and Doe.pdf.", paths),
+            [short, long],
+        )
+        self.assertEqual(
+            dr.named_paths("Read «ANALYS OMGA\u030ang 1.PDF».", paths),
+            [unicode],
+        )
 
     def test_dominant_path_scores_and_restriction(self) -> None:
         """Sum fusion scores per file, respecting explicit candidate paths.

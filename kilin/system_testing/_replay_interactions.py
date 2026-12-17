@@ -4,7 +4,8 @@ Key Features
 ------------
 - Match a selected option by its unique label rather than its old index.
 - Require compatible confirmation plans and consume responses in order.
-- Refuse new, changed, missing, cancelled or ambiguous interactions.
+- Strictly refuse new, changed, missing, cancelled or ambiguous responses.
+- Optionally record diagnostic interventions for local model plans only.
 
 Module Structure
 ----------------
@@ -20,6 +21,7 @@ Examples
 from __future__ import annotations
 
 from collections import deque
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -28,11 +30,51 @@ if TYPE_CHECKING:
 __all__ = []
 
 
-class InteractionReplay:
-    """Consume recorded user responses in the scope of one question."""
+def validate_interaction_policy(policy: str) -> None:
+    """Reject unsupported replay interaction policies before execution.
 
-    def __init__(self) -> None:
-        """Initialize an empty interaction queue."""
+    Parameters
+    ----------
+    policy: str
+        Requested interaction policy, either strict or diagnostic.
+
+    Raises
+    ------
+    ValueError
+        If the requested policy is unsupported.
+
+    """
+    if policy not in ("strict", "diagnostic"):
+        raise ValueError("Choose strict or diagnostic interaction policy.")
+
+
+class _InteractionMismatch(RuntimeError):
+    """Distinguish a semantic interaction mismatch from engine errors."""
+
+
+class InteractionReplay:
+    """Consume recorded user responses in the scope of one question.
+
+    Parameters
+    ----------
+    policy: str, optional
+        Strict matching by default. Diagnostic mode can continue an
+        unmatched local model plan; it never invents option selections
+        or approves unmatched network plans.
+
+    """
+
+    def __init__(self, policy: str = "strict") -> None:
+        """Initialize an empty interaction queue.
+
+        Parameters
+        ----------
+        policy: str, optional
+            Interaction policy. Defaults to strict matching.
+
+        """
+        validate_interaction_policy(policy)
+        self.policy = policy
         self._expected = deque()
         self._prompt = None
         self.failure: str | None = None
@@ -91,7 +133,7 @@ class InteractionReplay:
 
         """
         self.failure = message
-        raise RuntimeError(message)
+        raise _InteractionMismatch(message)
 
     def read_command(self) -> dict:
         """Return the recorded semantic response to the current prompt.
@@ -104,10 +146,69 @@ class InteractionReplay:
         """
         if self.failure:
             self._fail(self.failure)
-        if not self._expected or self._prompt is None:
+        if self._prompt is None:
             self._fail("Unexpected interaction; no matching user response.")
         kind, live = self._prompt
         self._prompt = None
+        try:
+            return self._recorded_command(kind, live)
+        except _InteractionMismatch as error:
+            if (self.policy != "diagnostic" or kind != "plan"
+                    or live.get("operation", "model") != "model"):
+                raise
+            response = {"action": "plan_choice", "choice": "continue"}
+            self._intervention(str(error), kind, live, response)
+            self.failure = None
+            return response
+
+    def _intervention(self, reason: str, kind: str, prompt: dict | None,
+                      response: dict | None) -> None:
+        """Record a synthetic response and quarantine remaining decisions.
+
+        Parameters
+        ----------
+        reason: str
+            Why strict matching failed.
+        kind: str
+            Live prompt kind, or unconsumed for absent recorded prompts.
+        prompt: dict or None
+            Actual live proposal, if any.
+        response: dict or None
+            Explicit synthetic command, if any.
+
+        """
+        remaining = [
+            {"kind": prefix, "proposal": original, "decision": decision}
+            for prefix, original, decision in self._expected
+        ]
+        self.differences.append(("interaction.diagnostic",
+                                 deepcopy(remaining), {
+                                     "reason": reason, "kind": kind,
+                                     "prompt": deepcopy(prompt),
+                                     "response": deepcopy(response),
+                                 }))
+        # After a changed interaction, never reuse remaining approvals from
+        # this question against potentially unrelated subsequent prompts.
+        self._expected.clear()
+
+    def _recorded_command(self, kind: str, live: dict) -> dict:
+        """Match a live prompt with the next recorded semantic response.
+
+        Parameters
+        ----------
+        kind: str
+            Live prompt kind, either plan or choice.
+        live: dict
+            Actual live proposal to match.
+
+        Returns
+        -------
+        dict
+            GUI protocol command for the matching recorded response.
+
+        """
+        if not self._expected:
+            self._fail("Unexpected interaction; no matching user response.")
         prefix, original, decision = self._expected[0]
         if prefix == "tool.plan.proposed":
             if kind != "plan":
@@ -154,5 +255,10 @@ class InteractionReplay:
         """Reject a question that did not consume its exact user responses."""
         if self.failure:
             self._fail(self.failure)
-        if self._expected or self._prompt is not None:
+        if self._prompt is not None:
             self._fail("Recorded interaction was not reproduced.")
+        if self._expected:
+            if self.policy != "diagnostic":
+                self._fail("Recorded interaction was not reproduced.")
+            self._intervention("Recorded interaction was not reproduced.",
+                               "unconsumed", None, None)

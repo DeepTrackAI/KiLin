@@ -22,7 +22,7 @@ Examples
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -36,6 +36,7 @@ from typing import Final, TYPE_CHECKING
 import kilin
 
 from ._plugin_provenance import preflight_plugins
+from ._replay_interactions import validate_interaction_policy
 from .reference import _prefix_digest
 from .replay import ProgressCallback, ReplayError, ReplayResult
 from .traces import read_json, safe_path
@@ -225,6 +226,21 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
                 data["format_version"] != REPLAY_RECEIPT_FORMAT_VERSION or
                 data["status"] != "completed"):
             raise ValueError("Invalid execution receipt format.")
+        policy = data.get("interaction_policy", "strict")
+        validate_interaction_policy(policy)
+        interventions = data.get("diagnostic_interventions", [])
+        if (not isinstance(interventions, list) or
+                (policy == "strict" and interventions) or
+                (policy == "diagnostic" and
+                 "diagnostic_interventions" not in data) or
+                any(not isinstance(item, dict) or
+                    item.get("field") != "interaction.diagnostic" or
+                    type(item.get("sequence")) is not int or
+                    item["sequence"] < 1 or
+                    not isinstance(item.get("original"), list) or
+                    not isinstance(item.get("replayed"), dict)
+                    for item in interventions)):
+            raise ValueError("Invalid diagnostic intervention record.")
         if report.workspace != workspace.resolve():
             raise ValueError("Validation describes another workspace.")
         prefix = data["replayed"]
@@ -288,7 +304,8 @@ def reference_execution_match(provenance: dict,
 def run_replay(experiment: Experiment, destination: str | Path | None = None,
                *, existing_replay: str = "retain",
                archive_directory: str | Path | None = None,
-               progress: ProgressCallback | None = None) -> ManagedReplay:
+               progress: ProgressCallback | None = None,
+               interaction_policy: str = "strict") -> ManagedReplay:
     """Apply an explicit existing-replay policy and record actual execution.
 
     Parameters
@@ -305,6 +322,9 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
         ``_replay_archive`` beside the workspace discovery directory.
     progress: ProgressCallback or None, optional
         Forwarded to ordinary replay when a fresh execution is requested.
+    interaction_policy: str, optional
+        Strict (default) or diagnostic local-model plan continuation.
+        The mode and every intervention are recorded in the receipt.
 
     Returns
     -------
@@ -324,6 +344,7 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
     """
     from .comparison import _replay_path
 
+    validate_interaction_policy(interaction_policy)
     if existing_replay not in ("retain", "archive", "error"):
         raise ValueError(
             "Choose retain, archive, or error for existing replay.")
@@ -351,6 +372,8 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
             raise ReplayError(target, None, 0, str(error)) from error
         provenance = {"format_version": REPLAY_RECEIPT_FORMAT_VERSION,
                       "status": "running",
+                      "interaction_policy": interaction_policy,
+                      "diagnostic_interventions": [],
                       "reference": _fingerprint(report),
                       "environment": {**_environment(), "plugins": plugins},
                       "started_at_utc": datetime.now(timezone.utc).isoformat()}
@@ -359,8 +382,13 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
                          archive_directory is not None else
                          target.parent.parent / "_replay_archive")
             archived = _archive(target, directory)
-        result = experiment.replay(target, progress=progress)
+        result = experiment.replay(target, progress=progress,
+                                   interaction_policy=interaction_policy)
         completed = result.operation_count
+        provenance["diagnostic_interventions"] = [
+            asdict(item) for item in result.differences
+            if item.field == "interaction.diagnostic"
+        ]
         provenance.update(status="completed", replayed=_fingerprint(
             result.validation), finished_at_utc=datetime.now(
                 timezone.utc).isoformat())
@@ -376,6 +404,10 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
     except Exception as error:
         if isinstance(error, ReplayError):
             completed, sequence = error.completed_operations, error.sequence
+            provenance["diagnostic_interventions"] = [
+                asdict(item) for item in error.differences
+                if item.field == "interaction.diagnostic"
+            ]
         if provenance["status"] == "running":
             provenance.update(status="error", finished_at_utc=datetime.now(
                 timezone.utc).isoformat())

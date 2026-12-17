@@ -7,10 +7,10 @@ ownership, compatibility, and contributor obligations.
 
 This guide applies to developers working with the current KíLín codebase,
 not a separately distributed deployment procedure. KíLín declares
-`requires-python = ">=3.12,<3.13"` in `pyproject.toml`. A test run under
-Python 3.13 may be useful for early review but **does not establish**
-compatibility on the target Python 3.12. Model backends and Qt/PDF behavior
-add native/platform requirements that unit-test substitutes cannot cover.
+`requires-python = ">=3.12,<3.13"` in `pyproject.toml`. Required CI checks
+on Python 3.13 and 3.14 do not replace validation on the target Python 3.12.
+Model backends and Qt/PDF behavior add native/platform requirements that
+unit-test substitutes cannot cover.
 
 The root [README](../README.md) intentionally remains the short setup and
 entry-point guide. This document explains development contracts, the test
@@ -163,12 +163,28 @@ point, then confirm the current tree rather than treating the map as exhaustive.
 
 ## Test runners and expected isolation
 
-Run from the repository root in the appropriate environment:
+From the repository root, install the locked core and test dependencies
+and run both test runners:
 
 ```sh
-python -m pytest -q
-python -m tests
+uv sync --locked --no-dev --group test --python 3.12
+uv run --no-sync python -m pytest -q
+uv run --no-sync python -m tests
 ```
+
+Core dependencies include the OCR runtime and its pinned weights. The
+separate OCR CI job installs the same core without any runtime extra and
+requires actual offline recognition. This also covers the normal checkout
+synchronization path.
+
+The `test` dependency group contains pytest, nbformat for notebook
+validation, and tzdata on Windows. It is separate from the `dev` group
+and the optional runtime extras. Use `--extra gui` for native Qt tests;
+include the development group when notebook authoring or lint tools are
+needed. After editing dependency declarations, regenerate `uv.lock` with
+`uv lock --python 3.12` (without `--upgrade`), review the dependency
+changes, and check it with `uv lock --check --python 3.12` before
+committing.
 
 The independent `tests/__main__.py` uses Python `unittest` discovery.
 On a developer machine, `python -m tests` regenerates
@@ -209,8 +225,14 @@ The large RAG coordinator tests are organized by contract:
 `test_rag__conversation.py`, and `test_rag__trace.py` exercise focused
 subsystems. The private `tests/kilin/_rag_support.py` holds deterministic
 session, evidence, intent, and model-patching fixtures used by those tests
-and the existing focused RAG suites. Do not import fixtures from
-`test_rag.py`: discoverable test modules are not fixture libraries.
+and the existing focused RAG suites. Discoverable test modules are not
+fixture libraries. Put reusable fake objects, data, and setup routines in
+private support modules near the contracts they serve. Reusable lifecycle
+and replay scenarios belong in support classes without discoverable test
+methods; tests retain their own named entry points and assertions. This
+also applies to fixtures imported by subprocess scripts. The architectural
+check in `tests/test__test_runner.py` rejects direct imports of discoverable
+test modules, including package-style and relative imports.
 
 Frontend behavior checks should run the actual JavaScript function or
 handler with a minimal Node-based Qt/DOM substitute when practical. Source
@@ -290,19 +312,19 @@ five branch/PR workflows and a tag-triggered release workflow under
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
-| `tests.yml` | Core tests, newer Python probes, isolated Qt/PDF tests | Python 3.12 on Ubuntu and macOS; Qt/PDF on the same systems (Windows runs but does not block yet) |
+| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF tests; all on Ubuntu, macOS and Windows |
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
 | `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, failed reinstall recovery, uninstall | Windows x64, unsigned installer smoke |
 | `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
-Windows is a target platform, but support is not fully verified yet.
-Its Python 3.12 and Qt/PDF jobs run on every change and report their
-results, but `continue-on-error` keeps them non-blocking until the
-remaining Windows differences (open-file deletion, home-directory lookup,
-and native Qt/PDF behavior) are checked or corrected. Windows then becomes
-a required platform.
+All twelve jobs in `tests.yml` are required for the workflow to succeed.
+Core tests on Python 3.12, 3.13 and 3.14 and the dedicated Python 3.12
+Qt/PDF checks run on Ubuntu, macOS and Windows. Installation or test
+failures on any of these configurations fail the workflow. This CI policy
+does not by itself establish full Windows support for all runtime backends
+and user workflows; Windows x64 setup support remains experimental.
 
 The five branch/PR workflows run on pull requests and pushes to `main` or
 `develop` (with path filters where configured) and can also be launched
@@ -316,26 +338,30 @@ A newer push to a pull request cancels that pull request's runs still in
 progress; pushes to `main` are never cancelled, so each keeps a complete
 result.
 
-**Python 3.13 and 3.14 are experimental**, each tested on Ubuntu, macOS
-and Windows. These six jobs use `pip --ignore-requires-python` to
-probe the current pinned core dependencies without changing the supported
-range or `uv.lock`. They require binary distributions rather than building
-native dependencies from source. They do not use the Python 3.12 lock file
-and are non-blocking, but installation failures, skips and test failures
-remain visible in each GitHub Actions job and its summary. Passing such a
-probe does not establish support for optional MLX, PyTorch or Qt backends.
-Python 3.15 can enter the experimental matrix once the pinned core
+**Python 3.13 and 3.14 remain experimental installation targets, but their
+core compatibility checks are required**, each on Ubuntu, macOS and
+Windows. These six jobs use `pip --ignore-requires-python` to test the
+current pinned core dependencies without changing the supported range or
+`uv.lock`. They install the same test dependency group using pip's
+`--group test` support, but resolve its versions for the newer interpreter.
+They require binary distributions rather than building native dependencies
+from source. They do not use the Python 3.12 lock file. Installation,
+pytest and independent unittest failures fail the workflow, and results
+remain visible in each GitHub Actions job and its summary. Passing these
+checks does not establish support for optional MLX, PyTorch or Qt backends.
+Python 3.15 can enter the compatibility matrix once the pinned core
 dependencies install reproducibly from binary distributions on all three
 platforms; its optional backends require separate validation.
 
-To promote a newer Python version, first verify core and optional backend
-compatibility, update the package metadata and dependency constraints where
-justified, regenerate the lock file for the new range, and make that
-version's matrix jobs required. Do not conceal incompatibilities through
+To promote a newer Python version to a supported installation target,
+first verify core and optional backend compatibility, update the package
+metadata and dependency constraints where justified, and regenerate the
+lock file for the new range. Do not conceal incompatibilities through
 unconditional skips or unreviewed dependency upgrades.
 
-The Qt job installs the `gui` extra on Python 3.12 and executes the PDF
-adapter and GUI protocol tests in distinct processes. The optional native
+The Qt job installs the `gui` extra together with the locked test group
+on Python 3.12 and executes the PDF adapter and GUI protocol tests in
+distinct processes. The optional native
 WebEngine smoke test stays opt-in; CI does not create a browser session or
 download language-model weights. `HF_HUB_OFFLINE=1` prevents unintended
 Hub access during core and GUI tests.
@@ -343,8 +369,10 @@ Hub access during core and GUI tests.
 The distribution job builds both wheel and source distributions, installs
 the wheel into a separate environment, then runs
 `tests/setup/check_installed_wheel.py` with `python -I` from outside the
-checkout. This checks the installed import path, console entry point and
-packaged resources. The documentation job runs
+checkout. This checks the installed import path, console entry point,
+byte-for-byte agreement of packaged resources with the checkout, and
+core chat-template thinking-switch inspection without Qt or model
+backends. The documentation job runs
 `tests.setup.test__documentation_assets`, which is also discovered by the
 two standard test runners. The package workflow uploads build artifacts
 for review but never publishes them to a package index. The macOS
@@ -355,8 +383,7 @@ On a developer machine with Python 3.12 and the locked core dependencies,
 use these equivalent commands:
 
 ```sh
-uv sync --locked --no-dev --python 3.12
-uv pip install --python .venv "pytest>=8,<11"
+uv sync --locked --no-dev --group test --python 3.12
 uv run --no-sync python -m pytest -q
 uv run --no-sync python -m tests
 python -m unittest tests.setup.test__documentation_assets -v
@@ -364,9 +391,10 @@ uv build
 ```
 
 The CI service provides the macOS and Windows environments; a local Linux
-run cannot establish compatibility on those platforms. Failures in
-experimental Python environments should be assessed as dependency or
-runtime incompatibilities before expanding the supported range.
+run cannot establish compatibility on those platforms. Failures in the
+newer-Python compatibility checks must be investigated as dependency or
+runtime incompatibilities without automatically expanding the supported
+range.
 
 ## Focused test map
 
@@ -400,8 +428,8 @@ console.
 
 ### Public prerelease sequence
 
-The first published beta is `0.1.0b1`; beta 2 is `0.1.0b2`, followed by
-`0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
+The published betas are `0.1.0b1`, `0.1.0b2` and `0.1.0b3`, to be followed
+by `0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
 beta or RC iterations are needed, increment their sequence numbers. Do
 not upload `0.1.0` to PyPI until it is the intended stable release.
 Public prereleases remain subject to the security and platform limits in

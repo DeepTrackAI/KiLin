@@ -35,7 +35,7 @@ class TestProjectTypeVersions(unittest.TestCase):
     def test_missing_and_invalid_declarations(self):
         for field, values in (
             ("version", (None, True, "dev", "0.1.0b2", "1.2.3-01")),
-            ("schema_version", (None, True, 1.0, "1", 0,
+            ("schema_version", (None, True, 2.0, "2", 0, 1,
                                 PROJECT_TYPE_SCHEMA_VERSION + 1)),
         ):
             with self.subTest(field=field, missing=True):

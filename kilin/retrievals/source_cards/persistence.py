@@ -321,6 +321,8 @@ def _record_to_data(entry: IndexedSourceCard) -> dict[str, object]:
         "validation_version": entry.validation_version,
         "generation_model_id": entry.generation_model_id,
         "generation_settings": entry.generation_settings,
+        **({"extraction_sha256": entry.extraction_sha256}
+           if entry.extraction_sha256 is not None else {}),
         "card": _card_to_data(result.card) if result.card else None,
     }
 
@@ -376,7 +378,8 @@ def _record_from_data(value: object) -> IndexedSourceCard:
         "path", "kind", "status", "reason", "source_sha256",
         "schema_version", "validation_version", "generation_model_id",
         "generation_settings", "card",
-    })
+    } | ({"extraction_sha256"} if isinstance(value, dict)
+         and "extraction_sha256" in value else set()))
     card = _card_from_data(value["card"]) if (
         value["card"] is not None
     ) else None
@@ -390,6 +393,7 @@ def _record_from_data(value: object) -> IndexedSourceCard:
         validation_version=value["validation_version"],
         generation_model_id=value["generation_model_id"],
         generation_settings=value["generation_settings"],
+        extraction_sha256=value.get("extraction_sha256"),
     )
 
 

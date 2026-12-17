@@ -238,7 +238,10 @@ class TestRun(_Project):
         self.assertEqual(locations["2"]["start_line"], 19)
         self.assertEqual(locations["3"]["cell"], 3)
         self.assertEqual(locations["3"]["start_line"], 47)
-        self.assertEqual(result.evidence[1]["symbol"], "Page 7")
+        self.assertIsNone(result.evidence[1]["symbol"])
+        self.assertEqual(result.evidence[1]["section"], "Page 7")
+        self.assertEqual(result.evidence[1]["page"], 7)
+        self.assertEqual(result.evidence[1]["kind"], "pdf")
         self.assertEqual(result.evidence[2]["cell"], 3)
 
     def test_unindexed_logical_anchor_makes_no_model_call(self):
@@ -624,6 +627,49 @@ Compare the documents, with citations.
         self.assertTrue(report.startswith(
             "# Deep learning segments nuclei\n"
         ))
+
+    def test_headline_repair_respects_budget(self) -> None:
+        (self.templates / "lab_overview.md").write_text(LAB.replace(
+            "(max 80 characters)", "(max 15 characters)"
+        ))
+        replies = iter(["Still too long title", "A new finding"])
+
+        def model(system, prompt, tokens):
+            if "shorter headline" in prompt:
+                return next(replies)
+            if "Write the headline" in prompt:
+                return "A very long initial report headline"
+            return _model(system, prompt, tokens)
+
+        result, context = self._run(model=model, repair_attempts=2)
+        calls = [c for c in context.ask_model.call_args_list
+                 if "shorter headline" in c.args[1]]
+        self.assertEqual(len(calls), 2)
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertTrue(report.startswith("# A new finding\n"))
+
+    def test_unfittable_headline_warning_is_preserved(self) -> None:
+        (self.templates / "lab_overview.md").write_text(LAB.replace(
+            "(max 80 characters)", "(max 8 characters)"
+        ))
+
+        def model(system, prompt, tokens):
+            if "Write the headline" in prompt:
+                return "Unbrokenword"
+            return _model(system, prompt, tokens)
+
+        result, context = self._run(model=model, repair_attempts=0)
+        self.assertFalse(result.summary["valid"])
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertFalse(any("shorter headline" in c.args[1]
+                             for c in context.ask_model.call_args_list))
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertTrue(report.startswith("# Unbrokenword\n"))
+        self.assertIn("The headline has 12 characters", report)
 
     def test_all_documents_include_those_without_a_note(self) -> None:
         (self.templates / "lab_overview.md").write_text(LAB.replace(

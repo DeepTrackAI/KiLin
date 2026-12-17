@@ -173,6 +173,36 @@ class TestSaveToolSettings(ToolSettingsFixture):
                     (self.root / "profile.ini").read_bytes(), before
                 )
 
+    def test_removed_candidates_setting_cannot_be_saved(self):
+        """Keep the obsolete setting out of the editor and saved profile.
+
+        """
+
+        for kind in ("code", "literature"):
+            with self.subTest(kind=kind):
+                root = self.root.parent / kind
+                kilin.initialize_project(root, kind)
+                profile = root / "profile.ini"
+                before = profile.read_bytes()
+                tool = next(
+                    item for item in project_tool_settings(root)
+                    if item["name"] == "batch_classify"
+                )
+                for key in ("settings", "type_settings"):
+                    self.assertNotIn("candidates", tool[key])
+                for value in ("mentions", "chunks"):
+                    with self.assertRaisesRegex(ValueError, "candidates"):
+                        save_tool_settings(
+                            root, "batch_classify", {"candidates": value},
+                        )
+                    self.assertEqual(profile.read_bytes(), before)
+                save_tool_settings(root, "batch_classify", {
+                    "categories": ["method", "result"],
+                })
+                self.assertNotIn(b"candidates", profile.read_bytes())
+                self.assertEqual(kilin.open_project(root).profile.type_id,
+                                 kind)
+
     def test_text_values_with_percent_signs_are_kept(self):
         save_tool_settings(
             self.root, "batch_classify",

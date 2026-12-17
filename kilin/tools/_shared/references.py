@@ -105,6 +105,7 @@ from typing import Final
 import unicodedata
 
 from kilin.chunking import Chunk
+from kilin.sources.sources import SourceFile
 
 __all__ = [
     "ReferenceEntry",
@@ -501,6 +502,8 @@ def reference_list(
     layout: ReferenceLayout,
     file: Path | bytes | None = None,
     which: int = -1,
+    *,
+    cached_pdf: SourceFile | None = None,
 ) -> str:
     """Return one of the paper's reference lists, found by its heading.
 
@@ -519,6 +522,10 @@ def reference_list(
         The list, as an index into the paper's lists (``-1``, the
         default, is the last).
 
+    cached_pdf: SourceFile | None, optional
+        Accepted indexed PDF representation, when available. Defaults to
+        None; OCR pages are then reconstructed from indexed passages.
+
     Returns
     -------
     str
@@ -531,7 +538,7 @@ def reference_list(
 
     """
 
-    text = _source_text(passages, file)
+    text = _source_text(passages, file, cached_pdf=cached_pdf)
     headings = list(_REFERENCES_HEADING.finditer(text))
     if not headings:
         return ""
@@ -556,6 +563,7 @@ def reference_lists(
     file: Path | bytes | None = None,
     *,
     accept_short: Callable[[str], bool] | None = None,
+    cached_pdf: SourceFile | None = None,
 ) -> list[ReferenceList]:
     """Return every reference list of the paper that has entries.
 
@@ -574,6 +582,10 @@ def reference_lists(
     accept_short: Callable[[str], bool] | None, optional
         As for ``numbered_reference_entries``.
 
+    cached_pdf: SourceFile | None, optional
+        Accepted indexed PDF representation, when available. Defaults to
+        None; OCR pages are then reconstructed from indexed passages.
+
     Returns
     -------
     list[ReferenceList]
@@ -583,11 +595,12 @@ def reference_lists(
 
     """
 
-    text = _source_text(passages, file)
+    text = _source_text(passages, file, cached_pdf=cached_pdf)
     found: list[ReferenceList] = []
     for index, heading in enumerate(_REFERENCES_HEADING.finditer(text)):
         entries = numbered_reference_entries(
-            passages, layout, file, accept_short=accept_short, which=index
+            passages, layout, file, accept_short=accept_short, which=index,
+            cached_pdf=cached_pdf,
         )
         if entries:
             found.append(
@@ -636,6 +649,7 @@ def numbered_reference_entries(
     *,
     accept_short: Callable[[str], bool] | None = None,
     which: int = -1,
+    cached_pdf: SourceFile | None = None,
 ) -> list[ReferenceEntry]:
     """Split one of the paper's reference lists into numbered entries.
 
@@ -655,6 +669,10 @@ def numbered_reference_entries(
     which: int, optional
         The list, as an index into the paper's lists (``-1``, the
         default, is the last).
+
+    cached_pdf: SourceFile | None, optional
+        Accepted indexed PDF representation, when available. Defaults to
+        None; OCR pages are then reconstructed from indexed passages.
 
     Returns
     -------
@@ -693,13 +711,17 @@ def numbered_reference_entries(
 
     """
 
-    lines = reference_list(passages, layout, file, which).splitlines()
+    lines = reference_list(
+        passages, layout, file, which, cached_pdf=cached_pdf,
+    ).splitlines()
 
     # Running heads and footers repeat across pages; drop them first. They
     # are counted in the text the list was read from.
     repeats = Counter(
         " ".join(line.split())
-        for line in _source_text(passages, file).splitlines()
+        for line in _source_text(
+            passages, file, cached_pdf=cached_pdf,
+        ).splitlines()
         if 0 < len(line.split()) <= layout.running_line_words
     )
     lines = [
@@ -922,7 +944,10 @@ def _joined_numbers(lines: list[str]) -> list[str]:
     return joined
 
 
-def _source_text(passages: Sequence[Chunk], file: Path | bytes | None) -> str:
+def _source_text(
+    passages: Sequence[Chunk], file: Path | bytes | None,
+    *, cached_pdf: SourceFile | None = None,
+) -> str:
     """Return the text a reference list is read from.
 
     Parameters
@@ -931,20 +956,55 @@ def _source_text(passages: Sequence[Chunk], file: Path | bytes | None) -> str:
         The paper's passages, in order.
     file: pathlib.Path | bytes | None
         The paper on disk, or None.
+    cached_pdf: SourceFile | None, optional
+        Accepted indexed representation with physical page metadata.
+        Defaults to None.
 
     Returns
     -------
     str
-        The PDF's column-ordered text when it has a references heading;
-        otherwise the passages joined without repeated lines.
+        Column-ordered text for native pages and cached text for OCR or
+        empty pages. Without page metadata, keep the ordinary PDF layout
+        extraction and indexed passage fallback.
 
     """
 
-    if file is not None:
-        text = pdf_text(file)
-        if _REFERENCES_HEADING.search(text):
-            return text
-
+    text = pdf_text(file) if file is not None else ""
+    native = text.split("\f")
+    if cached_pdf is not None and cached_pdf.pdf_pages:
+        pages = cached_pdf.text.split("\f")
+        if text and len(native) == len(pages):
+            pages = [
+                native[index] if record.method == "native" else page
+                for index, (page, record) in enumerate(
+                    zip(pages, cached_pdf.pdf_pages)
+                )
+            ]
+        merged = "\n\f\n".join(pages)
+        return merged if _REFERENCES_HEADING.search(merged) else (
+            cached_pdf.text.replace("\f", "\n")
+        )
+    # Some callers only have indexed chunks. Do not recover native text
+    # for omitted pages when the document has explicit page provenance.
+    indexed: dict[int, list[Chunk]] = {}
+    for chunk in passages:
+        page = chunk.pdf_extraction
+        if page is not None:
+            indexed.setdefault(page.page, []).append(chunk)
+    if indexed:
+        pages = []
+        for number, chunks in sorted(indexed.items()):
+            record = chunks[0].pdf_extraction
+            pages.append(native[number - 1] if (
+                text and number <= len(native) and record is not None
+                and record.method == "native"
+            ) else joined_text(chunks))
+        merged = "\n\f\n".join(pages)
+        if _REFERENCES_HEADING.search(merged):
+            return merged
+        return joined_text(passages)
+    if _REFERENCES_HEADING.search(text):
+        return text
     return joined_text(passages)
 
 

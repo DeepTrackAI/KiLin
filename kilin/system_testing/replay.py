@@ -34,7 +34,9 @@ from kilin.llm import read_llm_overrides, write_llm_overrides
 from kilin.llm._preferences import override_revision
 
 from ._plugin_provenance import compare_plugins, preflight_plugins
-from ._replay_interactions import InteractionReplay
+from ._replay_interactions import (
+    InteractionReplay, validate_interaction_policy,
+)
 from ._replay_sources import SourceReplay
 from ._semantic_replay import compare_semantics
 from .timeline import TimelineOperation, build_timeline, one
@@ -407,7 +409,8 @@ class _Runner:
 
     def __init__(self, workspace: Path,
                  operations: tuple[TimelineOperation, ...],
-                 sources: SourceReplay) -> None:
+                 sources: SourceReplay,
+                 interaction_policy: str = "strict") -> None:
         """Create an idle headless command coordinator.
 
         Parameters
@@ -418,6 +421,8 @@ class _Runner:
             Validated operation history.
         sources: SourceReplay
             Preflighted additive source input plans.
+        interaction_policy: str, optional
+            Strict or explicitly enabled diagnostic interaction handling.
 
         """
         # Import the engine only for execution, not reference inspection.
@@ -426,7 +431,7 @@ class _Runner:
         self.workspace = workspace
         self.operations = operations
         self.sources = sources
-        self.interactions = InteractionReplay()
+        self.interactions = InteractionReplay(interaction_policy)
         self.conversations: dict[str, str] = {}
         self.turns: dict[str, str] = {}
         self.differences: list[ReplayDifference] = []
@@ -946,7 +951,8 @@ class _Runner:
 
 
 def replay(experiment: Experiment, destination: str | Path | None = None,
-           *, progress: ProgressCallback | None = None) -> ReplayResult:
+           *, progress: ProgressCallback | None = None,
+           interaction_policy: str = "strict") -> ReplayResult:
     """Replay a closed reference into one independently created workspace.
 
     Parameters
@@ -959,6 +965,10 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
     progress: ProgressCallback | None, optional
         Called before each operation with its one-based index, total count,
         and original TimelineOperation. Defaults to None.
+    interaction_policy: str, optional
+        Strict by default. Diagnostic mode records synthetic Continue
+        responses to unmatched local model plans and unused decisions.
+        Unmatched option prompts and network plans still stop replay.
 
     Returns
     -------
@@ -985,6 +995,7 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
     The original must remain closed and unchanged throughout replay.
 
     """
+    validate_interaction_policy(interaction_policy)
     root = experiment.workspace
     target = _destination(root, destination)
     report = experiment.validate()
@@ -993,7 +1004,7 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
     try:
         preflight_plugins(operations)
         sources = SourceReplay(root, operations)
-        runner = _Runner(target, operations, sources)
+        runner = _Runner(target, operations, sources, interaction_policy)
     except Exception as error:
         raise ReplayError(target, None, 0, str(error)) from error
     try:

@@ -117,6 +117,10 @@ manifest from a client. Successful semantic edits refresh session metadata
 and saved suggestions without model generation or index rebuilding. Physical
 source operations continue to refresh indexes; semantic reconciliation is
 reported independently, even if a subsequent index build fails.
+The engine delegates automatic synchronization to `RAGSession.ask()`, the
+same boundary used by headless callers. It receives semantic lifecycle and
+completed-index notifications through core callbacks; it neither hashes
+sources nor decides whether an accepted content check can be reused.
 
 The [semantic source command protocol](gui_protocol.md#semantic-source-commands)
 is available independently of Qt. `ChatBridge.sourceOrganization()` forwards
@@ -197,17 +201,23 @@ disables relevant controls during model/index operations to reduce
 conflicting requests.
 
 A numeric citation becomes a source-preview link only when it corresponds
-to the answer's saved evidence record. Preview requests carry turn index
-and citation number. The engine attempts to read current source context,
-falling back to the saved evidence when needed. Notebook previews use saved
-cell-local excerpts. A `reference_error` reports an invalid or unresolved
-citation identity.
+to the answer's saved evidence record. Browser previews carry the exact
+conversation ID, committed turn UUID, turn index, citation and a per-click
+request ID. The desktop retains evidence snapshots from committed engine
+turns and the one read-only chat it has loaded, not from arbitrary browser
+paths. A dedicated single-worker Qt pool reads current source context using
+the validated, cached preview operation in `gui/_reference_preview.py`, with
+saved-passage fallback. It never uses the answering command queue. Both bridge
+and browser discard outdated replies. A `reference_error` affects only its
+preview, never the generating answer.
 
 ## Conversations, Stop and recovery
 
 `ConversationStore` manages the local conversation catalog and metadata.
-The engine can select, create, branch, rename, archive/delete or reset a
-conversation. A branch copies all or a prefix of the saved turns, including
+The desktop engine command loop can select, create, branch, rename or
+archive/delete a conversation. Recorded-experiment replay can also call
+the direct engine reset operation to always create a new conversation.
+A branch copies all or a prefix of the saved turns, including
 their UUIDs and timelines, but not the parent's diagnostic sessions. Each
 message's **Branch from here** keeps the turns up to that answer; on a
 question it keeps the turns before it and puts the question back in the
@@ -217,7 +227,9 @@ can reopen an unused empty chat instead of adding another file.
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends
 `conversation_viewed`, and the page shows it read-only, keeping the running
-answer in its own chat. An answer that finishes meanwhile marks its chat
+answer in its own chat. Evidence previews in either chat run independently
+of the answer, without rereading the conversation trace on each click.
+An answer that finishes meanwhile marks its chat
 unread in the sidebar until it is opened.
 Existing answer-model sessions and indexes are reused when
 switching conversations within the same project, subject to backend state.
@@ -256,6 +268,31 @@ opening and drag-and-drop. They should stay in `window.py`/`ChatBridge`, not
 inside `rag.py` or tools. The local web page constructs DOM nodes rather
 than rendering model-supplied HTML; that reduces one injection route but
 does not authenticate untrusted source content.
+
+### PDF source recognition
+
+Settings → Indexing includes a PDF processing section when the effective
+source extensions accept PDFs or an explicitly imported PDF is already
+selected. It hides when PDF processing is irrelevant, keeping the stored
+policy. The default is Automatic; Disabled and Always use OCR select the
+other core extraction policies. New projects use the chosen policy during
+preparation. For open projects, edits reuse the existing confirmation and
+indexing recovery workflow. Local-resource availability is descriptive;
+forced recognition requires the local runtime and validated weights.
+
+The existing activity display reports the PDF and physical page before an
+OCR attempt. After indexing, the settings panel reports recognized pages
+and documents and provides classified diagnostics. Shared runtime failures
+are summarized once across affected sources, rather than as repeated page
+warnings; individual page errors and warnings remain visible. Informational
+no-text results are available in Settings without alarming workspace badges.
+The workspace's View PDF diagnostics button opens the Indexing tab. These
+are reports about the accepted index generation, including reused extraction,
+not separate OCR operations. Current resource availability is distinct from
+historical failures recorded during indexing.
+Evidence retains an OCR label, and previews use saved evidence when the
+original extraction cannot be verified. No GUI operation starts OCR while
+answering a question or opening a reference.
 
 ## Known boundaries and tests
 

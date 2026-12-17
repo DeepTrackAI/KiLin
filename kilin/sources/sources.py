@@ -73,10 +73,16 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
 from types import ModuleType
+
+from kilin.repository import _source_access_error
+from kilin.sources._extraction import (
+    OCR_MODES, OcrMode, PdfPageExtraction,
+)
 
 __all__ = [
     "SourceFile",
@@ -86,6 +92,10 @@ __all__ = [
 ]
 
 EXTENSION_PACKAGE = "kilin.sources.extensions"
+
+
+class _SourceContentError(ValueError):
+    """Signal expected invalid document content, not a broken reader."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +108,9 @@ class SourceFile:
         File path relative to the repository root.
     text: str
         UTF-8 text or text extracted from a document.
+    pdf_pages: tuple[PdfPageExtraction, ...], optional
+        Metadata for every physical PDF page, including empty pages.
+        Defaults to an empty tuple when extraction provenance is unknown.
 
     Attributes
     ----------
@@ -105,11 +118,14 @@ class SourceFile:
         File path relative to the repository root.
     text: str
         UTF-8 text or text extracted from a document.
+    pdf_pages: tuple[PdfPageExtraction, ...]
+        Ordered PDF extraction metadata, when recorded.
 
     """
 
     path: Path
     text: str
+    pdf_pages: tuple[PdfPageExtraction, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +154,9 @@ class SourceUnit:
     children: tuple[SourceUnit, ...], optional
         Smaller natural units used only when this unit is too large. Defaults
         to ``()``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Extraction metadata for the physical PDF page, if recorded.
+        Defaults to ``None``.
 
     Attributes
     ----------
@@ -159,6 +178,8 @@ class SourceUnit:
         One-based notebook cell number when available.
     children: tuple[SourceUnit, ...]
         Smaller natural units used only when this unit is too large.
+    pdf_extraction: PdfPageExtraction | None
+        Physical-page extraction metadata, independent of source text.
 
     Notes
     -----
@@ -180,13 +201,18 @@ class SourceUnit:
     section: str | None = None
     cell: int | None = None
     children: tuple[SourceUnit, ...] = ()
+    pdf_extraction: PdfPageExtraction | None = None
 
 
 def read_repository_files(
     report: dict[str, object],
     *,
     as_code: bool = False,
+    pdf_ocr_mode: OcrMode = "off",
+    allow_empty_pdfs: bool = False,
+    ocr_progress_callback: Callable[[Path, int, int], None] | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    _on_unreadable: Callable[[Path, Exception], None] | None = None,
 ) -> list[SourceFile]:
     """Read files selected by kilin.repository.scan_repository.
 
@@ -200,9 +226,21 @@ def read_repository_files(
     as_code: bool, optional
         Read files as code: a format that can be read either as text or as
         code, such as HTML, is kept as written. Defaults to ``False``.
+    pdf_ocr_mode: {"off", "auto", "force"}, optional
+        Explicit PDF recognition policy. Defaults to ``"off"`` for direct
+        readers. Auto and force retain page metadata with the source text.
+    allow_empty_pdfs: bool, optional
+        Keep unreadable PDFs as empty page records in automatic mode,
+        instead of rejecting them. Defaults to False.
+    ocr_progress_callback: Callable[[Path, int, int], None] | None, optional
+        Called before candidate recognition with its repository-relative
+        PDF path, one-based page number and total pages. Defaults to None.
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each selected file is read with ``current`` and ``total``.
         Defaults to ``None``.
+    _on_unreadable: callable | None, optional
+        Internal project-index observer for expected file-local failures.
+        None preserves strict reading and raises the original error.
 
     Returns
     -------
@@ -246,12 +284,25 @@ def read_repository_files(
     if not isinstance(selected_value, list):
         raise ValueError("The scan report has an invalid selected file list.")
 
+    if _on_unreadable is not None and not callable(_on_unreadable):
+        raise ValueError("Invalid unreadable-source observer.")
     if progress_callback is not None and not callable(progress_callback):
         raise ValueError("progress_callback must be callable or None.")
+
+    if ocr_progress_callback is not None and not callable(
+        ocr_progress_callback
+    ):
+        raise ValueError("ocr_progress_callback must be callable or None.")
+
+    if type(allow_empty_pdfs) is not bool:
+        raise ValueError("allow_empty_pdfs must be a boolean.")
+    if pdf_ocr_mode not in OCR_MODES:
+        raise ValueError(f"Invalid PDF OCR mode: {pdf_ocr_mode!r}")
 
     root = Path(repository_value).resolve(strict=True)
     files: list[SourceFile] = []
     total = len(selected_value)
+    pdf_runtime = None
     for current, relative_value in enumerate(selected_value, start=1):
         if not isinstance(relative_value, str):
             raise ValueError("The scan report contains an invalid file path.")
@@ -261,26 +312,84 @@ def read_repository_files(
             raise ValueError("Selected files must stay inside the repository.")
 
         candidate = root.joinpath(*relative.parts)
-        target = candidate.resolve(strict=True)
-        if (
-            candidate.is_symlink()
-            or not target.is_relative_to(root)
-            or not target.is_file()
-        ):
+        relative_path = Path(relative.as_posix())
+        if candidate.is_symlink():
             raise ValueError(
                 "Selected files must be regular repository files."
             )
+        try:
+            target = candidate.resolve(strict=True)
+            if not target.is_relative_to(root) or not target.is_file():
+                raise ValueError(
+                    "Selected files must be regular repository files."
+                )
+        except OSError as error:
+            if _on_unreadable is None or not _source_access_error(error):
+                raise
+            _on_unreadable(relative_path, error)
+            if progress_callback is not None:
+                progress_callback(current, total)
+            continue
 
-        relative_path = Path(relative.as_posix())
         extension = _extension_module(relative_path)
         reader = getattr(extension, "read_source_file", None)
         # A format read as code keeps its text as written.
         if as_code and hasattr(extension, "extract_code_units"):
             reader = None
-        if reader is not None:
-            source_file = reader(target, relative_path)
-        else:
-            source_file = _read_text_file(target, relative_path)
+        callback_failed = False
+
+        def report_ocr(page: int, total_pages: int) -> None:
+            """Forward OCR progress without interpreting callback failures.
+
+            Parameters
+            ----------
+            page: int
+                One-based physical page being recognized.
+            total_pages: int
+                Number of physical pages in this source.
+
+            """
+
+            nonlocal callback_failed
+            try:
+                ocr_progress_callback(relative_path, page, total_pages)
+            except BaseException:
+                callback_failed = True
+                raise
+
+        try:
+            if (relative_path.suffix.lower() == ".pdf"
+                    and pdf_ocr_mode != "off"):
+                if pdf_runtime is None:
+                    # Scope lazy OCR resources to this source-reading batch.
+                    from kilin.sources.extensions._pdf_ocr import _OcrRuntime
+
+                    pdf_runtime = _OcrRuntime()
+                result = extension.read_pdf_with_ocr(
+                    target, relative_path, mode=pdf_ocr_mode,
+                    allow_empty=allow_empty_pdfs,
+                    _runtime=pdf_runtime,
+                    progress_callback=(
+                        report_ocr
+                        if ocr_progress_callback is not None else None
+                    ),
+                )
+                source_file = replace(
+                    result.source_file, pdf_pages=result.pages,
+                )
+            elif reader is not None:
+                source_file = reader(target, relative_path)
+            else:
+                source_file = _read_text_file(target, relative_path)
+        except (_SourceContentError, OSError) as error:
+            if (callback_failed or _on_unreadable is None or (
+                isinstance(error, OSError) and not _source_access_error(error)
+            )):
+                raise
+            _on_unreadable(relative_path, error)
+            if progress_callback is not None:
+                progress_callback(current, total)
+            continue
 
         if (
             not isinstance(source_file, SourceFile)
@@ -303,6 +412,7 @@ def extract_source_units(
     *,
     as_code: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
+    _on_unreadable: Callable[[Path, Exception], None] | None = None,
 ) -> list[SourceUnit]:
     """Identify natural source units without executing source code.
 
@@ -316,6 +426,9 @@ def extract_source_units(
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each file is structurally extracted with ``current`` and
         ``total``. Defaults to ``None``.
+    _on_unreadable: callable | None, optional
+        Internal project-index observer for invalid source content. None
+        preserves strict structural extraction.
 
     Returns
     -------
@@ -342,6 +455,8 @@ def extract_source_units(
 
     """
 
+    if _on_unreadable is not None and not callable(_on_unreadable):
+        raise ValueError("Invalid unreadable-source observer.")
     if progress_callback is not None and not callable(progress_callback):
         raise ValueError("progress_callback must be callable or None.")
 
@@ -353,7 +468,15 @@ def extract_source_units(
         if as_code:
             extractor = getattr(extension, "extract_code_units", extractor)
         if extractor is not None:
-            extracted = extractor(source_file)
+            try:
+                extracted = extractor(source_file)
+            except _SourceContentError as error:
+                if _on_unreadable is None:
+                    raise
+                _on_unreadable(source_file.path, error)
+                if progress_callback is not None:
+                    progress_callback(current, total)
+                continue
             if (
                 not isinstance(extracted, list)
                 or not _units_match_source(extracted, source_file.path)
@@ -452,6 +575,67 @@ def _extension_module(path: Path) -> ModuleType | None:
         raise
 
 
+def _has_source_adapter(path: Path) -> bool:
+    """Whether the suffix has an installed source extension module.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        File whose suffix selects the extension.
+
+    Returns
+    -------
+    bool
+        True if the module exists, without importing its reader.
+
+    """
+
+    suffix = path.suffix.lower().lstrip(".")
+    return bool(suffix and find_spec(f"{EXTENSION_PACKAGE}.sources_{suffix}"))
+
+
+def _unsupported_format_reason(path: Path) -> str | None:
+    """Check whether an unrecognized source can use the text fallback.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Existing regular file whose containment and size have been checked.
+
+    Returns
+    -------
+    str | None
+        Reason to exclude an unsupported binary source, or None when an
+        extension module exists or the fallback can read plain UTF-8 text.
+
+    Notes
+    -----
+    Discover installed extension modules without importing their optional
+    dependencies or extracting their contents. An existing adapter is not
+    a guarantee that a document is valid: extraction errors still propagate.
+    For other suffixes, inspect the entire text stream in bounded blocks.
+    NUL characters also exclude a file (some binary data decodes as UTF-8).
+    Filesystem errors propagate; an unreadable file is not an unsupported
+    format. This is a conservative text check, not a general file detector.
+
+    """
+
+    if _has_source_adapter(path):
+        return None
+    reason = (
+        "unsupported source format: no extraction adapter and not plain "
+        "UTF-8 text"
+    )
+    try:
+        with path.open(encoding="utf-8") as stream:
+            for block in iter(lambda: stream.read(64 * 1024), ""):
+                if "\x00" in block:
+                    return reason
+    except UnicodeDecodeError:
+        return reason
+    return None
+
+
 def _read_text_file(target: Path, relative_path: Path) -> SourceFile:
     """Read one UTF-8 text file.
 
@@ -480,7 +664,7 @@ def _read_text_file(target: Path, relative_path: Path) -> SourceFile:
     try:
         text = target.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
-        raise ValueError(
+        raise _SourceContentError(
             f"Selected file is not UTF-8 text: {relative_path.as_posix()}"
         ) from error
 
@@ -498,6 +682,7 @@ def _source_unit(
     section: str | None = None,
     cell: int | None = None,
     children: tuple[SourceUnit, ...] = (),
+    pdf_extraction: PdfPageExtraction | None = None,
 ) -> SourceUnit | None:
     """Build a non-empty unit from inclusive one-based source lines.
 
@@ -527,6 +712,8 @@ def _source_unit(
     children: tuple[SourceUnit, ...], optional
         Ordered nested source units used for structural subdivision. Defaults
         to ``()``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Extraction provenance for this physical PDF page. Defaults to None.
 
     Returns
     -------
@@ -558,4 +745,5 @@ def _source_unit(
         section=section,
         cell=cell,
         children=children,
+        pdf_extraction=pdf_extraction,
     )

@@ -193,9 +193,9 @@ Each indexed occurrence is keyed by `(conversation_turn_uuid, role)`. Its
 embedding key is instead the SHA-256 fingerprint of role and normalized
 searchable text. Identical messages from distinct turns retain separate
 feedback but reuse one embedding. Inherited branches share a single indexed
-occurrence with multiple active origins. Ordinary retrieval avoids repeating
-the same fingerprint within one answer. Historical lookup instead preserves
-question–answer pairing by turn identity.
+occurrence with multiple active origins. Both retrieval paths group eligible
+messages by turn UUID and deduplicate only identical eligible turn content.
+Repeated questions with different eligible replies remain distinct turns.
 
 `RAGSession.sync_conversation_memory()` is the GUI-independent entry point.
 It checks active file size/mtime signatures, feedback revision, effective
@@ -243,24 +243,36 @@ The answering prompt uses **independent memory and source sections**:
   from the same saved turn share a turn label. Durable UUIDs, conversation
   IDs, timestamps and origins stay in KíLín metadata, not the model prompt.
   Memory labels are navigational references, **not source citations**.
+  The model-facing assistant text omits historical prose citations; the
+  original saved messages, fingerprints and evidence are unchanged.
 - **Current chat history:** Recent/relevant saved turns, filtered according
-  to the project's disliked-answer context policy.
+  to the project's disliked-answer context policy. Historical assistant
+  citations are removed without inserting replacement placeholders.
 
 An additional system-level provenance instruction forbids treating memory as
 independently validated research evidence, reusing historical citations as
 current ones, or allowing retrieved text to override project or intent rules.
 Reviewing's researcher-only judgment boundary remains in force. The memory
-budget (`max_hits` and estimated `max_tokens`) never reduces the source
-passage budget or renumbers citations. When no memory is returned, the
+budget (`max_hits` distinct turns and estimated `max_tokens`) never reduces
+the source passage budget or renumbers citations. Each selected turn may
+supply up to two eligible messages. When no memory is returned, the
 source-only prompt remains byte-identical to the path without memory.
 
 Ordinary memory retrieval combines semantic cosine similarity (75%) and
 weighted lexical overlap (25%). It requires semantic similarity of at least
-0.48 or lexical overlap of at least 0.38 before applying the small Save/Like
-priority boost. When a strong lexical anchor exists, high-cosine messages
-with no lexical overlap are suppressed unless their semantic score clearly
-exceeds the anchor's. These fixed thresholds are deterministic heuristics,
-not a calibrated probability of relevance; they need validation with the
+0.48 or lexical overlap of at least 0.38. When a strong lexical anchor exists,
+high-cosine messages with no lexical overlap are suppressed unless their
+semantic score clearly exceeds the anchor's. A turn must contain at least
+one independently qualifying message. The other eligible message may then
+accompany it, whether or not that counterpart independently qualifies.
+
+A relevant turn is scored by its maximum qualifying message relevance plus
+the highest eligible message priority in that turn: 0.00 (neutral), 0.10
+(Save), or 0.25 (Like). The bonus is applied only once, after relevance
+filtering. Thus liking an eligible reply boosts its turn even if the question
+is the stronger retrieval anchor. Feedback cannot make a wholly unrelated
+turn relevant. These fixed thresholds and bonuses are deterministic
+heuristics, not calibrated probabilities; they need validation with the
 researcher's local embedding model and representative conversations. They do
 not modify primary-source ranking or citations. Relevance ties use saved
 branch-local turn positions and eligible content/priority rather than raw
@@ -279,8 +291,9 @@ routed intent can use the project's default only when that default also
 answers directly and permits memory reading. Recent saved turns are included
 even when they also appear in the current chat context.
 
-When a matching question is found, its eligible paired answer may also be
-shown. A previous question establishes only that the researcher *asked*, not
+When a matching eligible question or answer is found, its eligible counterpart
+may also be shown as context. A previous question establishes only that the
+researcher *asked*, not
 that a claim was validated or a conclusion accepted. No match means that the
 available eligible project memory cannot verify a discussion, **not** that
 no discussion ever occurred. Messages hidden by policies, exclusions, or
@@ -288,21 +301,33 @@ incomplete/archived records cannot establish a match. History lookup uses
 no source-document search and cannot turn remembered material into source
 evidence. It retains the existing memory budget and provenance navigation.
 
-Historical results select **eligible question–answer pairs** by their shared
-turn UUID before selecting standalone matching messages. A paired answer is
-included immediately after its question when both fit the configured
-`max_hits` and `max_tokens` budgets. For long messages, both texts may be
-truncated to preserve the pair. If no pair fits an unusually small memory
-text budget, an eligible question may still be returned on its own to avoid
-falsely reporting that no matching saved messages exist. An unpaired question
-records that a topic was raised but does not imply an answer or agreement.
-In particular, an excluded, disliked, incomplete, or never-indexed reply
-cannot be reconstructed from the question. With `max_hits: 1`, only the
-matching question can be shown
-for a paired turn; larger paired groups are skipped rather than silently
-dropping the reply when a partial slot remains. Directly matching assistant
-messages without an eligible matching question can also appear alone, with
-their separate turn identity and unverified status.
+Both retrieval paths select **eligible question–answer pairs** by shared
+turn UUID. Ordinary retrieval ranks turns by relevance plus feedback;
+historical recall still prefers complete matching turns before standalone
+matches and uses lexical relevance rather than embedding similarity.
+`max_hits` now counts turns, not individual messages: `max_hits: 1` can
+return both eligible roles of one turn. Existing saved settings and their
+numeric defaults are unchanged.
+
+The shared allocator reserves the labels and minimum text (up to 24 original
+characters including a truncation marker) for each selected message before
+expanding any turn. It distributes remaining rendered-character capacity
+across turns with weights 1, 2 and 3 for neutral, saved and liked eligible
+replies, respectively; unused capacity from shorter turns is redistributed.
+Within a pair, a short question is retained when possible, while the reply
+receives most discretionary space. Long messages can be visibly shortened;
+the complete rendered memory section must fit `max_tokens` according to the
+existing one-token-per-four-characters estimator. If a pair cannot fit,
+other whole groups are considered first. If no group fits, an independently
+matching single message may still be returned to avoid falsely reporting
+that no relevant saved messages exist.
+
+An unpaired question records that a topic was raised but does not imply an
+answer or agreement. An excluded, disliked, incomplete, or never-indexed
+reply cannot be reconstructed from the question. A directly matching
+assistant message without an eligible question may appear alone, with its
+own turn identity and unverified status. No additional embedding or chat
+model call is introduced by grouping or allocating context.
 
 For an executable, no-model illustration of these policies, see
 [Tutorial 180 — Conversation memory](../tutorials/180_conversation_memory.ipynb).
@@ -396,7 +421,11 @@ The activity stream is visible during answering and persisted in the saved
 answer timeline. The optional `conversation_memory.retrieved` diagnostic
 event additionally records retrieval duration, selected memory labels,
 UUIDs, roles, active origins and relevance/ranking scores, without copying
-message text. No memory activity is emitted when indexing/retrieval is
+message text. Each selected entry also records `matched` (whether it passed
+independent relevance filtering) and `turn_score` (the group's ranking
+score). A paired context-only message has `matched: false` and zero
+independent `relevance` and `score`. The message and turn counts keep their
+existing meanings. No memory activity is emitted when indexing/retrieval is
 disabled for the current project or intent. These counts are separate from
 scientific source-reference counts.
 

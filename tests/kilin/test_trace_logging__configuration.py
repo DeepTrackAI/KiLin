@@ -7,10 +7,6 @@
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
-import subprocess
-import sys
-from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 from unittest.mock import patch
@@ -25,88 +21,15 @@ from kilin._trace_configuration import (
 )
 from kilin.system_testing.traces import read_recording
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
+from tests.kilin.system_testing._trace_support import (
+    _configuration,
+    ConfigurationRecordingFixture,
+    _observations,
+)
 
 
-def _configuration(root, value=1):
-    """Produce a JSON-ready observation with every effective setting group."""
-    return {
-        "profile": {"temperature": 0.0, "thinking": False},
-        "effort_levels": {"mlx": [{"name": "Low", "model": "model"}]},
-        "router_models": {"mlx": "router"},
-        "search_depth": [5, 8, 10, 15, 20],
-        "source_cards": {"enabled": False},
-        "behavior": {"project": str(root), "prompt": "KíLín"},
-        "tools": {"example": {"limit": value}},
-    }
-
-
-def _observations(payload):
-    """Read configuration observations from the actual stored hierarchy."""
-    nodes = [node for session in payload["sessions"].values()
-             for node in session.get("operations", {}).values()
-             if node["event"]["event_type"] == CONFIGURATION_EVENT]
-    return sorted(nodes, key=lambda node: node["event"]["sequence"])
-
-
-def _event_metadata(value):
-    """Collect event metadata from the controlled diagnostic hierarchy."""
-    if isinstance(value, dict):
-        if "sequence" in value and "event_type" in value:
-            yield value
-        for child in value.values():
-            yield from _event_metadata(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from _event_metadata(child)
-
-
-class TestConfigurationRecording(unittest.TestCase):
+class TestConfigurationRecording(ConfigurationRecordingFixture):
     """Verify event identity, equivalence and publication across writers."""
-
-    def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
-        self.directory = self.root / "logs" / "traces"
-        self.directory.mkdir(parents=True)
-        (self.root / "profile.ini").touch()
-        self.path = self.directory / "project.json"
-        self.config = _configuration(self.root)
-
-    def _logger(self, policy="raise", name="project.json", scope="project"):
-        logger = TraceLogger(
-            TraceConfig(enabled=True, output_path=self.directory / name,
-                        failure_policy=policy),
-            default_directory=self.directory, project_directory=self.root,
-            scope=scope,
-        )
-        self.addCleanup(logger.close)
-        return logger
-
-    def _emit(self, logger, configuration=None):
-        logger.emit(CONFIGURATION_EVENT, component="gui_engine",
-                    data=self.config if configuration is None
-                    else configuration)
-
-    def _nodes(self):
-        return _observations(json.loads(self.path.read_text("utf-8")))
-
-    def _record_change_and_restore(self):
-        """Publish known A, A, B, B, A, A inputs across two runs."""
-        first = self._logger()
-        with first.span("gui.project.open", component="gui_engine"):
-            self._emit(first)
-        first.close()
-        second = self._logger()
-        with second.span("gui.project.open", component="gui_engine"):
-            self._emit(second)
-        changed = _configuration(self.root, 2)
-        self._emit(second, changed)
-        self._emit(second, changed)
-        self._emit(second)
-        self._emit(second)
-        second.close()
-        return {first.trace_id: (1,), second.trace_id: (1, 2, 2, 1, 1)}
 
     def test_change_and_restore_across_logger_runs(self):
         submitted = self._record_change_and_restore()
@@ -347,129 +270,8 @@ class TestConfigurationRecording(unittest.TestCase):
         self.assertEqual(read.call_count, 2)
         self.assertEqual(write.call_count, 2)
 
-    def _record_threaded(self):
-        """Publish known inputs concurrently through two independent sinks."""
-        first, second = self._logger(), self._logger()
-        barrier = Barrier(2)
-
-        def run(logger, values):
-            for value in values:
-                barrier.wait(timeout=10)
-                self._emit(logger, _configuration(self.root, value))
-
-        expected = {first.trace_id: (1, 2, 1, 2, 1),
-                    second.trace_id: (1, 1, 2, 1, 2)}
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            tasks = [pool.submit(run, logger, expected[logger.trace_id])
-                     for logger in (first, second)]
-            for task in tasks:
-                task.result(timeout=30)
-        first.close()
-        second.close()
-        return expected
-
     def test_threaded_publication(self):
         self._assert_ordered_observations(self._record_threaded())
-
-    def _assert_recording_identity(self):
-        """Check the actual persisted metadata without a replay reader."""
-        payload = json.loads(self.path.read_text("utf-8"))
-        counter = json.loads((self.directory / ".sequence.json")
-                             .read_text("utf-8"))
-        self.assertEqual(payload["trace_scope"], "project")
-        self.assertEqual(payload["sequence_scope"], "project")
-        self.assertEqual(payload["trace_format_version"],
-                         counter["format_version"])
-        self.assertIs(payload["trace_incomplete"], False)
-        self.assertIs(counter["incomplete"], False)
-        events = sorted(_event_metadata(payload["sessions"]),
-                        key=lambda event: event["sequence"])
-        self.assertEqual([event["sequence"] for event in events],
-                         list(range(1, counter["last_sequence"] + 1)))
-        ids = [event["event_id"] for event in events]
-        self.assertTrue(all(isinstance(value, str) and value for value in ids))
-        self.assertEqual(len(set(ids)), len(events))
-
-    def _assert_ordered_observations(self, expected):
-        """Check raw full/reference decisions against each writer's inputs."""
-        rows = self._nodes()
-        self.assertEqual(len(rows), sum(map(len, expected.values())))
-        positions = dict.fromkeys(expected, 0)
-        resolved = {}
-        latest = None
-        for row in rows:
-            event = row["event"]
-            trace_id = event["trace_id"]
-            self.assertIn(trace_id, expected)
-            position = positions[trace_id]
-            self.assertLess(position, len(expected[trace_id]))
-            configuration = _configuration(self.root,
-                                           expected[trace_id][position])
-            positions[trace_id] += 1
-            sequence = event["sequence"]
-            encoded = configuration_content_bytes(configuration)
-            if latest is not None and latest[1] == encoded:
-                self.assertEqual(
-                    row["details"], configuration_content_reference(
-                        latest[0], encoded,
-                        configuration["behavior"]["project"]
-                    )
-                )
-            else:
-                self.assertEqual(row["details"], configuration)
-                latest = (sequence, encoded)
-            resolved[sequence] = configuration
-        self.assertEqual(positions, {key: len(values)
-                                     for key, values in expected.items()})
-        self._assert_recording_identity()
-        return resolved
-
-    def _record_processes(self):
-        """Publish known inputs from separate Python processes."""
-        code = """
-import json, sys
-from pathlib import Path
-from kilin.trace_logging import TraceConfig, TraceLogger
-root = Path(sys.argv[1])
-path = root / 'logs' / 'traces' / 'project.json'
-logger = TraceLogger(TraceConfig(enabled=True, output_path=path,
-                                failure_policy='raise'),
-                     default_directory=path.parent, project_directory=root,
-                     scope='project')
-try:
-    data = json.loads(sys.argv[2])
-    for value in json.loads(sys.argv[3]):
-        data['tools']['example']['limit'] = value
-        logger.emit('gui.project.configuration.effective',
-                    component='gui_engine', data=data)
-finally:
-    logger.close()
-print(logger.trace_id)
-"""
-        processes = []
-        expected = {}
-        try:
-            for values in ([1, 2, 2, 1], [1, 1, 2, 1], [2, 1, 1, 2]):
-                process = subprocess.Popen(
-                    [sys.executable, "-c", code, str(self.root),
-                     json.dumps(self.config), json.dumps(values)],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    text=True,
-                )
-                processes.append((process, values))
-            for process, values in processes:
-                stdout, stderr = process.communicate(timeout=45)
-                self.assertEqual(process.returncode, 0, stderr)
-                trace_id = stdout.strip()
-                self.assertTrue(trace_id)
-                self.assertNotIn(trace_id, expected)
-                expected[trace_id] = values
-        finally:
-            for process, _ in processes:
-                if process.poll() is None:
-                    process.kill()
-                    process.communicate()
-        return expected
 
     def test_independent_process_publication(self):
         self._assert_ordered_observations(self._record_processes())

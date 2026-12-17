@@ -402,6 +402,14 @@ def paragraph_prompt(
     parts.append(
         f'Paragraph to check:\n"""\n{paragraph.text}\n"""'
     )
+    if paragraph.caption:
+        parts.append(
+            "The paragraph is a figure or table caption. A single letter "
+            "such as a, b or c before a capital starts the description of "
+            "a panel: keep these letters as written. A panel's description "
+            "may be a phrase without a verb, as usual in captions: do not "
+            "report that."
+        )
     parts.append(
         f"{task} Check only the paragraph between the triple quotes. "
         "Keep the authors' acronyms, terms and spelling, field "
@@ -608,18 +616,29 @@ def locate(original: str, paragraph: str) -> tuple[str, int] | None:
         The words as the paragraph writes them and their position, found
         with spaces, quotation marks, dashes and case ignored, and without
         a full stop, comma or ellipsis the model added at either end; None
-        when the words are not in the paragraph.
+        when the words are not in the paragraph as whole words (a quote
+        cut inside a word, "statisti" for "statistical", is not).
 
     """
 
     text = " ".join(paragraph.split())
+    comparable = _comparable(text)
     quote = " ".join(original.split())
     for candidate in (quote, _QUOTE_ENDS.sub("", quote).strip()):
         if not candidate:
             continue
-        where = _comparable(text).find(_comparable(candidate))
-        if where >= 0:
-            return text[where:where + len(candidate)], where
+        wanted = _comparable(candidate)
+        where = comparable.find(wanted)
+        while where >= 0:
+            end = where + len(candidate)
+            if not (
+                candidate[0].isalnum() and where
+                and text[where - 1].isalnum()
+                or candidate[-1].isalnum() and end < len(text)
+                and text[end].isalnum()
+            ):
+                return text[where:end], where
+            where = comparable.find(wanted, where + 1)
     return None
 
 

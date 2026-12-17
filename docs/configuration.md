@@ -181,7 +181,7 @@ pipeline:
 | `enabled` | Boolean | Enables project-local conversation-memory indexing and retrieval |
 | `questions` | `all`, `none` | Automatic indexing of eligible user questions |
 | `answers` | `none`, `selected`, `all` | Forbid answer indexing, require explicit Save/Like, or index eligible non-disliked answers automatically |
-| `max_hits` | Integer 1–20 | Maximum retrieved memory entries per answer |
+| `max_hits` | Integer 1–20 | Maximum retrieved conversation turns per answer (up to two eligible messages each) |
 | `max_tokens` | Integer 128–20,000 | Independent memory-context token budget |
 | `history.exclude_disliked_answers` | Boolean | Exclude rejected question/answer pairs from ordinary conversational context, routing, evidence reuse and tools; defaults to true |
 
@@ -260,9 +260,9 @@ values through Settings.
 
 ### Required saved profile fields
 
-Every persisted `profile.ini` must provide the current core schema. Opening
-and configuring a project reject missing fields without rewriting the file
-or substituting creation defaults. The core Python API and GUI use the same
+Every persisted `profile.ini` must provide the required core schema. Opening
+and configuring a project reject missing required fields without rewriting
+the file or substituting creation defaults. The core Python API and GUI use the same
 reader.
 
 | Section | Required fields |
@@ -275,12 +275,30 @@ reader.
 | `metadata` | All five [creation-provenance fields](versioning.md#project-creation-provenance) |
 
 `max_new_tokens = none` is a valid explicit value; a missing option is an
-error. Creation provenance records the actual application and project type
+error. Direct construction of `ProjectProfile` requires the existing fields,
+including `thinking_temperature`. The PDF policy alone defaults to `auto`
+when omitted. Packaged and project-type defaults are otherwise resolved
+during creation, not by the dataclass constructor.
+Creation provenance records the actual application and project type
 used at creation and remains unchanged when the runtime or plugin changes.
 Valid historical identity values are descriptive and do not gate execution.
 Core-created projects do not need GUI-specific settings sections. Existing
 optional GUI settings and router initialization retain their own current
 contracts.
+
+### PDF extraction policy
+
+New profiles record `[pdf] ocr_mode = auto`. Existing profiles without this
+optional setting also use `auto`, without rewriting the saved file on open.
+The core configuration key is `ocr_mode`; accepted values are `off`, `auto`,
+and `force`. A saved policy applies to selected PDF files (including direct
+file imports), not to other formats. Switching mode or installing local OCR
+resources causes compatible PDF caches to be refreshed at the next indexing
+operation. Force mode requires a complete local OCR runtime and weights.
+The GUI exposes this setting in Settings → Indexing when PDF sources are
+eligible, including explicitly imported PDFs, and uses the ordinary index
+rebuild confirmation when the policy changes.
+See [PDF OCR](source_pipeline.md#pdf-ocr).
 
 ### Source-card indexing policy
 

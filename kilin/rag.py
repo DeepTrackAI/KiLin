@@ -150,7 +150,8 @@ dependencies must already be suitable for its profile.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -166,6 +167,7 @@ from threading import RLock
 from time import perf_counter
 from typing import Final, Literal, TypeAlias
 
+from kilin._citation_text import count_citation_placeholders
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -221,6 +223,10 @@ from kilin.chat import (
     ChatSession,
 )
 from kilin.chunking import Chunk, chunk_source_units
+from kilin._evidence_provenance import (
+    _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
+    _html_as_code, _located_text,
+)
 from kilin.embeddings import EmbeddingSession
 from kilin.conversation_format import (
     conversation_state,
@@ -250,6 +256,9 @@ from kilin.question_suggestions import (
     welcome_prompts,
 )
 from kilin.workspace import _source_records, include_explicit_imports
+from kilin.repository_reason_codes import (
+    SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
+)
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
     Intent,
@@ -268,6 +277,7 @@ from kilin.query_formats import (
     format_qwen3_query,
 )
 from kilin.repository import (
+    _source_access_error,
     build_repository_manifest,
     compare_repository_manifests,
     scan_repository,
@@ -318,8 +328,12 @@ from kilin.retrievals.source_cards import (
 from kilin.retrievals.source_cards.indexing import reconcile_source_cards
 from kilin.source_card_policy import read_source_card_policy
 from kilin.source_manifest import (
-    SourceLifecycleResult, SourceManifestInspection,
+    SourceLifecycleResult, SourceManifestInspection, SourceManifestSnapshot,
     inspect_source_manifest, refresh_source_manifest, _report_lifecycle,
+    _selected, read_source_manifest,
+)
+from kilin._source_sync import (
+    SourceSnapshot, capture_snapshot, verify_content,
 )
 from kilin.source_eligibility import (
     bibliography_lookup, document_candidate, paper_request,
@@ -372,7 +386,19 @@ from kilin.sources import source_kinds as kinds
 from kilin.sources.extensions.sources_json import (
     JSON_SOURCE_UNITS_FORMAT,
 )
-from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
+from kilin.sources._extraction import (
+    OcrMode, PdfPageExtraction, _decode_passage_metadata,
+    _passage_extraction,
+)
+from kilin.sources._text_cache import (
+    PDF_TEXT_EXTRACTOR, _TEXT_CACHE, _cache_entry_matches,
+    _extraction_only_change,
+    _extraction_settings, _ocr_environment_identity, _pdf_cache_current,
+    _pdf_index_metadata, _pdf_ocr_summary, _pdf_source_names,
+    _pdf_text_cache_identity as _source_pdf_identity,
+    _cached_pdf_source, _read_text_cache, _source_extraction_report,
+    _source_from_text_cache, _source_text_cache_entry, _write_text_cache,
+)
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
     EarlierTurn,
@@ -473,16 +499,6 @@ _PROGRESS_TRACE_PERCENT_STEP: Final[float] = require_default_number(
 )
 if _PROGRESS_TRACE_PERCENT_STEP > 100:
     raise ValueError("RAG.PROGRESS_TRACE_PERCENT_STEP cannot exceed 100.")
-_SYSTEM_PROMPT = (
-    "Answer only from the supplied project evidence. Put source numbers such "
-    "as [1] and [2] directly after supported claims. Do not write a separate "
-    "reference list or copy bibliographic text. Say when evidence "
-    "is insufficient."
-)
-# File in the index folder caching each source file's extracted text with the
-# SHA-256 of its bytes, so unchanged files (slow PDFs above all) are not read
-# again when sources are re-indexed.
-_TEXT_CACHE: Final[str] = "source_text.json"
 # How indexed text is built from passages (``_retrieval_text``); a change
 # rebuilds saved indexes.
 RETRIEVAL_TEXT_FORMAT: Final[str] = "code-path-and-module-summary-v1"
@@ -535,8 +551,7 @@ _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
 # The separator between numbers inside one citation group.
 _CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
 # A citation written with a word, such as "[source 3]" or
-# "[Sources 3 and 6]". Earlier answers in the history show "[source]" in
-# place of their old numbers, and the model sometimes copies the word.
+# "[Sources 3 and 6]". Normalize these only when a number is supplied.
 _WORDED_CITATION: Final[re.Pattern[str]] = re.compile(
     r"\[\s*(?:sources?|src)\s*:?\s*"
     r"(\d+(?:\s*(?:,|and|&)\s*(?:sources?\s*)?\d+)*)\s*\]",
@@ -856,6 +871,17 @@ class Evidence:
         unresolved name-match alternative. ``None`` denotes unclassified
         evidence. Persisted records explicitly store this field, including
         a null value for unclassified evidence. Defaults to ``None``.
+    page: int | None, optional
+        One-based physical PDF page. None when unavailable or not a PDF.
+        Defaults to ``None``.
+    kind: str | None, optional
+        Source-unit kind, including the reading mode where applicable.
+        Defaults to ``None`` when unknown.
+    section: str | None, optional
+        Original source-unit section or heading. Defaults to ``None``.
+    pdf_extraction: PdfPageExtraction | None, optional
+        Recorded extraction metadata for the cited PDF page.
+        Defaults to ``None`` when the extraction method is unknown.
 
     Attributes
     ----------
@@ -884,14 +910,20 @@ class Evidence:
         start_line/end_line range.
     context_role: "direct" | "related" | "alternative" | None
         Retrieval provenance, not an assessment of factual correctness.
+    page: int | None
+        Physical PDF page, not a printed page label or citation number.
+    kind: str | None
+        Original unit kind or the coordinate kind of a raw-document tool.
+    section: str | None
+        Original section label, not a model-generated heading.
+    pdf_extraction: PdfPageExtraction | None
+        Original page extraction metadata, when recorded.
 
     Notes
     -----
-    Line numbers refer to extractor coordinates. Notebook lines are cell-local;
-    PDF lines are page-local. This record stores cell but has no section/page
-    field, so not all source-unit page provenance survives into Evidence. The
-    model prompt currently includes path/line/symbol but not the notebook cell
-    identifier.
+    Line numbers refer to extractor coordinates. Notebook lines are
+    cell-local; PDF lines are page-local. The page and cell fields identify
+    those coordinate systems independently of the answer citation number.
 
     """
 
@@ -903,6 +935,10 @@ class Evidence:
     text: str
     cell: int | None = None
     context_role: Literal["direct", "related", "alternative"] | None = None
+    page: int | None = None
+    kind: str | None = None
+    section: str | None = None
+    pdf_extraction: PdfPageExtraction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1103,6 +1139,10 @@ class RAGSession:
     source_changes: dict[str, object]
         Selected-source manifest comparison, including configuration-change
         information when provided.
+    skipped_source_formats: tuple[str, ...]
+        Unsupported source-relative paths excluded by the current scan.
+    source_read_failures: tuple[dict[str, str], ...]
+        File-local failures excluded from the accepted index generation.
     router_model: str
         Chat model that classifies intents; it is loaded separately only when
         it differs from the answering model.
@@ -1163,6 +1203,8 @@ class RAGSession:
     project: QAProject
     backend: SelectedBackend
     index_status: str
+    skipped_source_formats: tuple[str, ...] = ()
+    source_read_failures: tuple[dict[str, str], ...] = ()
     turns: list[ConversationTurn]
 
     def __init__(
@@ -1305,6 +1347,12 @@ class RAGSession:
         self._progress_last_emit: dict[str, float] = {}
         self._progress_last_trace_percent: dict[str, float] = {}
         self.project = open_project(project_directory)
+        self._source_snapshot = None
+        self._source_refresh_failed = False
+        self._frozen_source_state = None
+        self._verified_source_paths = None
+        self._content_verified = None
+        self._content_scope = False
         _source_records(self.project.root, allow_mirror=True)
         self.conversation_path = self._resolve_conversation_path(
             conversation_path
@@ -1387,6 +1435,14 @@ class RAGSession:
         chat_session: ChatSession | None = None
         chat_llm: LLM | None = None
         try:
+            try:
+                previous_semantics = read_source_manifest(self.project)
+            except (OSError, ValueError):
+                previous_semantics = None
+            organization = refresh_source_manifest(
+                self.project, trace=self._project_diagnostics(),
+            )
+            _report_lifecycle(organization, None)
             self._emit_progress(
                 "loading_embedding_model",
                 5.0,
@@ -1411,6 +1467,16 @@ class RAGSession:
                 indexes,
                 embedding_session,
             )
+            self._validate_source_snapshot()
+            self._source_refresh_failed = bool(organization.error)
+            if (organization.changed or source_changes.get("modified")
+                    or source_changes.get("removed")):
+                self._trace_external_sources(
+                    "open", organization, changes=source_changes,
+                    before=getattr(self, "_previous_index_source_state",
+                                   None),
+                    semantic_before=previous_semantics,
+                )
             self._emit_progress(
                 "loading_chat_model",
                 90.0,
@@ -1492,6 +1558,8 @@ class RAGSession:
                 100.0,
                 f"KíLín ready. Index {self.index_status}.",
             )
+            # The final progress observation follows session.ready.
+            self._flush_project_diagnostics()
         except BaseException as error:
             try:
                 self._project_diagnostics().exception(
@@ -1531,6 +1599,48 @@ class RAGSession:
         return getattr(
             self, "project_trace", getattr(self, "trace", NullTraceLogger())
         )
+
+    def _flush_project_diagnostics(self: RAGSession) -> None:
+        """Publish pending project events without changing conversation I/O.
+
+        The shared project sink may be caller-owned. Publication is not
+        closure. Standalone sessions may use a conversation-only sink;
+        leave its existing publication policy unchanged.
+
+        """
+
+        trace = self._project_diagnostics()
+        if isinstance(trace, TraceLogger) and trace.scope == "project":
+            trace.flush()
+
+    @contextmanager
+    def _flush_project_diagnostics_on_error(
+        self: RAGSession,
+    ) -> Iterator[None]:
+        """Publish pending project diagnostics if a turn fails.
+
+        Yields
+        ------
+        None
+            Control while the conversation turn executes.
+
+        Notes
+        -----
+        A secondary trace failure must not replace the initiating exception.
+        Successful turns publish after their completion notification.
+
+        """
+
+        try:
+            yield
+        except BaseException as error:
+            try:
+                self._flush_project_diagnostics()
+            except BaseException as trace_error:
+                error.add_note(
+                    f"Project trace flush failed: {trace_error!r}"
+                )
+            raise
 
     @contextmanager
     def _project_embedding_diagnostics(self: RAGSession) -> Iterator[None]:
@@ -1730,6 +1840,10 @@ class RAGSession:
             Callable[[str, tuple[str, ...]], int | None] | None
         ) = None,
         stop_requested: Callable[[], bool] | None = None,
+        on_organization: Callable[[SourceLifecycleResult], None] | None = None,
+        on_sources_synchronized: (
+            Callable[[SourceLifecycleResult], None] | None
+        ) = None,
     ) -> str:
         """Retrieve evidence, generate an answer, and save the turn.
 
@@ -1811,6 +1925,13 @@ class RAGSession:
             including routing and tools. Once it returns True the answer
             ends with ``GenerationCancelled`` and nothing is saved. Defaults
             to ``None``.
+        on_organization: callable or None, optional
+            Observer of automatic source reconciliation before answering.
+            Defaults to None.
+        on_sources_synchronized: callable or None, optional
+            Notified after an automatic source refresh succeeds, including
+            completed indexing. Not called for unchanged sources. Defaults
+            to None.
 
         Returns
         -------
@@ -1835,6 +1956,7 @@ class RAGSession:
         persistence fails, the previous chat-model history is restored.
         The final completed-phase callback runs after the turn span closes;
         its failure is traced separately and does not invalidate the answer.
+        Pending project diagnostics publish at the question boundary.
         Other callback errors and explicit strict diagnostic-write failures
         can still propagate after commit.
         Citation identifiers are checked once after generation against
@@ -1873,6 +1995,26 @@ class RAGSession:
         if reuse_evidence and not self.turns:
             raise ValueError("There is no previous answer to reuse.")
 
+        if (on_sources_synchronized is not None
+                and not callable(on_sources_synchronized)):
+            raise TypeError("on_sources_synchronized must be callable.")
+
+        checking_sources = getattr(self, "_source_snapshot", None) is not None
+        if checking_sources and stop_requested is not None:
+            if stop_requested():
+                raise GenerationCancelled("Stopped by the user.")
+        with self._flush_project_diagnostics_on_error():
+            outcome = self.ensure_sources_current(
+                on_organization=on_organization,
+            )
+        # Hand the content check just made to this answer's operation only.
+        verified_content = getattr(self, "_content_verified", None)
+        self._content_verified = None
+        if outcome is not None and on_sources_synchronized is not None:
+            on_sources_synchronized(outcome)
+        if checking_sources and stop_requested is not None:
+            if stop_requested():
+                raise GenerationCancelled("Stopped by the user.")
         timeline_recorder = _AnswerTimelineRecorder()
         # Worker progress callbacks can arrive concurrently. Keep the
         # reported, traced, and stored activity order identical.
@@ -1983,11 +2125,15 @@ class RAGSession:
         if trace.include_content:
             question_data["question"] = question
         usage = self.usage_mark()
-        with trace.span(
-            "turn",
-            component="rag",
-            data=question_data,
-            turn_id=turn_id,
+        with (
+            self._flush_project_diagnostics_on_error(),
+            self._freeze_sources(committed_messages, verified_content),
+            trace.span(
+                "turn",
+                component="rag",
+                data=question_data,
+                turn_id=turn_id,
+            ),
         ):
             if generation_settings is not None:
                 before = {
@@ -2016,6 +2162,10 @@ class RAGSession:
                 )
 
             effective = self._parameters(retrieval_count)
+            if getattr(self, "_source_snapshot", None) is not None:
+                effective["source_index_generation"] = (
+                    self._index_generation()
+                )
             type_id = effective.get("project_type_id")
             if isinstance(type_id, str):
                 identity = _project_type_identity(type_id)
@@ -2368,10 +2518,14 @@ class RAGSession:
                 source_report: dict[str, object] = {}
                 if intent.grouped and not live_workspace:
                     raise ValueError("Grouping requires a prepared workspace.")
+                all_sources = asks_for_all_sources(
+                    question,
+                    allow_implicit_documents=not intent.prefer_source_code,
+                )
                 if (intent.retrieval_strategy
                         == RETRIEVAL_STRATEGY_SOURCE_FIRST):
                     source_limits = intent.source_limits()
-                    if asks_for_all_sources(question):
+                    if all_sources:
                         source_limits = replace(
                             source_limits, coverage=COVERAGE_EXHAUSTIVE
                         )
@@ -2393,10 +2547,11 @@ class RAGSession:
                             chunk.path for chunk in self.chunks
                         )),
                         self._card_metadata(),
+                        authors=not intent.prefer_source_code,
                     )
                     if (source_limits is not None
                             and source_limits.coverage == COVERAGE_EXHAUSTIVE
-                            and asks_for_all_sources(question)
+                            and all_sources
                             and len(scope) == 1):
                         scope = ()
                     scope_mode = (
@@ -2472,7 +2627,7 @@ class RAGSession:
                     )
                     if next_count <= page * (searches + 1):
                         break
-                    texts = [item.text for item in evidence]
+                    texts = [_located_text(item) for item in evidence]
                     if (
                         passages_answer(
                             question,
@@ -2752,6 +2907,7 @@ class RAGSession:
                     skipped=True,
                 )
 
+            self._verify_source_paths(item.path for item in evidence)
             if operation_view is not None:
                 self._check_index_generation(operation_view)
                 allowed = set(rank_members(operation_view))
@@ -2889,6 +3045,8 @@ class RAGSession:
                                 ],
                                 "relevance": hit.relevance,
                                 "score": hit.score,
+                                "matched": hit.matched,
+                                "turn_score": hit.turn_score,
                             }
                             for number, hit in enumerate(memory_hits, start=1)
                         ],
@@ -2902,6 +3060,7 @@ class RAGSession:
                     turn_id=turn_id,
                 )
 
+            self._validate_frozen_sources()
             if intent.tool is not None:
                 # The tool, not the answering model, writes the answer.
                 incomplete_thoughts: list[str] = []
@@ -2936,7 +3095,10 @@ class RAGSession:
                         incomplete_answers
                     )
                 answer = result.answer
-                evidence = tuple(Evidence(**item) for item in result.evidence)
+                evidence = tuple(
+                    Evidence(**_decode_passage_metadata(item))
+                    for item in result.evidence
+                )
                 effective["tool"] = result.summary
                 if result.summary.get("status") in ("incomplete", "partial"):
                     effective["completion"] = {
@@ -2956,8 +3118,15 @@ class RAGSession:
                 system_prompt = (
                     f"{config.system_prompt}\n\n{intent.system_prompt}"
                 )
+                if history_ids and evidence:
+                    system_prompt += (
+                        "\n\nEarlier assistant messages are conversational "
+                        "context, not documentary evidence. Cite only "
+                        "numbered evidence supplied for the current answer."
+                    )
                 if memory_hits or memory_recall_checked:
                     system_prompt += "\n\n" + _MEMORY_SYSTEM_POLICY
+                self._validate_frozen_sources()
                 # The model sees only the selected turns (questions and
                 # answers, without their evidence), so the history is
                 # rebuilt for every question.
@@ -2979,6 +3148,7 @@ class RAGSession:
                     resolved_guidance,
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
+                    allow_implicit_documents=not intent.prefer_source_code,
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
                 trace.emit(
@@ -3131,6 +3301,11 @@ class RAGSession:
                 # The existing checkpoint records the flag in turn metadata;
                 # avoid an additional trace event on the answer path.
                 effective["invalid_citations"] = list(invalid)
+            placeholders = count_citation_placeholders(
+                strip_thinking(answer)
+            )
+            if placeholders:
+                effective["unresolved_citation_placeholders"] = placeholders
 
             # The core owns this human-readable summary so all clients
             # display the generation settings from the same saved turn.
@@ -3145,6 +3320,7 @@ class RAGSession:
                 max_new_tokens=self.chat_session.max_new_tokens,
                 thinking_observed=effective.get("thinking_observed"),
             )
+            self._validate_frozen_sources()
             # The router model writes the one-sentence summary the router
             # reads for this turn later. Only routed turns are read by the
             # router; small talk and failed answers keep the first sentence.
@@ -3204,6 +3380,7 @@ class RAGSession:
                 turn_id=turn_id,
             )
             try:
+                self._validate_frozen_sources(rehash=True)
                 self._save_conversation(
                     pending_turn=turn,
                     trace_turn_id=turn_id,
@@ -3232,6 +3409,9 @@ class RAGSession:
                 data={"phase": ANSWER_PHASE_COMPLETED},
                 turn_id=turn_id,
             )
+        # The turn has already been committed and its span has closed.
+        # A strict project trace failure must not roll back saved history.
+        self._flush_project_diagnostics()
         return answer
 
     def switch_conversation(
@@ -3538,32 +3718,44 @@ class RAGSession:
 
         Notes
         -----
-        The new project replaces the old one before indexing starts, so a
-        failure while indexing leaves the new project with the previous
-        chunks and indexes.
+        Semantic changes can commit before indexing. A failed preparation
+        retains the previous index identity but blocks source operations
+        until a coherent refresh succeeds.
 
         """
 
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
+        if getattr(self, "_frozen_source_state", None) is not None:
+            raise SourceViewConflict(
+                "Cannot refresh sources during an active answer."
+            )
         # Reject stale or fabricated layouts before changing the session,
         # publishing semantic state, or opening an indexing trace.
         validate_project_sources(project.root, project.source)
         project = open_project(project.root)
         _source_records(project.root, allow_mirror=True)
         self.project = project
+        prepared = hasattr(self, "_source_snapshot")
+        if prepared:
+            self._source_refresh_failed = True
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
         )
         _report_lifecycle(organization, on_organization)
+        if prepared and organization.error:
+            raise SourceViewConflict(organization.error)
         self._suggestion_pool = None
         self._progress_last_trace_percent.clear()
         identity_fields = (
             "_current_index_source_state", "_prepared_index_metadata",
-            "_prepared_source_root",
+            "_prepared_source_root", "skipped_source_formats",
+            "source_read_failures",
         )
         previous = {name: getattr(self, name, None)
                     for name in identity_fields}
+        if prepared:
+            previous["_source_snapshot"] = self._source_snapshot
         try:
             with self._project_embedding_diagnostics():
                 with self._project_diagnostics().span(
@@ -3577,6 +3769,7 @@ class RAGSession:
                 cards, vectors = self._prepare_source_cards(
                     chunks, indexes, self.embedding_session,
                 )
+                self._validate_source_snapshot()
         except BaseException:
             # Keep the generation identity of the still-loaded indexes.
             for name, value in previous.items():
@@ -3588,6 +3781,8 @@ class RAGSession:
         self.source_changes = source_changes
         self.source_cards = cards
         self.source_card_vectors = vectors
+        if prepared:
+            self._source_refresh_failed = False
         return organization
 
     def refresh_source_metadata(self: RAGSession) -> SourceMetadataRefresh:
@@ -4139,6 +4334,12 @@ class RAGSession:
         embedding_session: EmbeddingSession,
         report: dict[str, object] | None = None,
         cached_chunks: dict[Path, list[Chunk]] | None = None,
+        *,
+        pdf_ocr_mode: OcrMode = "off",
+        pdf_identity: str | None = None,
+        on_unreadable: Callable[[Path, Exception], None] | None = None,
+        _expected_hashes: Mapping | None = None,
+        _validate_sources: Callable[[], None] | None = None,
     ) -> tuple[list[Chunk], CodeGraph]:
         """Read configured source and produce chunks and its code graph.
 
@@ -4154,6 +4355,20 @@ class RAGSession:
             Chunks of unchanged files from the saved index, by path; these
             files are not chunked again. Defaults to ``None`` (chunk every
             file).
+        pdf_ocr_mode: {"off", "auto", "force"}, optional
+            Explicit extraction policy. Native reading is the default
+            for standalone calls.
+        pdf_identity: str | None, optional
+            Extraction identity already established by index preparation.
+            None calculates the identity once for a direct source read.
+        on_unreadable: callable | None, optional
+            Observe file-local failures during project ingestion. Defaults
+            to None, preserving strict standalone extraction.
+
+        _expected_hashes: Mapping or None, optional
+            Accepted source digest records from retrieval preparation.
+        _validate_sources: callable or None, optional
+            Check the generation before writing extracted text.
 
         Returns
         -------
@@ -4185,7 +4400,7 @@ class RAGSession:
                 ),
             )
             report = include_explicit_imports(self.project, report)
-        cached_chunks = cached_chunks or {}
+        cached_chunks = dict(cached_chunks or {})
         selected = list(report.get("selected_files", []))
         use_code_graph = self._behavior_config().code_graph is not False
         as_code = self._reads_as_code()
@@ -4196,20 +4411,63 @@ class RAGSession:
         # content has another hash and is read again. HTML read as code
         # has a separate cache identity; other formats are unaffected.
         texts = _read_text_cache(self.project.indexes)
-        hashes = {
-            name: sha256((self.project.source / name).read_bytes()).hexdigest()
-            + (
-                ":code"
-                if as_code and Path(name).suffix.lower() == ".html"
+        failed: set[str] = set()
+
+        def reject(path: Path, error: Exception) -> None:
+            """Exclude failed text and chunks before publishing a cache.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                Source-relative path of the failed file.
+            error: Exception
+                File-local read or content failure.
+
+            """
+
+            failed.add(path.as_posix())
+            cached_chunks.pop(path, None)
+            on_unreadable(path, error)
+
+        hashes = {}
+        for name in selected:
+            try:
+                digest = sha256(
+                    (self.project.source / name).read_bytes()
+                ).hexdigest()
+            except OSError as error:
+                if on_unreadable is None or not _source_access_error(error):
+                    raise
+                reject(Path(name), error)
+                continue
+            if (_expected_hashes is not None
+                    and digest != _expected_hashes[name]["sha256"]):
+                raise SourceViewConflict(f"Source bytes changed: {name}")
+            hashes[name] = digest + (
+                ":code" if as_code and Path(name).suffix.lower() == ".html"
                 else ""
             )
-            for name in selected
-        }
-        reused = {
-            name: SourceFile(Path(name), texts[name]["text"])
-            for name in selected
-            if texts.get(name, {}).get("sha256") == hashes[name]
-        }
+        selected = [name for name in selected if name in hashes]
+        reader_options = ({"_on_unreadable": reject}
+                          if on_unreadable is not None else {})
+        # A PDF can change its extracted representation without changing
+        # its physical bytes. Never reuse a pre-OCR or differently extracted
+        # PDF text entry, or chunks derived from it.
+        pdf_names = _pdf_source_names(selected)
+        if pdf_names and pdf_identity is None:
+            pdf_identity = _pdf_text_cache_identity(pdf_ocr_mode)
+        reused = {}
+        for name in selected:
+            entry = texts.get(name, {})
+            if not _cache_entry_matches(
+                entry, hashes[name],
+                pdf_identity=pdf_identity if name in pdf_names else None,
+                require_pages=pdf_ocr_mode != "off",
+            ):
+                continue
+            reused[name] = _source_from_text_cache(Path(name), entry)
+        for name in pdf_names - reused.keys():
+            cached_chunks.pop(Path(name), None)
         # Only files without reusable text are passed on to the reader.
         report = {
             **report,
@@ -4220,6 +4478,48 @@ class RAGSession:
         selected_count = len(report["selected_files"])
 
         reading_started = perf_counter()
+        completed_files = 0
+
+        def read_progress(current: int, total: int) -> None:
+            """Report completed source files using the existing stage.
+
+            Parameters
+            ----------
+            current: int
+                Number of files already read.
+            total: int
+                Number of files to read in this preparation.
+
+            """
+
+            nonlocal completed_files
+            completed_files = current
+            self._emit_count_progress(
+                "reading_source", 35.0, 42.0, "Reading source files",
+                current, total, reading_started,
+            )
+
+        def ocr_progress(path: Path, page: int, total: int) -> None:
+            """Report the actual candidate, not an estimated page count.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                PDF source relative to the repository.
+            page: int
+                One-based physical page about to be recognized.
+            total: int
+                Physical page count, including native and blank pages.
+
+            """
+
+            percent = 35.0 + 7.0 * completed_files / max(1, selected_count)
+            self._emit_progress(
+                "recognizing_pdf", percent,
+                f"Recognizing PDF text (OCR): {path.as_posix()} "
+                f"· Page {page} of {total}",
+            )
+
         self._emit_count_progress(
             "reading_source",
             35.0,
@@ -4240,43 +4540,35 @@ class RAGSession:
                 else read_repository_files(
                     report,
                     as_code=as_code,
-                    progress_callback=(
-                        lambda current, total: self._emit_count_progress(
-                            "reading_source",
-                            35.0,
-                            42.0,
-                            "Reading source files",
-                            current,
-                            total,
-                            reading_started,
-                        )
-                    ),
+                    **({"pdf_ocr_mode": pdf_ocr_mode,
+                        "allow_empty_pdfs": True,
+                        "ocr_progress_callback": ocr_progress}
+                       if pdf_ocr_mode != "off" else {}),
+                    progress_callback=read_progress,
+                    **reader_options,
                 )
             )
         # Rewriting the cache from the selected files drops removed files.
         read = {source.path.as_posix(): source for source in source_files}
-        _write_text_cache(
-            self.project.indexes,
-            {
-                name: {
-                    "sha256": hashes[name],
-                    "text": (reused.get(name) or read[name]).text,
-                }
-                for name in selected
-                if name in reused or name in read
-            },
-        )
         source_files = [
             reused.get(name) or read[name]
             for name in selected
             if name in reused or name in read
         ]
+        extraction_report = _source_extraction_report(source_files)
+        diagnostics = extraction_report["diagnostics"]
+        if diagnostics:
+            self._project_diagnostics().emit(
+                "source.pdf_ocr.diagnostics", component="rag",
+                data={"pages": diagnostics},
+            )
         self._project_diagnostics().emit(
             "source.read.summary",
             component="rag",
             data={
                 "reused_file_count": len(reused),
                 "file_count": len(source_files),
+                "ocr_page_count": extraction_report["recognized_pages"],
                 "files": [
                     {
                         "path": file.path,
@@ -4312,6 +4604,7 @@ class RAGSession:
                 else extract_source_units(
                     source_files,
                     as_code=as_code,
+                    **reader_options,
                     progress_callback=(
                         lambda current, total: self._emit_count_progress(
                             "extracting_source",
@@ -4326,6 +4619,23 @@ class RAGSession:
                 )
             )
 
+        # Never publish failed source text or carry its old indexed chunks.
+        selected = [name for name in selected if name not in failed]
+        source_files = [file for file in source_files
+                        if file.path.as_posix() not in failed]
+        if _validate_sources is not None:
+            _validate_sources()
+        _write_text_cache(
+            self.project.indexes,
+            {
+                name: _source_text_cache_entry(
+                    reused.get(name) or read[name], hashes[name],
+                    pdf_identity if name in pdf_names else None,
+                )
+                for name in selected
+                if name in reused or name in read
+            },
+        )
         # Files with chunks from the saved index are not chunked again.
         changed_units = [
             unit for unit in units if unit.path not in cached_chunks
@@ -4460,8 +4770,8 @@ class RAGSession:
         -----
         The index source state and stored configuration metadata control
         reuse. Existing vectors are loaded only if the stored bundle is
-        accepted. Source completeness is not checked here; index and metadata
-        files are written separately rather than as one transaction.
+        accepted. A complete selection is checked around preparation;
+        reusable settings are published last after the index and state.
         Empty collections keep a current inventory in memory but write no
         retrieval bundle. Search is skipped until sources yield chunks.
 
@@ -4482,6 +4792,11 @@ class RAGSession:
             ),
         )
         report = include_explicit_imports(self.project, report)
+        self.skipped_source_formats = tuple(
+            row["path"] for row in report.get("entries", [])
+            if row.get("reason_code") ==
+            SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+        )
         report_data: dict[str, object] = {
             "repository": report.get("repository"),
             "complete": report.get("complete"),
@@ -4502,11 +4817,68 @@ class RAGSession:
             current=selected_count,
             total=selected_count,
         )
-        current_manifest = build_repository_manifest(report)
+        failures: dict[str, dict[str, str]] = {}
+
+        def unavailable(path: Path, error: Exception) -> None:
+            """Record an omitted source without accepting its bytes.
+
+            Parameters
+            ----------
+            path: pathlib.Path
+                Source-relative file that could not be processed.
+            error: Exception
+                Expected file-local failure.
+
+            """
+
+            name = path.as_posix()
+            failures[name] = {"path": name, "message": str(error)}
+            self._project_diagnostics().exception(
+                "source.read.failed", error, component="rag",
+                data={"path": name},
+            )
+
+        snapshot = None
+        if hasattr(self, "_source_snapshot"):
+            snapshot = capture_snapshot(self.project, _selected(self.project))
+            if snapshot.names != tuple(sorted(report["selected_files"])):
+                raise SourceViewConflict("Selection changed; refresh again.")
+
+        def check_snapshot() -> None:
+            """Reject a moving selection before accepting index artifacts."""
+            if snapshot is not None:
+                current = open_project(self.project.root)
+                if capture_snapshot(current, _selected(current)) != snapshot:
+                    raise SourceViewConflict(
+                        "Sources changed while indexing; refresh again."
+                    )
+                if not snapshot.reliable:
+                    verify_content(
+                        current, snapshot, current_manifest,
+                        tuple(name for name in current_manifest["files"]
+                              if name not in failures),
+                    )
+
+        current_manifest = build_repository_manifest(
+            report, _on_unreadable=unavailable,
+        )
+        check_snapshot()
+        if failures:
+            report = {**report, "selected_files": [
+                name for name in report["selected_files"]
+                if name not in failures
+            ]}
+            selected_count = len(report["selected_files"])
         index_path = self.project.indexes / "retrieval.json"
         metadata_path = self.project.indexes / "settings.json"
         state_path = self.project.indexes / "index_source_state.json"
         expected_metadata = self._index_metadata()
+        expected_metadata.update(_pdf_index_metadata(
+            profile.extensions, getattr(profile, "ocr_mode", "off"),
+            report["selected_files"], identity_for=_pdf_text_cache_identity,
+        ))
+        pdf_mode = expected_metadata.get("pdf_ocr_mode", "off")
+        pdf_identity = expected_metadata.get("pdf_ocr_identity")
         saved_manifest: dict[str, object] | None = None
         saved_metadata: dict[str, object] | None = None
         if state_path.is_file():
@@ -4526,6 +4898,8 @@ class RAGSession:
             saved_manifest = None
             changes = compare_repository_manifests(None, current_manifest)
 
+        if snapshot is not None:
+            self._previous_index_source_state = saved_manifest
         if metadata_path.is_file():
             try:
                 value = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -4535,10 +4909,17 @@ class RAGSession:
                 saved_metadata = None
 
         if not selected_count:
+            if failures:
+                _write_text_cache(self.project.indexes, {})
+                metadata_path.unlink(missing_ok=True)
+            self.source_read_failures = tuple(failures.values())
             changes["configuration_changed"] = saved_metadata is None or any(
                 saved_metadata.get(key) != value
                 for key, value in expected_metadata.items()
             )
+            check_snapshot()
+            if snapshot is not None:
+                self._source_snapshot = snapshot
             result = self._empty_retrieval(changes, current_manifest)
             self._prepared_index_metadata = expected_metadata
             self._prepared_source_root = self.project.source.resolve()
@@ -4562,6 +4943,12 @@ class RAGSession:
         expected_metadata["embedding_model_identity"] = model_identity
 
         configuration_changed = saved_metadata != expected_metadata
+        # A usable saved retrieval index must also have the full PDF text
+        # needed by the specialized tools. Repair an absent or stale cache
+        # at refresh time, not by recognizing pages during a question.
+        pdf_cache_current = _pdf_cache_current(
+            self.project.indexes, current_manifest, pdf_identity,
+        )
         changes["configuration_changed"] = configuration_changed
         self._project_diagnostics().emit(
             "index.check.completed",
@@ -4579,6 +4966,7 @@ class RAGSession:
                     and saved_metadata is not None
                     and saved_manifest is not None
                     and not configuration_changed
+                    and pdf_cache_current
                     and bool(changes["matches"])
                 ),
             },
@@ -4594,6 +4982,7 @@ class RAGSession:
             and saved_metadata is not None
             and saved_manifest is not None
             and not configuration_changed
+            and pdf_cache_current
             and bool(changes["matches"])
         ):
             try:
@@ -4626,6 +5015,10 @@ class RAGSession:
                     85.0,
                     "Saved retrieval index loaded.",
                 )
+                check_snapshot()
+                if snapshot is not None:
+                    self._source_snapshot = snapshot
+                self.source_read_failures = tuple(failures.values())
                 self._current_index_source_state = current_manifest
                 self._prepared_index_metadata = expected_metadata
                 self._prepared_source_root = self.project.source.resolve()
@@ -4653,7 +5046,13 @@ class RAGSession:
         # Any problem with the saved index means embedding everything.
         cached_chunks: dict[Path, list[Chunk]] = {}
         cached_vectors: dict[str, tuple[Chunk, tuple[float, ...]]] = {}
-        if not configuration_changed and saved_manifest is not None:
+        # A change in the PDF policy cannot affect non-PDF chunks.
+        ocr_only_change = _extraction_only_change(
+            saved_metadata, expected_metadata,
+        )
+        if (not configuration_changed or ocr_only_change) and (
+            saved_manifest is not None
+        ):
             try:
                 saved = load_indexes(index_path)
                 if saved.embedding_model_identity != model_identity:
@@ -4682,6 +5081,8 @@ class RAGSession:
                     changes["modified"]
                 )
                 unchanged = set(report["selected_files"]) - changed_paths
+                if ocr_only_change:
+                    unchanged -= _pdf_source_names(unchanged)
                 cached_chunks = {Path(path): [] for path in unchanged}
                 for chunk, vector in zip(old_chunks, vectors):
                     if chunk.path in cached_chunks:
@@ -4695,8 +5096,34 @@ class RAGSession:
             embedding_session,
             report=report,
             cached_chunks=cached_chunks,
+            on_unreadable=unavailable,
+            **({"_expected_hashes": current_manifest["files"],
+                "_validate_sources": check_snapshot}
+               if snapshot is not None else {}),
+            **({"pdf_ocr_mode": pdf_mode, "pdf_identity": pdf_identity}
+               if pdf_mode != "off" else {}),
         )
+        if failures:
+            # Keep the semantic selection, but do not grant a verified raw
+            # read or an indexed identity to an omitted file. Absence from
+            # the saved accepted manifest makes the next refresh retry it.
+            current_manifest = {
+                **current_manifest, "files": {
+                    name: entry for name, entry in
+                    current_manifest["files"].items() if name not in failures
+                },
+            }
+            changes = compare_repository_manifests(
+                saved_manifest, current_manifest,
+            )
+            changes["configuration_changed"] = configuration_changed
         if not chunks:
+            if failures:
+                metadata_path.unlink(missing_ok=True)
+            self.source_read_failures = tuple(failures.values())
+            check_snapshot()
+            if snapshot is not None:
+                self._source_snapshot = snapshot
             result = self._empty_retrieval(changes, current_manifest)
             self._prepared_index_metadata = expected_metadata
             self._prepared_source_root = self.project.source.resolve()
@@ -4831,9 +5258,13 @@ class RAGSession:
                 "manifest_path": str(state_path),
             },
         ):
+            check_snapshot()
+            # Settings are the acceptance marker; invalidate them before
+            # publishing either of the independently written artifacts.
+            metadata_path.unlink(missing_ok=True)
             save_indexes(indexes, index_path)
-            _write_json(metadata_path, expected_metadata)
             _write_json(state_path, current_manifest)
+            _write_json(metadata_path, expected_metadata)
         self._project_diagnostics().emit(
             "index.rebuilt",
             component="rag",
@@ -4851,6 +5282,10 @@ class RAGSession:
             85.0,
             "Retrieval index saved.",
         )
+        check_snapshot()
+        if snapshot is not None:
+            self._source_snapshot = snapshot
+        self.source_read_failures = tuple(failures.values())
         self._current_index_source_state = current_manifest
         self._prepared_index_metadata = expected_metadata
         self._prepared_source_root = self.project.source.resolve()
@@ -4927,6 +5362,443 @@ class RAGSession:
         return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"))
                       .encode("utf-8")).hexdigest()
 
+    def _pdf_ocr_summary(self: RAGSession) -> dict[str, object]:
+        """Summarize accepted PDF extractions for indexing status displays.
+
+        Returns
+        -------
+        dict[str, object]
+            Selected PDF count, recognized document and page counts,
+            per-page diagnostics and missing-cache count. Native-only
+            indexes do not consult OCR records from an older generation.
+
+        Notes
+        -----
+        No physical PDF reading, OCR inference or model validation is
+        performed. Only the current accepted manifest and its compatible
+        text-cache entries contribute to the summary.
+
+        """
+
+        return _pdf_ocr_summary(
+            self.project.indexes,
+            getattr(self, "_current_index_source_state", None) or {},
+            getattr(self, "_prepared_index_metadata", None) or {},
+        )
+
+    def _cached_pdf_source(
+        self: RAGSession, path: Path, digest: str,
+    ) -> SourceFile | None:
+        """Return the PDF text belonging to the accepted index generation.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            Authorized physical PDF member.
+        digest: str
+            SHA-256 of bytes verified by the calling source view.
+
+        Returns
+        -------
+        SourceFile | None
+            Cached text and page metadata; None for native-only indexes.
+
+        Raises
+        ------
+        SourceViewConflict
+            If OCR text for the loaded generation is missing or stale.
+
+        Notes
+        -----
+        Never initiate recognition or inspect model resources during a tool
+        operation. The prepared index identity is the authority.
+
+        """
+
+        try:
+            return _cached_pdf_source(
+                self.project.indexes,
+                getattr(self, "_prepared_index_metadata", None) or {},
+                path, digest,
+            )
+        except ValueError as error:
+            raise SourceViewConflict(str(error)) from error
+
+    def _trace_external_sources(
+        self, reason: str, organization: SourceLifecycleResult, *,
+        before: Mapping | None = None, changes: Mapping | None = None,
+        semantic_before: SourceManifestSnapshot | None = None,
+    ) -> None:
+        """Record a non-replayable external lifecycle boundary.
+
+        Parameters
+        ----------
+        reason: str
+            Cause of the external synchronization.
+        organization: SourceLifecycleResult
+            Semantic reconciliation outcome.
+        before: Mapping or None, optional
+            Previously accepted index source state. Defaults to None.
+        changes: Mapping or None, optional
+            Detected physical source changes. Defaults to None.
+        semantic_before: SourceManifestSnapshot or None, optional
+            Previous semantic manifest identity. Defaults to None.
+
+        """
+        inspection = organization.inspection
+        self._project_diagnostics().emit(
+            "source.synchronization.external", component="rag",
+            data={
+                "reason": reason, "semantic_changed": organization.changed,
+                "error": organization.error,
+                "previous_source_state": before,
+                "source_state": getattr(
+                    self, "_current_index_source_state", None,
+                ),
+                "changes": changes,
+                "previous_semantic_revision": (
+                    semantic_before.manifest.revision
+                    if semantic_before is not None else None
+                ),
+                "previous_semantic_sha256": (
+                    semantic_before.sha256
+                    if semantic_before is not None else None
+                ),
+                "semantic_revision": (
+                    inspection.snapshot.manifest.revision
+                    if inspection is not None else None
+                ),
+                "semantic_sha256": (
+                    inspection.snapshot.sha256
+                    if inspection is not None else None
+                ),
+            },
+        )
+
+    def ensure_sources_current(
+        self, *,
+        on_organization: Callable[[SourceLifecycleResult], None] | None = None,
+    ) -> SourceLifecycleResult | None:
+        """Reconcile physical changes before starting a new operation.
+
+        Parameters
+        ----------
+        on_organization: callable or None, optional
+            Observer of the semantic lifecycle result. Defaults to None.
+
+        Returns
+        -------
+        SourceLifecycleResult or None
+            Refresh outcome, or None when no refresh was needed.
+
+        Notes
+        -----
+        The unchanged path performs a metadata-only scan. File bytes used
+        as evidence are checked independently against the accepted hashes.
+        A failed refresh never authorizes the previously loaded generation.
+
+        """
+        if on_organization is not None and not callable(on_organization):
+            raise TypeError("on_organization must be callable or None.")
+        snapshot = getattr(self, "_source_snapshot", None)
+        if snapshot is None:
+            return None
+        if self._closed:
+            raise RuntimeError("This RAG session is closed.")
+        # Each new operation verifies the content again from scratch.
+        self._content_verified = None
+        try:
+            project = open_project(self.project.root)
+            inspection = inspect_source_manifest(project)
+            if not inspection.binding_matches:
+                raise SourceViewConflict("Saved source root is inconsistent.")
+            current = capture_snapshot(project, inspection.selected)
+            if current.policy != snapshot.policy:
+                raise SourceViewConflict(
+                    "Source indexing settings changed; reopen the project."
+                )
+            self._validate_index_behavior()
+            if (not self._source_refresh_failed
+                    and not self.source_read_failures
+                    and current.names == snapshot.names):
+                if current == snapshot and current.reliable:
+                    return None
+                # A metadata change need not imply changed content. Avoid
+                # rewriting semantics, loading indexes or regenerating
+                # cards when all previously accepted bytes still agree.
+                try:
+                    verify_content(
+                        project, current, self._current_index_source_state,
+                        current.names,
+                    )
+                except SourceViewConflict:
+                    pass
+                else:
+                    if capture_snapshot(
+                        project, _selected(project)
+                    ) != current:
+                        raise SourceViewConflict(
+                            "Sources changed while checking; retry."
+                        )
+                    self._source_snapshot = current
+                    self._content_verified = self._content_key(current)
+                    return None
+            before = self._current_index_source_state
+            # Record detection before attempting writes, including failures.
+            self._source_refresh_failed = True
+            outcome = self.refresh_sources(
+                project, on_organization=on_organization,
+            )
+            if outcome.changed or before != self._current_index_source_state:
+                self._trace_external_sources(
+                    "ask", outcome, before=before,
+                    changes=self.source_changes,
+                    semantic_before=inspection.snapshot,
+                )
+            return outcome
+        except (OSError, ValueError, SourceViewConflict) as error:
+            self._source_refresh_failed = True
+            self._project_diagnostics().exception(
+                "source.synchronization.failed", error, component="rag",
+                data={"reason": "ask"},
+            )
+            raise SourceViewConflict(
+                f"Cannot synchronize sources: {error}. Refresh and retry."
+            ) from error
+
+    def _validate_index_behavior(self) -> None:
+        """Reject a live change to settings that determine indexed text."""
+        prepared = self._prepared_index_metadata
+        current = self._index_metadata()
+        keys = (
+            "code_graph", "html_as_code", "code_graph_format",
+            "document_headers",
+        )
+        if any(prepared.get(key) != current.get(key) for key in keys):
+            raise SourceViewConflict(
+                "Source indexing behavior changed; refresh or reopen."
+            )
+
+    def _validate_source_snapshot(self) -> None:
+        """Ensure the physical selection has not changed since preparation."""
+        snapshot = getattr(self, "_source_snapshot", None)
+        if snapshot is None:
+            return
+        try:
+            project = open_project(self.project.root)
+            current = capture_snapshot(project, _selected(project))
+            if current != snapshot:
+                raise SourceViewConflict(
+                    "Sources changed; restart the operation."
+                )
+            self._validate_index_behavior()
+            if not snapshot.reliable:
+                # Without trustworthy change stamps, reuse content checks
+                # at intermediate checkpoints only. Publication boundaries
+                # invalidate that check; outside an answer every check hashes
+                # the accepted files again.
+                scoped = getattr(self, "_content_scope", False)
+                key = self._content_key(snapshot)
+                if not scoped or self._content_verified != key:
+                    verify_content(
+                        project, snapshot, self._current_index_source_state,
+                        tuple(self._current_index_source_state["files"]),
+                    )
+                    if capture_snapshot(project, _selected(project)) != (
+                        snapshot
+                    ):
+                        raise SourceViewConflict(
+                            "Sources changed while checking; retry."
+                        )
+                    if scoped:
+                        self._content_verified = key
+        except (OSError, ValueError, SourceViewConflict) as error:
+            self._source_refresh_failed = True
+            self._content_verified = None
+            raise SourceViewConflict(
+                f"Sources changed or cannot be checked: {error}. Retry."
+            ) from error
+
+    def _content_key(self, snapshot: SourceSnapshot) -> tuple:
+        """Identify the stamps and accepted digests whose bytes were hashed.
+
+        Parameters
+        ----------
+        snapshot: SourceSnapshot
+            Physical selection whose accepted content was verified.
+
+        Returns
+        -------
+        tuple
+            Snapshot and the accepted digests that the bytes were checked
+            against. A refresh or any stamp change produces a different
+            key and so a new verification.
+
+        """
+        files = self._current_index_source_state["files"]
+        return snapshot, tuple(sorted(
+            (name, entry["sha256"]) for name, entry in files.items()
+        ))
+
+    def _verify_source_paths(self, paths: Iterable[Path]) -> None:
+        """Verify evidence bytes once per frozen operation, never globally.
+
+        Parameters
+        ----------
+        paths: Iterable[pathlib.Path]
+            Evidence operands that can be used by the current operation.
+
+        """
+        snapshot = getattr(self, "_source_snapshot", None)
+        if snapshot is None:
+            return
+        self._validate_source_snapshot()
+        verified = self._verified_source_paths
+        names = {path.as_posix() for path in paths}
+        if verified is not None:
+            names -= verified
+        if (not snapshot.reliable
+                and getattr(self, "_content_scope", False)
+                and self._content_verified == self._content_key(snapshot)):
+            # The operation's full pass already hashed every accepted file
+            # under these stamps. Unaccepted names are still checked below.
+            names -= (set(snapshot.names)
+                      & set(self._current_index_source_state["files"]))
+        try:
+            verify_content(
+                self.project, snapshot, self._current_index_source_state,
+                tuple(sorted(names)),
+            )
+            self._validate_source_snapshot()
+        except SourceViewConflict:
+            self._source_refresh_failed = True
+            raise
+        if verified is not None:
+            verified.update(names)
+
+    def _verify_tool_result_sources(
+        self, use: ToolUse, request: ToolRequest, result: ToolResult,
+    ) -> None:
+        """Verify live tool evidence without relabeling historical excerpts.
+
+        Parameters
+        ----------
+        use: ToolUse
+            Executed tool identity.
+        request: ToolRequest
+            Request including the authorized earlier turns.
+        result: ToolResult
+            Registry-validated evidence dictionaries and summary.
+
+        Notes
+        -----
+        Only the two built-in historical-result tools may return explicitly
+        labeled saved excerpts. Check those against the recorded turn,
+        never against a newer file at the same path. All other returned
+        evidence must refer to the current accepted source bytes.
+
+        """
+        if getattr(self, "_source_snapshot", None) is None:
+            return
+
+        historical = ()
+        if use.name == "show_source":
+            historical = result.summary.get("historical_passages", ())
+        elif (use.name == "filter_results"
+              and result.summary.get("source_origin") == "earlier_turn"):
+            historical = tuple(item["citation"] for item in result.evidence)
+
+        saved = set()
+        if historical:
+            number = result.summary.get("turn")
+            if (type(number) is not int or not 1 <= number <= len(self.turns)
+                    or number not in {turn.number for turn in request.earlier}
+                    or not isinstance(historical, (list, tuple))
+                    or not set(historical) <= {
+                        item["citation"] for item in result.evidence
+                    }):
+                raise SourceViewConflict("Invalid historical tool evidence.")
+            for item in self.turns[number - 1].evidence:
+                # The source-display tool normalizes unknown first lines
+                # to 1 when showing an old saved excerpt.
+                if use.name == "show_source":
+                    item = replace(item, start_line=max(1, item.start_line))
+                saved.add(_exact_evidence_identity(item))
+
+        live = []
+        for item in result.evidence:
+            if item["citation"] in historical:
+                passage = Evidence(**_decode_passage_metadata(item))
+                if _exact_evidence_identity(passage) not in saved:
+                    raise SourceViewConflict(
+                        "Historical tool excerpt differs from saved evidence."
+                    )
+            else:
+                live.append(item["path"])
+        self._verify_source_paths(live)
+
+    @contextmanager
+    def _freeze_sources(
+        self, committed_messages: list[dict],
+        verified: tuple | None = None,
+    ) -> Iterator[None]:
+        """Keep one physical and semantic generation throughout an answer.
+
+        Parameters
+        ----------
+        committed_messages: list[dict]
+            Previous committed model history, restored on source conflicts.
+        verified: tuple or None, optional
+            Content check made by the synchronization immediately before
+            this operation, as returned by ``_content_key``. Defaults to
+            None, which verifies the content again.
+
+        """
+        if getattr(self, "_source_snapshot", None) is None:
+            yield
+            return
+        if self._frozen_source_state is not None:
+            raise SourceViewConflict("Another source operation is active.")
+        # A content check is reused only within this operation.
+        self._content_scope = True
+        self._content_verified = verified
+        try:
+            self._frozen_source_state = self._source_operation_state()
+        except BaseException:
+            self._content_scope = False
+            self._content_verified = None
+            raise
+        self._verified_source_paths = set()
+        try:
+            yield
+        except SourceViewConflict:
+            self.chat_session.restore_history(committed_messages)
+            raise
+        finally:
+            self._frozen_source_state = None
+            self._verified_source_paths = None
+            self._content_scope = False
+            self._content_verified = None
+
+    def _validate_frozen_sources(self, *, rehash: bool = False) -> None:
+        """Reject a changed generation before model calls or persistence.
+
+        Parameters
+        ----------
+        rehash: bool, optional
+            Recheck accepted bytes when change timestamps are unreliable.
+            Use immediately before publishing durable results. Defaults
+            to False for intermediate checkpoints.
+
+        """
+        frozen = getattr(self, "_frozen_source_state", None)
+        if frozen is not None and rehash:
+            self._content_verified = None
+        if frozen is not None and self._source_operation_state() != frozen:
+            raise SourceViewConflict(
+                "Source organization changed; restart the operation."
+            )
+
     def _source_operation_state(
         self: RAGSession,
     ) -> tuple[SourceManifestInspection, SourceInventory]:
@@ -4944,8 +5816,13 @@ class RAGSession:
             If the loaded index and current source binding disagree.
 
         """
+        if getattr(self, "_source_refresh_failed", False):
+            raise SourceViewConflict("Source refresh required; retry.")
+        self._validate_source_snapshot()
         validate_project_sources(self.project.root, self.project.source)
         inspection = inspect_source_manifest(self.project)
+        if not inspection.binding_matches:
+            raise SourceViewConflict("Saved source root is inconsistent.")
         binding = inspection.source_root
         source = (self.project.root / binding.path).resolve()
         if source != getattr(self, "_prepared_source_root",
@@ -4960,7 +5837,13 @@ class RAGSession:
             inspection, state, {chunk.path for chunk in self.chunks},
             self._index_generation(),
         )
-        return inspection, inventory
+        result = inspection, inventory
+        frozen = getattr(self, "_frozen_source_state", None)
+        if frozen is not None and result != frozen:
+            raise SourceViewConflict(
+                "Source organization changed; restart the operation."
+            )
+        return result
 
     def source_view(
         self: RAGSession, policy: SourcePolicy = SourcePolicy(),
@@ -5008,6 +5891,8 @@ class RAGSession:
             If a refresh replaced the indexed generation.
 
         """
+        self._validate_frozen_sources()
+        self._validate_source_snapshot()
         if self._index_generation() != (
             view.operation.inventory.index_generation
         ):
@@ -5052,7 +5937,11 @@ class RAGSession:
         ))))
         # Include unavailable selected operands (and known removed paths)
         # in naming, so an unavailable target does not become project-wide.
-        named = named_paths(request.question, known, authors=True)
+        # Code is named after what it does, so code questions read no
+        # author names ("a tool's output" is not a paper by Tool, #222).
+        named = named_paths(
+            request.question, known, authors=not intent.prefer_source_code
+        )
         if any(path not in selected for path in named):
             raise SourceViewConflict("Named source is no longer selected.")
         # An explicit physical operand may be a dependent file even in a
@@ -5071,12 +5960,16 @@ class RAGSession:
         scope, _ = document_scope(
             request, self._ask_router if route_scope else _all_documents,
             list(known), self._card_metadata(view=project_view),
+            authors=not intent.prefer_source_code,
         )
         if named and not set(named) <= set(scope):
             # An unresolved comparison target must not erase the known
             # operand. Ineligible explicit documentary targets fail below.
             scope = named
-        if asks_for_all_sources(request.question) and not named:
+        if not named and asks_for_all_sources(
+            request.question,
+            allow_implicit_documents=not intent.prefer_source_code,
+        ):
             scope = ()
         if not scope:
             return project_view
@@ -5111,14 +6004,22 @@ class RAGSession:
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
             Old records without source-content identity are not reused.
+            Only a unique exact indexed passage with matching recorded
+            provenance and verified source identity is eligible. Saved
+            turns are unchanged; missing provenance is never reconstructed.
+            Unknown HTML reading modes are not reused.
 
         """
         self._check_index_generation(view)
         allowed = set(rank_members(view))
         state = {item.path: item.sha256
                  for item in view.operation.inventory.files if item.indexed}
-        keys = {_evidence_identity(chunk) for chunk in self.chunks
-                if chunk.path in allowed}
+        # Count exact identities rather than inferring missing metadata.
+        # Duplicate indexed identities remain ambiguous.
+        identities = Counter(
+            _exact_evidence_identity(chunk)
+            for chunk in self.chunks if chunk.path in allowed
+        )
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
         copies = []
@@ -5130,8 +6031,12 @@ class RAGSession:
                 digest = state.get(path)
                 if (path not in allowed or not digest
                         or not isinstance(digests, Mapping)
-                        or digests.get(path.as_posix()) != digest
-                        or _evidence_identity(item) not in keys):
+                        or digests.get(path.as_posix()) != digest):
+                    continue
+                if (path.suffix.lower() == ".html"
+                        and _html_as_code(item.kind) is None):
+                    continue
+                if identities[_exact_evidence_identity(item)] != 1:
                     continue
                 if path not in verified:
                     # Verify only the earlier files actually reused. No
@@ -5795,13 +6700,7 @@ class RAGSession:
             expanded.sort(key=lambda chunk: priorities[context_role(chunk)])
         evidence = tuple(
             Evidence(
-                citation=index,
-                path=chunk.path,
-                start_line=chunk.start_line,
-                end_line=chunk.end_line,
-                symbol=chunk.symbol,
-                text=chunk.text,
-                cell=chunk.cell,
+                **_chunk_evidence(chunk, index),
                 context_role=context_role(chunk),
             )
             for index, chunk in enumerate(expanded, start=1)
@@ -5839,6 +6738,10 @@ class RAGSession:
                         "start_line": item.start_line,
                         "end_line": item.end_line,
                         "symbol": item.symbol,
+                        "page": item.page,
+                        "cell": item.cell,
+                        "kind": item.kind,
+                        "section": item.section,
                         "context_role": item.context_role,
                         "text_sha256": sha256(
                             item.text.encode("utf-8")
@@ -5851,6 +6754,7 @@ class RAGSession:
         )
         if view is not None:
             self._check_index_generation(view)
+        self._verify_source_paths(item.path for item in evidence)
         return evidence
 
     def _retrieve_for_tool(
@@ -5988,26 +6892,11 @@ class RAGSession:
         )
         evidence = final.items
         keys = {
-            (
-                item.path,
-                item.start_line,
-                item.end_line,
-                item.text,
-                item.symbol,
-                item.cell,
-            ): item
-            for item in self.chunks
+            _exact_evidence_identity(item): item for item in self.chunks
         }
         passages = []
         for item in evidence:
-            key = (
-                item.path,
-                item.start_line,
-                item.end_line,
-                item.text,
-                item.symbol,
-                item.cell,
-            )
+            key = _exact_evidence_identity(item)
             if key not in keys:
                 raise RuntimeError(
                     "Retrieved evidence is absent from indexed chunks."
@@ -6152,6 +7041,7 @@ class RAGSession:
 
         trace = getattr(self, "trace", NullTraceLogger())
         source_host = ToolSourceHost(self, trace_turn_id)
+        self._validate_frozen_sources()
         # The project may have changed the tool's settings in profile.ini.
         use = with_project_settings(Path(self.project.root), use)
         language_context = (
@@ -6223,6 +7113,9 @@ class RAGSession:
 
             """
 
+            source_host.validate()
+            if not source_host.bound:
+                self._verify_source_paths(chunk.path for chunk in self.chunks)
             override = model_policy.thinking_override()
             for attempt in (1, 2):
                 call: dict[str, object] = {
@@ -6287,6 +7180,7 @@ class RAGSession:
                     finish if isinstance(finish, str) else None
                 )
                 break
+            self._validate_frozen_sources()
             thinking = extract_thinking(raw)
             if thinking:
                 part = f"Model call {len(tool_thoughts) + 1}:\n{thinking}\n\n"
@@ -6320,6 +7214,11 @@ class RAGSession:
             """
 
             try:
+                source_host.validate()
+                if not source_host.bound:
+                    self._verify_source_paths(
+                        chunk.path for chunk in self.chunks
+                    )
                 return side_reply(
                     self.chat_session,
                     system,
@@ -6387,6 +7286,9 @@ class RAGSession:
             ],
             fixed_suggestions=self._behavior_config().suggestions,
             source_view=source_host.bind,
+            validate_publication=lambda: self._validate_frozen_sources(
+                rehash=True
+            ),
         )
 
         request = ToolRequest(
@@ -6423,6 +7325,11 @@ class RAGSession:
             try:
                 result = run_tool(use, request, context)
                 source_host.validate()
+                if not source_host.bound:
+                    self._verify_source_paths(
+                        chunk.path for chunk in self.chunks
+                    )
+                self._verify_tool_result_sources(use, request, result)
             except IncompleteModelResponse as error:
                 trace.emit(
                     "tool.generation.incomplete",
@@ -6550,6 +7457,15 @@ class RAGSession:
                     texts=tuple(item.text for item in turn.evidence),
                     lines=tuple(item.start_line for item in turn.evidence),
                     linked=number in linked,
+                    pages=tuple(item.page for item in turn.evidence),
+                    cells=tuple(item.cell for item in turn.evidence),
+                    end_lines=tuple(item.end_line for item in turn.evidence),
+                    kinds=tuple(item.kind for item in turn.evidence),
+                    sections=tuple(item.section for item in turn.evidence),
+                    symbols=tuple(item.symbol for item in turn.evidence),
+                    pdf_extractions=tuple(
+                        item.pdf_extraction for item in turn.evidence
+                    ),
                 )
             )
         return tuple(earlier)
@@ -7058,6 +7974,8 @@ class RAGSession:
         )
         if view is not None:
             self._check_index_generation(view)
+        if selection is not None:
+            self._verify_source_paths((selection.path,))
         return selection
 
     def sync_conversation_memory(
@@ -7673,10 +8591,9 @@ class RAGSession:
             or ".html" in extensions and self._reads_as_code()
         ):
             metadata["code_graph_format"] = CODE_GRAPH_FORMAT
-        # Projects that read PDFs re-index when the PDF text extractor
-        # changes; other projects are unaffected.
-        if ".pdf" in profile.extensions:
-            metadata["pdf_text_extractor"] = PDF_TEXT_EXTRACTOR
+        metadata.update(_pdf_index_metadata(
+            profile.extensions, getattr(profile, "ocr_mode", "off"),
+        ))
         # Recorded only for paper projects, so other indexes stay valid.
         if self._uses_document_headers():
             metadata["document_headers"] = DOCUMENT_HEADER_FORMAT
@@ -7887,6 +8804,9 @@ class RAGSession:
         profile = self.project.profile
         return {
             **self._index_metadata(),
+            **_extraction_settings(
+                getattr(self, "_prepared_index_metadata", None) or {},
+            ),
             "project_type_id": profile.type_id,
             "source": str(self.project.source),
             "backend_preference": profile.backend,
@@ -8307,53 +9227,24 @@ def _check_conversation_trace(
         raise RuntimeError("The conversation trace logger has no file lock.")
 
 
-def _read_text_cache(indexes: Path) -> dict[str, dict[str, str]]:
-    """Read cached extracted source text, ignoring invalid cache entries.
+def _pdf_text_cache_identity(mode: OcrMode) -> str:
+    """Request a source-owned cache identity for the selected policy.
 
     Parameters
     ----------
-    indexes: pathlib.Path
-        Folder containing the source-text cache JSON file.
+    mode: OcrMode
+        Effective PDF extraction policy.
 
     Returns
     -------
-    dict[str, dict[str, str]]
-        Cached entries containing ``sha256`` and ``text`` strings, keyed by
-        source path. Missing, unreadable, or invalid records are omitted.
+    str
+        Stable extracted-source cache identity.
 
     """
 
-    try:
-        data = json.loads((indexes / _TEXT_CACHE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {
-        str(name): entry
-        for name, entry in (data.items() if isinstance(data, dict) else ())
-        if isinstance(entry, dict)
-        and isinstance(entry.get("sha256"), str)
-        and isinstance(entry.get("text"), str)
-    }
-
-
-def _write_text_cache(
-    indexes: Path, entries: dict[str, dict[str, str]]
-) -> None:
-    """Save the current source-text cache with an atomic file replacement.
-
-    Parameters
-    ----------
-    indexes: pathlib.Path
-        Index folder in which the cache is stored; created if necessary.
-    entries: dict[str, dict[str, str]]
-        Current source paths and extracted text metadata. Deleted source
-        files are absent from this mapping and so drop out of the cache.
-
-    """
-
-    indexes.mkdir(parents=True, exist_ok=True)
-    path = indexes / _TEXT_CACHE
-    atomic_write_text(path, json.dumps(entries))
+    return _source_pdf_identity(
+        mode, environment_identity=_ocr_environment_identity,
+    )
 
 
 def _document_evidence(selection: DocumentSelection) -> tuple[Evidence, ...]:
@@ -8373,15 +9264,7 @@ def _document_evidence(selection: DocumentSelection) -> tuple[Evidence, ...]:
     """
 
     return tuple(
-        Evidence(
-            citation=number,
-            path=chunk.path,
-            start_line=chunk.start_line,
-            end_line=chunk.end_line,
-            symbol=chunk.symbol,
-            text=chunk.text,
-            cell=chunk.cell,
-        )
+        Evidence(**_chunk_evidence(chunk, number))
         for number, chunk in enumerate(selection.chunks, start=1)
     )
 
@@ -8485,24 +9368,6 @@ def _selected_groups(
     return tuple(by_anchor[anchor] for anchor in anchors)
 
 
-def _evidence_identity(item: Evidence | Chunk) -> tuple:
-    """Identify exact indexed text and its original physical coordinates.
-
-    Parameters
-    ----------
-    item: Evidence | Chunk
-        An original indexed chunk or previously supplied evidence.
-
-    Returns
-    -------
-    tuple
-        Comparison key excluding citation number and context role.
-
-    """
-    return (item.path, item.start_line, item.end_line, item.symbol,
-            item.cell, item.text)
-
-
 def _add_related_evidence(
     fresh: tuple[Evidence, ...],
     turns: list[ConversationTurn],
@@ -8518,7 +9383,8 @@ def _add_related_evidence(
         Earlier turns the router marked as related, oldest first.
     exact_identity: bool, optional
         Preserve distinct physical cells and exact text for grouped evidence.
-        False retains the existing ungrouped deduplication rule.
+        False retains coordinate-only deduplication for file-wide text.
+        Both modes preserve distinct PDF pages and notebook cells.
 
     Returns
     -------
@@ -8544,8 +9410,8 @@ def _add_related_evidence(
             Physical identity under the selected deduplication rule.
 
         """
-        return (_evidence_identity(item) if exact_identity else
-                (str(item.path), item.start_line, item.end_line))
+        return (_exact_evidence_identity(item) if exact_identity else
+                _coordinate_identity(item))
 
     seen = {identity(item) for item in fresh}
     extra: list[Evidence] = []
@@ -8601,11 +9467,11 @@ def _merge_evidence(
 
     """
 
-    seen: set[tuple[str, int, int]] = set()
+    seen: set[tuple] = set()
     ordered: list[Evidence] = []
     for group in groups:
         for item in group:
-            key = (str(item.path), item.start_line, item.end_line)
+            key = _coordinate_identity(item)
             if key not in seen:
                 seen.add(key)
                 ordered.append(item)
@@ -8670,6 +9536,7 @@ def _answer_prompt(
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
     groups: Sequence[SourceGroupCoverage] = (),
+    allow_implicit_documents: bool = True,
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -8692,6 +9559,9 @@ def _answer_prompt(
     groups: Sequence[SourceGroupCoverage], optional
         Selected logical groups with actual physical evidence representation.
         Defaults to empty, preserving the ungrouped prompt.
+    allow_implicit_documents: bool, optional
+        Assume documents for otherwise unresolved plural pronouns.
+        Defaults to ``True``; disabled for source-code-oriented intents.
 
     Returns
     -------
@@ -8706,11 +9576,10 @@ def _answer_prompt(
     citations. A question about several documents ("the five articles",
     "all the papers") also asks for each source of the evidence in turn
     (``_per_source_instruction``). Evidence text is inserted without
-    semantic validation. The current label
-    includes path, line range, optional symbol and context role, but not
-    notebook cell or PDF page metadata. This is prompt construction, not
-    instruction isolation
-    for untrusted source text.
+    semantic validation. Each label includes the original physical location,
+    including known PDF page or notebook cell coordinates, and optional
+    symbol and context role. This is prompt construction, not instruction
+    isolation for untrusted source text.
 
     """
 
@@ -8778,12 +9647,20 @@ def _answer_prompt(
         "Answer using the evidence above. Put [1], [2], and so on immediately "
         "after the claims they support. Cite only the evidence numbers "
         f"{cited}: numbers in brackets inside the evidence text are the "
-        "documents' own references, not evidence. Do not repeat the source "
-        "text or write a bibliography."
+        "documents' own references, not evidence. "
+        "Citation numbers are not PDF page or notebook cell numbers. Use "
+        "only the explicit page or cell in the evidence header; never infer "
+        "one from a citation or line number. If unavailable, cite the "
+        "passage without naming its page or cell. The source headers "
+        "describe locations, not quoted document text. Distinguish "
+        "extracted-text line numbers from original source lines. "
+        "Do not repeat the source text or write a bibliography."
     )
     if isinstance(guidance, str) and guidance.strip():
         sections[-1] += " " + guidance.strip()
-    per_source = "" if groups else _per_source_instruction(question, evidence)
+    per_source = "" if groups else _per_source_instruction(
+        question, evidence, allow_implicit_documents=allow_implicit_documents,
+    )
     if per_source:
         sections[-1] += " " + per_source
     if memory_hits:
@@ -8846,7 +9723,8 @@ def _group_answer_instruction(
 
 
 def _per_source_instruction(
-    question: str, evidence: Sequence[Evidence]
+    question: str, evidence: Sequence[Evidence], *,
+    allow_implicit_documents: bool = True,
 ) -> str:
     """Ask for each source in turn when the question is about several.
 
@@ -8856,6 +9734,9 @@ def _per_source_instruction(
         The user's question.
     evidence: Sequence[Evidence]
         The numbered evidence.
+    allow_implicit_documents: bool, optional
+        Assume documents for otherwise unresolved plural pronouns.
+        Defaults to ``True``.
 
     Returns
     -------
@@ -8863,14 +9744,18 @@ def _per_source_instruction(
         For a question about every source ("all the papers") or a number
         of them ("the five articles"), with evidence from at least two
         sources: an instruction naming those sources and asking for each in
-        turn, saying plainly when one is not relevant or not covered;
-        otherwise empty.
+        turn with numbered evidence citations, saying plainly when one
+        is not relevant or not covered; otherwise empty.
 
     """
 
     sources = list(dict.fromkeys(item.path for item in evidence))
     count = requested_source_count(question)
-    if len(sources) < 2 or not (count >= 2 or asks_for_all_sources(question)):
+    if len(sources) < 2 or not (
+        count >= 2 or asks_for_all_sources(
+            question, allow_implicit_documents=allow_implicit_documents,
+        )
+    ):
         return ""
     basenames = [path.name for path in sources]
     labels = [
@@ -8880,7 +9765,9 @@ def _per_source_instruction(
     return (
         f"The question is about several documents; the evidence comes from "
         f"{len(sources)}: {', '.join(labels)}. Cover each of them in turn, "
-        "under a short heading naming it, and say plainly when one is not "
+        "under a short heading naming it. Cite the numbered evidence "
+        "immediately after the claims it supports under each heading; "
+        "the heading is not a citation. Say plainly when a source is not "
         "relevant to the question or the evidence does not cover it."
     )
 
@@ -8911,7 +9798,9 @@ def _turn_to_data(turn: ConversationTurn) -> dict[str, object]:
         "answer": turn.answer,
         "evidence": [
             {
-                **asdict(item),
+                **{key: value for key, value in asdict(item).items()
+                   if key not in ("page", "kind", "section", "pdf_extraction")
+                   or value is not None},
                 "path": item.path.as_posix(),
             }
             for item in turn.evidence
@@ -8959,6 +9848,10 @@ def _turn_from_data(data: dict[str, object]) -> ConversationTurn:
             text=item["text"],
             cell=item["cell"],
             context_role=item["context_role"],
+            page=item.get("page"),
+            kind=item.get("kind"),
+            section=item.get("section"),
+            pdf_extraction=_passage_extraction(item),
         )
         for item in data["evidence"]
     )

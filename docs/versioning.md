@@ -9,9 +9,10 @@ inconsistency rather than inventing a different versioning rule.
 
 ## Scope and release transition
 
-KíLín `0.1.0b1` is the first published beta. The next intended release is
-`0.1.0b2`, followed by release candidates and the first stable release,
-`0.1.0`. This policy defines the versioning contracts for beta 2 and later.
+KíLín `0.1.0b1` is the first published beta and `0.1.0b2` the second.
+The current release is `0.1.0b3`, to be followed by release candidates and
+the first stable release, `0.1.0`. This policy defines the versioning
+contracts for beta 2 and later.
 
 Versions identify different objects and MUST evolve independently:
 
@@ -21,7 +22,7 @@ Versions identify different objects and MUST evolve independently:
 | Individual tool | Semantic Versioning 2.0.0 | `Tool.version` | `0.1.0` for bundled tools |
 | Individual project type | Semantic Versioning 2.0.0 | JSON `version` | `0.1.0` for bundled types |
 | Tool API | Positive integer | `kilin.tools.PLUGIN_API_VERSION` | `1` |
-| Project-type schema | Positive integer | `kilin.project_type.PROJECT_TYPE_SCHEMA_VERSION` | `1` |
+| Project-type schema | Positive integer | `kilin.project_type.PROJECT_TYPE_SCHEMA_VERSION` | `2` |
 | Trace format | Positive integer | `TRACE_FORMAT_VERSION` in `kilin/_trace_project.py` | `1` |
 | Other persistent formats | Format-specific | Owning module's declaration | Existing values |
 | Individual project instance | Creation provenance, not a release number | Saved creation metadata | Actual creation identity |
@@ -78,7 +79,7 @@ invalid. Tools and project types use the same validator.
 
 For example, a tool descriptor declares the independent values
 `version="0.1.0"` and `api_version=1`. A project-type definition declares
-`"version": "0.1.0"` and `"schema_version": 1` in its JSON object.
+`"version": "0.1.0"` and `"schema_version": 2` in its JSON object.
 These examples show only the version fields, not complete definitions.
 See the [tool API](PLUGIN_API.md) and [project-type schema](PROJECT_TYPE_SCHEMA.md)
 for complete authoring contracts.
@@ -140,12 +141,14 @@ validation MUST reject booleans, floats, strings, and other non-integers;
 `1`. The current runtime supports one generation of each contract. There
 is no requirement to implement compatibility adapters for older generations.
 
-The unpublished tool API and project-type schema are finalized at generation
-1 for beta 2. After publishing beta 2, incompatible changes to either MUST
+Beta 2 published tool API and project-type schema generation 1.
+After publishing beta 2, incompatible changes to either MUST
 increment its generation even during pre-stable development. A published
 API or schema generation MUST NOT be reset or reused for a different
-incompatible contract to obtain a particular stable-release number. The
-trace format has an authoritative generation 1, whose initial stable
+incompatible contract to obtain a particular stable-release number. Beta 3
+uses project-type schema generation 2 because `max_hits` now counts turns.
+The tool API remains generation 1. The trace format has an authoritative
+generation 1, whose initial stable
 contract is finalized at KíLín 0.1.0; incompatible changes after that
 release MUST increment its generation. Pre-stable trace representations
 need not be compatible with the final generation 1 contract.

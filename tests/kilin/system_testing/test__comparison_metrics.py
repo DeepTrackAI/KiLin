@@ -16,21 +16,12 @@ from kilin.system_testing._comparison_metrics import (
     performance_summary, ranking_metrics, stage_metrics, text_metrics,
 )
 from kilin.system_testing.timeline import TimelineOperation
-from kilin.system_testing.traces import TraceEvent
+from tests.kilin.system_testing._analysis_support import _event
 
 
 def _passage(path, text="text", *, cell=None, citation=1):
     return {"path": path, "text": text, "start_line": 1, "end_line": 2,
             "symbol": None, "cell": cell, "citation": citation}
-
-
-def _event(sequence, kind, details, *, exact=None, duration=None):
-    metadata = {"event_type": kind, "sequence": sequence, "trace_id": "run",
-                "component": "test", "status": "ok"}
-    if duration is not None:
-        metadata["duration_ms"] = duration
-    return TraceEvent("trace.json", str(sequence), metadata, details,
-                      exact or {})
 
 
 def _op(*events):

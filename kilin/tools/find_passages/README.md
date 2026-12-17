@@ -8,6 +8,10 @@ current document anchors; physical lookup includes selected dependents,
 retained versions and bibliographies. No related-file expansion is implicit.
 Selected files without indexed text are reported, and long-list exports
 validate the view after confirmation before writing.
+Exhaustive reading preserves the indexed PDF page order. Quick samples of
+ranked or term-matching passages are split independently rather than joined
+across unverified gaps. A reconstructed sentence retains its original start
+and cites each contributing passage as evidence.
 
 ## Defaults
 

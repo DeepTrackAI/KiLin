@@ -134,10 +134,9 @@ class TestReadWhileAnsweringFrontend(unittest.TestCase):
             _function(source, "branchFromMessage"),
         )
         reference = _function(source, "openReference")
-        self.assertLess(
-            reference.index("if (reading) {"),
-            reference.index("bridge?.previewReference("),
-        )
+        self.assertIn("bridge?.previewReference(conversationId, turnUuid,",
+                      reference)
+        self.assertNotIn("Open this chat to see the source lines", reference)
         for event in ("opened", "conversation_opened"):
             with self.subTest(event=event):
                 self.assertIn("reading = null;", _branch(source, event))

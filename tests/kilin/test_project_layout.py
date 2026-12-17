@@ -191,7 +191,7 @@ class TestProjectLayout(unittest.TestCase):
     def test_existing_profile_without_templates_gets_empty_folder(
         self,
     ) -> None:
-        """Legacy profiles get folders but never automatic templates."""
+        """Restore missing folders without reinstalling templates."""
 
         root = self._project("literature")
         shutil.rmtree(root / "templates")

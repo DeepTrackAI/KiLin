@@ -134,6 +134,8 @@ from kilin.source_views import (
 
 if TYPE_CHECKING:
     from kilin.chunking import Chunk
+    from kilin.sources import SourceFile
+    from kilin.sources._extraction import PdfPageExtraction
     from kilin.retrievals import CodeGraph, HybridResult
     from kilin.retrievals.requests import RetrievalRequest, RetrievalResult
     from kilin.tools._shared.planning import ToolPlan
@@ -191,6 +193,18 @@ class EarlierTurn:
         ``True``.
     answer: str, optional
         The answer given in that turn. Defaults to ``""``.
+    pages: tuple[int | None, ...], optional
+        Physical PDF pages of the saved passages, in the same order.
+    cells: tuple[int | None, ...], optional
+        Notebook cells of the saved passages, in the same order.
+    end_lines: tuple[int, ...], optional
+        Inclusive last lines of the saved passages, in the same order.
+    kinds, sections, symbols: tuple[str | None, ...], optional
+        Recorded source-unit metadata for each saved passage, in the same
+        order. Empty tuples mean that the metadata was not supplied.
+    pdf_extractions: tuple[PdfPageExtraction | None, ...], optional
+        Original PDF page extraction metadata for the saved passages.
+        Defaults to an empty tuple when not supplied.
 
     """
 
@@ -201,6 +215,13 @@ class EarlierTurn:
     lines: tuple[int, ...] = ()
     linked: bool = True
     answer: str = ""
+    pages: tuple[int | None, ...] = ()
+    cells: tuple[int | None, ...] = ()
+    end_lines: tuple[int, ...] = ()
+    kinds: tuple[str | None, ...] = ()
+    sections: tuple[str | None, ...] = ()
+    symbols: tuple[str | None, ...] = ()
+    pdf_extractions: tuple[PdfPageExtraction | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +354,10 @@ class ToolSourceServices:
     validate: Callable[[], None]
         Reject an operation whose semantic or physical state has changed.
         Call before publishing any derived output.
+    read_pdf_text: Callable[[pathlib.Path], SourceFile | None] | None
+        Optional host service returning indexed PDF text and page metadata
+        after validating the authorized physical file and generation. None
+        denotes native-only reading or a host without this capability.
 
     Notes
     -----
@@ -348,6 +373,7 @@ class ToolSourceServices:
     card: Callable[[Path], Mapping[str, str] | None]
     read_bytes: Callable[[Path], bytes]
     validate: Callable[[], None]
+    read_pdf_text: Callable[[Path], SourceFile | None] | None = None
 
     @property
     def files(self) -> tuple[SourceFileState, ...]:
@@ -464,6 +490,10 @@ class ToolContext:
     fixed_suggestions: tuple[str, ...], optional
         The project type's fixed example requests, for a project without
         sources. Defaults to ``()``.
+    validate_publication: Callable[[], None] | None, optional
+        Revalidate the operation, including accepted source bytes on systems
+        without reliable change timestamps, immediately before publishing a
+        durable output. None denotes a host without this additional service.
     source_view: Callable | None, optional
         Bind scoped operations to one captured generation for this tool
         run. None when the host cannot provide these services. A tool
@@ -500,6 +530,7 @@ class ToolContext:
     source_view: (
         Callable[[SourcePolicy, SourceScope], ToolSourceServices] | None
     ) = None
+    validate_publication: Callable[[], None] | None = None
 
 
 def require_source_services(
@@ -553,7 +584,12 @@ class ToolResult:
     evidence: tuple[dict[str, object], ...]
         Evidence fields (``citation``, ``path``, ``start_line``,
         ``end_line``, ``symbol``, ``text``, ``cell``), numbered from one.
-        ``text`` must be exact source lines so previews can locate it.
+        Include optional ``page``, ``kind`` and ``section`` metadata when
+        available. The optional source-owned ``pdf_extraction`` record
+        describes how a physical PDF page supplied its text. The registry
+        validates and encodes this record; other evidence values must be
+        JSON-compatible apart from ``path``. ``text`` must retain the
+        original source excerpt so that previews can verify its location.
     summary: dict[str, object]
         JSON-compatible facts saved with the turn under ``"tool"``.
         Partial operations set ``status="partial"`` and ``incomplete_items``;

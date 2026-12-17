@@ -411,11 +411,14 @@ See [plugin authoring](PLUGIN_AUTHORING.md).
 Automatic directory scanning uses the project's configured extension list,
 protected-filename rules, and maximum file size. Directly selected source
 files may have other extensions or normally excluded names. The core copies
-such files without changing `profile.ini`; the managed source manifest
-records their explicit selection. The RAG source scan then includes those
-regular, size-compliant snapshots even if the ordinary directory scan would
-exclude them. Actual extraction may still fail for unsupported or binary
-content, and such errors must be reported to the user.
+such files without changing `profile.ini` if they have an installed source
+extension module or contain valid UTF-8 text without NUL characters. The
+managed import inventory records their explicit selection. The final source
+selection includes eligible snapshots even if the ordinary directory scan
+would exclude them. Unsupported binary snapshots already in a workspace
+remain on disk and in the import inventory, but are excluded from indexing
+with reason `unsupported_source_format`. The GUI marks these files as not
+indexed. Actual extraction errors for supported formats still propagate.
 
 When a source snapshot is deleted through
 `kilin.remove_workspace_sources(project, paths)`, only files within a
@@ -426,11 +429,14 @@ Index refreshing is a separate core operation.
 
 `kilin.preview_project_sources(project, paths)` previews cumulative imports
 without writing or reserving any files. It uses the core importer's
-source-validation, file-size, directory-selection, and destination-naming
-rules. Direct files of zero bytes or above the saved limit appear in the
-excluded-file report; missing or linked paths fail validation. Same-name
-sources in one batch receive the same distinct destination names the
-importer would allocate. Preview is advisory: importing revalidates the
+source-validation, file-size, source-format, directory-selection, and
+destination-naming rules. Direct files of zero bytes, above the saved limit,
+or in an unsupported format appear in the excluded-file report; missing or
+linked paths fail validation. A direct core import that explicitly requests
+an unsupported file fails before copying, while default folder selections
+omit unsupported files. The GUI imports only the eligible preview selection.
+Same-name sources in one batch receive the same distinct destination names
+the importer would allocate. Preview is advisory: importing revalidates the
 filesystem and project profile before copying.
 
 `kilin.find_source_changes(project)` compares previously imported files with
@@ -439,7 +445,8 @@ source folders for **new eligible files**, including files in newly created
 subfolders. It reports workspace-relative paths in four categories: `added`,
 `changed`, `deleted`, and `edited`. Empty folders and folders with no eligible
 files do not create additions. New-file discovery uses the saved project's
-file-extension, protected-name, symlink, and file-size selection policies.
+file-extension, protected-name, symlink, file-size, and source-format
+selection policies.
 
 Matching size and nanosecond modification time are treated as unchanged; this
 is a fast heuristic, not proof of identical contents. Previously tracked
@@ -497,9 +504,11 @@ replaced by a symbolic link. The reserved version directory is excluded from
 ordinary scanning; only versions recorded in `sources.json` are explicitly
 included. As with all other selected sources, **indexing still obeys the
 saved file-size limits and supported extraction formats**. An oversized or
-unsupported retained copy remains on disk but cannot be guaranteed to yield
-searchable text. Indexing past versions in the same project may also introduce
-conflicting evidence; their distinct citation paths identify the version.
+unsupported retained copy remains on disk but is excluded from indexing.
+Synchronization revalidates the format of originals before copying or
+replacing them; a rejected replacement leaves the existing copy intact.
+Indexing past versions in the same project may also introduce conflicting
+evidence; their distinct citation paths identify the version.
 
 If original metadata changes but the contents remain identical according to
 SHA-256, synchronization updates filesystem metadata and the copy's stamp

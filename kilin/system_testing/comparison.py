@@ -86,7 +86,7 @@ class Comparison:
 
     @property
     def complete(self) -> bool:
-        """Return whether the entire validated histories could be aligned."""
+        """Return whether the histories have complete strict alignment."""
         return self.data["alignment"]["status"] == "complete"
 
     def markdown(self) -> str:
@@ -717,6 +717,16 @@ def _aggregate(operations: list[dict]) -> dict:
         "citation_jaccard": [q["evidence"]["citations"]["overlap"]["jaccard"]
                              if q["evidence"] else None for q in questions],
     }
+    for level in ("structural", "content", "source"):
+        metric = f"{level}_jaccard"
+        values[f"evidence_{metric}"] = [
+            q["evidence"]["overlap"].get(metric)
+            if q["evidence"] else None for q in questions
+        ]
+        values[f"citation_{metric}"] = [
+            q["evidence"]["citations"]["overlap"].get(metric)
+            if q["evidence"] else None for q in questions
+        ]
     result = {"questions": len(questions), "exact_answers": sum(
         q["answer"]["exact_equal"] for q in questions),
         "normalized_equal_answers": sum(q["answer"]["normalized_equal"]
@@ -824,9 +834,32 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
     before, after = validate_recording(old), validate_recording(new)
     evaluator = EmbeddingEvaluator(embedding_model, embedding_backend,
                                    embedding_revision)
+    execution = execution_provenance(target, after)
+    if execution["status"] == "recorded":
+        execution["reference_match"] = reference_execution_match(
+            execution, before)
+    recorded = execution.get("recorded", {})
+    # Only a receipt bound to both exact recording prefixes authorizes
+    # diagnostic alignment. Never infer permission from a divergent trace.
+    diagnostic = (
+        execution["status"] == "recorded"
+        and execution.get("reference_match") == "exact"
+        and execution.get("additional_events") == 0
+        and recorded.get("interaction_policy") == "diagnostic"
+    )
+    interventions = (recorded["diagnostic_interventions"]
+                     if diagnostic else [])
+    sequences = frozenset(item["sequence"] for item in interventions)
+    if not sequences <= {op.start_sequence for op in before.operations
+                         if op.kind == "ask"}:
+        diagnostic = False
+        execution = {"status": "error", "recorded": recorded,
+                     "message": "Invalid diagnostic question sequence."}
+        sequences = frozenset()
     rows = []
     if before.valid and after.valid:
-        matched = align(before.operations, after.operations)
+        matched = align(before.operations, after.operations,
+                        diagnostic_sequences=sequences)
         old_turns, new_turns = _saved_turns(old), _saved_turns(new)
         catalogs = tuple({c["id"]: c["turn_uuids"] for c in _catalog(r)}
                          for r in (old, new))
@@ -837,7 +870,8 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
                                        catalogs, maps))
         finally:
             evaluator.close()
-        status = "complete" if matched.reason is None else "diverged"
+        status = ("diverged" if matched.reason is not None else
+                  "diagnostic" if diagnostic else "complete")
         reason = matched.reason
         conversations, turns = matched.conversations, matched.turns
     else:
@@ -870,10 +904,7 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
         for side, report in (("original", before), ("replayed", after))}
     data["inspection"] = note_inspection(data, before)
     data["reference_publication"] = inspect_receipt(root, before)
-    data["replay_execution"] = execution_provenance(target, after)
-    if data["replay_execution"]["status"] == "recorded":
-        data["replay_execution"]["reference_match"] = (
-            reference_execution_match(data["replay_execution"], before))
+    data["replay_execution"] = execution
     data["expected_event_differences"] = relocation_event_differences(
         data, before, after)
     issues: list[str] = []

@@ -13,7 +13,7 @@
     },
     "repair_attempts": {
       "title": "Repair attempts",
-      "summary": "Caps attempts to repair invalid generated sections.",
+      "summary": "Caps attempts to repair each invalid headline or section.",
       "description": "Allows limited additional model calls when output fails the tool's template or structure validation."
     },
     "max_model_calls": {

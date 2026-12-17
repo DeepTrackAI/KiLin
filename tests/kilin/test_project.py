@@ -476,6 +476,22 @@ class TestProjectProfileValidation(ProjectFixture):
                 )
                 self.assertIs(profile.block_unrequested_cjk, value)
 
+    def test_direct_profile_requires_explicit_thinking_temperature(
+        self,
+    ) -> None:
+        """Require the thinking temperature even in direct construction."""
+
+        settings = asdict(project.default_project_profile("code"))
+        del settings["thinking_temperature"]
+        with self.assertRaisesRegex(TypeError, "thinking_temperature"):
+            project.ProjectProfile(**settings)
+        for value in (0.0, 1.25, 2.0):
+            with self.subTest(value=value):
+                profile = project.ProjectProfile(
+                    **settings, thinking_temperature=value,
+                )
+                self.assertEqual(profile.thinking_temperature, value)
+
     def test_missing_required_sections_and_options(self) -> None:
         """Identify missing INI keys using section-qualified errors."""
 
@@ -497,6 +513,7 @@ class TestProjectProfileValidation(ProjectFixture):
             ("retrieval", "count"),
             ("generation", "thinking"),
             ("generation", "temperature"),
+            ("generation", "thinking_temperature"),
             ("generation", "max_new_tokens"),
             ("generation", "block_unrequested_cjk"),
         )):

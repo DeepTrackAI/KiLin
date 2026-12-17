@@ -62,10 +62,6 @@ Module Structure
 
     List readable files in the outputs folder.
 
-- ``find_output``
-
-    Pick the file in ``outputs/`` a question is about.
-
 - ``load_output``
 
     Read one file in ``outputs/`` and split it into passages.
@@ -96,6 +92,7 @@ from __future__ import annotations
 
 from kilin.workspace_resources import OUTPUTS_FOLDER
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import count
@@ -107,14 +104,13 @@ import tempfile
 from typing import Final, Iterator
 
 from kilin.chunking import Chunk, chunk_source_units
-from kilin.retrievals.document_reading import estimate_tokens, named_paths
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.sources import extract_source_units, read_repository_files
 
 __all__ = [
     "OUTPUTS_FOLDER",
     "READABLE_SUFFIXES",
     "OutputDocument",
-    "find_output",
     "load_output",
     "output_files",
     "output_folder",
@@ -211,44 +207,6 @@ def output_files(project_root: Path) -> list[Path]:
         and path.suffix.lower() in READABLE_SUFFIXES
         and not any(part.startswith(".") for part in path.parts)
     )
-
-
-def find_output(
-    question: str, project_root: Path, *, suffixes: tuple[str, ...] = ()
-) -> Path | None:
-    """Pick the file in ``outputs/`` a question is about.
-
-    Parameters
-    ----------
-    question: str
-        The question.
-    project_root: pathlib.Path
-        The project folder.
-    suffixes: tuple[str, ...], optional
-        Only consider these file types (for example ``(".pdf",)``); empty
-        allows every readable type. Defaults to ``()``.
-
-    Returns
-    -------
-    pathlib.Path | None
-        The file the question names (by path, name, or stem); otherwise the
-        only candidate file; otherwise None.
-
-    """
-
-    files = [
-        path
-        for path in output_files(project_root)
-        if not suffixes or path.suffix.lower() in suffixes
-    ]
-    named = named_paths(question, files)
-    if len(named) == 1:
-        return named[0]
-
-    if not named and len(files) == 1:
-        return files[0]
-
-    return None
 
 
 def load_output(project_root: Path, name: Path | str) -> OutputDocument:
@@ -530,7 +488,10 @@ def publish_output_file(
     raise RuntimeError("Could not select an output filename.")
 
 
-def save_output_file(project_root: Path, name: str, text: str) -> Path:
+def save_output_file(
+    project_root: Path, name: str, text: str, *,
+    validate: Callable[[], None] | None = None,
+) -> Path:
     """Write generated text under a unique name without overwriting.
 
     Content is fully written to an exclusive staging file before its final
@@ -544,6 +505,9 @@ def save_output_file(project_root: Path, name: str, text: str) -> Path:
         Output filename, such as ``paper_summary.md``.
     text: str
         UTF-8 content to save.
+    validate: callable or None, optional
+        Revalidate the operation after staging and before publication.
+        Defaults to None.
 
     Returns
     -------
@@ -556,4 +520,6 @@ def save_output_file(project_root: Path, name: str, text: str) -> Path:
     _output_name(name)
     with staged_output_file(project_root) as staged:
         staged.write_text(text, encoding="utf-8")
+        if validate is not None:
+            validate()
         return publish_output_file(project_root, name, staged)

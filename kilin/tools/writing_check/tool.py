@@ -80,6 +80,7 @@ from kilin.tools import (
 )
 from kilin.retrievals.document_reading import named_paths
 from kilin.source_views import SourcePolicy, SourceScope
+from kilin.sources import SourceFile
 from kilin.tools._shared.choose_document import choose_document
 from kilin.tools._shared.source_access import optional_source_bytes
 from kilin.tools._shared.model_results import (
@@ -93,12 +94,14 @@ from kilin.tools import (
     PLAN_CHOICE_QUICK,
     ConfirmationPolicy,
     ToolPlan,
+    ask_choice,
     confirm_plan,
 )
 from kilin.tools import (
     ToolSourceServices,
     require_source_services,
 )
+from kilin._evidence_provenance import _EXTRACTED_TEXT_KIND, _RAW_TEXT_KIND
 from . import _configuration as _config
 from ._checks import (
     LEVEL_CONSISTENCY,
@@ -111,7 +114,9 @@ from ._document import (
     LATEX_SUFFIXES,
     MARKDOWN_SUFFIXES,
     Document,
+    Paragraph,
     read_document,
+    _read_pdf_document,
 )
 from ._followup import (
     ShownFinding,
@@ -331,7 +336,7 @@ def run(
     )
 
     raw = _raw_source(path, context, documents)
-    text, read_as = _source_text(path, raw)
+    text, read_as, cached_pdf = _source_text(path, raw)
     if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
@@ -339,7 +344,8 @@ def run(
             "sources. Select it and refresh the indexes, then ask again.",
             (), summary,
         )
-    document = read_document(read_as, text)
+    document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
+                else read_document(read_as, text))
     document = Document(path, document.sections, document.paragraphs)
 
     scope = _scope(request.question, document, context)
@@ -552,6 +558,23 @@ def run(
                 "reason": "model_budget",
             })
     findings = _unique(findings)
+    if not findings:
+        # Say what was checked, so "No findings" does not read as nothing
+        # having been checked.
+        amount = len(scope.paragraphs)
+        words = sum(
+            len(document.paragraphs[index].text.split())
+            for index in scope.paragraphs
+        )
+        by_model = (
+            f"{' and '.join(levels)} by the model; "
+            if checked and checked == requested else ""
+        )
+        notes.insert(0, (
+            f"Checked {amount} paragraph{'' if amount == 1 else 's'} "
+            f"({words} words): {by_model}acronyms, terms, spelling and "
+            "sentence length by rules."
+        ))
     if dropped:
         notes.append(_dropped_note(dropped))
 
@@ -568,6 +591,7 @@ def run(
             from_question=from_question,
         )
         + incomplete_notice(failures),
+        validate=getattr(context, "validate_publication", None),
     ) if findings or failures or dropped else None
     summary.update({
         "paragraphs": len(scope.paragraphs),
@@ -597,15 +621,7 @@ def run(
     # so a follow-up ("suggest a better phrasing for line 75") can reuse
     # them. Text from the question is not in the file: no evidence.
     evidence = () if from_question else tuple(
-        {
-            "citation": number,
-            "path": document.path,
-            "start_line": document.paragraphs[index].start_line,
-            "end_line": document.paragraphs[index].end_line,
-            "symbol": None,
-            "text": document.paragraphs[index].source,
-            "cell": None,
-        }
+        _paragraph_evidence(document, document.paragraphs[index], number)
         for number, index in enumerate(cited, start=1)
     )
     if choice == PLAN_CHOICE_CANCEL:
@@ -677,14 +693,15 @@ def _rewrite(
         path = chosen[0]
     summary.update({"document": path.as_posix(), "rewrite_line": line})
     raw = _raw_source(path, context, documents)
-    text, read_as = _source_text(path, raw)
+    text, read_as, cached_pdf = _source_text(path, raw)
     if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
             f"I could not read {path.name} from the project's selected "
             "sources.", (), summary,
         )
-    document = read_document(read_as, text)
+    document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
+                else read_document(read_as, text))
     document = Document(path, document.sections, document.paragraphs)
     target = target_text(document, line, findings, request.question)
     if target is None:
@@ -756,16 +773,56 @@ def _rewrite(
     raw.validate()
     raw.read_bytes(path)
     context.done(completion, evidence_count=1)
-    evidence = ({
-        "citation": 1,
-        "path": path,
-        "start_line": paragraph.start_line,
-        "end_line": paragraph.end_line,
-        "symbol": None,
-        "text": paragraph.source,
-        "cell": None,
-    },)
+    evidence = (_paragraph_evidence(document, paragraph, 1),)
     return ToolResult("\n".join(lines), evidence, summary)
+
+
+def _paragraph_evidence(
+    document: Document, paragraph: Paragraph, citation: int,
+) -> dict[str, object]:
+    """Return the writing tool's exact raw-document paragraph evidence.
+
+    Parameters
+    ----------
+    document: Document
+        Parsed document with the original physical file path.
+    paragraph: Paragraph
+        Original paragraph and its continuous source coordinates.
+    citation: int
+        One-based answer citation number.
+
+    Returns
+    -------
+    dict[str, object]
+        Evidence labelled as raw or extracted text, with its own heading
+        when the parser recognized one. Use recorded physical PDF page
+        metadata and local lines when available, never inferred pages.
+
+    """
+
+    kind = (
+        _EXTRACTED_TEXT_KIND
+        if document.path.suffix.lower() in _READ_BY_EXTENSION
+        else _RAW_TEXT_KIND
+    )
+    result: dict[str, object] = {
+        "citation": citation, "path": document.path,
+        "start_line": paragraph.start_line, "end_line": paragraph.end_line,
+        "symbol": None, "text": paragraph.source, "cell": None,
+        "kind": kind,
+    }
+    if paragraph.pdf_extraction is not None:
+        page = paragraph.pdf_extraction
+        result.update({
+            "kind": "pdf_page", "page": page.page,
+            "section": f"Page {page.page}", "pdf_extraction": page,
+            "start_line": paragraph.start_line - paragraph.page_line_offset,
+            "end_line": paragraph.end_line - paragraph.page_line_offset,
+        })
+    elif paragraph.section is not None:
+        heading = document.sections[paragraph.section]
+        result["section"] = heading.title
+    return result
 
 
 def _choose_physical(
@@ -862,7 +919,7 @@ def _source_card(
 
 def _source_text(
     path: Path, services: ToolSourceServices | None,
-) -> tuple[str | None, Path]:
+) -> tuple[str | None, Path, SourceFile | None]:
     """Extract text from verified bytes, not a reopened workspace path.
 
     Parameters
@@ -874,20 +931,29 @@ def _source_text(
 
     Returns
     -------
-    tuple[str | None, pathlib.Path]
-        Extracted text, or None when unavailable, and the suffix used by
-        the document parser (Markdown for Word, plain text for PDF).
+    tuple[str | None, pathlib.Path, SourceFile | None]
+        Extracted text, or None when unavailable; parser suffix; and the
+        verified cached PDF representation when provided by the host.
 
     """
     if services is None:
-        return None, path
+        return None, path, None
+    suffix = path.suffix.lower()
+    if suffix == ".pdf" and services.read_pdf_text is not None:
+        if any(item.path.as_posix() == path.as_posix()
+               and item.reason == "raw_unavailable"
+               for item in services.view.unavailable):
+            return None, path, None
+        cached = services.read_pdf_text(path)
+        if cached is not None:
+            return cached.text, path.with_suffix(".txt"), cached
     data = optional_source_bytes(services, path)
     if data is None:
-        return None, path
-    suffix = path.suffix.lower()
+        return None, path, None
     if suffix not in _READ_BY_EXTENSION:
         text = data.decode("utf-8", errors="replace")
-        return text.replace("\r\n", "\n").replace("\r", "\n"), path
+        return (text.replace("\r\n", "\n").replace("\r", "\n"),
+                path, None)
     try:
         reader = importlib.import_module(
             f"kilin.sources.extensions.sources_{suffix[1:]}"
@@ -899,9 +965,9 @@ def _source_text(
             file.write_bytes(data)
             text = reader.read_source_file(file, path).text
     except (OSError, ValueError, ImportError):
-        return None, path
+        return None, path, None
     kind = ".md" if suffix in _MARKDOWN_AFTER_READING else ".txt"
-    return text, path.with_suffix(kind)
+    return text, path.with_suffix(kind), None
 
 
 def _scope(
@@ -923,7 +989,8 @@ def _scope(
     Scope | str
         The part to check; or, when the question names a part the
         document does not have and nobody can be asked or the user
-        cancels, a message listing the headings.
+        cancels, a message listing the headings (or, when it has none,
+        how to quote the text or give its lines).
 
     """
 
@@ -933,8 +1000,10 @@ def _scope(
     choose = getattr(context, "choose", None)
     options = (*found.headings, _WHOLE_DOCUMENT)
     if choose is not None and found.headings:
-        picked = choose(f"{found.message} Which part should I check?",
-                        options)
+        # Shown on the page before waiting, as every tool's choice is.
+        picked = ask_choice(
+            f"{found.message} Which part should I check?", options, context,
+        )
         if picked is not None and 0 <= picked < len(options):
             if options[picked] == _WHOLE_DOCUMENT:
                 return Scope(tuple(range(len(document.paragraphs))),
@@ -942,7 +1011,13 @@ def _scope(
             names = [f"{s.number} {s.title}".strip()
                      for s in document.sections]
             return section_scope(names.index(options[picked]), document)
-    listed = "; ".join(found.headings) or "none"
+    if not found.headings:
+        return (
+            f"{found.message} Quote the text to check, or give its lines, "
+            "for example: check lines 30-45 of "
+            f"{document.path.name}."
+        )
+    listed = "; ".join(found.headings)
     return (
         f"{found.message} The headings of {document.path.name} are: "
         f"{listed}. Name one, for example: check the grammar of section "

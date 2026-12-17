@@ -55,10 +55,6 @@ Module Structure
 
     Detect added, removed, or modified selected repository files.
 
-- ``repository_has_changed``
-
-    Return whether selected repository content has changed.
-
 - ``normalize_extensions``
 
     Validate and normalize literal file suffixes across the configuration
@@ -102,6 +98,8 @@ Use an absolute repository path to avoid dependence on the package location.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import errno
 import os
 from hashlib import sha256
 import json
@@ -134,7 +132,6 @@ __all__ = [
     "compare_repository_manifests",
     "detect_repository_changes",
     "normalize_extensions",
-    "repository_has_changed",
     "scan_repository",
 ]
 
@@ -640,8 +637,31 @@ def scan_repository(
     }
 
 
+def _source_access_error(error: OSError) -> bool:
+    """Recognize file-local failures at an already validated read boundary.
+
+    Parameters
+    ----------
+    error: OSError
+        Error raised when accessing one selected source file.
+
+    Returns
+    -------
+    bool
+        Whether that file is temporarily missing or inaccessible. Resource
+        exhaustion and other infrastructure failures are not suppressed.
+
+    """
+
+    return isinstance(error, (FileNotFoundError, PermissionError)) or (
+        error.errno in (errno.ENOENT, errno.EACCES, errno.EPERM, errno.EIO)
+    )
+
+
 def build_repository_manifest(
     report: dict[str, object],
+    *,
+    _on_unreadable: Callable[[Path, Exception], None] | None = None,
 ) -> dict[str, object]:
     """Build a content manifest for selected repository files.
 
@@ -654,6 +674,9 @@ def build_repository_manifest(
     ----------
     report: dict[str, object]
         Result returned by :func:`scan_repository`.
+    _on_unreadable: callable | None, optional
+        Internal project-index observer for file-local access failures.
+        None preserves strict manifest construction.
 
     Returns
     -------
@@ -675,12 +698,15 @@ def build_repository_manifest(
     This function requires a complete scan and reads selected files in binary
     blocks. It checks file metadata before and after hashing and rejects
     detectable concurrent modifications. It does not reject parent/absolute
-    path strings or repeat scan-time link containment checks. Supply a
-    trusted scan report. Duplicate normalized path keys overwrite earlier
-    records.
+    path strings or repeat scan-time link containment checks in strict
+    mode. Supply a trusted scan report. The internal project-index mode
+    checks containment and omits only files with local access failures.
+    Duplicate normalized path keys overwrite earlier records.
 
     """
 
+    if _on_unreadable is not None and not callable(_on_unreadable):
+        raise ValueError("Invalid unreadable-source observer.")
     if report.get("complete") is not True:
         raise ValueError("Cannot build a manifest from an incomplete scan.")
 
@@ -698,16 +724,35 @@ def build_repository_manifest(
             raise ValueError("Repository report contains an invalid path.")
         relative = PurePosixPath(relative_value).as_posix()
         path = root / Path(relative)
-        if not path.is_file():
-            raise FileNotFoundError(
-                f"Selected source file disappeared during scanning: {path}"
-            )
-        digest = sha256()
-        with path.open("rb") as stream:
-            before = os.fstat(stream.fileno())
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(block)
-            after = os.fstat(stream.fileno())
+        if _on_unreadable is not None:
+            parts = PurePosixPath(relative)
+            if parts.is_absolute() or ".." in parts.parts:
+                raise ValueError("Selected source escaped its root.")
+            current = root
+            for part in parts.parts:
+                current = current / part
+                if current.is_symlink() or current.is_junction():
+                    raise ValueError(f"Linked selected source: {relative}")
+            if not path.resolve().is_relative_to(root):
+                raise ValueError("Selected source escaped its root.")
+        try:
+            if not path.is_file():
+                if _on_unreadable is not None and path.exists():
+                    raise ValueError(f"Not a regular source file: {path}")
+                raise FileNotFoundError(
+                    f"Selected source file disappeared during scanning: {path}"
+                )
+            digest = sha256()
+            with path.open("rb") as stream:
+                before = os.fstat(stream.fileno())
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+                after = os.fstat(stream.fileno())
+        except OSError as error:
+            if _on_unreadable is None or not _source_access_error(error):
+                raise
+            _on_unreadable(Path(relative), error)
+            continue
         identity = (
             "st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"
         )
@@ -932,86 +977,6 @@ def detect_repository_changes(
     current = build_repository_manifest(report)
     saved = _load_repository_manifest(saved_manifest)
     return compare_repository_manifests(saved, current)
-
-
-def repository_has_changed(
-    repository: str | Path,
-    saved_manifest: str | Path | dict[str, object] | None,
-    *,
-    extensions: list[str] | tuple[str, ...] = DEFAULT_EXTENSIONS,
-    include_paths: list[str] | tuple[str, ...] = (),
-    exclude_paths: list[str] | tuple[str, ...] = (),
-    max_file_bytes: int = 1_048_576,
-    max_entries: int = 10_000,
-) -> bool:
-    """Return whether selected repository content has changed.
-
-    This Boolean convenience wrapper rescans the repository through
-    ``detect_repository_changes`` and negates the resulting ``matches`` value.
-
-    Parameters
-    ----------
-    repository: str | pathlib.Path
-        Local source directory. Absolute paths are used directly; relative
-        paths are resolved against repository.PROJECT_ROOT, the parent of the
-        installed package directory.
-    saved_manifest: str | pathlib.Path | dict[str, object] | None
-        Previously saved manifest mapping or JSON file path, or None. A missing
-        path means no baseline, not an empty versioned manifest. Relative
-        manifest paths use the process working directory.
-    extensions: list[str] | tuple[str, ...], optional
-        Literal filename suffixes with optional leading periods. They are
-        normalized to lowercase and matched against lowercase names. An empty
-        sequence selects no files. Defaults to ``DEFAULT_EXTENSIONS``.
-    include_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths limiting the selection. An empty sequence
-        permits all otherwise eligible paths. No glob patterns are accepted.
-        Defaults to ``()``.
-    exclude_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths excluded before inclusion checks. Excluded
-        directories are not traversed. Defaults to ``()``.
-    max_file_bytes: int, optional
-        Maximum selected-file size in bytes; an exact positive integer. Files
-        exactly at the limit are allowed. Defaults to ``1048576``.
-    max_entries: int, optional
-        Maximum encountered directory entries, including skipped files and
-        directories. Exceeding the bound aborts without returning a partial
-        report. Defaults to ``10000``.
-
-    Returns
-    -------
-    bool
-        ``True`` when selected repository content differs from the saved
-        manifest, otherwise ``False``.
-
-    Raises
-    ------
-    ValueError
-        If selection settings or manifest data are invalid.
-    OSError
-        If the scan, hashing, or manifest read cannot complete.
-    json.JSONDecodeError
-        If the saved manifest file contains invalid JSON.
-
-    Notes
-    -----
-    This performs the complete scan-and-hash workflow, not a timestamp-only
-    shortcut. An absent baseline returns True even for an empty current
-    selection. Selection, manifest, and I/O exceptions propagate from
-    detect_repository_changes.
-
-    """
-
-    changes = detect_repository_changes(
-        repository,
-        saved_manifest,
-        extensions=extensions,
-        include_paths=include_paths,
-        exclude_paths=exclude_paths,
-        max_file_bytes=max_file_bytes,
-        max_entries=max_entries,
-    )
-    return not bool(changes["matches"])
 
 
 def _manifest_files(

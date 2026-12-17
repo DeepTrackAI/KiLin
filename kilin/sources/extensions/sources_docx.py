@@ -77,7 +77,9 @@ except ModuleNotFoundError as error:
     ) from error
 
 from kilin.sources.extensions import sources_md
+from kilin.repository import _source_access_error
 from kilin.sources.sources import (
+    _SourceContentError,
     SourceFile,
     SourceUnit,
 )
@@ -146,7 +148,12 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
         document = _open_document(str(target))
         blocks = _block_texts(document.iter_inner_content())
     except _READ_ERRORS as error:
-        raise ValueError(
+        failure = (
+            ValueError if isinstance(error, OSError)
+            and error.errno is not None and not _source_access_error(error)
+            else _SourceContentError
+        )
+        raise failure(
             f"Cannot read Word file; it may be damaged or "
             f"password-protected: {relative_path.as_posix()}"
         ) from error

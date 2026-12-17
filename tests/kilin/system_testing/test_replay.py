@@ -18,108 +18,41 @@ import unittest
 from unittest.mock import patch
 
 from kilin import project, rag, source_manifest
-from kilin.answering import RouteDecision
 from kilin.conversation_memory.feedback import FeedbackStore
-from kilin.project_type import RETRIEVAL_MODE_NONE
 from kilin.system_testing import Experiment, InvalidRecordingError, ReplayError
 from kilin.system_testing._replay_sources import SourceReplay
 from kilin.source_manifest import read_source_manifest
-from kilin.tools import ToolResult, ToolUse
-from kilin.tools._shared.planning import (
-    CONFIRMATION_ALWAYS, ToolPlan, ask_choice, confirm_plan,
-)
-from tests.kilin._rag_support import _answer_patches, _intent
-from tests.kilin.system_testing import test_experiment as experiment_tests
+from tests.kilin.system_testing import _replay_support as experiment_tests
+from tests.kilin.system_testing._replay_support import ReplayFixture
 
 
-class TestReplay(unittest.TestCase):
+class TestReplay(ReplayFixture):
     """Reproduce actual engine recordings, including user decisions."""
 
-    def setUp(self):
-        self.original = experiment_tests.TestExperiment()
-        self.addCleanup(self.original.doCleanups)
-        self.original.setUp()
-        self.fixture = self.original.fixture
-        self.engine = self.fixture.engine
-        self.experiment = self.original.experiment
-        self.target = self.experiment.workspace.with_name("recorded_replay")
-        self.seen = []
-
-    def _model(self, mode="normal"):
-        real_ask = rag.RAGSession.ask
-
-        def ask(session, question, **options):
-            self.seen.append((question, sorted(
-                p.relative_to(session.project.source).as_posix()
-                for p in session.project.source.rglob("*") if p.is_file()
-            )))
-            interactive = question == "Inspect the source"
-            use = (ToolUse("project_inventory", object())
-                   if interactive else None)
-            intent = _intent(RETRIEVAL_MODE_NONE, tool=use)
-            decision = RouteDecision(intent.intent_id, True)
-
-            def route(*args, **kwargs):
-                if interactive and mode != "missing":
-                    label = "Other" if mode != "changed" else "Unknown"
-                    self.assertEqual(kwargs["choose"](
-                        "How should I answer?", (label, "Same")
-                    ), 0)
-                elif mode == "extra":
-                    kwargs["choose"]("Unexpected?", ("Yes", "No"))
-                return decision
-
-            def run(use, request, context):
-                plan = ToolPlan(
-                    "project_inventory", "Inspect sources",
-                    "Changed scope" if mode == "plan" else "All files",
-                    2, 2, 2, 2.0, 1, 1.0,
-                )
-                self.assertEqual(confirm_plan(
-                    plan, CONFIRMATION_ALWAYS, 1, context
-                ), ("quick", True))
-                self.assertEqual(ask_choice(
-                    "Which source?", ("beta", "alpha"), context
-                ), 1)
-                return ToolResult("Replayed answer", (), {"name": use.name})
-
-            with _answer_patches(session, intent, decision) as mocks:
-                mocks.route.side_effect = route
-                mocks.save.side_effect = lambda **kw: (
-                    rag.RAGSession._save_conversation(session, **kw)
-                )
-                if use:
-                    mocks.run.side_effect = lambda *args, **kw: (
-                        rag.RAGSession._run_tool(session, *args, **kw)
-                    )
-                if mode == "incomplete":
-                    truncated = question == "Truncated"
-                    session.chat_session.last_finish_reason = (
-                        "length" if truncated else None
-                    )
-                    session.chat_session.reply.return_value = (
-                        "Partial draft" if truncated else "model answer"
-                    )
-                with patch.object(rag, "run_tool", side_effect=run), (
-                    patch.object(rag, "summarize_answer", return_value="New")
-                ):
-                    return real_ask(session, question, **options)
-
-        return patch.object(rag.RAGSession, "ask", ask)
-
-    def _semantic(self, operation, **fields):
-        request = {"project": str(self.engine.session.project.root),
-                   "request_id": len(self.fixture.events) + 1,
-                   "operation": operation, **fields}
-        if operation == "preview":
-            snapshot = read_source_manifest(self.engine.session.project)
-            request.update(revision=snapshot.manifest.revision,
-                           sha256=snapshot.sha256)
-        self.engine.source_organization(request)
-        result = self.fixture.events[-1]
-        self.assertEqual(result["event"], "source_organization")
-        self.assertFalse(result.get("error"), result)
-        return result
+    def test_diagnostic_plan_continues_and_aligns_later_questions(self):
+        self.fixture._ask("First")
+        self.fixture._ask("Second")
+        self.engine.close()
+        reference = self.original.assertValid()
+        original = experiment_tests._snapshot(self.experiment.workspace)
+        with self._model("diagnostic_plan"):
+            action = self.experiment.run_replay(
+                interaction_policy="diagnostic")
+        self.assertEqual(action.status, "completed", action)
+        self.assertEqual(action.completed_operations,
+                         len(reference.operations))
+        receipt = action.provenance["recorded"]
+        self.assertEqual(receipt["interaction_policy"], "diagnostic")
+        intervention, = receipt["diagnostic_interventions"]
+        self.assertEqual(intervention["field"], "interaction.diagnostic")
+        self.assertEqual(intervention["replayed"]["response"]["choice"],
+                         "continue")
+        comparison = self.experiment.compare()
+        self.assertFalse(comparison.complete)
+        self.assertEqual(comparison.data["alignment"]["status"], "diagnostic")
+        self.assertEqual(comparison.data["summary"]["questions"], 2)
+        self.assertEqual(original, experiment_tests._snapshot(
+            self.experiment.workspace))
 
     def test_semantic_replay_uses_each_historical_state(self):
         self.fixture._ask("Before edits")
@@ -272,7 +205,7 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(final.manifest.revision, 0)
 
     def test_complete_replay_with_reordered_options(self):
-        self.fixture.test_complete_lifecycle_and_interactions()
+        self.fixture._record_complete_lifecycle()
         before = experiment_tests._snapshot(self.experiment.workspace)
         reference = self.experiment.validate()
         self.assertTrue(reference.valid, reference.issues)
@@ -348,34 +281,7 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(before, experiment_tests._snapshot(moved))
 
     def test_sources_are_imported_in_order_from_retained_copies(self):
-        self.fixture._ask("First")
-        folder = self.fixture.root / "folder"
-        folder.mkdir()
-        (folder / "first.txt").write_text("First file", encoding="utf-8")
-        (folder / "later.txt").write_text("Later file", encoding="utf-8")
-        self.engine.add_project_sources(
-            [str(folder)], selected_files={str(folder): ["first.txt"]}
-        )
-        self.fixture._ask("Second")
-        self.engine.create_conversation()
-        self.engine.sync_sources({"sources/folder/later.txt": "import"})
-        self.fixture._ask("Third")
-        self.engine.close()
-        for p in (folder / "first.txt", folder / "later.txt",
-                  self.fixture.root / "source.txt"):
-            p.unlink()
-        before = experiment_tests._snapshot(self.experiment.workspace)
-        with self._model():
-            result = self.experiment.replay(self.target)
-        self.assertEqual(self.seen, [
-            ("First", ["source.txt"]),
-            ("Second", ["folder/first.txt", "source.txt"]),
-            ("Third", ["folder/first.txt", "folder/later.txt", "source.txt"]),
-        ])
-        self.assertEqual(len(result.turn_uuids), 3)
-        self.assertEqual(before, experiment_tests._snapshot(
-            self.experiment.workspace
-        ))
+        self._replay_sources_in_order()
 
     def test_incidental_metadata_does_not_block_replay(self):
         self.fixture._ask("First")
@@ -424,14 +330,14 @@ class TestReplay(unittest.TestCase):
         ))
 
     def test_changed_choice_stops(self):
-        self.fixture.test_complete_lifecycle_and_interactions()
+        self.fixture._record_complete_lifecycle()
         with self._model("changed"), self.assertRaises(ReplayError) as caught:
             self.experiment.replay()
         self.assertIn("missing or ambiguous", str(caught.exception))
         self.assertEqual(caught.exception.completed_operations, 1)
 
     def test_changed_plan_scope_stops(self):
-        self.fixture.test_complete_lifecycle_and_interactions()
+        self.fixture._record_complete_lifecycle()
         with self._model("plan"), self.assertRaises(ReplayError) as caught:
             self.experiment.replay()
         self.assertIn("Tool plan scope or meaning changed",
@@ -501,25 +407,7 @@ class TestReplay(unittest.TestCase):
                       [d.field for d in result.differences])
 
     def test_collision_adjusted_names_and_partial_branch(self):
-        self.fixture._ask("Before")
-        folder = self.fixture.root / "second"
-        folder.mkdir()
-        source = folder / "source.txt"
-        source.write_text("Another source", encoding="utf-8")
-        self.engine.add_project_sources([str(source)])
-        self.fixture._ask("After")
-        self.engine.create_conversation(branch=True, turn_count=1)
-        self.fixture._ask("Branch")
-        self.engine.close()
-        names = sorted(p.name for p in
-                       (self.experiment.workspace / "sources").iterdir())
-        self.assertEqual(len(names), 2)
-        source.unlink()
-        with self._model():
-            result = self.experiment.replay()
-        self.assertEqual(self.seen, [("Before", ["source.txt"]),
-                                    ("After", names), ("Branch", names)])
-        self.assertEqual(len(result.turn_uuids), 3)
+        self._replay_collision_and_branch()
 
     def test_initial_llm_overrides_are_replayed_and_validated(self):
         from kilin.llm import read_llm_settings, write_llm_overrides
@@ -627,15 +515,7 @@ class TestReplay(unittest.TestCase):
         self.assertIsNone(question["completion"]["replayed"])
 
     def test_empty_creation_and_sync_noop(self):
-        self.engine.close()
-        root = self.fixture.root / "blank_original"
-        self.engine.open_project([], "writing", str(root))
-        self.engine.sync_sources(None)
-        self.engine.close()
-        result = Experiment(root).replay()
-        self.assertEqual(result.workspace.name, "blank_replay")
-        self.assertEqual(result.operation_count, 3)
-        self.assertEqual(result.turn_uuids, {})
+        self._replay_empty_and_sync()
 
     def test_missing_interaction_stops(self):
         self.fixture.commands.append({"action": "plan_choice",
@@ -647,7 +527,7 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(caught.exception.completed_operations, 1)
 
     def test_existing_source_noop_and_active_archive(self):
-        self.original.test_additive_source_batches_and_active_archive()
+        self.original._record_additive_sources()
         result = self.experiment.replay()
         self.assertTrue(result.validation.valid, result.validation.issues)
         self.assertEqual(len(result.conversation_ids), 2)
@@ -655,25 +535,7 @@ class TestReplay(unittest.TestCase):
                                   .glob("*.json"))), 1)
 
     def test_manual_regeneration_without_selected_cards(self):
-        self.engine.close()
-        root = self.fixture.root / "cards_original"
-        self.engine.settings("writing", "")
-        cards = deepcopy(
-            self.engine._creation_defaults[1]["_gui_source_cards"]
-        )
-        cards["policy"].update(enabled=True, automatic=False)
-        self.engine.open_project([], "writing", str(root), settings={
-            "_gui_source_cards": cards,
-        })
-        self.assertEqual(self.fixture.events[-1]["event"], "opened")
-        self.engine.regenerate_source_cards()
-        self.assertEqual(self.fixture.events[-1]["event"],
-                         "source_cards_regenerated")
-        self.engine.close()
-        result = Experiment(root).replay()
-        self.assertEqual([op.kind for op in result.validation.operations], [
-            "create_project", "regenerate_source_cards", "close_project",
-        ])
+        self._replay_manual_card_regeneration()
 
     def test_symlink_destination_is_not_followed(self):
         self.engine.close()

@@ -15,7 +15,7 @@ from kilin._trace_configuration import (
     resolve_configuration_reference,
 )
 from kilin._trace_snapshots import snapshot_bytes
-from tests.kilin.test_trace_logging__configuration import _configuration
+from tests.kilin.system_testing._trace_support import _configuration
 
 
 class TestConfigurationContent(unittest.TestCase):

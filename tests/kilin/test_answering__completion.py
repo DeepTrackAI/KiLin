@@ -20,8 +20,8 @@ from kilin._model_completion import (
     IncompleteModelResponse,
     thinking_is_open,
 )
-from tests.kilin.test_chat__unit import _session
-from tests.kilin.test_answering import _FakeChat, _turn
+from tests.kilin._llm_fakes import fake_chat as _session
+from tests.kilin._answering_support import _FakeChat, _turn
 
 
 class TestSideReplyCompletion(unittest.TestCase):

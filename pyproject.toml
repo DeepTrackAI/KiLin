@@ -1,6 +1,6 @@
 [project]
 name = "kilin"
-version = "0.1.0b2"
+version = "0.1.0b3"
 authors = [
     {name = "Io̍k-uí Tiunn"},
     {name = "Joana B. Pereira"},
@@ -24,18 +24,30 @@ classifiers = [
 # Packages required regardless of the selected LLM backend.
 dependencies = [
     "huggingface-hub==1.29.0",
+    "jinja2==3.1.6",
     "numpy==2.5.2",
     "olefile==0.47",
+    # Local PDF recognition is part of source processing on all supported
+    # platforms. OpenCV 4.14 retains a macOS 14-compatible ARM64 wheel.
+    "onnxruntime==1.31.1",
+    "opencv-python-headless==4.14.0.94",
     "pdfminer-six==20260107",
     "pypdf==6.16.2",
+    "pypdfium2==5.8.0",
     "python-docx==1.2.0",
+    "rapidocr==3.10.0",
 ]
 
 # Install one computation backend for model work; GUI adds only Qt.
 [project.optional-dependencies]
+# mlx-vlm (through mlx-embeddings) requires opencv-python, which shares the
+# cv2 package folder with the core opencv-python-headless. Pin both to the
+# same build: newer opencv-python releases lack macOS 14 wheels, and two
+# different OpenCV versions would overwrite each other's files.
 mlx = [
     "mlx-embeddings==0.0.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-lm==0.31.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "opencv-python==4.14.0.94; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 torch = [
     "torch==2.14.0",
@@ -43,16 +55,15 @@ torch = [
 ]
 gui = [
     "PySide6>=6.8,<7",
-    "jinja2==3.1.6",
 ]
 # Everything the desktop app needs on this computer: Qt plus the backend
 # for the platform, MLX on Apple-silicon Macs and PyTorch elsewhere. This
 # is what `pip install "kilin[app]"` and the macOS app install.
 app = [
     "PySide6>=6.8,<7",
-    "jinja2==3.1.6",
     "mlx-embeddings==0.0.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-lm==0.31.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "opencv-python==4.14.0.94; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "torch==2.14.0; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "transformers==5.16.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
 ]
@@ -133,13 +144,18 @@ include = ["kilin*"]
     "icons/BRAND_LICENSE.md",
 ]
 
-# Development tools are installed by `uv sync` but are not runtime dependencies.
+# Test and development tools are not runtime dependencies.
 [dependency-groups]
 dev = [
     "black==26.5.1",
     "ipykernel==7.3.0",
     "jupyterlab==4.6.3",
     "ruff==0.16.6",
+]
+test = [
+    "pytest>=8,<11",
+    "tzdata==2026.4; sys_platform == 'win32'",
+    "nbformat",
 ]
 
 [tool.black]

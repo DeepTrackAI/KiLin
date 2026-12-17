@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 
 import kilin
 from kilin import rag
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.answering import RouteDecision
 from kilin.repository import build_repository_manifest
 from kilin.retrievals import build_lexical_index
@@ -824,6 +825,63 @@ class TestLiveSourceScope(unittest.TestCase):
             self.retrieve(self.view(self.a, policy=SourcePolicy("raw")))
         self.session.embedding_session.embed_query.assert_not_called()
 
+    def test_removed_prefix_does_not_block_named_current_sources(self):
+        """A removed shorter filename must not poison a current report."""
+
+        old = Path("Hum_Castro.pdf")
+        current = Path("Hum_Castro.pdf.pdf")
+        criteria = Path("Review instructions, VR-BUL-call3.docx")
+        for path in (old, current, criteria):
+            self.texts[path] = "test document"
+            (self.project.source / path).write_text(
+                self.texts[path], encoding="utf-8",
+            )
+        self.edit(*(kilin.RoleEdit(path.as_posix(), "primary")
+                    for path in (old, current, criteria)))
+
+        # Reconcile a removed source exactly as in the saved workspace.
+        (self.project.source / old).unlink()
+        del self.texts[old]
+        self.edit()
+        self.session.chunks.extend(
+            chunk(f"report-{number}", self.texts[path],
+                  path=path.as_posix())
+            for number, path in enumerate((current, criteria))
+        )
+        self.refresh_state()
+        inspection = kilin.inspect_source_manifest(self.project)
+        self.assertIn(old.as_posix(),
+                      {item.path for item in inspection.inactive_files})
+        intent = replace(_intent(), retrieval_strategy="source_first",
+                         related_evidence=("supplement_to",),
+                         related_lookup=("bibliography_for",))
+        question = (
+            "Using the report generation intent, evaluate and contrast "
+            "the candidates in Hum_Castro.pdf.pdf, based on the criteria "
+            "in Review instructions, VR-BUL-call3.docx. Present it as a "
+            "table and use a broad range of grades, but always being fair "
+            "in the comparison. Use also half-grades as you see fit."
+        )
+        with patch.object(self.session, "_ask_router") as router:
+            view = self.session._ordinary_source_view(
+                ToolRequest(question, question), intent,
+                compare=True, route_scope=True,
+            )
+        router.assert_not_called()
+        self.assertEqual(view.operation.scope.mode, "restricted")
+        self.assertEqual(set(view.operation.scope.paths), {current, criteria})
+        self.assertEqual(set(view.evidence), {current, criteria})
+        for unavailable in (
+            "Read Hum_Castro.pdf.",
+            "Compare Hum_Castro.pdf.pdf with Hum_Castro.pdf.",
+        ):
+            with self.subTest(question=unavailable):
+                with self.assertRaisesRegex(SourceViewConflict,
+                                            "no longer selected"):
+                    self.session._ordinary_source_view(
+                        ToolRequest(unavailable, unavailable), intent,
+                    )
+
     def test_removed_known_target_never_becomes_project_search(self):
         (self.project.source / self.a).unlink()
         self.session.chunks = self.session.chunks[1:]
@@ -842,9 +900,10 @@ class TestLiveSourceScope(unittest.TestCase):
             )
 
     def earlier_turn(self):
-        evidence = tuple(rag.Evidence(
-            n, c.path, c.start_line, c.end_line, c.symbol, c.text, c.cell,
-        ) for n, c in enumerate(self.session.chunks, 1))
+        evidence = tuple(
+            rag.Evidence(**_chunk_evidence(item, number))
+            for number, item in enumerate(self.session.chunks, 1)
+        )
         return _turn(evidence=evidence, parameters={
             "evidence_source_sha256": {
                 path: item["sha256"] for path, item in
@@ -871,6 +930,36 @@ class TestLiveSourceScope(unittest.TestCase):
                                                text="incorrect"),))
         result, = self.session._current_evidence_turns((bad,), view)
         self.assertEqual(result.evidence, ())
+
+    def test_current_reuse_requires_complete_recorded_identity(self):
+        # A heading is part of the original evidence identity; absence is
+        # valid only if the corresponding indexed field is also absent.
+        self.session.chunks[0] = replace(self.session.chunks[0],
+                                         section="Methods")
+        prior = self.earlier_turn()
+        original = prior.evidence[0]
+        view = self.view(self.a)
+        for fields in ({"kind": None}, {"section": None},
+                       {"section": "Results"}, {"kind": "text_file"}):
+            with self.subTest(fields=fields):
+                incomplete = replace(original, **fields)
+                turn = replace(prior, evidence=(incomplete,))
+                result, = self.session._current_evidence_turns((turn,), view)
+                self.assertEqual(result.evidence, ())
+                self.assertEqual(turn.evidence, (incomplete,))
+        turn = replace(prior, evidence=(original, prior.evidence[2]))
+        result, = self.session._current_evidence_turns((turn,), view)
+        self.assertEqual(result.evidence, turn.evidence)
+        self.assertIsNone(result.evidence[1].section)
+
+    def test_current_reuse_rejects_duplicate_exact_identity(self):
+        prior = self.earlier_turn()
+        view = self.view(self.a)
+        duplicate = replace(self.session.chunks[0], identifier="duplicate")
+        self.session.chunks.append(duplicate)
+        result, = self.session._current_evidence_turns((prior,), view)
+        self.assertEqual(result.evidence, (prior.evidence[2],))
+        self.assertEqual(len(prior.evidence), 4)
 
     def test_answer_search_reuse_and_related_turns_use_same_view(self):
         session = self.session

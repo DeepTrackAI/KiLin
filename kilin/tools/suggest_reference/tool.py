@@ -55,7 +55,7 @@ Module Structure
 
     Settings of ``suggest_reference`` in a project type.
 
-- ``request_of`` and ``statement_of``
+- ``request_of``
 
     The statement a question asks a reference for, and any name whose
     introducing paper it asks for.
@@ -109,6 +109,7 @@ from typing import Final
 
 from kilin.tools import partial_result
 from kilin.source_eligibility import document_candidate
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest
@@ -165,7 +166,6 @@ __all__ = [
     "source_policies",
     "request_of",
     "run",
-    "statement_of",
 ]
 
 # The verdicts that make a paper a suggestion, best first.
@@ -367,29 +367,6 @@ def source_policies(
         evidence_roles=settings.evidence_roles or None,
         related_evidence=settings.related_evidence,
     ),)
-
-
-def statement_of(
-    question: str, ask_router: Callable[[str, str, int], str] | None
-) -> str:
-    """Return the statement a question asks a reference for.
-
-    Parameters
-    ----------
-    question: str
-        The question as typed.
-    ask_router: Callable[[str, str, int], str] | None
-        The router model (``ToolContext.ask_router``), asked only when the
-        statement is neither quoted nor after a colon.
-
-    Returns
-    -------
-    str
-        The statement of ``request_of``.
-
-    """
-
-    return request_of(question, ask_router)[0]
 
 
 def request_of(
@@ -990,15 +967,7 @@ def run(
         f"Checked {len(supports)} papers", evidence_count=len(quoted)
     )
     evidence = tuple(
-        {
-            "citation": number,
-            "path": chunk.path,
-            "start_line": chunk.start_line,
-            "end_line": chunk.end_line,
-            "symbol": chunk.symbol,
-            "text": chunk.text,
-            "cell": chunk.cell,
-        }
+        _chunk_evidence(chunk, number)
         for number, chunk in enumerate(quoted, start=1)
     )
     return partial_result(

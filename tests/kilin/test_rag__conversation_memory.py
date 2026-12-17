@@ -28,7 +28,7 @@ from kilin.project_type import project_type
 from tests.kilin._rag_support import (
     _answer_patches, _evidence, _session, _turn,
 )
-from tests.kilin.test__conversation_memory_index import FakeEmbedding
+from tests.kilin._conversation_support import FakeEmbedding
 
 from tests.kilin._conversation_support import resumable_state
 
@@ -206,7 +206,31 @@ class TestRAGConversationMemory(unittest.TestCase):
                             == self.earlier_id for item in selections))
         self.assertTrue(all(isinstance(item["score"], float)
                             for item in selections))
+        self.assertTrue(all(type(item["matched"]) is bool
+                            for item in selections))
+        self.assertTrue(any(item["matched"] for item in selections))
+        self.assertEqual(selections[0]["turn_score"],
+                         selections[1]["turn_score"])
         self.assertNotIn("foldon modules", str(recorded[0]))
+
+    def test_ordinary_pairing_respects_explicit_reply_exclusion(self):
+        """An excluded liked reply must not return as paired context."""
+
+        FeedbackStore(self.root).update(
+            self.earlier_id, self.earlier_uuid, "assistant",
+            saved=True, reaction="liked", excluded=True,
+        )
+        with patch.object(
+            self.session, "_behavior_config", return_value=self.config
+        ), _answer_patches(
+            self.session, self.intent, RouteDecision("writing", True)
+        ):
+            self.session.ask("Recall our foldon terminology")
+        prompt = self.session.chat_session.reply.call_args.args[0]
+        self.assertIn("preferred foldon terminology", prompt)
+        self.assertNotIn("foldon modules", prompt)
+        references = self.session.turns[-1].parameters["memory_references"]
+        self.assertEqual([item["role"] for item in references], ["user"])
 
     def test_off_or_intent_read_false_does_not_embed(self):
         disabled = replace(

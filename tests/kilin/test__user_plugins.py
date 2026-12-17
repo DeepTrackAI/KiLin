@@ -21,34 +21,9 @@ import unittest
 from unittest.mock import patch
 
 from tests.kilin._project_type_support import _type_data
+from tests.kilin._plugin_support import _SOURCE
 
 _ROOT = Path(__file__).resolve().parents[2]
-_SOURCE = '''from dataclasses import dataclass
-from pathlib import Path
-from kilin.tools import Tool, ToolResult, template_resource, check_int
-from .helper import word
-
-@dataclass(frozen=True)
-class Settings:
-    count: int
-
-def parse_settings(data, where):
-    return Settings(check_int(where, data, "count", 2, 1, 10))
-
-def run(settings, request, context):
-    from .lazy import suffix
-    return ToolResult(word * settings.count + suffix, (), {})
-
-def resources(settings):
-    return (template_resource(Path(__file__).parent / "template.md",
-                              "NAME"),)
-
-PLUGIN = Tool(name="NAME", summary="Example user tool.", version="1.2.3",
-              api_version=1, parse_settings=parse_settings, run=run,
-              workspace_resources=resources)
-'''
-
-
 class TestUserPlugins(unittest.TestCase):
     """Use a fresh registry for each integration scenario."""
 
@@ -80,7 +55,7 @@ class TestUserPlugins(unittest.TestCase):
 
     def _type(self, name, tool, *, parent=None, **settings):
         raw = _type_data()
-        raw["schema_version"] = 1
+        raw["schema_version"] = 2
         raw["intents"]["explain"]["tool"] = {"name": tool, **settings}
         raw["intents"]["explain"].pop("system_prompt")
         path = (parent or self.types) / (name + ".json")

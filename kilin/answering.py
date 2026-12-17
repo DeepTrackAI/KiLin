@@ -77,17 +77,9 @@ Module Structure
 
     Canonical string value ``"answering"`` for the only machine state.
 
-- ``MACHINE_STATE_CHOICES``
-
-    Ordered collection of the machine states.
-
 - ``MachineState``
 
     Type alias for ``"answering"``.
-
-- ``HISTORY_CITATION_MARKER``
-
-    Text that replaces citation numbers in earlier answers.
 
 - ``MAX_LISTED_TURNS``
 
@@ -165,6 +157,7 @@ import re
 import unicodedata
 from typing import Final, Literal, Protocol, TypeAlias
 
+from kilin._citation_text import remove_history_citations
 from kilin._model_completion import (
     extract_thinking,
     require_complete_reply,
@@ -196,9 +189,7 @@ from kilin.tools._shared.report_selection import (
 )
 
 __all__ = [
-    "HISTORY_CITATION_MARKER",
     "MACHINE_STATE_ANSWERING",
-    "MACHINE_STATE_CHOICES",
     "MAX_LISTED_TURNS",
     "MAX_RELATED_TURNS",
     "MachineState",
@@ -221,9 +212,6 @@ __all__ = [
 # added here, and no state transitions exist yet.
 MachineState: TypeAlias = Literal["answering"]
 MACHINE_STATE_ANSWERING: Final[MachineState] = "answering"
-MACHINE_STATE_CHOICES: Final[tuple[MachineState, ...]] = (
-    MACHINE_STATE_ANSWERING,
-)
 # Import-time configuration is shared with the rest of KíLín core.
 _ANSWERING_DEFAULTS = load_defaults_section("ANSWERING")
 
@@ -258,12 +246,6 @@ _REPRESENTATION_MAX_SOURCES: Final[int] = require_default_int(
 _SHORT_QUESTION_MAX_WORDS: Final[int] = require_default_int(
     _ANSWERING_DEFAULTS, "SHORT_QUESTION_MAX_WORDS", "ANSWERING"
 )
-# Citation syntax is part of the conversation representation contract.
-_CITATION: Final[re.Pattern[str]] = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
-# A neutral marker replaces numbered citations whose evidence is not carried
-# into the conversation-history prompt.
-HISTORY_CITATION_MARKER: Final[str] = "[source]"
-
 # Reference-detection cues are compiled with case-insensitive matching.
 _REFERS_BACK: Final[re.Pattern[str]] = require_default_pattern(
     _ANSWERING_DEFAULTS, "REFERS_BACK_PATTERN", "ANSWERING", flags=re.I
@@ -389,42 +371,6 @@ class RouteDecision:
     another_way: bool = False
 
 
-def _without_citations(text: str) -> str:
-    """Remove citation groups such as ``[1]`` or ``[2, 3]``.
-
-    Parameters
-    ----------
-    text: str
-        Text to analyze or transform.
-
-    Returns
-    -------
-    str
-        Text with numbered citation groups removed.
-
-    """
-
-    return _CITATION.sub("", text)
-
-
-def _neutral_citations(text: str) -> str:
-    """Replace citation groups with ``HISTORY_CITATION_MARKER``.
-
-    Parameters
-    ----------
-    text: str
-        Text to analyze or transform.
-
-    Returns
-    -------
-    str
-        Text with citation groups replaced by the history marker.
-
-    """
-
-    return _CITATION.sub(f" {HISTORY_CITATION_MARKER}", text)
-
-
 def turn_representation(
     turn: object, number: int, *, summary: str | None = None
 ) -> dict[str, object]:
@@ -450,7 +396,9 @@ def turn_representation(
     """
 
     clean = strip_thinking(getattr(turn, "answer", ""))
-    first = summary or _answer_sentences(clean)[0]
+    first = (
+        remove_history_citations(summary).strip() if summary else ""
+    ) or _answer_sentences(clean)[0]
 
     # Only cited evidence is listed; an answer without citations lists all.
     cited = {
@@ -497,7 +445,9 @@ def _answer_sentences(answer: str) -> list[str]:
 
     """
 
-    text = " ".join(_without_citations(strip_thinking(answer)).split())
+    text = " ".join(
+        remove_history_citations(strip_thinking(answer)).split()
+    )
     return re.split(r"(?<=[.!?])\s+", text, maxsplit=1)
 
 
@@ -568,9 +518,12 @@ def _representation_line(representation: dict[str, object]) -> str:
     """
 
     sources = ", ".join(representation.get("sources") or []) or "none"
+    summary = remove_history_citations(
+        str(representation.get("summary", ""))
+    )
     return (
         f"Turn {representation['turn_id']}: Q: {representation['question']}"
-        f" | Sources: {sources} | A: {representation.get('summary', '')}"
+        f" | Sources: {sources} | A: {summary}"
     )
 
 
@@ -1998,9 +1951,9 @@ def history_messages(
     -------
     list[dict[str, str]]
         Alternating user and assistant messages. Only question and answer
-        text is included. Thinking text is removed, and citation numbers
-        become ``HISTORY_CITATION_MARKER``: the evidence they referred to is
-        not in the prompt, but the answers still show the citing style.
+        text is included. Thinking text and historical prose citations
+        are removed: their numbers refer only to the earlier answer.
+        No replacement marker is inserted. Saved turns remain unchanged.
         Incomplete turns and thinking-only replies are omitted as
         complete question/answer pairs; stored turn numbering is unchanged.
 
@@ -2011,7 +1964,8 @@ def history_messages(
         if number in excluded_turn_ids:
             continue
         turn = turns[number - 1]
-        answer = _neutral_citations(strip_thinking(turn.answer)).strip()
+        answer = remove_history_citations(strip_thinking(turn.answer))
+        answer = answer.strip()
         completion = getattr(turn, "parameters", {}).get("completion", {})
         if not answer or completion.get("status") == "incomplete":
             # Keep the saved turn for inspection, but never restore an

@@ -37,10 +37,7 @@ True
 from kilin.tools import Tool
 
 from .tool import (
-    CANDIDATES_MENTIONS,
-    CANDIDATE_CHOICES,
     UNCLEAR,
-    CandidateSource,
     ClassifySettings,
     parse_settings,
     run,
@@ -58,10 +55,7 @@ from .tool import (
 
 __all__ = [
     "PLUGIN",
-    "CANDIDATES_MENTIONS",
-    "CANDIDATE_CHOICES",
     "UNCLEAR",
-    "CandidateSource",
     "ClassifySettings",
     "parse_settings",
     "run",
@@ -84,6 +78,6 @@ PLUGIN = Tool(
     "model, and count each category.",
     parse_settings=parse_settings,
     run=run,
-    version="0.1.0",
+    version="0.2.0",
     api_version=1,
 )

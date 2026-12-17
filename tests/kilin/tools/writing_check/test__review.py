@@ -130,6 +130,18 @@ class TestPrompts(unittest.TestCase):
                       prompt)
         self.assertLess(len(system) + len(prompt), 3000)
 
+    def test_caption_panel_letters_are_explained(self) -> None:
+        document = read_document(Path("a.txt"), (
+            "Fig. 2. The pipeline. a Custom steps.\n\n"
+            "Fig. 2 shows the pipeline.\n"
+        ))
+        caption, body = (
+            paragraph_prompt(LEVEL_GRAMMAR, document, index, "")[1]
+            for index in (0, 1)
+        )
+        self.assertIn("figure or table caption", caption)
+        self.assertNotIn("figure or table caption", body)
+
     def test_style_prompt_and_first_paragraph(self) -> None:
         _, user = paragraph_prompt(LEVEL_STYLE, self.document, 0, "")
         self.assertIn("Suggest at most 5 changes", user)
@@ -215,6 +227,15 @@ class TestLocate(unittest.TestCase):
                 self.assertEqual(paragraph[found[1]:].startswith(words),
                                  True)
         self.assertIsNone(locate("not here", paragraph))
+
+    def test_a_quote_cut_inside_a_word_is_not_found(self) -> None:
+        paragraph = "Graph analysis, statistical comparison and tests."
+        self.assertIsNone(locate("analysis, statisti", paragraph))
+        self.assertIsNone(locate("tatistical", paragraph))
+        # The same words later in the paragraph as a whole word are found.
+        self.assertEqual(
+            locate("test", "Tests and a test."), ("test", 12),
+        )
 
     def test_kept_finding_quotes_the_paragraph(self) -> None:
         document = read_document(

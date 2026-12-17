@@ -23,6 +23,7 @@ Key Features
 - **Target choice**
 
     Named function, named file, or the file dominating the search results.
+    Explicit file mentions are resolved at filename and path boundaries.
 
 - **Token budget**
 
@@ -90,6 +91,7 @@ import math
 from pathlib import Path
 import re
 from typing import Final, Literal, TypeAlias
+import unicodedata
 
 from kilin.source_eligibility import bibliography_lookup, document_candidate
 from kilin.chunking import Chunk
@@ -354,28 +356,36 @@ def named_paths(
     Returns
     -------
     list[pathlib.Path]
-        Files named by full path; otherwise by file name; otherwise by
-        file stem of at least four characters ("smith2020"; a plain-word
-        stem such as ``project`` only when marked as the name of that kind
-        of file, see ``_names_stem``); otherwise,
+        Files explicitly named by path or file name, in candidate order;
+        otherwise by file stem of at least four characters ("smith2020";
+        a plain-word stem such as ``project`` only when marked as the name
+        of that kind of file, see ``_names_stem``); otherwise,
         with ``authors``, by a name that starts an author-year file stem
         ("smith", "Smith's paper", or "smith20" for ``smith2020.pdf``;
-        "lee25" for ``lee25networks.pdf``). A stem without digits
-        (``smith_review.pdf``) is matched by an author name only when the
-        question uses the word as one: possessive, or followed by a
-        document noun ("Smith's", "smith paper"). Matching ignores case
-        and needs a boundary on both sides.
+        "lee25" for ``lee25networks.pdf``). Author names match only
+        documents (``.pdf``, ``.md``, ``.docx``, ...), never code or
+        notebooks: "a tool's output" does not select ``tool_runner.py``.
+        Author candidates must be complete words, not identifier parts
+        ("model" in ``download_model`` or ``package.model``).
+        A stem without digits (``smith_review.pdf``) is matched by an
+        author name only when the question uses the word as one: see
+        ``_cites_author``. Matching ignores case and needs a boundary on
+        both sides.
+
+    Notes
+    -----
+    An explicit name must occupy a complete filename or path span, not
+    part of another name. A longer overlapping name wins, and a complete
+    repository path takes precedence over an identical bare basename.
+    Separate mentions are resolved independently; ambiguous basenames
+    retain all matching candidates unless a complete path identifies one.
 
     """
 
     text = question.replace("\\", "/").casefold()
-    full = [path for path in paths if path.as_posix().casefold() in text]
-    if full:
-        return full
-
-    names = [path for path in paths if _mentions(text, path.name.casefold())]
-    if names:
-        return names
+    explicit = _explicit_paths(text, paths)
+    if explicit:
+        return explicit
 
     stems = [
         path
@@ -387,20 +397,98 @@ def named_paths(
         return stems
 
     # Candidate author names: words of three or more letters, optionally
-    # followed by digits ("lee25").
-    words = set(re.findall(r"(?<![a-z0-9])[a-z]{3,}\d*(?![a-z])", text))
+    # followed by digits ("lee25"), that are not part of an identifier
+    # ("model" in download_model or model2024-extra.pdf). Include digits
+    # in the end boundary so backtracking cannot extract a shorter
+    # numeric identifier prefix.
+    # A dot followed by a word character is qualification, not punctuation.
+    words = set(
+        re.findall(
+            r"(?<![\w./-])[a-z]{3,}\d*(?![\w/-]|\.+[\w/-])",
+            text,
+        )
+    )
     # A stem without a year ("source_pipeline") is matched only by a word
     # used as an author name, so ordinary words ("the source folder") do
     # not select a file.
-    cited = {word for word in words if _cites_author(text, word)}
+    cited = {
+        word for word in words if _cites_author(text, word, question)
+    }
+    # Code files are named after what they do, not who wrote them, so a
+    # word of the question ("tool's", "model") never names one (#222).
     return [
         path
         for path in paths
-        if _starts_stem(
+        if path.suffix.casefold() in _DOCUMENT_SUFFIXES
+        and _starts_stem(
             path.stem,
             words if any(c.isdigit() for c in path.stem) else cited,
         )
     ]
+
+
+def _explicit_paths(text: str, paths: Sequence[Path]) -> list[Path]:
+    """Resolve complete path and filename mentions in the question.
+
+    Parameters
+    ----------
+    text: str
+        Case-folded question with normalized path separators.
+    paths: Sequence[pathlib.Path]
+        Candidate repository paths, including known unavailable files.
+
+    Returns
+    -------
+    list[pathlib.Path]
+        Paths identified by nonoverlapping explicit mentions, retaining
+        the original candidate order and all equally specific matches.
+
+    Notes
+    -----
+    A complete repository-relative path can also occur at a directory
+    boundary in a pasted path. An unqualified basename is matched only
+    outside a path, so it cannot identify a file in a different folder.
+    At one textual span, a full path (including a root-level file) takes
+    precedence over basename aliases. A longer overlapping mention
+    takes precedence over a shorter one, regardless of path order.
+    Normalization is for matching only; original paths are returned.
+
+    """
+
+    text = unicodedata.normalize("NFC", text)
+    full_names: dict[str, set[Path]] = {}
+    base_names: dict[str, set[Path]] = {}
+    for path in paths:
+        full = unicodedata.normalize("NFC", path.as_posix().casefold())
+        base = unicodedata.normalize("NFC", path.name.casefold())
+        full_names.setdefault(full, set()).add(path)
+        base_names.setdefault(base, set()).add(path)
+
+    # Full repository paths win over identical aliases at the same span.
+    # Check every mention before choosing, rather than letting one named
+    # path suppress a separately named file elsewhere in the question.
+    mentions: dict[tuple[int, int], set[Path]] = {}
+    for name, candidates in (base_names | full_names).items():
+        if not name or name not in text:
+            continue
+        before = r"(?<![\w.-])" if name in full_names else r"(?<![\w./-])"
+        after = r"(?![\w/-]|\.+[\w/-])"
+        for match in re.finditer(before + re.escape(name) + after, text):
+            mentions[match.span()] = candidates
+
+    # A name may contain a space or other delimiter, so boundaries alone
+    # cannot distinguish "John Doe.pdf" from "Doe.pdf". Select the
+    # longest overlapping span without discarding independent mentions.
+    accepted: list[tuple[int, int]] = []
+    selected: set[Path] = set()
+    for start, end in sorted(mentions, key=lambda span: (
+        span[0] - span[1], span[0],
+    )):
+        if any(start < right and left < end for left, right in accepted):
+            continue
+        accepted.append((start, end))
+        selected.update(mentions[start, end])
+    return [path for path in paths if path in selected]
 
 
 def _names_stem(text: str, path: Path) -> bool:
@@ -449,11 +537,11 @@ def _names_stem(text: str, path: Path) -> bool:
         markers = _NOTEBOOK_MARKERS
     else:
         markers = _CODE_MARKERS
-    name = rf"(?<![\w.]){re.escape(stem)}(?![\w])"
+    name = rf"(?<![\w./-]){re.escape(stem)}(?![\w/-])"
     return bool(re.search(rf"{name}\s+{markers}", text))
 
 
-def _cites_author(text: str, word: str) -> bool:
+def _cites_author(text: str, word: str, question: str = "") -> bool:
     """Whether a word is used as an author name in a question.
 
     Parameters
@@ -462,25 +550,38 @@ def _cites_author(text: str, word: str) -> bool:
         Case-folded question.
     word: str
         Candidate author word, possibly with year digits ("lee25").
+    question: str, optional
+        The question as typed, to see capitals. Defaults to ``""``.
 
     Returns
     -------
     bool
-        True when the word has digits, is possessive ("smith's"), or is
-        followed, possibly after "et al", by a document noun such as
-        "paper", "article", or "study" ("smith paper", "lee et al.
-        review").
+        True when the word has digits; is a capitalized possessive
+        ("Smith's", "SMITH's", "McDonald's"); or is followed, possibly
+        after "'s" or "et al", by a document noun such as "paper",
+        "article", or "study" ("smith paper", "smith's review",
+        "lee et al. review"). A lowercase possessive alone
+        ("a tool's output") is an ordinary word.
 
     """
 
     if any(character.isdigit() for character in word):
         return True
-    name = rf"(?<![a-z0-9]){re.escape(word)}"
-    if re.search(rf"{name}(?:'s|\u2019s)(?![a-z])", text):
+    possessive = r"(?:'s|\u2019s)"
+    name = rf"(?<![\w./-]){re.escape(word)}(?![\w/-]|\.+[\w/-])"
+    # Inspect the original token instead of constructing a particular
+    # spelling of the author name (for example, McDonald or SMITH).
+    if any(
+        match.group(0)[0].isupper()
+        for match in re.finditer(
+            rf"{name}{possessive}(?!\w|\.\w)", question, re.IGNORECASE
+        )
+    ):
         return True
     return bool(
         re.search(
-            rf"{name}(?:\s+et\s+al\.?)?\s+{_DOCUMENT_NOUNS}",
+            rf"{name}(?:{possessive}|\s+et\s+al\.?)?\s+"
+            rf"{_DOCUMENT_NOUNS}(?!\w|\.\w)",
             text,
         )
     )
@@ -541,7 +642,10 @@ def _mentions(text: str, name: str) -> bool:
     """
 
     return bool(
-        re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", text)
+        re.search(
+            rf"(?<![\w./-]){re.escape(name)}(?![\w/-]|\.+[\w/-])",
+            text,
+        )
     )
 
 

@@ -123,7 +123,9 @@ from kilin.tools._shared.model_results import (
     partial_result,
 )
 from kilin.source_eligibility import is_bibliography
+from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
+from kilin.sources.sources import SourceFile
 from kilin.tools import (
     SourcePolicy,
     SourceScope,
@@ -632,6 +634,7 @@ def check_references(
     *,
     bibliography_files: Mapping[Path, Path | bytes] | None = None,
     selected_bibliographies: tuple[Path, ...] | None = None,
+    cached_pdf: SourceFile | None = None,
 ) -> ReferenceReport:
     """Check one paper's references against the project's files.
 
@@ -658,6 +661,9 @@ def check_references(
     selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
         Diagnostic-only selected names; enables accepted-link lookup.
         Defaults to None for the standalone literal parser.
+
+    cached_pdf: SourceFile | None, optional
+        Accepted indexed PDF text and page metadata. Defaults to None.
 
     Returns
     -------
@@ -689,6 +695,7 @@ def check_references(
                 file,
                 accept_short=linkable_entry,
                 which=which,
+                cached_pdf=cached_pdf,
             )
         )
     )
@@ -700,9 +707,19 @@ def check_references(
             for entry in entries
         ]
     )
+    # Glyph geometry cannot confirm markers in recognized text. The
+    # current geometry matcher has no page-local coordinates, so do not
+    # apply it to a mixture of native and recognized passages.
+    recognized = any(chunk.pdf_extraction is not None
+                     and chunk.pdf_extraction.method == "ocr"
+                     for chunk in passages)
+    recognized = recognized or (cached_pdf is not None and any(
+        page.method == "ocr" for page in cached_pdf.pdf_pages
+    ))
     superscripts = (
         superscript_runs(file, _config.CITATION_RULES)
         if file is not None and paper.suffix.lower() == ".pdf"
+        and not recognized
         else None
     )
     body = latex.body if latex is not None else reference_body(passages, which)
@@ -838,7 +855,25 @@ def _same_paragraph(left: Sentence, right: Sentence) -> bool:
         return False
     first = " ".join(left.text.split()).casefold()
     second = " ".join(right.text.split()).casefold()
-    for paragraph in re.split(r"\n\s*\n", left.chunk.text):
+    text = left.chunk.text
+    if right.continuation_chunks and right.source_offset is not None:
+        # Use the known start of a reconstructed sentence rather than
+        # guessing from a minimum-length word prefix. Restrict context to
+        # its original paragraph, not intervening captions or headings.
+        if left.source_offset is None:
+            return False
+        start = 0
+        for boundary in re.finditer(r"\n\s*\n", text):
+            if boundary.start() >= right.source_offset:
+                break
+            start = boundary.end()
+        if not start <= left.source_offset < right.source_offset:
+            return False
+        preceding = " ".join(
+            text[left.source_offset:right.source_offset].split()
+        ).casefold()
+        return preceding.startswith(first)
+    for paragraph in re.split(r"\n\s*\n", text):
         passage = " ".join(paragraph.split()).casefold()
         if first in passage and second in passage:
             return passage.index(first) < passage.index(second)
@@ -1128,6 +1163,12 @@ def run(
     original = (optional_source_bytes(citing, path)
                 if path.suffix.lower() in (".tex", ".pdf") else None)
 
+    cached_pdf = (
+        citing.read_pdf_text(path)
+        if path.suffix.lower() == ".pdf" and original is not None
+        and citing.read_pdf_text is not None else None
+    )
+
     context.progress("Identifying the project's files")
     candidates = require_source_services(context, replace(
         support_policy, related_evidence=(), evidence_roles=None,
@@ -1159,7 +1200,7 @@ def run(
     lists = reference_lists(
         passages, _config.REFERENCE_LAYOUT,
         original if path.suffix.lower() == ".pdf" else None,
-        accept_short=linkable_entry,
+        accept_short=linkable_entry, cached_pdf=cached_pdf,
     )
     chosen_list = _choose_list(lists, path, request.question, context)
     if isinstance(chosen_list, str):
@@ -1177,7 +1218,7 @@ def run(
                     bibliography_files[name] = found
     report = check_references(
         path, passages, original, others, which,
-        bibliography_files=bibliography_files,
+        bibliography_files=bibliography_files, cached_pdf=cached_pdf,
         selected_bibliographies=tuple(p for p in selected
                                       if is_bibliography(p)),
     )
@@ -1209,6 +1250,7 @@ def run(
             context.project_root,
             f"{path.stem}_reference_check.md",
             report_markdown(report) + incomplete_notice(failures),
+            validate=getattr(context, "validate_publication", None),
         )
         if report.entries
         else None
@@ -1279,15 +1321,7 @@ def run(
             "meant another one.*"
         )
     evidence = tuple(
-        {
-            "citation": number,
-            "path": chunk.path,
-            "start_line": chunk.start_line,
-            "end_line": chunk.end_line,
-            "symbol": chunk.symbol,
-            "text": chunk.text,
-            "cell": chunk.cell,
-        }
+        _chunk_evidence(chunk, number)
         for number, chunk in enumerate(quoted, start=1)
     )
     return partial_result(

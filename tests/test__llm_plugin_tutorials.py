@@ -41,8 +41,8 @@ class TestLLMPluginTutorials(unittest.TestCase):
         extended = json.loads(CSV_TYPE.read_text(encoding="utf-8"))
         self.assertEqual(base["version"], "0.1.0")
         self.assertEqual(extended["version"], "0.1.0")
-        self.assertEqual(base["schema_version"], 1)
-        self.assertEqual(extended["schema_version"], 1)
+        self.assertEqual(base["schema_version"], 2)
+        self.assertEqual(extended["schema_version"], 2)
         self.assertEqual(base["default_intent"], "evidence")
         organization = base["source_organization"]
         self.assertEqual(extended["source_organization"], organization)
@@ -159,7 +159,7 @@ class TestLLMPluginTutorials(unittest.TestCase):
             result = self._check(invalid)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Project-type structure:", result.stderr)
-            raw["schema_version"] = 1
+            raw["schema_version"] = 2
             raw["source_organization"]["automatic_rules"] = [{
                 "id": "unknown", "detector": "custom.detector",
                 "relation": "attached_to", "mode": "apply",

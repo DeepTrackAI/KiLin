@@ -30,11 +30,6 @@ Key Features
 
     Reuse loaded sessions when switching or branching stored conversations.
 
-- **Reference previews**
-
-    Locate evidence in current source text where possible, otherwise display
-    saved excerpts.
-
 - **Event protocol**
 
     Report operations through an injected event sink or the JSON-line process
@@ -86,6 +81,7 @@ from time import perf_counter
 from typing import Callable, Final
 from uuid import uuid4
 
+from kilin._evidence_provenance import _source_location
 from kilin._model_completion import GenerationCancelled
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.llm import (
@@ -165,6 +161,7 @@ from kilin.workspace import (
     default_workspace_path,
     find_source_changes,
     preview_project_sources,
+    _filter_source_formats,
     remove_workspace_sources,
     sync_project_sources,
 )
@@ -216,11 +213,14 @@ from kilin.project import (
     open_project,
 )
 from kilin.project_layout import validate_project_sources
-from kilin.repository import DEFAULT_EXTENSIONS, scan_repository
+from kilin.repository import (
+    DEFAULT_EXTENSIONS, _source_access_error, scan_repository,
+)
 from kilin.repository_reason_codes import (
     SELECTION_REASON_CODES,
     SELECTION_REASON_EMPTY_FILE,
     SELECTION_REASON_FILE_TOO_LARGE,
+    SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
 )
 from kilin.runtime import (
     BACKEND_AUTO,
@@ -228,7 +228,8 @@ from kilin.runtime import (
     BACKEND_TORCH,
     choose_backend,
 )
-from kilin.sources import read_repository_files
+from kilin.sources.sources import _unsupported_format_reason
+from kilin.sources._text_cache import _ocr_available
 from kilin.tools import (
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_CHOICES,
@@ -257,7 +258,7 @@ ENGINE_PHASE_LOADING_MODEL: Final[str] = "loading_model"
 # Settings the index records: changing any of them rebuilds the index.
 _INDEXING_SETTINGS: Final[frozenset[str]] = frozenset(
     ("extensions", "max_file_bytes", "target_tokens", "max_tokens",
-     "overlap_tokens")
+     "overlap_tokens", "ocr_mode")
 )
 EventSink = Callable[[dict[str, object]], None]
 
@@ -436,8 +437,6 @@ class ChatEngine:
         Emit progress, saved answer, and evidence events.
     cancel_answer()
         Stop the running answer at its next generated token.
-    preview_reference(turn_index, citation)
-        Show nearby source lines for one saved answer citation.
 
     **Application plugins and project tools.**
 
@@ -487,7 +486,7 @@ class ChatEngine:
     delete_conversation(conversation_id)
         Archive one conversation and select a remaining conversation.
     reset()
-        Create and activate a new empty conversation for the open project.
+        Always create a new conversation for recorded-experiment replay.
 
     **Lifecycle.**
 
@@ -1476,6 +1475,41 @@ class ChatEngine:
             "embedded": len(vectors.records) if vectors else 0,
         }
 
+    @staticmethod
+    def _pdf_ocr_status(
+        session: RAGSession | None = None,
+    ) -> dict[str, object]:
+        """Describe local OCR resources and the current index's outcomes.
+
+        Parameters
+        ----------
+        session: RAGSession | None, optional
+            Prepared project, if available. Defaults to None for new
+            projects, which have no accepted source index yet.
+
+        Returns
+        -------
+        dict[str, object]
+            Availability, selected PDF count, recognized document and page
+            counts, raw and classified diagnostics, grouped environment
+            failures and missing-cache count. Availability
+            verifies local resources, not binary runtime compatibility.
+
+        """
+
+        summary = {
+            "selected_pdf_count": 0, "recognized_documents": 0,
+            "recognized_pages": 0, "diagnostics": [],
+            "page_diagnostics": [], "environment_diagnostics": [],
+            "missing_cache_count": 0,
+        }
+        describe = getattr(session, "_pdf_ocr_summary", None)
+        if callable(describe):
+            current = describe()
+            if isinstance(current, dict):
+                summary.update(current)
+        return {**summary, "available": _ocr_available()}
+
     def settings(self, type_id: str, workspace: str) -> None:
         """Emit saved or default settings and cached model IDs.
 
@@ -1574,9 +1608,14 @@ class ChatEngine:
                 self._creation_defaults = (
                     type_id, json.loads(json.dumps(defaults))
                 )
+            session = getattr(self, "session", None)
             self._send(
                 "settings",
                 profile=asdict(profile),
+                pdf_ocr=self._pdf_ocr_status(
+                    session if session is not None and
+                    root == session.project.root else None
+                ),
                 llm_settings=read_llm_settings(root),
                 effort_levels=levels,
                 default_effort_levels={
@@ -1943,80 +1982,101 @@ class ChatEngine:
         or loading models. Oversized files are reported separately for frontend
         selection/limit adjustment. Directory selection uses the repository
         scanner. Direct files bypass name and suffix filters while retaining
-        size limits. Errors become frontend events.
+        size and source-format checks. Errors become frontend events.
 
         """
 
+        failed = []
         try:
             roots = []
             allowed_extensions = tuple(dict.fromkeys(extensions))
             destination = _workspace_path(sources, self.sandbox, workspace)
-            for value in sources:
-                original = Path(value).expanduser()
-                if original.is_symlink():
-                    raise ValueError(f"Do not add a symbolic link: {original}")
-                source = original.resolve(strict=True)
-                if source.is_file():
-                    size = source.stat().st_size
-                    if size == 0:
-                        reason = "empty file"
-                        reason_code = SELECTION_REASON_EMPTY_FILE
-                    elif size > max_file_bytes:
-                        reason = "larger than the file-size limit"
-                        reason_code = SELECTION_REASON_FILE_TOO_LARGE
-                    else:
-                        reason = None
-                        reason_code = None
-                    files = [] if reason else [source.name]
-                    skipped = (
-                        []
-                        if reason is None
-                        else [
-                            {
-                                "path": source.name,
-                                "reason": reason,
-                                "reason_code": reason_code,
-                                "size_bytes": size,
-                            }
-                        ]
-                    )
-                else:
-                    exclusions = (
-                        (destination.relative_to(source).as_posix(),)
-                        if destination.is_relative_to(source)
-                        else ()
-                    )
-                    report = scan_repository(
-                        source,
-                        extensions=allowed_extensions,
-                        max_file_bytes=max_file_bytes,
-                        exclude_paths=exclusions,
-                    )
-                    if not report["complete"]:
+            for index, value in enumerate(sources):
+                try:
+                    original = Path(value).expanduser()
+                    if original.is_symlink():
                         raise ValueError(
-                            f"Could not scan every file in {source}"
+                            f"Do not add a symbolic link: {original}"
                         )
-                    files = report["selected_files"]
-                    skipped = [
-                        {
-                            "path": row["path"],
-                            "reason": row["reason"],
-                            "reason_code": row["reason_code"],
-                            "size_bytes": row["size_bytes"],
-                        }
-                        for row in report["entries"]
-                        if row["kind"] == "file"
-                        and row["status"] != "selected"
-                    ]
-                roots.append(
-                    {"path": str(source), "files": files, "skipped": skipped}
-                )
-            self._send("preview", roots=roots)
+                    source = original.resolve(strict=True)
+                    if source.is_file():
+                        size = source.stat().st_size
+                        if size == 0:
+                            reason = "empty file"
+                            reason_code = SELECTION_REASON_EMPTY_FILE
+                        elif size > max_file_bytes:
+                            reason = "larger than the file-size limit"
+                            reason_code = SELECTION_REASON_FILE_TOO_LARGE
+                        else:
+                            with source.open("rb") as stream:
+                                stream.read(1)
+                            reason = _unsupported_format_reason(source)
+                            reason_code = (
+                                SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+                                if reason is not None else None
+                            )
+                        files = [] if reason else [source.name]
+                        skipped = (
+                            []
+                            if reason is None
+                            else [
+                                {
+                                    "path": source.name,
+                                    "reason": reason,
+                                    "reason_code": reason_code,
+                                    "size_bytes": size,
+                                }
+                            ]
+                        )
+                    else:
+                        exclusions = (
+                            (destination.relative_to(source).as_posix(),)
+                            if destination.is_relative_to(source)
+                            else ()
+                        )
+                        report = scan_repository(
+                            source,
+                            extensions=allowed_extensions,
+                            max_file_bytes=max_file_bytes,
+                            exclude_paths=exclusions,
+                        )
+                        if not report["complete"]:
+                            raise ValueError(
+                                f"Could not scan every file in {source}"
+                            )
+                        report = _filter_source_formats(report)
+                        files = report["selected_files"]
+                        skipped = [
+                            {
+                                "path": row["path"],
+                                "reason": row["reason"],
+                                "reason_code": row["reason_code"],
+                                "size_bytes": row["size_bytes"],
+                            }
+                            for row in report["entries"]
+                            if row["kind"] == "file"
+                            and row["status"] != "selected"
+                        ]
+                    roots.append(
+                        {"path": str(source), "files": files,
+                         "skipped": skipped}
+                    )
+                except OSError as error:
+                    if not _source_access_error(error):
+                        raise
+                    failed.append({"index": index, "path": value,
+                                   "message": str(error)})
+            if failed and not roots:
+                raise ValueError(failed[0]["message"])
+            self._send("preview", roots=roots, **(
+                {"failed_sources": failed} if failed else {}
+            ))
         except Exception as error:
             self._report_error(
                 "gui.source_preview.failed",
                 error,
                 f"Could not inspect the selected files: {error}",
+                source_preview_failed=True, failed_sources=failed,
             )
 
     def open_project(
@@ -2392,6 +2452,7 @@ class ChatEngine:
                 "suggestions": list(behavior.suggestions),
             },
             profile=asdict(project.profile),
+            pdf_ocr=self._pdf_ocr_status(session),
             llm_settings=read_llm_settings(project.root),
             effort_levels=_effort_levels_by_backend(
                 project.root, project.profile
@@ -2405,6 +2466,12 @@ class ChatEngine:
             preferences=_preference_payload(),
             usage=self._usage_totals(),
             index_status=session.index_status,
+            skipped_source_formats=list(getattr(
+                session, "skipped_source_formats", (),
+            )),
+            source_read_failures=list(getattr(
+                session, "source_read_failures", (),
+            )),
             turns=_turn_payloads(session.turns),
             workspace_files=list_project_files(project),
             retrieval_count=(
@@ -3593,7 +3660,9 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Choose source files or folders.")
-            plan = preview_project_sources(project, sources)
+            plan = preview_project_sources(
+                project, sources, _skip_unreadable=True,
+            )
             changes = {"added": [], "changed": [], "deleted": [], "edited": []}
             existing = [
                 item["name"] for item in plan["add"]
@@ -3616,7 +3685,8 @@ class ChatEngine:
                 }
             self._send(
                 "sources_checked",
-                sources=sources,
+                sources=[path for path in sources
+                         if path not in plan.get("unreadable", ())],
                 add=plan["add"],
                 files=plan["files"],
                 skipped_folders=[Path(path).name for path in plan["skipped"]],
@@ -3697,7 +3767,9 @@ class ChatEngine:
             # A folder without a single file of the project's types cannot
             # be copied, and a source already in the project changes only
             # through the user's choices; the check told the user both.
-            plan = preview_project_sources(project, sources)
+            plan = preview_project_sources(
+                project, sources, _skip_unreadable=selected_files is None,
+            )
             new = [
                 value
                 for value, item in zip(plan["sources"], plan["add"])
@@ -3730,6 +3802,15 @@ class ChatEngine:
                 self._announce_project(
                     self.session.project, self.active_conversation
                 )
+            if plan.get("unreadable"):
+                self._send(
+                    "error", source_import_warning=True,
+                    message="Some selected sources could not be added: "
+                    + "; ".join(
+                        f"{row['path']}: {row['reason']}"
+                        for row in plan["files"] if "reason" in row
+                    ),
+                )
             self.project_trace.emit(
                 "gui.sources.add.completed", component="gui_engine",
                 data={"new_sources": new, "decisions": decisions},
@@ -3740,8 +3821,12 @@ class ChatEngine:
             if root is not None and self.session is not None:
                 try:
                     self._refresh_sources(open_project(root))
-                except Exception:
-                    pass
+                except Exception as recovery_error:
+                    error.add_note(
+                        f"Index recovery failed: {recovery_error}"
+                    )
+                    # No old index may remain active after failed recovery.
+                    self.close()
             if root is not None and self.session is None:
                 try:
                     self._reopen_project_conversation(
@@ -4199,6 +4284,54 @@ class ChatEngine:
                 "gui.question.request", component="gui_engine",
                 data=requested,
             ):
+                self._answer_stop.clear()
+                self._answering = True
+                publish = self._organization_observer(
+                    self.session.project, "automatic",
+                )
+
+                def observer(result: SourceLifecycleResult) -> None:
+                    """Notify only meaningful semantic outcomes.
+
+                    Parameters
+                    ----------
+                    result: SourceLifecycleResult
+                        Outcome of source organization reconciliation.
+
+                    """
+                    if (result.changed or result.error
+                            or result.trace_error):
+                        publish(result)
+
+                def synchronized(result: SourceLifecycleResult) -> None:
+                    """Publish the completed source refresh.
+
+                    Parameters
+                    ----------
+                    result: SourceLifecycleResult
+                        Completed reconciliation and indexing outcome.
+
+                    """
+                    self._send(
+                        "status", message="Project sources synchronized."
+                    )
+                    self._send(
+                        "sources_synchronized",
+                        project=str(self.session.project.root),
+                        index_status=self.session.index_status,
+                        changes=self.session.source_changes,
+                        skipped_source_formats=list(
+                            self.session.skipped_source_formats
+                        ),
+                        source_read_failures=list(
+                            self.session.source_read_failures
+                        ),
+                        workspace_files=list_project_files(
+                            self.session.project
+                        ),
+                    )
+                if self._answer_stop.is_set():
+                    raise GenerationCancelled("Stopped by the user.")
                 # Answer settings belong to the project; every chat uses them.
                 self._save_answer_settings(generation_settings)
                 self._use_project_answer_settings()
@@ -4276,9 +4409,9 @@ class ChatEngine:
                     options["choice_callback"] = self._choose_option
                 # Reports such as research briefings also get a one-page PDF.
                 options["pdf_writer"] = write_report_pdf
+                options["on_organization"] = observer
+                options["on_sources_synchronized"] = synchronized
                 options["stop_requested"] = self._answer_stop.is_set
-                self._answer_stop.clear()
-                self._answering = True
                 try:
                     with self._live_usage():
                         self.session.ask(question, **options)
@@ -4312,24 +4445,51 @@ class ChatEngine:
                             ),
                         },
                     )
+                # Question events belong to the conversation trace. Finish
+                # publishing any shared diagnostics before acknowledging the
+                # saved answer, including with a headless engine.
+                self.project_trace.flush()
                 # An answer can add files (a tool's report in outputs/, the
                 # conversation log), so the workspace tree is refreshed too.
                 self._send(
                     "answered",
-                    turn=asdict(self.session.turns[-1]),
+                    turn=_turn_payloads(self.session.turns[-1:])[0],
                     usage=self._usage_totals(),
                     workspace_files=list_project_files(self.session.project),
+                    **({
+                        "skipped_source_formats": list(
+                            self.session.skipped_source_formats
+                        ),
+                        "source_read_failures": list(
+                            self.session.source_read_failures
+                        ),
+                    } if observer is not None else {}),
                 )
         except GenerationCancelled:
+            self._answering = False
+            self._answer_stop.clear()
             # Stop: no turn is saved, and models and project stay loaded.
             self.active_trace.emit(
                 "gui.answer.cancelled",
                 component="gui_engine",
                 data={"reason": "Stopped by the user."},
             )
+            try:
+                self.project_trace.flush()
+            except Exception as error:
+                self._report_error("gui.question.failed", error, str(error))
+                return
             self._send("answer_cancelled", usage=self._usage_totals())
             return
         except Exception as error:
+            self._answering = False
+            self._answer_stop.clear()
+            try:
+                self.project_trace.flush()
+            except Exception as trace_error:
+                error.add_note(
+                    f"Project trace flush failed: {trace_error!r}"
+                )
             self._report_error(
                 "gui.question.failed",
                 error,
@@ -4574,100 +4734,6 @@ class ChatEngine:
                 message=f"Answer the question first: {question}",
                 pending_choice=True,
             )
-
-    def preview_reference(self, turn_index: int, citation: int) -> None:
-        """Show nearby source lines for one saved answer citation.
-
-        Only a citation already attached to the active conversation can be
-        opened. The reader rechecks that the file stays inside the copied
-        project source folder.
-
-        Parameters
-        ----------
-        turn_index: int
-            Zero-based position of a stored turn in the current RAG session.
-        citation: int
-            One-based evidence citation number within the selected turn.
-
-        Notes
-        -----
-        Attempts to read current source context, falling back to saved evidence
-        when unavailable. Notebook previews always retain saved cell-local
-        excerpts. A source file modified since retrieval may no longer match
-        the saved line range.
-
-        """
-
-        if self.session is None:
-            self._send(
-                "reference_error",
-                turn_index=turn_index,
-                citation=citation,
-                message="Open a project first.",
-            )
-            return
-        if (
-            type(turn_index) is not int
-            or not 0 <= turn_index < len(self.session.turns)
-            or type(citation) is not int
-        ):
-            self._send(
-                "reference_error",
-                turn_index=turn_index,
-                citation=citation,
-                message="Reference not found.",
-            )
-            return
-
-        turn = self.session.turns[turn_index]
-        evidence = next(
-            (item for item in turn.evidence if item.citation == citation),
-            None,
-        )
-        if evidence is None:
-            self._send(
-                "reference_error",
-                turn_index=turn_index,
-                citation=citation,
-                message="Reference not found.",
-            )
-            return
-
-        try:
-            source_root = validate_project_sources(
-                self.session.project.root, self.session.project.source,
-            )
-            current = open_project(self.session.project.root)
-            _source_records(current.root, allow_mirror=True)
-            report = {
-                "repository": str(source_root),
-                "selected_files": [evidence.path.as_posix()],
-            }
-            # Read as the index read it, so line numbers match.
-            source = read_repository_files(
-                report, as_code=self.session._reads_as_code()
-            )[0]
-            preview = _reference_context(
-                source.text,
-                evidence.text,
-                evidence.start_line,
-                evidence.end_line,
-                evidence.path.suffix.lower() == ".pdf",
-                evidence.cell,
-            )
-        except (OSError, ValueError, IndexError):
-            preview = _saved_reference_context(
-                evidence.text,
-                evidence.start_line,
-                "Source file unavailable; showing the saved passage.",
-            )
-        self._send(
-            "reference_preview",
-            turn_index=turn_index,
-            citation=citation,
-            path=evidence.path.as_posix(),
-            **preview,
-        )
 
     def create_conversation(
         self, *, branch: bool = False, turn_count: int | None = None
@@ -5193,7 +5259,8 @@ class ChatEngine:
         ----------
         settings: object
             Changed values among ``extensions``, ``max_file_bytes``,
-            ``target_tokens``, ``max_tokens`` and ``overlap_tokens``.
+            ``target_tokens``, ``max_tokens``, ``overlap_tokens`` and
+            ``ocr_mode``.
 
         Notes
         -----
@@ -5439,9 +5506,12 @@ class ChatEngine:
 
         Notes
         -----
-        This GUI action does not call RAGSession.reset or archive/delete the
-        old conversation. It creates a new registered record and emits reset
-        with archived=None. The old conversation remains selectable.
+        Recorded-experiment replay calls this operation directly; the
+        desktop command loop uses create_conversation instead. Unlike
+        create_conversation, this operation always creates a registered
+        record and emits reset with archived=None. It does not call
+        RAGSession.reset or archive/delete the previous conversation,
+        which remains selectable.
 
         """
 
@@ -5494,199 +5564,6 @@ class ChatEngine:
         self._close_traces()
         self.conversation_store = None
         self.active_conversation = None
-
-
-def _reference_context(
-    text: str,
-    excerpt: str,
-    start_line: int,
-    end_line: int,
-    pdf: bool,
-    cell: int | None = None,
-) -> dict[str, object]:
-    """Find the retrieved text and return a small, numbered line window.
-
-    PDF line numbers restart on each extracted page. Matching the saved excerpt
-    also tells us which page to show without changing KíLín's stored evidence
-    format.
-
-    A notebook cell (``cell`` is not None) is never searched for in the raw
-    ``.ipynb`` file: its JSON encoding has no line numbering a person would
-    recognize, and ``start_line``/``end_line`` are local to that cell (every
-    cell starts at line 1), so slicing the raw file's lines would show
-    unrelated JSON structure or the wrong cell entirely. The saved excerpt is
-    shown directly instead.
-
-    Parameters
-    ----------
-    text: str
-        Current extracted source text, with form-feed-separated pages for a
-        PDF.
-    excerpt: str
-        Exact excerpt saved with the original evidence record.
-    start_line: int
-        Inclusive one-based first evidence line in its source coordinate
-        system.
-    end_line: int
-        Inclusive one-based last evidence line in its source coordinate system.
-    pdf: bool
-        Whether source text represents page-separated PDF extraction.
-    cell: int | None, optional
-        Optional one-based notebook cell number. Notebook previews use the
-        saved excerpt and cell-local line numbers. Defaults to ``None``.
-
-    Returns
-    -------
-    dict[str, object]
-        Dictionary describing numbered surrounding lines, highlighted evidence,
-        optional page, and an explanatory note.
-
-    Notes
-    -----
-    For PDFs, the first page containing the saved excerpt is used. Plain text
-    falls back to the saved line range when it remains within the current file,
-    even if the excerpt no longer matches. Notebook inputs use saved excerpts
-    to preserve cell-local coordinates.
-
-    """
-
-    if cell is not None:
-        return _saved_reference_context(
-            excerpt,
-            start_line,
-            f"Notebook cell {cell}; line numbers are local to this cell, "
-            "not the file.",
-        )
-
-    needle = excerpt.strip("\r\n")
-    pages = text.split("\f") if pdf else [text]
-    for page_number, page in enumerate(pages, start=1):
-        position = page.find(needle) if needle else -1
-        if position < 0:
-            continue
-        first = page[:position].count("\n") + 1
-        last = first + needle.count("\n")
-        return _numbered_reference_lines(
-            page.splitlines(),
-            first,
-            last,
-            page_number if pdf else None,
-            "",
-        )
-
-    # Plain text keeps stable file-wide line numbers even if a reader has
-    # normalized whitespace since the index was built.
-    if not pdf and 1 <= start_line <= end_line <= len(pages[0].splitlines()):
-        return _numbered_reference_lines(
-            pages[0].splitlines(),
-            start_line,
-            end_line,
-            None,
-            "",
-        )
-    return _saved_reference_context(
-        excerpt,
-        start_line,
-        "Showing the saved passage; surrounding file lines are unavailable.",
-    )
-
-
-def _numbered_reference_lines(
-    lines: list[str],
-    start_line: int,
-    end_line: int,
-    page: int | None,
-    note: str,
-) -> dict[str, object]:
-    """Keep a little context around the cited range.
-
-    Parameters
-    ----------
-    lines: list[str]
-        Current source-file or PDF-page text split into lines.
-    start_line: int
-        Inclusive one-based first evidence line in its source coordinate
-        system.
-    end_line: int
-        Inclusive one-based last evidence line in its source coordinate system.
-    page: int | None
-        Optional one-based PDF page number displayed with the preview.
-    note: str
-        Explanation shown with the preview when original source context is
-        unavailable or uses special coordinates.
-
-    Returns
-    -------
-    dict[str, object]
-        Preview dictionary containing page, start_line, end_line, note, and
-        numbered lines with highlighted flags.
-
-    Notes
-    -----
-    Includes up to five surrounding lines on either side, clipped to the
-    current text bounds.
-
-    """
-
-    first = max(1, start_line - 5)
-    last = min(len(lines), end_line + 5)
-    return {
-        "page": page,
-        "start_line": start_line,
-        "end_line": end_line,
-        "note": note,
-        "lines": [
-            {
-                "number": number,
-                "text": lines[number - 1],
-                "highlighted": start_line <= number <= end_line,
-            }
-            for number in range(first, last + 1)
-        ],
-    }
-
-
-def _saved_reference_context(
-    excerpt: str,
-    start_line: int,
-    note: str,
-) -> dict[str, object]:
-    """Preserve a usable preview when the copied source cannot be read.
-
-    Parameters
-    ----------
-    excerpt: str
-        Exact excerpt saved with the original evidence record.
-    start_line: int
-        Inclusive one-based first evidence line in its source coordinate
-        system.
-    note: str
-        Explanation shown with the preview when original source context is
-        unavailable or uses special coordinates.
-
-    Returns
-    -------
-    dict[str, object]
-        Preview of the saved excerpt with line numbering beginning at
-        start_line and the supplied explanatory note.
-
-    """
-
-    lines = excerpt.splitlines() or [excerpt]
-    return {
-        "page": None,
-        "start_line": start_line,
-        "end_line": start_line + len(lines) - 1,
-        "note": note,
-        "lines": [
-            {
-                "number": start_line + offset,
-                "text": text,
-                "highlighted": True,
-            }
-            for offset, text in enumerate(lines)
-        ],
-    }
 
 
 def _model_size(model_id: str) -> float:
@@ -5815,10 +5692,18 @@ def _turn_payloads(turns: list) -> list[dict]:
     list[dict]
         Conversation turns for the page. Each includes ``timeline``
         from its authoritative conversation record, or None when absent.
+        Each evidence record also has a derived display location. This
+        label is a GUI payload field, not part of saved checkpoints.
 
     """
 
-    return [asdict(turn) for turn in turns]
+    payloads = []
+    for turn in turns:
+        payload = asdict(turn)
+        for item, record in zip(turn.evidence, payload["evidence"]):
+            record["location"] = _source_location(item)
+        payloads.append(payload)
+    return payloads
 
 
 def _path_list(value: object) -> list[str]:
@@ -6217,11 +6102,6 @@ def main() -> None:
                             command["max_file_bytes"],
                             command.get("workspace", ""),
                         )
-                    elif action == "preview_reference":
-                        engine.preview_reference(
-                            command["turn_index"],
-                            command["citation"],
-                        )
                     elif action == "ask":
                         engine.ask(
                             command["question"],
@@ -6324,8 +6204,6 @@ def main() -> None:
                         engine.save_tool_settings(
                             command["tool"], command.get("settings")
                         )
-                    elif action == "reset":
-                        engine.reset()
                     elif action == "plan_choice":
                         # Only meaningful while a plan waits; ignore late
                         # clicks after the answer finished.

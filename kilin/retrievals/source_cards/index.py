@@ -121,6 +121,9 @@ class IndexedSourceCard:
         Model responsible for the attempt, if any. Defaults to ``None``.
     generation_settings: str | None, optional
         Generation-parameter fingerprint, if any. Defaults to ``None``.
+    extraction_sha256: str | None, optional
+        Digest of the indexed PDF representation, when supplied. Separate
+        from the physical source SHA-256. Defaults to None.
 
     Notes
     -----
@@ -136,6 +139,7 @@ class IndexedSourceCard:
     validation_version: int
     generation_model_id: str | None = None
     generation_settings: str | None = None
+    extraction_sha256: str | None = None
 
     @property
     def key(self) -> CardKey:
@@ -352,6 +356,8 @@ def prepare_source_card_index(
     chunks: Sequence[Chunk],
     source_hashes: Mapping[Path, str],
     registry: SourceCardRegistry,
+    *,
+    extraction_hashes: Mapping[Path, str] | None = None,
 ) -> SourceCardIndex:
     """Admit current records only after validating provenance and kind.
 
@@ -367,6 +373,8 @@ def prepare_source_card_index(
         Source-byte digests for the current source snapshot.
     registry: SourceCardRegistry
         Trusted kind validators and their current versions.
+    extraction_hashes: Mapping[pathlib.Path, str] | None, optional
+        Current PDF representation digests. None omits the optional check.
 
     Returns
     -------
@@ -391,6 +399,10 @@ def prepare_source_card_index(
         _check_descriptor(source)
         if record.source_sha256 != source_hashes.get(source.path):
             raise ValueError("Source-card record is stale for its source.")
+        if extraction_hashes is not None and (
+            record.extraction_sha256 != extraction_hashes.get(source.path)
+        ):
+            raise ValueError("Source-card extraction identity is stale.")
         kind = registry.get(record.result.kind)
         if (
             record.schema_version != kind.schema_version
@@ -415,6 +427,7 @@ def plan_source_card_updates(
     generation_model_id: str | None = None,
     generation_settings: str | None = None,
     retry_failed: bool = False,
+    extraction_hashes: Mapping[Path, str] | None = None,
 ) -> SourceCardUpdatePlan:
     """Identify which source-card attempts can be reused incrementally.
 
@@ -439,6 +452,8 @@ def plan_source_card_updates(
         Generation settings fingerprint, or ``None``. Defaults to ``None``.
     retry_failed: bool, optional
         Force retry of failed attempts. Defaults to ``False``.
+    extraction_hashes: Mapping[pathlib.Path, str] | None, optional
+        Current PDF representation digests; None omits the optional check.
 
     Returns
     -------
@@ -476,6 +491,8 @@ def plan_source_card_updates(
         key = (path, kind_id)
         if record is None or (
             record.source_sha256 != source_hashes[path]
+            or (extraction_hashes is not None
+                and record.extraction_sha256 != extraction_hashes.get(path))
             or record.schema_version != kind.schema_version
             or record.validation_version != kind.validation_version
         ):
@@ -788,6 +805,8 @@ def _check_record(record: IndexedSourceCard) -> None:
     _check_path(record.result.path)
     _check_identifier(record.result.kind, "card kind")
     _check_hash(record.source_sha256, "Source SHA-256")
+    if record.extraction_sha256 is not None:
+        _check_hash(record.extraction_sha256, "Extraction SHA-256")
     for value in (record.schema_version, record.validation_version):
         if type(value) is not int or value < 1:
             raise ValueError("Cache versions must be positive integers.")

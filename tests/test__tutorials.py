@@ -139,6 +139,22 @@ class TestTutorials(unittest.TestCase):
                 with self.subTest(file=file.name, link=link):
                     self.assertTrue((file.parent / target).exists())
 
+    def test_ocr_tutorial_preserves_physical_page_provenance(self) -> None:
+        """Use a bundled fixture and local recognition in tutorial 60."""
+
+        notebook = json.loads((
+            TUTORIALS / "60_source_structure.ipynb"
+        ).read_text(encoding="utf-8"))
+        cells = {cell["id"]: "".join(cell["source"])
+                 for cell in notebook["cells"]}
+        extraction = cells["ocr-page-extraction"]
+        self.assertIn('pdf_ocr_mode="auto"', extraction)
+        self.assertIn("pdf_file.pdf_pages", extraction)
+        self.assertIn("chunk.pdf_extraction", cells["ocr-page-chunks"])
+        fixture = (ROOT / "tests/kilin/sources/extensions/fixtures"
+                   / "ocr_mixed.pdf")
+        self.assertTrue(fixture.is_file())
+
     def test_source_card_tutorial_is_offline_and_provenance_based(
         self,
     ) -> None:
@@ -403,7 +419,10 @@ class TestTutorials(unittest.TestCase):
             self.assertEqual([turn["evidence"] for turn in state["turns"]],
                              [[], []])
             self.assertEqual(len(namespace["index"].records), 3)
-            self.assertFalse(namespace["embedding"].queries)
+            # Only ordinary semantic retrieval should embed a query.
+            self.assertEqual(namespace["embedding"].queries, [
+                "How could we use optical tweezers?",
+            ])
             self.assertTrue(all(
                 len(record.origins) == 1
                 for record in namespace["index"].records
