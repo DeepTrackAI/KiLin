@@ -169,6 +169,7 @@
             <button id="source-org-open" class="secondary" type="button" disabled>Organize sources…</button>
             <p id="source-org-workspace-status" class="hint" role="status"></p>
           </div>
+          <p id="source-read-warning" class="hint hidden" role="status"></p>
           <p id="pdf-ocr-warning" class="hint hidden" role="status"></p>
           <button id="pdf-ocr-open-details" class="secondary hidden" type="button">View PDF diagnostics</button>
           <div id="workspace-tree" class="file-tree"></div>
@@ -407,7 +408,7 @@
                 <label for="memory-answers" data-settings-key="project_behavior.memory.answers">Index answers
                   <select id="memory-answers"><option value="none">None</option><option value="selected">Saved or liked only</option><option value="all">All eligible answers</option></select>
                 </label>
-                <label for="memory-max-hits" data-settings-key="project_behavior.memory.max_hits">Maximum memory hits
+                <label for="memory-max-hits" data-settings-key="project_behavior.memory.max_hits">Maximum memory turns
                   <input id="memory-max-hits" type="number" min="1" step="1">
                 </label>
                 <label for="memory-max-tokens" data-settings-key="project_behavior.memory.max_tokens">Memory token budget

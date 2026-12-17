@@ -825,6 +825,63 @@ class TestLiveSourceScope(unittest.TestCase):
             self.retrieve(self.view(self.a, policy=SourcePolicy("raw")))
         self.session.embedding_session.embed_query.assert_not_called()
 
+    def test_removed_prefix_does_not_block_named_current_sources(self):
+        """A removed shorter filename must not poison a current report."""
+
+        old = Path("Hum_Castro.pdf")
+        current = Path("Hum_Castro.pdf.pdf")
+        criteria = Path("Review instructions, VR-BUL-call3.docx")
+        for path in (old, current, criteria):
+            self.texts[path] = "test document"
+            (self.project.source / path).write_text(
+                self.texts[path], encoding="utf-8",
+            )
+        self.edit(*(kilin.RoleEdit(path.as_posix(), "primary")
+                    for path in (old, current, criteria)))
+
+        # Reconcile a removed source exactly as in the saved workspace.
+        (self.project.source / old).unlink()
+        del self.texts[old]
+        self.edit()
+        self.session.chunks.extend(
+            chunk(f"report-{number}", self.texts[path],
+                  path=path.as_posix())
+            for number, path in enumerate((current, criteria))
+        )
+        self.refresh_state()
+        inspection = kilin.inspect_source_manifest(self.project)
+        self.assertIn(old.as_posix(),
+                      {item.path for item in inspection.inactive_files})
+        intent = replace(_intent(), retrieval_strategy="source_first",
+                         related_evidence=("supplement_to",),
+                         related_lookup=("bibliography_for",))
+        question = (
+            "Using the report generation intent, evaluate and contrast "
+            "the candidates in Hum_Castro.pdf.pdf, based on the criteria "
+            "in Review instructions, VR-BUL-call3.docx. Present it as a "
+            "table and use a broad range of grades, but always being fair "
+            "in the comparison. Use also half-grades as you see fit."
+        )
+        with patch.object(self.session, "_ask_router") as router:
+            view = self.session._ordinary_source_view(
+                ToolRequest(question, question), intent,
+                compare=True, route_scope=True,
+            )
+        router.assert_not_called()
+        self.assertEqual(view.operation.scope.mode, "restricted")
+        self.assertEqual(set(view.operation.scope.paths), {current, criteria})
+        self.assertEqual(set(view.evidence), {current, criteria})
+        for unavailable in (
+            "Read Hum_Castro.pdf.",
+            "Compare Hum_Castro.pdf.pdf with Hum_Castro.pdf.",
+        ):
+            with self.subTest(question=unavailable):
+                with self.assertRaisesRegex(SourceViewConflict,
+                                            "no longer selected"):
+                    self.session._ordinary_source_view(
+                        ToolRequest(unavailable, unavailable), intent,
+                    )
+
     def test_removed_known_target_never_becomes_project_search(self):
         (self.project.source / self.a).unlink()
         self.session.chunks = self.session.chunks[1:]

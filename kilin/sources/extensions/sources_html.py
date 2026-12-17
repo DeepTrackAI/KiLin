@@ -70,6 +70,7 @@ from typing import Final
 
 from kilin.sources.extensions import sources_md
 from kilin.sources.sources import (
+    _SourceContentError,
     SourceFile,
     SourceUnit,
     _source_unit,
@@ -399,7 +400,7 @@ def _decode(data: bytes, relative_path: Path) -> str:
             return data.decode(declared.group(1).decode("ascii"))
         except (LookupError, UnicodeDecodeError):
             pass
-    raise ValueError(
+    raise _SourceContentError(
         f"Selected file is not UTF-8 text: {relative_path.as_posix()}"
     )
 

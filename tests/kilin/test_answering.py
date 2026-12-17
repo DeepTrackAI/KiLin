@@ -2221,7 +2221,7 @@ class TestHistory(unittest.TestCase):
             answering.history_messages(turns, [1]),
             [
                 {"role": USER_ROLE, "content": "What is fit?"},
-                {"role": ASSISTANT_ROLE, "content": "It trains [source]."},
+                {"role": ASSISTANT_ROLE, "content": "It trains."},
             ],
         )
 
@@ -2241,7 +2241,7 @@ class TestHistory(unittest.TestCase):
         self.assertEqual(answering.history_messages(turns, []), [])
 
     def test_history_neutralizes_multiple_citation_formats(self) -> None:
-        """Replace numbered groups without changing unrelated brackets."""
+        """Remove historical groups without changing unrelated brackets."""
 
         turns = [
             _turn("Q", "Result [1, 2] and [3] with [source] and [abc].")
@@ -2249,8 +2249,37 @@ class TestHistory(unittest.TestCase):
         messages = answering.history_messages(turns, [1])
         self.assertEqual(
             messages[-1]["content"],
-            "Result [source] and [source] with [source] and [abc].",
+            "Result and with and [abc].",
         )
+        self.assertEqual(
+            turns[0].answer,
+            "Result [1, 2] and [3] with [source] and [abc].",
+        )
+
+    def test_history_does_not_remove_user_citation_references(self) -> None:
+        """Keep the original question and the saved evidence unchanged."""
+
+        turn = _turn("What is [1]?", "It trains [1].")
+        evidence = turn.evidence
+        messages = answering.history_messages([turn], [1])
+        self.assertEqual(messages[0]["content"], "What is [1]?")
+        self.assertEqual(messages[1]["content"], "It trains.")
+        self.assertEqual(turn.answer, "It trains [1].")
+        self.assertEqual(turn.evidence, evidence)
+
+    def test_router_summary_drops_historical_citation_labels(self) -> None:
+        """Do not prime the router with saved or newly generated labels."""
+
+        turn = _turn("Q", "Result [1].")
+        representation = answering.turn_representation(
+            turn, 1, summary="Result [source]."
+        )
+        self.assertEqual(representation["summary"], "Result.")
+        saved = {**representation, "summary": "Result [source]."}
+        self.assertTrue(answering._representation_line(saved).endswith(
+            "A: Result."
+        ))
+        self.assertEqual(saved["summary"], "Result [source].")
 
     def test_representation_lists_cited_sources_and_first_sentence(
         self,

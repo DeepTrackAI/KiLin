@@ -356,6 +356,9 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         history = session.chat_session.restore_history.call_args.args[0]
         self.assertEqual([message["role"] for message in history],
                          ["system", "user", "assistant"])
+        self.assertEqual(history[-1]["content"], "Prior answer")
+        self.assertIn("not documentary evidence", history[0]["content"])
+        self.assertEqual(session.turns[0].answer, "Prior answer [1]")
         self.assertEqual(mocks.retrieve.call_count, 1)
 
     def test_search_uses_document_scope_candidates(self) -> None:
@@ -601,9 +604,33 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         )
         session.chat_session.reply.assert_called_once()
 
+    def test_unresolved_citation_placeholders_are_flagged(self) -> None:
+        """Diagnose placeholders without changing the saved or live answer."""
+
+        answer = (
+            "Supported [1]. Unknown [source] and [SRC]. "
+            "Literal `array[source]`."
+        )
+        for mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_NONE):
+            with self.subTest(mode=mode):
+                session = _session()
+                session.chat_session.reply.return_value = answer
+                with _answer_patches(session, _intent(mode)):
+                    self.assertEqual(
+                        session.ask("Question", use_router=False), answer
+                    )
+                turn = session.turns[-1]
+                self.assertEqual(turn.answer, answer)
+                self.assertEqual(
+                    turn.parameters["unresolved_citation_placeholders"], 2
+                )
+                session.chat_session.reply.assert_called_once()
+
     def test_valid_and_missing_citations_need_no_metadata(self) -> None:
         """Do not add warnings when the answer cites only its evidence."""
-        for answer in ("Supported [1]", "No numbered citations"):
+        for answer in (
+            "Supported [1]", "No numbered citations", "Literal `[source]`",
+        ):
             with self.subTest(answer=answer):
                 session = _session()
                 session.chat_session.reply.return_value = answer
@@ -611,6 +638,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                     session.ask("Question", use_router=False)
                 self.assertNotIn(
                     "invalid_citations", session.turns[-1].parameters
+                )
+                self.assertNotIn(
+                    "unresolved_citation_placeholders",
+                    session.turns[-1].parameters,
                 )
 
     def test_tool_citations_are_checked_against_tool_evidence(self) -> None:
@@ -626,6 +657,24 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(
             session.turns[-1].parameters["invalid_citations"], [99]
         )
+
+    def test_tool_placeholders_are_flagged_without_rewriting(self) -> None:
+        """Apply the same placeholder diagnostic to tool-written answers."""
+
+        session = _session()
+        intent = _intent(tool=ToolUse("test_tool", {}))
+        answer = "Tool result [2] [source]"
+        with _answer_patches(session, intent) as mocks:
+            mocks.run.return_value = ToolResult(
+                answer, (asdict(_evidence(2)),), {"name": "test_tool"},
+            )
+            self.assertEqual(
+                session.ask("Question", use_router=False), answer
+            )
+        turn = session.turns[-1]
+        self.assertEqual(turn.answer, answer)
+        self.assertEqual(turn.parameters["unresolved_citation_placeholders"],
+                         1)
 
     def test_generation_settings_and_finish_reason_are_recorded(self) -> None:
         """Persist effective generation settings and valid finish reasons."""

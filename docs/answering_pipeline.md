@@ -535,9 +535,18 @@ labelled `*_summary_partial.md` files with placeholders for unfinished
 sections. Failed placeholders are never fed into later writing prompts.
 Surviving sections are checked after document-wide trimming. Partial drafts
 have `valid=false`, receive no PDF, and do not replace complete reports.
-When no usable notes or sections survive, no report is published. Ordinary
-reports with failed validation and no recoverable item failures still fail
-strictly; unrelated invalid output is not promoted to a complete report.
+When no usable notes or sections survive, no report is published. An
+otherwise complete single-document report with complete reading coverage
+may be saved after explicit user approval as `*_summary_with_warnings.md`,
+with a PDF if the writer is available. Approvable warnings are template
+length violations and explicitly marked unavailable reference sections,
+provided at least one notes-based section survives when references are
+unavailable. The omission is not a completed section, a bibliographic
+entry or evidence of absence. The report itself records the warnings and
+its summary retains `status="partial"`, `valid=false` and
+`validation_override=true`. Without approval or with structural or model
+completion failures, invalid citations or incomplete reading, this separate
+approval path cannot publish the report.
 
 Schema repair is separate from completion recovery; a completion-failed
 classification batch is not sent through schema repair. Backend and
@@ -556,11 +565,23 @@ thinking calls terminated by the output limit.
 Prose citations such as `[source 3]` are normalized to `[3]` in streamed
 and saved answers without rewriting inline or fenced Markdown code examples.
 After output normalization, `_invalid_citations()` checks whether cited
-numeric identifiers correspond to supplied evidence. Invalid references are recorded
-in turn parameters. This is a **diagnostic**, not semantic verification of
-scientific claims, and it does not trigger a second generation attempt or
-auto-correction of the text. An answer may contain unsupported or mistaken
-claims even if all citation indices resolve.
+numeric identifiers correspond to supplied evidence. Invalid references are
+recorded in turn parameters. Bare prose placeholders such as `[source]`,
+`[sources]` and `[src]` are counted separately in
+`unresolved_citation_placeholders` when present. The placeholder check
+excludes ordinary Markdown code and links, including escaped brackets.
+These are **diagnostics**, not semantic verification of scientific claims;
+neither triggers another generation or auto-correction of the text.
+An answer may contain unsupported claims even if all citation IDs resolve.
+
+Historical assistant messages, including retrieved memories and router
+summaries, enter model context without turn-local prose citation labels.
+No neutral citation placeholder is inserted. Literal code and common
+Markdown links remain intact, and user questions, saved answers and their
+evidence are not edited. Only verified evidence reused in the current
+answer receives current citation numbers. Plain bracketed numbers in prose
+are interpreted as citation syntax; use code spans or escaped brackets
+for literal numeric expressions.
 
 To prevent the most common invalid citation, the evidence prompt names the
 valid evidence numbers and says that bracketed numbers inside the evidence

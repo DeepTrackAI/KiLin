@@ -843,6 +843,7 @@ button.effort-title { display: flex; align-items: center; justify-content: cente
 .readiness-status { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; }
 .readiness-status.ready { color: var(--control-strong); }
 
+.tool-choice .tool-plan-summary { white-space: pre-line; overflow-wrap: anywhere; }
 .tool-choice-options { display: grid; gap: 6px; }
 .tool-choice-options button { padding: 8px 12px; border-radius: 8px; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .tool-choice-options .tool-choice-cancel { justify-self: start; }

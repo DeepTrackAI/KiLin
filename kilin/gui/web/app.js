@@ -61,6 +61,7 @@ const collapsedWorkspaceFolders = new Set();
 // Paths shown in the workspace tree, to warn before replacing files.
 let workspacePaths = new Set();
 let skippedSourceFormats = new Set();
+let sourceReadFailures = [];
 // Local-resource status and diagnostics from the accepted index generation.
 let pdfOcrStatus = { available: false, selected_pdf_count: 0, diagnostics: [] };
 // The user's last show/hide choice for the side panels; null before any.
@@ -750,11 +751,67 @@ function projectFileTypes() {
  */
 function previewSources() {
   if (bridge && profile && selectedSources.length) {
+    clearError();
     setBusy(true, "Scanning selected sources…");
     bridge.previewSources(
       JSON.stringify(selectedSources), JSON.stringify(projectFileTypes()),
       Number(byId("max-file-bytes").value), "",
     );
+  }
+}
+
+/**
+ * Discard only failed or unvalidated roots after a source preview.
+ *
+ * @param failed Backend failure rows indexed by the requested selection.
+ * @param rejected Whether the complete preview was rejected.
+ */
+function discardFailedPreview(failed, rejected = false) {
+  const indices = new Set(failed.map((item) => item.index));
+  for (let index = selectedSources.length - 1; index >= 0; index--) {
+    const path = selectedSources[index];
+    if (!indices.has(index) && (!rejected || previewRoots.has(path))) continue;
+    selectedSources.splice(index, 1);
+    previewRoots.delete(path);
+    previewSkipped.delete(path);
+    checkedFiles.delete(path);
+  }
+}
+
+/**
+ * Accept a successful or partial source preview without losing old checks.
+ *
+ * @param data The preview event containing ordered roots and failures.
+ */
+function receiveSourcePreview(data) {
+  const failed = data.failed_sources || [];
+  discardFailedPreview(failed);
+  data.roots.forEach((root, index) => {
+    const original = selectedSources[index];
+    const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
+    selectedSources[index] = root.path;
+    if (original !== root.path) {
+      previewRoots.delete(original);
+      previewSkipped.delete(original);
+      checkedFiles.delete(original);
+    }
+    previewRoots.set(root.path, root.files);
+    previewSkipped.set(root.path, root.skipped || []);
+    const offered = [
+      ...root.files,
+      ...(root.skipped || []).filter((item) => isOversizedSkippedFile(item)).map((item) => item.path),
+    ];
+    checkedFiles.set(
+      root.path,
+      previous ? new Set(offered.filter((file) => previous.has(file))) : new Set(root.files),
+    );
+  });
+  renderPreview();
+  setBusy(false);
+  if (failed.length) {
+    showError("Could not inspect selected sources: " + failed.map((item) => `${item.path}: ${item.message}`).join("; "));
+  } else {
+    clearError();
   }
 }
 
@@ -3759,16 +3816,15 @@ function newProjectAnswerSettings() {
 /**
  * Tell whether the workspace tree shows a file.
  *
- * The core keeps a lock file next to each open conversation, so that only
- * one window writes it, and macOS adds .DS_Store files to folders it shows
- * in Finder. Neither is the user's file, so both are hidden.
+ * Hide dot-prefixed files and directories, including all their descendants.
+ * Conversation lock files under logs/ are also hidden, even if not
+ * dot-prefixed. The backend inventory is not changed.
  *
- * @param path Workspace-relative file path reported by the backend.
- * @returns False for a conversation lock under logs/ or a .DS_Store file,
- *   true otherwise.
+ * @param path Workspace-relative file or directory path from the backend.
+ * @returns True for a visible workspace entry, false otherwise.
  */
 function shownInWorkspace(path) {
-  if (path.split("/").pop() === ".DS_Store") return false;
+  if (path.split("/").some((part) => part.startsWith("."))) return false;
   return !(path.startsWith("logs/") && path.endsWith(".json.lock"));
 }
 
@@ -3781,11 +3837,21 @@ function renderWorkspace(paths) {
   workspacePaths = new Set(paths);
   const host = byId("workspace-tree");
   host.replaceChildren();
-  // The core lists every file; the tree leaves out conversation locks.
+  // Keep the full inventory for file operations; filter only the tree.
   const root = fileTree(paths.filter(shownInWorkspace));
   const reasons = Object.fromEntries([...skippedSourceFormats].map(
     (path) => [`sources/${path}`, "Not indexed · unsupported source format"],
   ));
+  const failures = typeof sourceReadFailures === "undefined" ? [] : sourceReadFailures;
+  for (const failure of failures) {
+    reasons[`sources/${failure.path}`] = `Not indexed · ${failure.message}`;
+  }
+  if (typeof sourceReadFailures !== "undefined") {
+    const unavailable = byId("source-read-warning");
+    unavailable.classList.toggle("hidden", !failures.length);
+    unavailable.textContent = failures.length
+      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Refresh sources after correcting the files.` : "";
+  }
   const diagnostics = (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []).filter((page) => page.severity !== "info");
   const environment = pdfOcrStatus.environment_diagnostics || [];
   const missing = pdfOcrStatus.missing_cache_count || 0;
@@ -4561,6 +4627,7 @@ function sourceAddReason(file) {
   if (file.reason_code === selectionReasonCodes?.FILE_TOO_LARGE) return "Too large";
   if (file.reason_code === selectionReasonCodes?.EMPTY_FILE) return "Empty file";
   if (file.reason_code === selectionReasonCodes?.UNSUPPORTED_SOURCE_FORMAT) return "Unsupported source format";
+  if (file.reason_code === selectionReasonCodes?.INSPECTION_FAILED) return file.reason || "Cannot access source";
   return "File type not included";
 }
 
@@ -5506,8 +5573,8 @@ function mathNode(tex, source, display) {
  * Render model text as Markdown using DOM nodes only, never HTML parsing.
  *
  * Supports headings, paragraphs, bullet and numbered lists, block quotes,
- * fenced code, rules, tables, and inline bold, italics, and code. Plain
- * text simply becomes paragraphs.
+ * fenced code, rules, tables, and inline bold, italics, code and explicit
+ * line breaks. Plain text simply becomes paragraphs.
  *
  * @param host Element that receives the blocks.
  * @param text Model output without thinking text.
@@ -5649,8 +5716,8 @@ function renderMarkdown(host, text, linkCitation = null) {
 // external https links such as [text](https://…), citation markers such as
 // [1] or [2, 3], and maths: $$…$$, \(…\), or $…$ with no space just inside,
 // so prices such as "$5 and $10" stay text. Groups: 1 code, 2 bold,
-// 3 italics, 4 link, 5 citation, 6 maths.
-const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))/g;
+// 3 italics, 4 link, 5 citation, 6 maths, 7 explicit line break.
+const MARKDOWN_INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|((?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|(?<![\w_])_[^_\s][^_\n]*_(?![\w_]))|(\[[^\]\n]{1,100}\]\(https:\/\/[^\s)\n]+\))|(\[\d+(?:\s*,\s*\d+)*\])|(\$\$[^$]+?\$\$|\\\(.+?\\\)|(?<![\\\w$])\$(?![\s$])[^$\n]*?[^\s\\$]\$(?![\w$])|(?<![\\\w$])\$[^\s$\\]\$(?![\w$]))|((?<!\\)<[bB][rR][ \t]*\/?>)/g;
 
 /**
  * Render escaped inline Markdown and optionally link evidence citations.
@@ -5703,6 +5770,9 @@ function appendInlineMarkdown(element, text, linkCitation) {
       } else {
         element.append(match[4]);
       }
+    } else if (match[7]) {
+      // Recognize only the attribute-free break tag, never arbitrary HTML.
+      element.append(before, document.createElement("br"));
     } else {
       const link = linkCitation ? linkCitation(match[5]) : null;
       // A linked citation sits right after its claim.
@@ -7908,27 +7978,7 @@ function onEvent(raw) {
     byId("activity-text").textContent = "Conversation removed. Preserving its trace and opening the next chat…";
     byId("activity-detail").textContent = "The archived trace remains in logs/traces/.deleted/.";
   } else if (data.event === "preview") {
-    data.roots.forEach((root, index) => {
-      const original = selectedSources[index];
-      const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
-      selectedSources[index] = root.path;
-      if (original !== root.path) {
-        previewRoots.delete(original);
-        checkedFiles.delete(original);
-      }
-      previewRoots.set(root.path, root.files);
-      previewSkipped.set(root.path, root.skipped || []);
-      const offered = [
-        ...root.files,
-        ...(root.skipped || []).filter((item) => isOversizedSkippedFile(item)).map((item) => item.path),
-      ];
-      checkedFiles.set(
-        root.path,
-        previous ? new Set(offered.filter((file) => previous.has(file))) : new Set(root.files),
-      );
-    });
-    renderPreview();
-    setBusy(false);
+    receiveSourcePreview(data);
   } else if (data.event === "status") {
     setBusy(true, data.message);
   } else if (data.event === "answer_delta") {
@@ -8128,6 +8178,7 @@ function onEvent(raw) {
     showProjectSettings();
     if (bridge) bridge.listSavedProjects("");
     skippedSourceFormats = new Set(data.skipped_source_formats || []);
+    sourceReadFailures = data.source_read_failures || [];
     renderWorkspace(data.workspace_files);
     // Open by default, unless the user closed the panel.
     showWorkspace(sidePanelChoice ?? true);
@@ -8218,7 +8269,16 @@ function onEvent(raw) {
   } else if (data.event === "folder_changed") {
     renderWorkspace(data.workspace_files);
     setBusy(false);
+  } else if (data.event === "sources_synchronized") {
+    if (data.project !== openProjectPath) return;
+    skippedSourceFormats = new Set(data.skipped_source_formats || []);
+    sourceReadFailures = data.source_read_failures || [];
+    renderWorkspace(data.workspace_files);
   } else if (data.event === "answered") {
+    if (data.skipped_source_formats) {
+      skippedSourceFormats = new Set(data.skipped_source_formats);
+    }
+    if (data.source_read_failures) sourceReadFailures = data.source_read_failures;
     if (data.usage) usageTotals = data.usage;
     completeAfterAnswerStages(data.turn);
     renderUsage();
@@ -8393,6 +8453,16 @@ function onEvent(raw) {
       }
     });
   } else if (data.event === "error") {
+    if (data.source_import_warning) {
+      // The opened event already published the usable index.
+      error.textContent = data.message;
+      error.classList.remove("hidden");
+      return;
+    }
+    if (data.source_preview_failed) {
+      discardFailedPreview(data.failed_sources || [], true);
+      renderPreview();
+    }
     // A transport failure may not have a correlated plugin reply. Do not
     // retry a mutation; allow an explicit inventory refresh instead.
     if (globalThis.kilinPluginPanel?.request) globalThis.kilinPluginPanel.interrupted(false);

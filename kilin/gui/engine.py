@@ -155,6 +155,7 @@ from kilin.gui.model_catalog import (
     thinking_switches,
 )
 from kilin import RAGSession, prepare_sources_workspace
+from kilin._source_sync import SourceSnapshot
 from kilin.workspace import (
     _source_records,
     add_project_sources,
@@ -213,7 +214,9 @@ from kilin.project import (
     open_project,
 )
 from kilin.project_layout import validate_project_sources
-from kilin.repository import DEFAULT_EXTENSIONS, scan_repository
+from kilin.repository import (
+    DEFAULT_EXTENSIONS, _source_access_error, scan_repository,
+)
 from kilin.repository_reason_codes import (
     SELECTION_REASON_CODES,
     SELECTION_REASON_EMPTY_FILE,
@@ -1984,80 +1987,97 @@ class ChatEngine:
 
         """
 
+        failed = []
         try:
             roots = []
             allowed_extensions = tuple(dict.fromkeys(extensions))
             destination = _workspace_path(sources, self.sandbox, workspace)
-            for value in sources:
-                original = Path(value).expanduser()
-                if original.is_symlink():
-                    raise ValueError(f"Do not add a symbolic link: {original}")
-                source = original.resolve(strict=True)
-                if source.is_file():
-                    size = source.stat().st_size
-                    if size == 0:
-                        reason = "empty file"
-                        reason_code = SELECTION_REASON_EMPTY_FILE
-                    elif size > max_file_bytes:
-                        reason = "larger than the file-size limit"
-                        reason_code = SELECTION_REASON_FILE_TOO_LARGE
-                    else:
-                        reason = _unsupported_format_reason(source)
-                        reason_code = (
-                            SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
-                            if reason is not None else None
-                        )
-                    files = [] if reason else [source.name]
-                    skipped = (
-                        []
-                        if reason is None
-                        else [
-                            {
-                                "path": source.name,
-                                "reason": reason,
-                                "reason_code": reason_code,
-                                "size_bytes": size,
-                            }
-                        ]
-                    )
-                else:
-                    exclusions = (
-                        (destination.relative_to(source).as_posix(),)
-                        if destination.is_relative_to(source)
-                        else ()
-                    )
-                    report = scan_repository(
-                        source,
-                        extensions=allowed_extensions,
-                        max_file_bytes=max_file_bytes,
-                        exclude_paths=exclusions,
-                    )
-                    if not report["complete"]:
+            for index, value in enumerate(sources):
+                try:
+                    original = Path(value).expanduser()
+                    if original.is_symlink():
                         raise ValueError(
-                            f"Could not scan every file in {source}"
+                            f"Do not add a symbolic link: {original}"
                         )
-                    report = _filter_source_formats(report)
-                    files = report["selected_files"]
-                    skipped = [
-                        {
-                            "path": row["path"],
-                            "reason": row["reason"],
-                            "reason_code": row["reason_code"],
-                            "size_bytes": row["size_bytes"],
-                        }
-                        for row in report["entries"]
-                        if row["kind"] == "file"
-                        and row["status"] != "selected"
-                    ]
-                roots.append(
-                    {"path": str(source), "files": files, "skipped": skipped}
-                )
-            self._send("preview", roots=roots)
+                    source = original.resolve(strict=True)
+                    if source.is_file():
+                        size = source.stat().st_size
+                        if size == 0:
+                            reason = "empty file"
+                            reason_code = SELECTION_REASON_EMPTY_FILE
+                        elif size > max_file_bytes:
+                            reason = "larger than the file-size limit"
+                            reason_code = SELECTION_REASON_FILE_TOO_LARGE
+                        else:
+                            with source.open("rb") as stream:
+                                stream.read(1)
+                            reason = _unsupported_format_reason(source)
+                            reason_code = (
+                                SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT
+                                if reason is not None else None
+                            )
+                        files = [] if reason else [source.name]
+                        skipped = (
+                            []
+                            if reason is None
+                            else [
+                                {
+                                    "path": source.name,
+                                    "reason": reason,
+                                    "reason_code": reason_code,
+                                    "size_bytes": size,
+                                }
+                            ]
+                        )
+                    else:
+                        exclusions = (
+                            (destination.relative_to(source).as_posix(),)
+                            if destination.is_relative_to(source)
+                            else ()
+                        )
+                        report = scan_repository(
+                            source,
+                            extensions=allowed_extensions,
+                            max_file_bytes=max_file_bytes,
+                            exclude_paths=exclusions,
+                        )
+                        if not report["complete"]:
+                            raise ValueError(
+                                f"Could not scan every file in {source}"
+                            )
+                        report = _filter_source_formats(report)
+                        files = report["selected_files"]
+                        skipped = [
+                            {
+                                "path": row["path"],
+                                "reason": row["reason"],
+                                "reason_code": row["reason_code"],
+                                "size_bytes": row["size_bytes"],
+                            }
+                            for row in report["entries"]
+                            if row["kind"] == "file"
+                            and row["status"] != "selected"
+                        ]
+                    roots.append(
+                        {"path": str(source), "files": files,
+                         "skipped": skipped}
+                    )
+                except OSError as error:
+                    if not _source_access_error(error):
+                        raise
+                    failed.append({"index": index, "path": value,
+                                   "message": str(error)})
+            if failed and not roots:
+                raise ValueError(failed[0]["message"])
+            self._send("preview", roots=roots, **(
+                {"failed_sources": failed} if failed else {}
+            ))
         except Exception as error:
             self._report_error(
                 "gui.source_preview.failed",
                 error,
                 f"Could not inspect the selected files: {error}",
+                source_preview_failed=True, failed_sources=failed,
             )
 
     def open_project(
@@ -2449,6 +2469,9 @@ class ChatEngine:
             index_status=session.index_status,
             skipped_source_formats=list(getattr(
                 session, "skipped_source_formats", (),
+            )),
+            source_read_failures=list(getattr(
+                session, "source_read_failures", (),
             )),
             turns=_turn_payloads(session.turns),
             workspace_files=list_project_files(project),
@@ -3638,7 +3661,9 @@ class ChatEngine:
                 )
             ):
                 raise ValueError("Choose source files or folders.")
-            plan = preview_project_sources(project, sources)
+            plan = preview_project_sources(
+                project, sources, _skip_unreadable=True,
+            )
             changes = {"added": [], "changed": [], "deleted": [], "edited": []}
             existing = [
                 item["name"] for item in plan["add"]
@@ -3661,7 +3686,8 @@ class ChatEngine:
                 }
             self._send(
                 "sources_checked",
-                sources=sources,
+                sources=[path for path in sources
+                         if path not in plan.get("unreadable", ())],
                 add=plan["add"],
                 files=plan["files"],
                 skipped_folders=[Path(path).name for path in plan["skipped"]],
@@ -3742,7 +3768,9 @@ class ChatEngine:
             # A folder without a single file of the project's types cannot
             # be copied, and a source already in the project changes only
             # through the user's choices; the check told the user both.
-            plan = preview_project_sources(project, sources)
+            plan = preview_project_sources(
+                project, sources, _skip_unreadable=selected_files is None,
+            )
             new = [
                 value
                 for value, item in zip(plan["sources"], plan["add"])
@@ -3775,6 +3803,15 @@ class ChatEngine:
                 self._announce_project(
                     self.session.project, self.active_conversation
                 )
+            if plan.get("unreadable"):
+                self._send(
+                    "error", source_import_warning=True,
+                    message="Some selected sources could not be added: "
+                    + "; ".join(
+                        f"{row['path']}: {row['reason']}"
+                        for row in plan["files"] if "reason" in row
+                    ),
+                )
             self.project_trace.emit(
                 "gui.sources.add.completed", component="gui_engine",
                 data={"new_sources": new, "decisions": decisions},
@@ -3785,8 +3822,12 @@ class ChatEngine:
             if root is not None and self.session is not None:
                 try:
                     self._refresh_sources(open_project(root))
-                except Exception:
-                    pass
+                except Exception as recovery_error:
+                    error.add_note(
+                        f"Index recovery failed: {recovery_error}"
+                    )
+                    # No old index may remain active after failed recovery.
+                    self.close()
             if root is not None and self.session is None:
                 try:
                     self._reopen_project_conversation(
@@ -4244,6 +4285,52 @@ class ChatEngine:
                 "gui.question.request", component="gui_engine",
                 data=requested,
             ):
+                self._answer_stop.clear()
+                self._answering = True
+                observer = None
+                if isinstance(getattr(self.session, "_source_snapshot", None),
+                              SourceSnapshot):
+                    publish = self._organization_observer(
+                        self.session.project, "automatic",
+                    )
+
+                    def observer(result: SourceLifecycleResult) -> None:
+                        """Notify only meaningful semantic outcomes.
+
+                        Parameters
+                        ----------
+                        result: SourceLifecycleResult
+                            Outcome of source organization reconciliation.
+
+                        """
+                        if (result.changed or result.error
+                                or result.trace_error):
+                            publish(result)
+
+                    outcome = self.session.ensure_sources_current(
+                        on_organization=observer,
+                    )
+                    if outcome is not None:
+                        self._send(
+                            "status", message="Project sources synchronized."
+                        )
+                        self._send(
+                            "sources_synchronized",
+                            project=str(self.session.project.root),
+                            index_status=self.session.index_status,
+                            changes=self.session.source_changes,
+                            skipped_source_formats=list(
+                                self.session.skipped_source_formats
+                            ),
+                            source_read_failures=list(
+                                self.session.source_read_failures
+                            ),
+                            workspace_files=list_project_files(
+                                self.session.project
+                            ),
+                        )
+                if self._answer_stop.is_set():
+                    raise GenerationCancelled("Stopped by the user.")
                 # Answer settings belong to the project; every chat uses them.
                 self._save_answer_settings(generation_settings)
                 self._use_project_answer_settings()
@@ -4321,9 +4408,9 @@ class ChatEngine:
                     options["choice_callback"] = self._choose_option
                 # Reports such as research briefings also get a one-page PDF.
                 options["pdf_writer"] = write_report_pdf
+                if observer is not None:
+                    options["on_organization"] = observer
                 options["stop_requested"] = self._answer_stop.is_set
-                self._answer_stop.clear()
-                self._answering = True
                 try:
                     with self._live_usage():
                         self.session.ask(question, **options)
@@ -4368,8 +4455,18 @@ class ChatEngine:
                     turn=_turn_payloads(self.session.turns[-1:])[0],
                     usage=self._usage_totals(),
                     workspace_files=list_project_files(self.session.project),
+                    **({
+                        "skipped_source_formats": list(
+                            self.session.skipped_source_formats
+                        ),
+                        "source_read_failures": list(
+                            self.session.source_read_failures
+                        ),
+                    } if observer is not None else {}),
                 )
         except GenerationCancelled:
+            self._answering = False
+            self._answer_stop.clear()
             # Stop: no turn is saved, and models and project stay loaded.
             self.active_trace.emit(
                 "gui.answer.cancelled",
@@ -4384,6 +4481,8 @@ class ChatEngine:
             self._send("answer_cancelled", usage=self._usage_totals())
             return
         except Exception as error:
+            self._answering = False
+            self._answer_stop.clear()
             try:
                 self.project_trace.flush()
             except Exception as trace_error:

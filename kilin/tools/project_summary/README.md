@@ -296,10 +296,14 @@ other documents continue.
   `physical_locations` records its representative page/section, line range
   and notebook cell. Reduction and repair use only the original passages
   supplied in successful map calls, not unread passages from that file.
-- **The headline**, when the template asks for one, in one call; a
-  headline over its limit is asked for again, shorter, and if still too
-  long cut at a word, without a final "and" or "of". Citations are
-  removed from it.
+- **The headline**, when the template asks for one, is checked immediately
+  after each call. The shared headline helper performs at most
+  `REPAIR_ATTEMPTS` targeted rewrites. If the shortest usable headline
+  is still too long, the existing word-boundary fallback is applied
+  without a final "and" or "of". If no whole word fits, the original
+  headline remains and the final Check list reports its length violation.
+  Numbered citations are removed from headlines. The existing publication
+  policy for explicitly partial project reports is unchanged.
 
 ## Defaults (`defaults.json`)
 
@@ -321,8 +325,8 @@ settings. See the [configuration policy](../../../docs/configuration.md#tool-con
 - `RELATED_EVIDENCE` (default `[]`): accepted evidence relation IDs to
   expand. Empty lists preserve anchor-only reading unless an explicit
   role filter or relationship is configured.
-- `REPAIR_ATTEMPTS` (default `2`): rewrites of a section outside its
-  limits or with a citation problem (0-4).
+- `REPAIR_ATTEMPTS` (default `2`): rewrites per nonconforming headline
+  or section outside its limits or with a citation problem (0-4).
 - `CONFIRMATION` (default `"when_large"`): `always`, `when_large` or
   `never`.
 - `LARGE_BATCHES` (default `10`): with `when_large`, plans with more model

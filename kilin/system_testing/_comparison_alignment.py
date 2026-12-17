@@ -261,7 +261,8 @@ def _overrides(first: dict, second: dict, explicit_key: str,
 
 def _same_request(before: TimelineOperation, after: TimelineOperation,
                   conversations: dict[str, str],
-                  turns: dict[str, str]) -> None:
+                  turns: dict[str, str], *,
+                  diagnostic_interaction: bool = False) -> None:
     """Verify command inputs modulo mapped IDs and inherited settings.
 
     Parameters
@@ -274,6 +275,8 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
         Established conversation map.
     turns: dict[str, str]
         Established turn map.
+    diagnostic_interaction: bool, optional
+        Allow a documented change to this question's semantic responses.
 
     """
     kind = before.kind
@@ -309,8 +312,9 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
         _check(_overrides(first, second, "explicit_generation_settings",
                           "generation_settings"),
                "Explicit question overrides differ.")
-        _check(_user_choices(before) == _user_choices(after),
-               "Semantic user responses differ.")
+        if not diagnostic_interaction:
+            _check(_user_choices(before) == _user_choices(after),
+                   "Semantic user responses differ.")
     elif kind == "create_conversation":
         _check(all(first.get(k) == second.get(k) for k in (
             "branch", "turn_count")), "Requested branch prefix differs.")
@@ -401,7 +405,8 @@ def _outcome(before: TimelineOperation, after: TimelineOperation,
 
 
 def align(original: tuple[TimelineOperation, ...],
-          replayed: tuple[TimelineOperation, ...]) -> Alignment:
+          replayed: tuple[TimelineOperation, ...], *,
+          diagnostic_sequences: frozenset[int] = frozenset()) -> Alignment:
     """Align only the unambiguous common prefix of validated recordings.
 
     Parameters
@@ -410,6 +415,9 @@ def align(original: tuple[TimelineOperation, ...],
         Validated original timeline.
     replayed: tuple[TimelineOperation, ...]
         Independently validated replay timeline.
+    diagnostic_sequences: frozenset[int], optional
+        Original question sequences authorized by a verified diagnostic
+        execution receipt. Only semantic response equality is relaxed.
 
     Returns
     -------
@@ -425,7 +433,11 @@ def align(original: tuple[TimelineOperation, ...],
             _check(before.kind == after.kind, "Command kind differs.")
             _check(before.status == after.status == "completed",
                    "Command is not completed in both recordings.")
-            _same_request(before, after, conversations, turns)
+            _same_request(
+                before, after, conversations, turns,
+                diagnostic_interaction=(
+                    before.start_sequence in diagnostic_sequences),
+            )
             _check(_source_effects(before) == _source_effects(after),
                    "Historical managed source effects differ.")
             _outcome(before, after, conversations, turns)

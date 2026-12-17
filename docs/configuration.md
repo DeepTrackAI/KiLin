@@ -181,7 +181,7 @@ pipeline:
 | `enabled` | Boolean | Enables project-local conversation-memory indexing and retrieval |
 | `questions` | `all`, `none` | Automatic indexing of eligible user questions |
 | `answers` | `none`, `selected`, `all` | Forbid answer indexing, require explicit Save/Like, or index eligible non-disliked answers automatically |
-| `max_hits` | Integer 1–20 | Maximum retrieved memory entries per answer |
+| `max_hits` | Integer 1–20 | Maximum retrieved conversation turns per answer (up to two eligible messages each) |
 | `max_tokens` | Integer 128–20,000 | Independent memory-context token budget |
 | `history.exclude_disliked_answers` | Boolean | Exclude rejected question/answer pairs from ordinary conversational context, routing, evidence reuse and tools; defaults to true |
 

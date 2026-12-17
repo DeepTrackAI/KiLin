@@ -74,11 +74,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from functools import partial
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
 from types import ModuleType
+
+from kilin.repository import _source_access_error
 from kilin.sources._extraction import (
     OCR_MODES, OcrMode, PdfPageExtraction,
 )
@@ -91,6 +92,10 @@ __all__ = [
 ]
 
 EXTENSION_PACKAGE = "kilin.sources.extensions"
+
+
+class _SourceContentError(ValueError):
+    """Signal expected invalid document content, not a broken reader."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +212,7 @@ def read_repository_files(
     allow_empty_pdfs: bool = False,
     ocr_progress_callback: Callable[[Path, int, int], None] | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    _on_unreadable: Callable[[Path, Exception], None] | None = None,
 ) -> list[SourceFile]:
     """Read files selected by kilin.repository.scan_repository.
 
@@ -232,6 +238,9 @@ def read_repository_files(
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each selected file is read with ``current`` and ``total``.
         Defaults to ``None``.
+    _on_unreadable: callable | None, optional
+        Internal project-index observer for expected file-local failures.
+        None preserves strict reading and raises the original error.
 
     Returns
     -------
@@ -275,6 +284,8 @@ def read_repository_files(
     if not isinstance(selected_value, list):
         raise ValueError("The scan report has an invalid selected file list.")
 
+    if _on_unreadable is not None and not callable(_on_unreadable):
+        raise ValueError("Invalid unreadable-source observer.")
     if progress_callback is not None and not callable(progress_callback):
         raise ValueError("progress_callback must be callable or None.")
 
@@ -301,42 +312,84 @@ def read_repository_files(
             raise ValueError("Selected files must stay inside the repository.")
 
         candidate = root.joinpath(*relative.parts)
-        target = candidate.resolve(strict=True)
-        if (
-            candidate.is_symlink()
-            or not target.is_relative_to(root)
-            or not target.is_file()
-        ):
+        relative_path = Path(relative.as_posix())
+        if candidate.is_symlink():
             raise ValueError(
                 "Selected files must be regular repository files."
             )
+        try:
+            target = candidate.resolve(strict=True)
+            if not target.is_relative_to(root) or not target.is_file():
+                raise ValueError(
+                    "Selected files must be regular repository files."
+                )
+        except OSError as error:
+            if _on_unreadable is None or not _source_access_error(error):
+                raise
+            _on_unreadable(relative_path, error)
+            if progress_callback is not None:
+                progress_callback(current, total)
+            continue
 
-        relative_path = Path(relative.as_posix())
         extension = _extension_module(relative_path)
         reader = getattr(extension, "read_source_file", None)
         # A format read as code keeps its text as written.
         if as_code and hasattr(extension, "extract_code_units"):
             reader = None
-        if relative_path.suffix.lower() == ".pdf" and pdf_ocr_mode != "off":
-            if pdf_runtime is None:
-                # Scope lazy OCR resources to this source-reading batch.
-                from kilin.sources.extensions._pdf_ocr import _OcrRuntime
+        callback_failed = False
 
-                pdf_runtime = _OcrRuntime()
-            result = extension.read_pdf_with_ocr(
-                target, relative_path, mode=pdf_ocr_mode,
-                allow_empty=allow_empty_pdfs,
-                _runtime=pdf_runtime,
-                progress_callback=(
-                    partial(ocr_progress_callback, relative_path)
-                    if ocr_progress_callback is not None else None
-                ),
-            )
-            source_file = replace(result.source_file, pdf_pages=result.pages)
-        elif reader is not None:
-            source_file = reader(target, relative_path)
-        else:
-            source_file = _read_text_file(target, relative_path)
+        def report_ocr(page: int, total_pages: int) -> None:
+            """Forward OCR progress without interpreting callback failures.
+
+            Parameters
+            ----------
+            page: int
+                One-based physical page being recognized.
+            total_pages: int
+                Number of physical pages in this source.
+
+            """
+
+            nonlocal callback_failed
+            try:
+                ocr_progress_callback(relative_path, page, total_pages)
+            except BaseException:
+                callback_failed = True
+                raise
+
+        try:
+            if (relative_path.suffix.lower() == ".pdf"
+                    and pdf_ocr_mode != "off"):
+                if pdf_runtime is None:
+                    # Scope lazy OCR resources to this source-reading batch.
+                    from kilin.sources.extensions._pdf_ocr import _OcrRuntime
+
+                    pdf_runtime = _OcrRuntime()
+                result = extension.read_pdf_with_ocr(
+                    target, relative_path, mode=pdf_ocr_mode,
+                    allow_empty=allow_empty_pdfs,
+                    _runtime=pdf_runtime,
+                    progress_callback=(
+                        report_ocr
+                        if ocr_progress_callback is not None else None
+                    ),
+                )
+                source_file = replace(
+                    result.source_file, pdf_pages=result.pages,
+                )
+            elif reader is not None:
+                source_file = reader(target, relative_path)
+            else:
+                source_file = _read_text_file(target, relative_path)
+        except (_SourceContentError, OSError) as error:
+            if (callback_failed or _on_unreadable is None or (
+                isinstance(error, OSError) and not _source_access_error(error)
+            )):
+                raise
+            _on_unreadable(relative_path, error)
+            if progress_callback is not None:
+                progress_callback(current, total)
+            continue
 
         if (
             not isinstance(source_file, SourceFile)
@@ -359,6 +412,7 @@ def extract_source_units(
     *,
     as_code: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
+    _on_unreadable: Callable[[Path, Exception], None] | None = None,
 ) -> list[SourceUnit]:
     """Identify natural source units without executing source code.
 
@@ -372,6 +426,9 @@ def extract_source_units(
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each file is structurally extracted with ``current`` and
         ``total``. Defaults to ``None``.
+    _on_unreadable: callable | None, optional
+        Internal project-index observer for invalid source content. None
+        preserves strict structural extraction.
 
     Returns
     -------
@@ -398,6 +455,8 @@ def extract_source_units(
 
     """
 
+    if _on_unreadable is not None and not callable(_on_unreadable):
+        raise ValueError("Invalid unreadable-source observer.")
     if progress_callback is not None and not callable(progress_callback):
         raise ValueError("progress_callback must be callable or None.")
 
@@ -409,7 +468,15 @@ def extract_source_units(
         if as_code:
             extractor = getattr(extension, "extract_code_units", extractor)
         if extractor is not None:
-            extracted = extractor(source_file)
+            try:
+                extracted = extractor(source_file)
+            except _SourceContentError as error:
+                if _on_unreadable is None:
+                    raise
+                _on_unreadable(source_file.path, error)
+                if progress_callback is not None:
+                    progress_callback(current, total)
+                continue
             if (
                 not isinstance(extracted, list)
                 or not _units_match_source(extracted, source_file.path)
@@ -597,7 +664,7 @@ def _read_text_file(target: Path, relative_path: Path) -> SourceFile:
     try:
         text = target.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
-        raise ValueError(
+        raise _SourceContentError(
             f"Selected file is not UTF-8 text: {relative_path.as_posix()}"
         ) from error
 

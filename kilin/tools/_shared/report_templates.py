@@ -406,6 +406,8 @@ class ReportCheck:
         total word limit, each described in one sentence.
     headline: str | None
         What is wrong with the headline, if anything.
+    headline_too_long: bool
+        Whether a present headline exceeds its character limit.
 
     """
 
@@ -416,6 +418,7 @@ class ReportCheck:
     unexpected: tuple[str, ...] = ()
     lengths: tuple[str, ...] = ()
     headline: str | None = None
+    headline_too_long: bool = False
 
     @property
     def valid(self) -> bool:
@@ -429,6 +432,25 @@ class ReportCheck:
         """
 
         return not self.problems()
+
+    @property
+    def only_length_problems(self) -> bool:
+        """Whether the report fails only its character, word or item limits.
+
+        Returns
+        -------
+        bool
+            True if at least one length problem exists and the report has
+            no missing, repeated, empty, unordered or unexpected sections
+            and no missing headline.
+
+        """
+
+        return bool(self.lengths or self.headline_too_long) and not (
+            self.missing or self.duplicated or self.empty
+            or self.out_of_order or self.unexpected
+            or (self.headline and not self.headline_too_long)
+        )
 
     def problems(self) -> list[str]:
         """Describe each problem in one sentence, for repairs and users.
@@ -1244,6 +1266,7 @@ def check_report(
         )
 
     headline = None
+    headline_too_long = False
     if template.headline_characters:
         first_line = next(
             (line.strip() for line in markdown.splitlines() if line.strip()),
@@ -1253,6 +1276,7 @@ def check_report(
         if not match:
             headline = "The report must start with a '# ' headline."
         elif len(match.group(1)) > template.headline_characters:
+            headline_too_long = True
             headline = (
                 f"The headline has {len(match.group(1))} characters; it "
                 f"may have at most {template.headline_characters}."
@@ -1266,6 +1290,7 @@ def check_report(
         unexpected=unexpected,
         lengths=tuple(dict.fromkeys(lengths)),
         headline=headline,
+        headline_too_long=headline_too_long,
     )
 
 

@@ -128,7 +128,15 @@ recorded revisions and final authoritative state.
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
 settings and behavior revisions are checked against historical configuration
-records. A `save_llm_settings` operation is reconstructed from the existing
+records. For recordings predating PDF OCR, the additional effective
+`ocr_mode` field is excluded from the final profile comparison only when
+it was absent from both the historical profile and the saved INI and the
+reader supplies the fixed `auto` fallback. An explicitly saved OCR policy
+must agree with the recorded profile. No historical configuration is
+rewritten; new replays use the current creation defaults and report
+configuration differences normally.
+
+A `save_llm_settings` operation is reconstructed from the existing
 `project.llm_settings.changed` event after an atomic replacement of one
 model/backend/mode's sparse override record. The before/after records must
 agree with the chronological state, each subsequent question's saved
@@ -201,6 +209,35 @@ argument selects another absent sibling directory. By default the suffix
 paths, including empty directories and symbolic links, are refused. Move or
 remove an earlier replay yourself before running another. The package never
 automatically replaces or deletes a workspace.
+
+### Diagnostic interaction replay
+
+Use the managed API to investigate later operations after a changed local
+model confirmation:
+
+```python
+action = experiment.run_replay(existing_replay="archive",
+                               interaction_policy="diagnostic")
+comparison = experiment.compare()
+```
+
+The default interaction policy remains `"strict"`. Diagnostic mode explicitly
+authorizes Continue for unmatched model plans and records unconsumed
+historical responses. An intervention abandons the remaining recorded
+responses for that question; these are never reused for another prompt.
+Unexpected network plans, unmatched option questions, protocol errors,
+source/state mismatches and invalid recordings still stop execution.
+No turn is skipped or fabricated; all existing turn-identity and lifecycle
+checks remain mandatory. A failed replay is retained as before.
+
+A managed replay receipt records the mode, original sequence, abandoned
+proposals and decisions, live prompt, synthetic response and reason for
+each intervention. Comparison relaxes semantic-response matching only at
+those question sequences and only when both recording prefixes exactly
+match the verified diagnostic receipt. A fully aligned diagnostic
+comparison has status `diagnostic`, not `complete`; it cannot certify strict
+release acceptance. Older receipts retain strict comparison behavior.
+Use a fresh strict replay for release verification.
 
 ### Semantic source organization
 
@@ -372,14 +409,23 @@ is counted once, including when its turn is inherited in multiple branches.
   model thinking blocks, applies Unicode NFC and collapses whitespace, but
   retains case, punctuation and numbered citations. Empty pairs are not
   assigned an invented similarity.
-- Evidence: Jaccard overlap of exact passages, source-file overlap, common
-  rank-prefix overlap, and mean absolute rank displacement of shared items.
-  Exact passage identity uses managed relative paths, line coordinates,
-  available symbol/section/cell metadata and text SHA-256. Scores and
-  generated chunk identifiers are not identities. Source-ranking channels
-  use source paths rather than passages. Ranking occurrences are paired by
-  recorded channel and ordinal, a descriptive comparison rather than proof
-  that the changed pipeline issued semantically identical searches.
+- Evidence and resolved citations: three set Jaccard similarities are
+  reported independently. Structural agreement compares managed relative
+  paths, exact text SHA-256, line coordinates, symbol, section, cell, page
+  and kind. Missing metadata is not inferred or wildcarded. Content
+  agreement compares only managed relative path and exact text hash;
+  repeated identical text in the same file may collapse into one item.
+  Source agreement compares only managed relative paths. Empty unions
+  are unavailable; one empty side and one nonempty side give zero.
+  Matching content does not establish matching physical locations.
+  The historical `jaccard`, rank-prefix and mean absolute rank displacement
+  metrics retain their original identity (without page and kind) for
+  compatibility. Scores and generated chunk identifiers are excluded.
+  Source-only rankings have unavailable structural and content metrics.
+  Ranking occurrences are paired by channel and ordinal, not assumed
+  to describe identical searches. Older reports remain readable without
+  inventing new aggregate metrics; recompute from retained recordings
+  to obtain all three levels.
 - Citations: numbered bracket citations are resolved against each saved
   evidence list, so renumbering alone does not imply changed evidence. The
   parser reports unresolved references and is syntactic; it does not check
@@ -894,3 +940,22 @@ All recorded prompts and outputs are local, unredacted experiment data.
 Review them before sharing. Neither an experiment nor a summary modifies
 packaged model defaults. Use measured evidence and independent validation
 before proposing a separate model-profile change.
+
+### Manual source mutations
+
+A prepared session detects changes made directly to its managed sources
+on open and before a question. Content or semantic changes detected through
+automatic synchronization emit the project event
+`source.synchronization.external`, with its reason, available previous and
+new content/semantic identities, and index delta. Turn parameters include
+`source_index_generation`. Index and lifecycle failures remain separately
+diagnosed. A hash-equal metadata touch does not create an external-change
+event or change the index generation.
+
+The strict replay validator reports `source.history.external` when these
+events are present. It cannot reconstruct arbitrary manually replaced or
+deleted historical bytes from the final source tree. It does not interpret
+a manual change as a recorded import or invent historical contents. Ordinary
+recorded additive imports and unchanged questions keep their existing replay
+policy. Preserve an independent source snapshot if exact historical
+reproduction is necessary.

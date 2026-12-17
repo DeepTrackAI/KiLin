@@ -150,8 +150,9 @@ class ReplayFixture(unittest.TestCase):
                 for p in session.project.source.rglob("*") if p.is_file()
             )))
             interactive = question == "Inspect the source"
+            diagnostic = mode == "diagnostic_plan" and question == "First"
             use = (ToolUse("project_inventory", object())
-                   if interactive else None)
+                   if interactive or diagnostic else None)
             intent = _intent(RETRIEVAL_MODE_NONE, tool=use)
             decision = RouteDecision(intent.intent_id, True)
 
@@ -171,6 +172,12 @@ class ReplayFixture(unittest.TestCase):
                     "Changed scope" if mode == "plan" else "All files",
                     2, 2, 2, 2.0, 1, 1.0,
                 )
+                if diagnostic:
+                    self.assertEqual(confirm_plan(
+                        plan, CONFIRMATION_ALWAYS, 1, context
+                    ), ("continue", True))
+                    return ToolResult("Replayed answer", (),
+                                      {"name": use.name})
                 self.assertEqual(confirm_plan(
                     plan, CONFIRMATION_ALWAYS, 1, context
                 ), ("quick", True))

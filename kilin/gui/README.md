@@ -96,10 +96,15 @@ The page's local-content access to remote URLs is disabled in the Qt view.
 That setting does not prevent the Python engine from downloading models.
 Answers and source excerpts are inserted as text rather than executed as
 HTML. Answers are rendered as Markdown (headings, lists, quotes, code,
-tables, bold, italics, LaTeX maths) by building DOM nodes, never by parsing HTML, so model
-output cannot inject markup; plain answers simply become paragraphs. Markdown is rendered
-while the answer streams, and citation links are added when it completes. Numeric citations are made clickable only when they refer to evidence
-records supplied with that answer.
+tables, bold, italics, LaTeX maths) by building DOM nodes, never by parsing
+HTML, so model output cannot inject markup; plain answers simply become
+paragraphs. Attribute-free `<br>`, `<br/>` and `<br />` tags create line
+breaks in inline Markdown, including in table headers and cells. They
+remain literal in code spans and fenced code blocks. Other raw HTML is
+not interpreted. Markdown is rendered while the answer streams, and
+citation links are added when it completes. Numeric citations are made
+clickable only when they refer to evidence records supplied with that
+answer.
 LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the bundled
 KaTeX (`web/katex/`, MIT) as MathML, without fonts or network access;
 LaTeX it cannot read stays as text.
@@ -152,6 +157,11 @@ other workspace item) offers deletion. Selected source files also offer
 **Organize this source** when the source-root binding matches the tree. After confirmation the workspace copy
 is deleted and the project is reopened, so the index drops the removed files;
 originals outside the workspace and saved chats are untouched.
+
+The right-hand Workspace tree hides dot-prefixed files and directories
+(including everything below `.deleted/`), as well as conversation lock
+files under `logs/`. This affects only the display, not the workspace
+inventory, stored files, source indexing or conversation recovery.
 
 The `outputs` and `templates` folders are always shown and can be edited
 from their right-click menus: **Add files to …** copies files in (a taken
@@ -762,8 +772,9 @@ error and recovery contract.
 
 Completed questions and answers have independent **Save**, **Like**, and
 **Dislike** buttons beneath the message. Save explicitly selects the message
-for memory without asserting correctness; Like can increase a relevant
-memory hit's priority; Dislike excludes it from memory and, by default,
+for memory without asserting correctness; Like substantially prioritizes a
+relevant memory turn and gives a liked reply more discretionary context.
+Dislike excludes the message from memory and, by default,
 removes its associated turn from future automatic chat context. Reactions
 and selection can be reversed. These controls save authoritative feedback
 in the project's `memory/feedback.json`, independently of conversation
@@ -772,6 +783,8 @@ feedback. Controls remain unavailable while an answer is in progress.
 
 When an answer uses conversation memory, its action row shows a compact
 memory icon with a count of retrieved messages next to the feedback controls.
+The Maximum memory turns setting limits distinct turns, not individual
+messages; a retrieved turn may contain its eligible question and answer.
 The details are collapsed by default; activating the icon expands the
 **Earlier conversation memory** references below the action row. The
 references navigate to the original saved conversation and highlight its

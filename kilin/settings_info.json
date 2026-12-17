@@ -147,9 +147,9 @@
       "description": "Selected requires an explicit Save or Like; all permits eligible non-disliked answers automatically; none forbids answer indexing even when liked. Intent never and Dislike remain hard exclusions."
     },
     "project_behavior.memory.max_hits": {
-      "title": "Maximum memory results",
-      "summary": "Limits retrieved conversation-memory entries to 1–20 per answer.",
-      "description": "This is an independent retrieval limit, not a limit on retrieved source evidence or recent conversation turns."
+      "title": "Maximum memory turns",
+      "summary": "Limits retrieved conversation-memory turns to 1–20 per answer.",
+      "description": "Each turn may include both its eligible question and answer. The separate memory token budget still applies. This limit does not affect source evidence or recent conversation history."
     },
     "project_behavior.memory.max_tokens": {
       "title": "Memory context budget",

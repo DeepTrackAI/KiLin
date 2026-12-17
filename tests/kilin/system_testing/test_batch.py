@@ -48,12 +48,14 @@ class TestReplayPolicy(unittest.TestCase):
                       event_count=1, events=(event,), operations=(operation,))
         self.experiment.validate.return_value = report
 
-        def fresh(destination, progress):
+        def fresh(destination, progress, interaction_policy="strict"):
+            self.assertEqual(interaction_policy, "strict")
             self.assertFalse(destination.exists())
             destination.mkdir()
             (destination / "new.txt").write_text("fresh", encoding="utf-8")
             (destination / "logs").mkdir()
-            return SimpleNamespace(operation_count=1, validation=report)
+            return SimpleNamespace(operation_count=1, validation=report,
+                                   differences=[])
 
         self.experiment.replay.side_effect = fresh
 
@@ -62,7 +64,7 @@ class TestReplayPolicy(unittest.TestCase):
         with patch.object(Experiment, "validate", self.experiment.validate), (
                 patch.object(Experiment, "replay", self.experiment.replay)):
             _compare(self.original, row, replay, False, False, False, False,
-                     {}, policy, self.root)
+                     {}, policy, self.root, "strict")
         self.assertEqual(self.original_file.read_text(encoding="utf-8"),
                          "reference")
         return row
@@ -104,7 +106,8 @@ class TestReplayPolicy(unittest.TestCase):
         self.assertTrue(self.previous.is_file())
 
     def test_failure_preserves_previous(self):
-        def fail(destination, progress):
+        def fail(destination, progress, interaction_policy="strict"):
+            self.assertEqual(interaction_policy, "strict")
             destination.mkdir()
             (destination / "partial.txt").touch()
             raise RuntimeError("Replay failed")
@@ -112,6 +115,7 @@ class TestReplayPolicy(unittest.TestCase):
         self.experiment.replay.side_effect = fail
         row = self.invoke("archive")
         self.assertEqual(row["replay_status"], "error")
+        self.assertEqual(row["replay_error"], "Replay failed")
         self.assertTrue((Path(row["archived_replay"]) /
                          "previous.txt").is_file())
         self.assertTrue((self.replay / "partial.txt").is_file())

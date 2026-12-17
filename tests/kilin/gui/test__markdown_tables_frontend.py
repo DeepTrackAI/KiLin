@@ -31,15 +31,11 @@ def _constant(source: str, name: str) -> str:
     return source[start : source.index("\n", start) + 1]
 
 
-class TestMarkdownTablesFrontend(unittest.TestCase):
-    """Show Markdown tables in answers as tables."""
+def _renderer_script() -> str:
+    """Build the shared Node harness from the production renderer."""
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
-    def test_tables_render_as_tables(self):
-        """Header, alignment, cells, citations; non-tables stay text."""
-
-        source = _APP.read_text(encoding="utf-8")
-        script = r"""
+    source = _APP.read_text(encoding="utf-8")
+    script = r"""
 const assert = require("node:assert/strict");
 // A minimal DOM: elements with tag names, children and text.
 function element(tag) {
@@ -57,26 +53,37 @@ const document = { createElement: element };
 const find = (node, tag) => node.children.filter(
   (child) => typeof child !== "string" && child.tag === tag);
 """
-        for name in (
-            "MARKDOWN_FENCE",
-            "MARKDOWN_MATH",
-            "MARKDOWN_HEADING",
-            "MARKDOWN_RULE",
-            "MARKDOWN_QUOTE",
-            "MARKDOWN_BULLET",
-            "MARKDOWN_NUMBER",
-            "MARKDOWN_TABLE_DIVIDER",
-            "MARKDOWN_INLINE",
-        ):
-            script += _constant(source, name)
-        for name in (
-            "markdownTableCells",
-            "isMarkdownTableStart",
-            "isMarkdownBlockStart",
-            "renderMarkdown",
-            "appendInlineMarkdown",
-        ):
-            script += _function(source, name)
+    for name in (
+        "MARKDOWN_FENCE",
+        "MARKDOWN_MATH",
+        "MARKDOWN_HEADING",
+        "MARKDOWN_RULE",
+        "MARKDOWN_QUOTE",
+        "MARKDOWN_BULLET",
+        "MARKDOWN_NUMBER",
+        "MARKDOWN_TABLE_DIVIDER",
+        "MARKDOWN_INLINE",
+    ):
+        script += _constant(source, name)
+    for name in (
+        "markdownTableCells",
+        "isMarkdownTableStart",
+        "isMarkdownBlockStart",
+        "renderMarkdown",
+        "appendInlineMarkdown",
+    ):
+        script += _function(source, name)
+    return script
+
+
+class TestMarkdownTablesFrontend(unittest.TestCase):
+    """Show Markdown tables in answers as tables."""
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_tables_render_as_tables(self):
+        """Header, alignment, cells, citations; non-tables stay text."""
+
+        script = _renderer_script()
         script += r"""
 const host = element("div");
 renderMarkdown(host, [
@@ -129,6 +136,98 @@ console.log("markdown tables passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("markdown tables passed", result.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_explicit_line_breaks_render_safely(self):
+        """Render attribute-free break tags, including within table cells."""
+
+        script = _renderer_script()
+        script += r"""
+const render = (text, linkCitation = null) => {
+  const host = element("div");
+  renderMarkdown(host, text, linkCitation);
+  return host;
+};
+const lines = (node) => node.children.map((child) =>
+  typeof child === "string" ? child
+    : child.tag === "br" ? "\n" : child.textContent).join("");
+
+const paragraph = render("A<br>B<br/>C<br />D<BR>E").children[0];
+assert.equal(paragraph.tag, "p");
+assert.equal(find(paragraph, "br").length, 4);
+assert.equal(lines(paragraph), "A\nB\nC\nD\nE");
+
+const list = render("- One<br>Two\n- Three<br/>Four").children[0];
+assert.equal(list.tag, "ul");
+assert.deepEqual(find(list, "li").map(lines), ["One\nTwo", "Three\nFour"]);
+const ordered = render("1. One<br />Two").children[0];
+assert.equal(ordered.tag, "ol");
+assert.equal(lines(find(ordered, "li")[0]), "One\nTwo");
+const quote = render("> A<br>B").children[0];
+assert.equal(lines(find(quote, "p")[0]), "A\nB");
+const bold = render("**A<br>B**").children[0];
+assert.equal(lines(find(bold, "strong")[0]), "A\nB");
+
+// The same cell renderer is used during streaming and final citation
+// linking. Breaks must neither split table rows nor consume citations.
+const input = [
+  "| Field<br>name | Details |",
+  "| :--- | ---: |",
+  "| A<br/>B | value [1]<br />next<br><br>last |",
+  "| `<br>` | <br class=x> |",
+].join("\n");
+for (const linked of [false, true]) {
+  const seen = [];
+  const host = render(input, linked ? (marker) => {
+    seen.push(marker);
+    const link = element("a");
+    link.textContent = marker;
+    return link;
+  } : null);
+  const [table] = find(host.children[0], "table");
+  const [head] = find(table, "thead");
+  const [body] = find(table, "tbody");
+  const headers = find(find(head, "tr")[0], "th");
+  assert.deepEqual(headers.map(lines), ["Field\nname", "Details"]);
+  assert.deepEqual(headers.map(cell => cell.style.textAlign),
+    ["left", "right"]);
+  const rows = find(body, "tr").map(row => find(row, "td"));
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.length === 2));
+  assert.equal(lines(rows[0][0]), "A\nB");
+  assert.equal(find(rows[0][1], "br").length, 3);
+  assert.equal(lines(rows[0][1]),
+    (linked ? "value[1]" : "value [1]") + "\nnext\n\nlast");
+  assert.equal(find(rows[0][1], "a").length, linked ? 1 : 0);
+  assert.deepEqual(seen, linked ? ["[1]"] : []);
+  assert.equal(find(rows[1][0], "code")[0].textContent, "<br>");
+  assert.equal(find(rows[1][0], "br").length, 0);
+  assert.equal(rows[1][1].textContent, "<br class=x>");
+  assert.equal(find(rows[1][1], "br").length, 0);
+}
+
+// Other HTML, escaped or unfinished break tags, and source examples
+// stay literal. The renderer must never create arbitrary HTML nodes.
+const inlineCode = render("Inline `<br/>`").children[0];
+assert.equal(find(inlineCode, "code")[0].textContent, "<br/>");
+assert.equal(find(inlineCode, "br").length, 0);
+const fenced = render("```html\nA<br>B\n```").children[0];
+assert.equal(fenced.tag, "pre");
+assert.equal(find(fenced, "code")[0].textContent, "A<br>B");
+for (const literal of [
+  "<img src=x onerror=alert(1)>", "<script>alert(1)</script>",
+  "<br onclick=alert(1)>", "<br class=x>", "</br>", "<br",
+  "&lt;br&gt;", "\\<br>",
+]) {
+  const node = render(literal).children[0];
+  assert.equal(node.textContent, literal);
+  assert.ok(node.children.every(child => typeof child === "string"));
+}
+console.log("markdown line breaks passed");
+"""
+        result = run_node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("markdown line breaks passed", result.stdout)
 
 
 if __name__ == "__main__":

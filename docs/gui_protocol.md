@@ -533,6 +533,28 @@ answering model and restores history, settings, and token totals. An
 unrecoverable restore failure closes the session rather than leaving the
 model state silently inconsistent.
 
+### Source import recovery
+
+A successful `preview` can additionally include `failed_sources`, a list
+of inaccessible selections with their zero-based request `index`, original
+`path` and `message`. The remaining roots preserve request order. The page
+removes failed selections and retains the checkboxes of successful roots.
+An `error` with `source_preview_failed: true` and `failed_sources` rejects
+the preview; unvalidated selections are discarded rather than resubmitted.
+For an open workspace, `sources_checked` excludes inaccessible selections
+from `sources` and lists them with inspection-failure reasons in `files`.
+A partial import after revalidation can publish `opened` followed by an
+`error` with `source_import_warning: true` and a warning `message`.
+The warning does not invalidate the newly opened project.
+
+The `opened` event includes `source_read_failures`, a list of source-relative
+`path` and `message` records for file-local failures excluded from the
+accepted index. It is empty after successful repair and refresh. The page
+marks these files as not indexed, separately from PDF OCR diagnostics.
+If import recovery cannot restore a valid index, the engine closes the
+session and attempts to reopen the project and conversation; failure to
+reopen emits `backend_failed` rather than retaining stale evidence.
+
 ### Indexing-settings failure recovery
 
 The frontend shows an in-progress status until `indexing_applied` confirms
@@ -683,6 +705,7 @@ can accompany an event.
 | Plugins | `plugins` (`request_id`, `operation`, optional `error`, `validation`, `change`, `canceled`, `inventory` with installed, runtime and pending records) |
 | Versions | `versions` (`request_id`, `project`, `creation_provenance`, `inventory` or `error`) |
 | Semantic source organization | `source_organization` (correlated operation, inspection, preview or mutation outcome); `source_organization_lifecycle` (project, operation, reconciliation outcome and pending roles) |
+| Managed source synchronization | `sources_synchronized` (`project`, `index_status`, `changes`, `skipped_source_formats`, `source_read_failures`, `workspace_files`); emitted before answering when automatic synchronization returns an outcome. The page refreshes the matching open workspace and source warnings without ending the answer operation. |
 | Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, `source_organization`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (project, request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (project, request ID, `summaries` or error); `memory_exclusion` (project, request ID, turn UUID/role, revision/entries or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
 | Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
