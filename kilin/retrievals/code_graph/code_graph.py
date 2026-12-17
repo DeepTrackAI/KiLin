@@ -51,6 +51,10 @@ Module Structure
 
     The names a file's module can have in a graph.
 
+- ``plain_name``
+
+    An entity's name without its module's qualifier, for matching words.
+
 Private helpers implement the normalization, validation, and bookkeeping
 used by these operations; they are not added to the package-level API.
 
@@ -79,6 +83,7 @@ __all__ = [
     "CodeGraph",
     "build_code_graph",
     "module_names",
+    "plain_name",
 ]
 
 _EXTENSION_PACKAGE = "kilin.retrievals.code_graph.extensions"
@@ -418,6 +423,30 @@ def module_names(path: Path) -> tuple[str, str, str]:
         f"{plain}:{path.suffix.lstrip('.')}",
         f"{plain}:{path.as_posix()}",
     )
+
+
+def plain_name(entity: CodeEntity) -> str:
+    """Return an entity's name without its module's qualifier.
+
+    Parameters
+    ----------
+    entity: CodeEntity
+        Graph entity, possibly of a file whose module name collides.
+
+    Returns
+    -------
+    str
+        The name with a qualified module (``pkg.utils:py.helper``) written
+        as the plain module (``pkg.utils.helper``), for matching question
+        words; other names unchanged. Graph identity uses the full name.
+
+    """
+
+    plain, *qualified = module_names(entity.path)
+    for module in qualified:
+        if entity.name == module or entity.name.startswith(f"{module}."):
+            return plain + entity.name[len(module):]
+    return entity.name
 
 
 def _distinct_names(

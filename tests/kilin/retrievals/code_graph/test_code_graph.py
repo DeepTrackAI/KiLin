@@ -659,6 +659,69 @@ class TestDistinctModuleNames(unittest.TestCase):
             set(graph.relations),
         )
 
+    def test_inheritance_reaches_the_right_file(self) -> None:
+        graph = self._graph({
+            "pkg/utils.py": "class Base:\n    pass\n",
+            "pkg/utils.js": "class Base {\n}\n",
+            "pkg/main.py": (
+                "from pkg.utils import Base\n\n"
+                "class Child(Base):\n    pass\n"
+            ),
+        })
+        self.assertIn(
+            cg.CodeRelation("pkg.main.Child", "inherits", "pkg.utils:py.Base"),
+            set(graph.relations),
+        )
+
+    def test_search_and_expansion_keep_the_files_apart(self) -> None:
+        from kilin.chunking import chunk_source_units
+        from kilin.retrievals import context_expansion
+        from kilin.retrievals.strategies import retrieval_code
+
+        sources = [source_file(path, text) for path, text in {
+            "pkg/utils.py": "def helper(x):\n    return x + 1\n",
+            "pkg/utils.js": "function helper(x) {\n  return x + 1;\n}\n",
+            "pkg/main.py": (
+                "from pkg.utils import helper\n\n"
+                "def run():\n    return helper(1)\n"
+            ),
+            "pkg/page.js": "function go() { return helper(2); }\n",
+        }.items()]
+        units = extract_source_units(sources)
+        graph = cg.build_code_graph(sources, units)
+        chunks = chunk_source_units(
+            units, count_tokens=len, target_tokens=100, max_tokens=150,
+            overlap_tokens=0,
+        )
+        # The JavaScript caller reaches the JavaScript function only; the
+        # shared name used to send it to pkg/utils.py.
+        found = retrieval_code.code_search(
+            graph, chunks, "What does go call?", count=5
+        )
+        self.assertEqual(
+            [(r.chunk.path.as_posix(), r.chunk.symbol) for r in found],
+            [("pkg/page.js", "go"), ("pkg/utils.js", "helper")],
+        )
+        # A question naming a module by its file still matches its words.
+        self.assertIn("pkg.utils:py", {
+            entity.name for entity in retrieval_code.resolve_code_entities(
+                graph, "Explain the utils module"
+            )
+        })
+        self.assertEqual(
+            context_expansion._direct_function_neighbors(
+                ("pkg.utils:py.helper",), graph
+            ),
+            ("pkg.main.run",),
+        )
+        self.assertEqual(
+            cg.plain_name(cg.CodeEntity(
+                "pkg.utils:py.helper", "python_function",
+                Path("pkg/utils.py"),
+            )),
+            "pkg.utils.helper",
+        )
+
     def test_module_names(self) -> None:
         self.assertEqual(
             cg.module_names(Path("pkg/utils.py")),

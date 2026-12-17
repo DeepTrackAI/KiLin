@@ -39,6 +39,10 @@ Module Structure
 
     The names a file's module can have in a graph.
 
+- ``plain_name``
+
+    An entity's name without its module's qualifier.
+
 Examples
 --------
 >>> import kilin
@@ -52,6 +56,7 @@ from .code_graph import (
     CodeRelation,
     build_code_graph,
     module_names,
+    plain_name,
 )
 
 
@@ -61,4 +66,5 @@ __all__ = [
     "CodeRelation",
     "build_code_graph",
     "module_names",
+    "plain_name",
 ]
