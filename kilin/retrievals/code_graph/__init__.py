@@ -35,6 +35,10 @@ Module Structure
 
     Build a code graph without relying on directory roles.
 
+- ``module_names``
+
+    The names a file's module can have in a graph.
+
 Examples
 --------
 >>> import kilin
@@ -47,6 +51,7 @@ from .code_graph import (
     CodeGraph,
     CodeRelation,
     build_code_graph,
+    module_names,
 )
 
 
@@ -55,4 +60,5 @@ __all__ = [
     "CodeGraph",
     "CodeRelation",
     "build_code_graph",
+    "module_names",
 ]

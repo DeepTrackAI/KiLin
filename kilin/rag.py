@@ -506,8 +506,9 @@ RETRIEVAL_TEXT_FORMAT: Final[str] = "code-path-and-module-summary-v1"
 # the index of projects that read JavaScript or R.
 CODE_PATH_LANGUAGES: Final[str] = "python-matlab-js-r"
 # Code-graph semantics are independent of retrieval text and source-unit
-# formats. Invalidate graphs built before qualified cross-language lookup.
-CODE_GRAPH_FORMAT: Final[str] = "qualified-cross-language-v2"
+# formats. Invalidate graphs built before files sharing a module name, such
+# as pkg/utils.py and pkg/utils.js, got distinct names (issue 188).
+CODE_GRAPH_FORMAT: Final[str] = "qualified-cross-language-v3"
 _GRAPH_SOURCE_EXTENSIONS: Final[frozenset[str]] = frozenset(
     {".py", ".ipynb", ".m", ".js", ".r"}
 )
