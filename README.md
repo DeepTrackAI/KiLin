@@ -10,9 +10,9 @@
 <p align="center"><strong>Your AI. Your Knowledge. Your Control.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b2">
-    <img src="https://img.shields.io/badge/release-0.1.0b2%20beta-orange"
-         alt="0.1.0b2 beta release"></a>
+  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b3">
+    <img src="https://img.shields.io/badge/release-0.1.0b3%20beta-orange"
+         alt="0.1.0b3 beta release"></a>
   <img src="https://img.shields.io/badge/Python-3.12-blue"
        alt="Python 3.12">
   <a href="LICENSE">
@@ -43,13 +43,13 @@ reviewing. Source-grounded responses reference project files for independent
 inspection. Projects can organize selected files by role and relationship,
 while citations retain their original physical source locations.
 
-**Version `0.1.0b2` (beta):** This is the second public beta.
+**Version `0.1.0b3` (beta):** This is the third public beta.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
 ## Installation
 
-**KíLín `0.1.0b2` requires Python 3.12.** The supported setup targets are
+**KíLín `0.1.0b3` requires Python 3.12.** The supported setup targets are
 native Apple Silicon macOS and Linux (x86-64 or ARM64). Windows x64 support
 is experimental; Intel macOS and Rosetta are not supported by the current
 setup. Language model inference runs locally. Package and model downloads
@@ -61,13 +61,13 @@ Once this version is available on PyPI, install the GUI and its model
 backend in a Python 3.12 environment:
 
 ```sh
-python -m pip install "kilin[app]==0.1.0b2"
+python -m pip install "kilin[app]==0.1.0b3"
 kilin-gui
 ```
 
 The `app` extra installs the graphical interface and the platform-default
 computation backend (MLX on supported Apple Silicon Macs, PyTorch elsewhere).
-The core package (`kilin==0.1.0b2`) includes local PDF recognition (OCR)
+The core package (`kilin==0.1.0b3`) includes local PDF recognition (OCR)
 and its pinned recognition weights, but neither an LLM backend nor the
 GUI. No separate OCR extra is needed. The `mlx` and `torch` extras select
 a backend explicitly, and the `gui` extra adds the graphical interface
@@ -77,9 +77,9 @@ without either backend. See the
 ### Experimental desktop installers
 
 Obtain the experimental desktop installers from the
-[v0.1.0b2 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b2)
-when its assets are available. Choose `KiLin-0.1.0b2-macos-arm64.dmg` for
-Apple Silicon Macs (macOS 14+) or `KiLin-Setup-0.1.0b2.exe` for 64-bit
+[v0.1.0b3 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b3)
+when its assets are available. Choose `KiLin-0.1.0b3-macos-arm64.dmg` for
+Apple Silicon Macs (macOS 14+) or `KiLin-Setup-0.1.0b3.exe` for 64-bit
 Windows 10 or 11. Both installers are built from the tagged source.
 
 The macOS launcher installs Python 3.12 and dependencies on first launch;

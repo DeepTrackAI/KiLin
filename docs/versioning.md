@@ -9,9 +9,10 @@ inconsistency rather than inventing a different versioning rule.
 
 ## Scope and release transition
 
-KíLín `0.1.0b1` is the first published beta. The next intended release is
-`0.1.0b2`, followed by release candidates and the first stable release,
-`0.1.0`. This policy defines the versioning contracts for beta 2 and later.
+KíLín `0.1.0b1` is the first published beta and `0.1.0b2` the second.
+The current release is `0.1.0b3`, to be followed by release candidates and
+the first stable release, `0.1.0`. This policy defines the versioning
+contracts for beta 2 and later.
 
 Versions identify different objects and MUST evolve independently:
 
