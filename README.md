@@ -29,6 +29,12 @@
   <a href="#license-and-attribution">License</a>
 </p>
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=6wfU62j9si4">
+    <img src="assets/demo/kilin_demo_poster.jpg"
+         alt="Watch the KíLín demo video (6 min)" width="640"></a>
+</p>
+
 ## Overview
 
 **KíLín** is a local, extensible AI assistant for scientific, technical,
