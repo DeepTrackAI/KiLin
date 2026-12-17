@@ -19,7 +19,7 @@ import kilin
 from kilin import plugins
 from kilin.cli import main
 from kilin.plugins import InstalledPlugin, PendingPluginChange, ToolPluginInfo
-from kilin.tools import PLUGIN_API_VERSION
+from kilin.tools import PLUGIN_API_VERSION, registered_tools
 
 
 _TOOL = '''
@@ -56,10 +56,21 @@ class TestVersionInfo(unittest.TestCase):
         })
         self.assertEqual(len(first["tools"]), 15)
         self.assertEqual(len(first["project_types"]), 6)
+        # Compare against each component's own declaration; bundled
+        # plugins are versioned independently of one another.
+        tools = registered_tools()
+        types = Path(kilin.__file__).parent / "project_types"
+        for item in first["tools"]:
+            self.assertEqual(item["version"], tools[item["name"]].version)
+        for item in first["project_types"]:
+            declared = json.loads(
+                Path(item["path"]).read_text(encoding="utf-8")
+            )["version"]
+            self.assertEqual(Path(item["path"]).parent, types)
+            self.assertEqual(item["version"], declared)
         for item in first["tools"] + first["project_types"]:
             self.assertTrue(item["available"])
             self.assertEqual(item["origin"], "distribution")
-            self.assertEqual(item["version"], "0.1.0")
             self.assertEqual(len(item["sha256"]), 64)
         self.assertEqual(json.loads(json.dumps(first)), first)
         first["tools"][0]["version"] = "changed"

@@ -31,6 +31,7 @@ from kilin.project_layout import (
     plan_project_layout,
 )
 from kilin.tools import Tool, ToolResult, ToolUse, registered_tools
+from kilin.plugins._versioning import _require_semver
 from kilin.tools._registry import _register_tool
 
 
@@ -83,7 +84,10 @@ class TestToolRegistration(unittest.TestCase):
                     self.assertEqual(getattr(tool, item.name),
                                      getattr(descriptor, item.name))
                 self.assertEqual(tool.api_version, 1)
-                self.assertEqual(tool.version, "0.1.0")
+                # Each bundled tool is versioned independently; the
+                # descriptor comparison above checks the declared value.
+                self.assertEqual(_require_semver(tool.version, name),
+                                 tool.version)
                 self.assertEqual(tool.resource_root,
                                  Path(module.__file__).resolve().parent)
                 self.assertIs(tool.parse_settings, module.parse_settings)
