@@ -218,8 +218,8 @@ class TestReferenceCheckRun(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("## Claims checked against the cited papers", report)
         self.assertIn(
-            "**Verdict:** partly supported · ★★★☆☆ (50/100) "
-            "— Names the authors.", report
+            "**Verdict:** partly supported · quote found · "
+            "★★★☆☆ (50/100) — Names the authors.", report
         )
         self.assertIn("★★★☆☆ (50/100)", report)
         self.assertIn("☆☆☆☆☆ (unrated)", result.answer)
@@ -1029,6 +1029,67 @@ class TestReferenceCheckRun(unittest.TestCase):
             item["verdict"] == "supported"
             for item in result.summary["suitability"]
         ))
+
+    def test_second_look_quote_decides_rated_or_to_check(self) -> None:
+        """A recovered verdict keeps its own quote check (issue 133)."""
+
+        self.chunks[1:] = [
+            chunk(f"b{n}", f"Passage {n} about brain graphs and networks.\n",
+                  path="braph.md", line=n)
+            for n in range(1, 10)
+        ] + [chunk("b10", "BRAPH implements these graph measures.\n",
+                   path="braph.md", line=10)]
+        self.chunks[1] = chunk("b1", BRAPH, path="braph.md")
+        for quote, unconfirmed in (
+            ("BRAPH implements these graph measures.", False),
+            ("BRAPH computes every measure of every graph.", True),
+        ):
+            with self.subTest(quote=quote):
+
+                def ask_model(system: str, prompt: str, tokens: object,
+                              quote: str = quote) -> str:
+                    if "BRAPH implements these graph measures" in prompt:
+                        return (f"VERDICT: supported\nQUOTE: {quote}\n"
+                                "COMMENT: Stated.")
+                    return ("VERDICT: not supported\nQUOTE: NONE\n"
+                            "COMMENT: Absent.")
+
+                result, _ = self._run_model(
+                    ask_model, focus_claims=False, passages=6,
+                    retry_passages=8,
+                )
+                # The model's verdict is kept in either case.
+                self.assertEqual(result.summary["verdicts"], {"supported": 2})
+                rows = result.summary["suitability"]
+                self.assertEqual(
+                    [row["unconfirmed"] for row in rows], [unconfirmed] * 2
+                )
+                self.assertEqual(
+                    result.summary["unconfirmed"], 2 if unconfirmed else 0
+                )
+                report = (self.root / result.summary["report"]).read_text(
+                    encoding="utf-8"
+                )
+                if unconfirmed:
+                    self.assertEqual(
+                        [row["stars"] for row in rows], [None, None]
+                    )
+                    self.assertIn("**2 claims checked:** 2 to check",
+                                  result.answer)
+                    self.assertIn("*To check: judged supported",
+                                  result.answer)
+                    self.assertIn(
+                        "**Verdict:** supported · quote not found · "
+                        "☆☆☆☆☆ (unrated) · to check", report,
+                    )
+                else:
+                    self.assertTrue(all(row["stars"] for row in rows))
+                    self.assertIn("**2 claims checked:** 2 supported",
+                                  result.answer)
+                    self.assertNotIn("to check", result.answer)
+                    self.assertIn(
+                        "**Verdict:** supported · quote found · ★", report
+                    )
 
     def _run_model(
         self, ask_model: object, **settings: object

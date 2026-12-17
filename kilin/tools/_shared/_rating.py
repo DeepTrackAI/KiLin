@@ -8,6 +8,12 @@ existing support verdict sets the rating band; confirmed quotations
 and overlap of distinctive statement words with the cited passage
 provide evidence within that band.
 
+The model's verdict and Python's check of its quotation are kept
+separate. A positive verdict whose quotation was not found in the
+passages, or that gave none, rests on the model's judgement alone: it is
+not rated, and "supported" or "partly supported" ones are marked as to
+check rather than counted as confirmed support.
+
 Key Features
 ------------
 
@@ -21,6 +27,10 @@ Key Features
     The rating uses the already checked model verdict and passages, with
     no network access, embedding call, or additional language-model call.
 
+- **Unconfirmed support**
+
+    Support without a found quotation is unrated and marked to check.
+
 Module Structure
 ----------------
 
@@ -31,6 +41,14 @@ Module Structure
 - ``citation_suitability``
 
     Calculate an evidence-aware rating for an eligible citation.
+
+- ``unconfirmed``
+
+    Whether a support verdict lacks a found quotation.
+
+- ``quote_check``
+
+    The words shown for Python's check of a quotation.
 
 Examples
 --------
@@ -55,7 +73,8 @@ from kilin.tools._shared.claims import (
 )
 
 __all__ = [
-    "SuitabilityRating", "citation_suitability", "suitability_stars",
+    "SuitabilityRating", "citation_suitability", "quote_check",
+    "suitability_stars", "unconfirmed",
 ]
 
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+", re.UNICODE)
@@ -69,6 +88,17 @@ _BASE: Final[dict[str, int]] = {
     VERDICT_SUPPORTED: 70,
     VERDICT_PARTLY: 40,
     VERDICT_BACKGROUND: 10,
+}
+
+
+# Python's quotation checks that found no quotation in the passages.
+_UNFOUND: Final[tuple[str, ...]] = ("missing", "rejected")
+# Words shown for each check; "not required" and "not checked" show none.
+_QUOTE_CHECKS: Final[dict[str, str]] = {
+    "exact": "quote found",
+    "approximate": "quote close",
+    "rejected": "quote not found",
+    "missing": "no quote",
 }
 
 
@@ -104,7 +134,9 @@ def citation_suitability(
     -------
     SuitabilityRating | None
         Verdict-first heuristic rating for a citation; None for
-        unsupported, contradicted, failed or indeterminate assessments.
+        unsupported, contradicted, failed or indeterminate assessments,
+        and for a positive verdict whose quotation was not found in the
+        passages or that gave none.
 
     Notes
     -----
@@ -112,11 +144,13 @@ def citation_suitability(
     confidence. Textual overlap only refines ratings *within* that
     verdict's band; it never overrides the verdict. A model-claimed
     quotation is counted only when Python verified it in the passages.
+    A result built without a quotation check ("not checked") is rated
+    from passage overlap, below the band's top.
 
     """
 
     base = _BASE.get(support.verdict)
-    if base is None:
+    if base is None or support.evidence_status in _UNFOUND:
         return None
 
     confirmed = bool(support.quote and support.quote_chunk is not None)
@@ -136,6 +170,50 @@ def citation_suitability(
     # Ten score points correspond to one half-star; 90-100 earns five.
     stars = min(5.0, (score // 10 + 1) / 2)
     return SuitabilityRating(score=score, stars=stars)
+
+
+def unconfirmed(support: Support | Verdict) -> bool:
+    """Return whether support rests on the model's judgement alone.
+
+    Parameters
+    ----------
+    support: Support | Verdict
+        Checked claim or statement and its candidate paper.
+
+    Returns
+    -------
+    bool
+        True for a supported or partly supported verdict whose quotation
+        was not found in the passages, or that gave none: such support is
+        to check, not confirmed. A background verdict may rest on
+        passages describing a method without a matching sentence, so it
+        is never to check; it is only unrated.
+
+    """
+
+    return (
+        support.verdict in (VERDICT_SUPPORTED, VERDICT_PARTLY)
+        and support.evidence_status in _UNFOUND
+    )
+
+
+def quote_check(support: Support | Verdict) -> str:
+    """Return the words shown for Python's check of the quotation.
+
+    Parameters
+    ----------
+    support: Support | Verdict
+        Checked claim or statement and its candidate paper.
+
+    Returns
+    -------
+    str
+        "quote found", "quote close", "quote not found" or "no quote";
+        ``""`` when a quotation was not needed or not checked.
+
+    """
+
+    return _QUOTE_CHECKS.get(support.evidence_status, "")
 
 
 def _best_passage(support: Support | Verdict) -> str:
