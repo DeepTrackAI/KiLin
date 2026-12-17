@@ -26,7 +26,7 @@ Module Structure
 
     The registry entry points for this tool.
 
-- ``request_of``, ``statement_of``, ``candidate_files`` and
+- ``request_of``, ``candidate_files`` and
   ``chat_answer``
 
     The statement in a question, the papers worth checking, and the
@@ -57,7 +57,6 @@ from .tool import (
     source_policies,
     request_of,
     run,
-    statement_of,
 )
 
 __all__ = [
@@ -71,7 +70,6 @@ __all__ = [
     "source_policies",
     "request_of",
     "run",
-    "statement_of",
 ]
 
 

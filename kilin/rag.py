@@ -150,6 +150,7 @@ dependencies must already be suitable for its profile.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from contextlib import contextmanager, nullcontext
@@ -223,7 +224,7 @@ from kilin.chat import (
 from kilin.chunking import Chunk, chunk_source_units
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
-    _legacy_identity, _located_text, _page_number, _unique_indexed_match,
+    _html_as_code, _located_text,
 )
 from kilin.embeddings import EmbeddingSession
 from kilin.conversation_format import (
@@ -480,12 +481,6 @@ _PROGRESS_TRACE_PERCENT_STEP: Final[float] = require_default_number(
 )
 if _PROGRESS_TRACE_PERCENT_STEP > 100:
     raise ValueError("RAG.PROGRESS_TRACE_PERCENT_STEP cannot exceed 100.")
-_SYSTEM_PROMPT = (
-    "Answer only from the supplied project evidence. Put source numbers such "
-    "as [1] and [2] directly after supported claims. Do not write a separate "
-    "reference list or copy bibliographic text. Say when evidence "
-    "is insufficient."
-)
 # File in the index folder caching each source file's extracted text with the
 # SHA-256 of its bytes, so unchanged files (slow PDFs above all) are not read
 # again when sources are re-indexed.
@@ -5206,19 +5201,22 @@ class RAGSession:
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
             Old records without source-content identity are not reused.
-            Missing metadata is recovered only from a unique compatible
-            indexed passage with verified source identity. Saved turns are
-            unchanged. Unknown historical HTML reading modes are not guessed.
+            Only a unique exact indexed passage with matching recorded
+            provenance and verified source identity is eligible. Saved
+            turns are unchanged; missing provenance is never reconstructed.
+            Unknown HTML reading modes are not reused.
 
         """
         self._check_index_generation(view)
         allowed = set(rank_members(view))
         state = {item.path: item.sha256
                  for item in view.operation.inventory.files if item.indexed}
-        indexed = [chunk for chunk in self.chunks if chunk.path in allowed]
-        candidates: dict[tuple, list[Chunk]] = {}
-        for chunk in indexed:
-            candidates.setdefault(_legacy_identity(chunk), []).append(chunk)
+        # Count exact identities rather than inferring missing metadata.
+        # Duplicate indexed identities remain ambiguous.
+        identities = Counter(
+            _exact_evidence_identity(chunk)
+            for chunk in self.chunks if chunk.path in allowed
+        )
         verified: dict[Path, bool] = {}
         source = self.project.source.resolve()
         copies = []
@@ -5232,15 +5230,11 @@ class RAGSession:
                         or not isinstance(digests, Mapping)
                         or digests.get(path.as_posix()) != digest):
                     continue
-                chunk = _unique_indexed_match(
-                    item, candidates.get(_legacy_identity(item), ()),
-                )
-                if chunk is None:
+                if (path.suffix.lower() == ".html"
+                        and _html_as_code(item.kind) is None):
                     continue
-                item = replace(
-                    item, page=_page_number(chunk), kind=chunk.kind,
-                    section=chunk.section,
-                )
+                if identities[_exact_evidence_identity(item)] != 1:
+                    continue
                 if path not in verified:
                     # Verify only the earlier files actually reused. No
                     # full-corpus hashing or second query embedding.
@@ -6093,10 +6087,12 @@ class RAGSession:
             )
         )
         evidence = final.items
-        keys = {_evidence_identity(item): item for item in self.chunks}
+        keys = {
+            _exact_evidence_identity(item): item for item in self.chunks
+        }
         passages = []
         for item in evidence:
-            key = _evidence_identity(item)
+            key = _exact_evidence_identity(item)
             if key not in keys:
                 raise RuntimeError(
                     "Retrieved evidence is absent from indexed chunks."
@@ -8572,23 +8568,6 @@ def _selected_groups(
     return tuple(by_anchor[anchor] for anchor in anchors)
 
 
-def _evidence_identity(item: Evidence | Chunk) -> tuple:
-    """Identify exact indexed text and its original physical coordinates.
-
-    Parameters
-    ----------
-    item: Evidence | Chunk
-        An original indexed chunk or previously supplied evidence.
-
-    Returns
-    -------
-    tuple
-        Comparison key excluding citation number and context role.
-
-    """
-    return _exact_evidence_identity(item)
-
-
 def _add_related_evidence(
     fresh: tuple[Evidence, ...],
     turns: list[ConversationTurn],
@@ -8631,7 +8610,7 @@ def _add_related_evidence(
             Physical identity under the selected deduplication rule.
 
         """
-        return (_evidence_identity(item) if exact_identity else
+        return (_exact_evidence_identity(item) if exact_identity else
                 _coordinate_identity(item))
 
     seen = {identity(item) for item in fresh}

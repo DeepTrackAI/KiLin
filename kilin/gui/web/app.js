@@ -8146,12 +8146,6 @@ function onEvent(raw) {
     stoppedTurn = null;
     restoreUnansweredQuestion();
     setBusy(false);
-  } else if (data.event === "reset") {
-    renderConversationEmpty();
-    clearReferences();
-    updateChatSummary(0);
-    updateFloatingHeader();
-    setBusy(false);
   } else if (data.event === "stopped") {
     globalThis.kilinModelGenerationPanel?.interrupted();
     if (answerSettingsSave.pending) answerSettingsSave.uncertain = true;

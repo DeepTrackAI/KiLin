@@ -166,14 +166,17 @@ assert kilin.project_type_ids() == project_type_ids() == (
     "literature", "reviewing", "writing",
 )
 for module, names in (
-    ("batch_classify", ("CANDIDATE_CHOICES", "CANDIDATES_MENTIONS", "UNCLEAR",
-                        "CandidateSource", "ClassifySettings", "Label")),
+    ("batch_classify", ("UNCLEAR", "ClassifySettings", "Label")),
     ("scan_and_list", ("MAX_TERMS", "Mention", "MentionScan", "ScanSettings",
                        "scan_mentions")),
 ):
     owner = importlib.import_module("kilin.tools." + module)
     for name in names:
         assert name in owner.__all__ and hasattr(owner, name), (owner, name)
+owner = importlib.import_module("kilin.tools.batch_classify")
+for name in ("CANDIDATE_CHOICES", "CANDIDATES_MENTIONS", "CandidateSource"):
+    assert name not in owner.__all__, (owner, name)
+    assert not hasattr(owner, name), (owner, name)
 ''')
 
     def test_incompatible_api_does_not_publish_registry(self) -> None:

@@ -31,7 +31,7 @@ from kilin.conversation_memory.persistence import memory_index_path
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from tests.kilin._rag_support import _turn
-from tests.kilin.test__conversation_memory_index import FakeEmbedding
+from tests.kilin._conversation_support import FakeEmbedding
 
 
 class TestConversationMemoryRecall(unittest.TestCase):

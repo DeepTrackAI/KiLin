@@ -22,9 +22,6 @@ jobs:
   supported:
     name: Python 3.12 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Windows is not supported yet: its jobs run and report, but do not
-    # fail the workflow until Windows support lands.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -41,24 +38,20 @@ jobs:
         with:
           node-version: "22"
       - uses: astral-sh/setup-uv@v6
-      - name: Install locked core dependencies
+      - name: Install locked core and test dependencies
         id: install
-        run: uv sync --locked --no-dev --python 3.12
-      - name: Install pytest
-        id: test-deps
-        run: >-
-          uv pip install --python .venv "pytest>=8,<11"
-          "jinja2==3.1.6" "tzdata==2026.4"
+        run: uv sync --locked --no-dev --group test --python 3.12
       - name: Run pytest
         run: uv run --no-sync python -m pytest -q
       - name: Run independent unittest discovery
-        if: ${{ !cancelled() && steps.test-deps.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync python -m tests
 
   experimental:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }} (experimental)
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
+    # Compatibility checks are required even though these interpreters
+    # are not yet in the package's supported Python range.
     strategy:
       fail-fast: false
       matrix:
@@ -77,12 +70,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # Dependency-group installation requires pip 25.1 or later.
+      - name: Ensure dependency-group support
+        run: python -m pip install "pip>=25.1"
       - name: Attempt installation on the newer interpreter
         id: install
         run: >-
           python -m pip install --ignore-requires-python
-          --only-binary=:all: -e . "pytest>=8,<11"
-          "jinja2==3.1.6" "tzdata==2026.4"
+          --only-binary=:all: -e . --group test
       - name: Run pytest
         id: pytest
         if: ${{ steps.install.outcome == 'success' }}
@@ -104,9 +99,6 @@ jobs:
   qt:
     name: Qt and PDF / Python 3.12 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Windows is not supported yet: its jobs run and report, but do not
-    # fail the workflow until Windows support lands.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -128,12 +120,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends
           libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       - uses: astral-sh/setup-uv@v6
-      - name: Install locked GUI dependencies
-        run: uv sync --locked --no-dev --extra gui --python 3.12
-      - name: Install pytest
+      - name: Install locked GUI and test dependencies
         run: >-
-          uv pip install --python .venv "pytest>=8,<11"
-          "jinja2==3.1.6" "tzdata==2026.4"
+          uv sync --locked --no-dev --group test --extra gui --python 3.12
       - name: Test Qt PDF adapter in a dedicated process
         run: >-
           uv run --no-sync python -m pytest -q

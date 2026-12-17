@@ -165,7 +165,6 @@ paths and source paths remain subject to downstream core validation.
 | `versions` | `request_id` | Read application-wide version information and active project creation provenance without loading models |
 | `tool_settings` | None | List the open project's tools and their settings |
 | `save_tool_settings` | `tool` | `settings` (object of the tool's changeable settings) saved for the open project |
-| `reset` | None | Create a new registered empty conversation, retaining the previous chat; emit `reset` with `archived: null` |
 | `plan_choice` | None in the outer dispatcher | **Special:** consumed while awaiting a tool plan/option; otherwise ignored |
 
 For `open`, the page submits preparation settings with
@@ -402,9 +401,11 @@ model is activated. Omitting the field selects the most recently updated
 conversation. An `opened` event reports the actual selected ID when
 activation succeeds. This restores the active chat after Stop or engine
 restart; it does not recover unsaved partial model output. `new_conversation`
-may reuse an unused empty chat. GUI `reset` always creates a new registered
-empty chat and emits `reset` with `archived: null`; it does not call the core
-`RAGSession.reset()` or archive the previous conversation.
+may reuse an unused empty chat. The direct engine `reset()` operation
+remains available to recorded-experiment replay, where it always creates
+a new registered empty chat and emits `reset` with `archived: null`. It
+is not a desktop command and does not call the core `RAGSession.reset()`
+or archive the previous conversation.
 
 `readiness` applies to **new-project creation**, not `resume`. The page can
 close Settings and issue `resume` from either saved-project list when the
@@ -650,7 +651,7 @@ can accompany an event.
 | Semantic source organization | `source_organization` (correlated operation, inspection, preview or mutation outcome); `source_organization_lifecycle` (project, operation, reconciliation outcome and pending roles) |
 | Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, `source_organization`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (project, request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (project, request ID, `summaries` or error); `memory_exclusion` (project, request ID, turn UUID/role, revision/entries or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
-| Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `reset` (`archived: null`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
+| Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
 | Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`); `answer_cancelled` (`usage`); `progress` (core progress record) |
 | Evidence (Qt worker) | `reference_preview` (`project`, `conversation_id`, `turn_uuid`, `turn_index`, `citation`, `request_id`, `path`, `page`, `start_line`, `end_line`, `location`, `note`, `lines`); `reference_error` (same request identity and `message`) |
 | Creation conflict | `workspace_conflict` (`workspace`, `existing_project`, `message`); current session remains active and destination is unchanged |
@@ -703,14 +704,19 @@ its current read before the bridge is destroyed.
 There is no reference-preview command in the answering engine. A successful
 response includes the source-relative `path`, nullable page,
 `start_line`, `end_line`, `location`, `note`, and `lines` containing
-`number`, `text` and `highlighted`. It attempts to match the saved excerpt
-in current extracted source text, with up to five surrounding lines on
-either side. A known PDF page or notebook cell is checked at its recorded
-local lines; surrounding lines never cross the page or cell boundary.
-Plain-text previews may instead use the saved line range in the current
-file. Missing, ambiguous or unverified local context uses the saved
-passage. Unknown historical HTML reading modes and unknown notebook cells
-are not guessed. A preview is not necessarily a historical source snapshot.
+`number`, `text` and `highlighted`. It verifies the saved excerpt within
+its recorded line range in current source text, with up to five
+surrounding lines on either side. A known PDF page or notebook cell is
+checked at its recorded local lines; surrounding lines never cross the
+page or cell boundary. File-wide previews use the same verification,
+including ordinary text and code. Excerpts are never relocated to a
+different line range, and unverified current lines are never highlighted.
+Missing, ambiguous or unverified local context uses the saved passage.
+Unknown historical HTML reading modes, unknown notebook cells and missing
+physical PDF pages are not guessed. Page-local PDF evidence without
+a recorded page uses the saved passage without reading the current file;
+continuous extracted-text evidence retains its file-wide coordinates.
+A preview is not necessarily a historical source snapshot.
 Invalid citation identities produce `reference_error` with the same
 correlation fields and `message`.
 

@@ -40,14 +40,12 @@ from kilin.retrievals.source_cards.persistence import (
     save_source_cards,
     save_source_card_vectors,
 )
-from tests.kilin.retrievals.source_cards.kinds.test_scientific_paper import (
+from tests.kilin.retrievals.source_cards._support import (
     DIGEST,
     PATH,
     _chunks,
     _reply,
     _source,
-)
-from tests.kilin.retrievals.source_cards.test_index import (
     _fixture,
     _vector,
 )

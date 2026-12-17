@@ -23,9 +23,12 @@ from kilin.retrievals.evidence_budget import (
 )
 from tests.kilin import _rag_support as fixtures
 from tests.kilin._rag_support import (
-    _answer_patches, _evidence, _intent, _turn,
+    _answer_patches,
+    _evidence,
+    _intent,
+    _turn,
+    _source_first_session as _session,
 )
-from tests.kilin.test_rag__source_first import _session
 from tests.kilin.retrievals._support import chunk
 
 

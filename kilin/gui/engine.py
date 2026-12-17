@@ -483,7 +483,7 @@ class ChatEngine:
     delete_conversation(conversation_id)
         Archive one conversation and select a remaining conversation.
     reset()
-        Create and activate a new empty conversation for the open project.
+        Always create a new conversation for recorded-experiment replay.
 
     **Lifecycle.**
 
@@ -5363,9 +5363,12 @@ class ChatEngine:
 
         Notes
         -----
-        This GUI action does not call RAGSession.reset or archive/delete the
-        old conversation. It creates a new registered record and emits reset
-        with archived=None. The old conversation remains selectable.
+        Recorded-experiment replay calls this operation directly; the
+        desktop command loop uses create_conversation instead. Unlike
+        create_conversation, this operation always creates a registered
+        record and emits reset with archived=None. It does not call
+        RAGSession.reset or archive/delete the previous conversation,
+        which remains selectable.
 
         """
 
@@ -6058,8 +6061,6 @@ def main() -> None:
                         engine.save_tool_settings(
                             command["tool"], command.get("settings")
                         )
-                    elif action == "reset":
-                        engine.reset()
                     elif action == "plan_choice":
                         # Only meaningful while a plan waits; ignore late
                         # clicks after the answer finished.

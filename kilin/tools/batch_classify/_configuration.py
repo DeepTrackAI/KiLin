@@ -55,7 +55,6 @@ __all__ = [
     "DEFAULT_WHOLE_WORDS",
     "DEFAULT_CONTEXT_LINES",
     "DEFAULT_MAX_LISTED",
-    "DEFAULT_CANDIDATES",
     "DEFAULT_CATEGORIES",
     "DEFAULT_BATCH_TOKENS",
     "DEFAULT_MAX_MODEL_CALLS",
@@ -85,7 +84,6 @@ require_keys(
         "WHOLE_WORDS",
         "CONTEXT_LINES",
         "MAX_LISTED",
-        "CANDIDATES",
         "CATEGORIES",
         "BATCH_TOKENS",
         "MAX_MODEL_CALLS",
@@ -105,11 +103,6 @@ DEFAULT_CONTEXT_LINES: Final[int] = (
 DEFAULT_MAX_LISTED: Final[int] = (
     require_int(_SETTINGS, "MAX_LISTED", "batch_classify.SETTINGS", 1, 1000)
 )
-DEFAULT_CANDIDATES: Final[str] = (
-    require_string(_SETTINGS, "CANDIDATES", "batch_classify.SETTINGS")
-)
-if DEFAULT_CANDIDATES not in ('mentions',):
-    raise ValueError("batch_classify.SETTINGS.CANDIDATES is not supported.")
 _CATEGORIES = _SETTINGS["CATEGORIES"]
 if (
     not isinstance(_CATEGORIES, list)

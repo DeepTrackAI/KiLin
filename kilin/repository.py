@@ -55,10 +55,6 @@ Module Structure
 
     Detect added, removed, or modified selected repository files.
 
-- ``repository_has_changed``
-
-    Return whether selected repository content has changed.
-
 - ``normalize_extensions``
 
     Validate and normalize literal file suffixes across the configuration
@@ -134,7 +130,6 @@ __all__ = [
     "compare_repository_manifests",
     "detect_repository_changes",
     "normalize_extensions",
-    "repository_has_changed",
     "scan_repository",
 ]
 
@@ -932,86 +927,6 @@ def detect_repository_changes(
     current = build_repository_manifest(report)
     saved = _load_repository_manifest(saved_manifest)
     return compare_repository_manifests(saved, current)
-
-
-def repository_has_changed(
-    repository: str | Path,
-    saved_manifest: str | Path | dict[str, object] | None,
-    *,
-    extensions: list[str] | tuple[str, ...] = DEFAULT_EXTENSIONS,
-    include_paths: list[str] | tuple[str, ...] = (),
-    exclude_paths: list[str] | tuple[str, ...] = (),
-    max_file_bytes: int = 1_048_576,
-    max_entries: int = 10_000,
-) -> bool:
-    """Return whether selected repository content has changed.
-
-    This Boolean convenience wrapper rescans the repository through
-    ``detect_repository_changes`` and negates the resulting ``matches`` value.
-
-    Parameters
-    ----------
-    repository: str | pathlib.Path
-        Local source directory. Absolute paths are used directly; relative
-        paths are resolved against repository.PROJECT_ROOT, the parent of the
-        installed package directory.
-    saved_manifest: str | pathlib.Path | dict[str, object] | None
-        Previously saved manifest mapping or JSON file path, or None. A missing
-        path means no baseline, not an empty versioned manifest. Relative
-        manifest paths use the process working directory.
-    extensions: list[str] | tuple[str, ...], optional
-        Literal filename suffixes with optional leading periods. They are
-        normalized to lowercase and matched against lowercase names. An empty
-        sequence selects no files. Defaults to ``DEFAULT_EXTENSIONS``.
-    include_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths limiting the selection. An empty sequence
-        permits all otherwise eligible paths. No glob patterns are accepted.
-        Defaults to ``()``.
-    exclude_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths excluded before inclusion checks. Excluded
-        directories are not traversed. Defaults to ``()``.
-    max_file_bytes: int, optional
-        Maximum selected-file size in bytes; an exact positive integer. Files
-        exactly at the limit are allowed. Defaults to ``1048576``.
-    max_entries: int, optional
-        Maximum encountered directory entries, including skipped files and
-        directories. Exceeding the bound aborts without returning a partial
-        report. Defaults to ``10000``.
-
-    Returns
-    -------
-    bool
-        ``True`` when selected repository content differs from the saved
-        manifest, otherwise ``False``.
-
-    Raises
-    ------
-    ValueError
-        If selection settings or manifest data are invalid.
-    OSError
-        If the scan, hashing, or manifest read cannot complete.
-    json.JSONDecodeError
-        If the saved manifest file contains invalid JSON.
-
-    Notes
-    -----
-    This performs the complete scan-and-hash workflow, not a timestamp-only
-    shortcut. An absent baseline returns True even for an empty current
-    selection. Selection, manifest, and I/O exceptions propagate from
-    detect_repository_changes.
-
-    """
-
-    changes = detect_repository_changes(
-        repository,
-        saved_manifest,
-        extensions=extensions,
-        include_paths=include_paths,
-        exclude_paths=exclude_paths,
-        max_file_bytes=max_file_bytes,
-        max_entries=max_entries,
-    )
-    return not bool(changes["matches"])
 
 
 def _manifest_files(

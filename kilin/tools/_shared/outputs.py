@@ -62,10 +62,6 @@ Module Structure
 
     List readable files in the outputs folder.
 
-- ``find_output``
-
-    Pick the file in ``outputs/`` a question is about.
-
 - ``load_output``
 
     Read one file in ``outputs/`` and split it into passages.
@@ -107,14 +103,13 @@ import tempfile
 from typing import Final, Iterator
 
 from kilin.chunking import Chunk, chunk_source_units
-from kilin.retrievals.document_reading import estimate_tokens, named_paths
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.sources import extract_source_units, read_repository_files
 
 __all__ = [
     "OUTPUTS_FOLDER",
     "READABLE_SUFFIXES",
     "OutputDocument",
-    "find_output",
     "load_output",
     "output_files",
     "output_folder",
@@ -211,44 +206,6 @@ def output_files(project_root: Path) -> list[Path]:
         and path.suffix.lower() in READABLE_SUFFIXES
         and not any(part.startswith(".") for part in path.parts)
     )
-
-
-def find_output(
-    question: str, project_root: Path, *, suffixes: tuple[str, ...] = ()
-) -> Path | None:
-    """Pick the file in ``outputs/`` a question is about.
-
-    Parameters
-    ----------
-    question: str
-        The question.
-    project_root: pathlib.Path
-        The project folder.
-    suffixes: tuple[str, ...], optional
-        Only consider these file types (for example ``(".pdf",)``); empty
-        allows every readable type. Defaults to ``()``.
-
-    Returns
-    -------
-    pathlib.Path | None
-        The file the question names (by path, name, or stem); otherwise the
-        only candidate file; otherwise None.
-
-    """
-
-    files = [
-        path
-        for path in output_files(project_root)
-        if not suffixes or path.suffix.lower() in suffixes
-    ]
-    named = named_paths(question, files)
-    if len(named) == 1:
-        return named[0]
-
-    if not named and len(files) == 1:
-        return files[0]
-
-    return None
 
 
 def load_output(project_root: Path, name: Path | str) -> OutputDocument:

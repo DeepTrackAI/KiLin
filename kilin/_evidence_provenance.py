@@ -18,8 +18,8 @@ Key Features
 
 - **Evidence identity**
 
-    Retain distinct physical passages during deduplication and recover
-    missing legacy metadata only from a unique compatible indexed passage.
+    Retain distinct physical passages during deduplication and require an
+    exact recorded identity when matching saved evidence to the index.
 
 Module Structure
 ----------------
@@ -48,7 +48,6 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 import re
 from typing import Protocol
@@ -368,25 +367,6 @@ def _has_structural_location(item: _Passage) -> bool:
     )
 
 
-def _legacy_identity(item: _Passage) -> tuple:
-    """Identify exact text under the earlier page-less evidence schema.
-
-    Parameters
-    ----------
-    item: _Passage
-        Indexed or saved passage.
-
-    Returns
-    -------
-    tuple
-        Original comparison key without PDF page information.
-
-    """
-
-    return (item.path, item.start_line, item.end_line, item.symbol,
-            getattr(item, "cell", None), item.text)
-
-
 def _exact_evidence_identity(item: _Passage) -> tuple:
     """Identify exact text and all original physical coordinates.
 
@@ -402,50 +382,9 @@ def _exact_evidence_identity(item: _Passage) -> tuple:
 
     """
 
-    return (*_legacy_identity(item), _page_number(item),
+    return (item.path, item.start_line, item.end_line, item.symbol,
+            getattr(item, "cell", None), item.text, _page_number(item),
             getattr(item, "kind", None), getattr(item, "section", None))
-
-
-def _unique_indexed_match(
-    item: _Passage, candidates: Sequence[Chunk],
-) -> Chunk | None:
-    """Resolve older evidence against compatible exact indexed passages.
-
-    Parameters
-    ----------
-    item: _Passage
-        Saved passage, possibly missing structural metadata.
-    candidates: Sequence[Chunk]
-        Indexed candidates sharing the original text and coordinates.
-
-    Returns
-    -------
-    Chunk | None
-        A unique compatible original chunk, or None. Known metadata must
-        match; callers must separately verify source identity and scope.
-
-    Notes
-    -----
-    For historical HTML without a known reading mode, a current index
-    cannot establish whether the same bytes were read as markup or text.
-    Do not promote those historical references to current evidence.
-
-    """
-
-    kind = getattr(item, "kind", None)
-    if item.path.suffix.lower() == ".html" and _html_as_code(kind) is None:
-        return None
-    page = _page_number(item)
-    section = getattr(item, "section", None)
-    identity = _legacy_identity(item)
-    matches = [
-        chunk for chunk in candidates
-        if _legacy_identity(chunk) == identity
-        and (page is None or _page_number(chunk) == page)
-        and (kind is None or chunk.kind == kind)
-        and (section is None or chunk.section == section)
-    ]
-    return matches[0] if len(matches) == 1 else None
 
 
 def _coordinate_identity(item: _Passage) -> tuple:

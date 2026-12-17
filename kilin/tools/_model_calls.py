@@ -10,7 +10,7 @@ Key Features
 
 - **Tool ownership**
 
-    Validate an explicit ``MODEL_CALLS`` section in each tool's defaults.
+    Validate a supplied ``MODEL_CALLS`` section in a tool's defaults.
 
 - **Reversible defaults**
 

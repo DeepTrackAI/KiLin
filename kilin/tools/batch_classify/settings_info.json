@@ -21,11 +21,6 @@
       "summary": "Caps the number of matches or items returned in a list.",
       "description": "A lower cap produces shorter reports even when additional candidates exist in the source."
     },
-    "candidates": {
-      "title": "Candidate selection",
-      "summary": "Selects how candidates are found for classification.",
-      "description": "Controls which identified items enter the batch classifier."
-    },
     "categories": {
       "title": "Classification categories",
       "summary": "Provides category labels used by the batch classifier.",

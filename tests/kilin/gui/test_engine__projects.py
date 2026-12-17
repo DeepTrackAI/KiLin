@@ -9,11 +9,9 @@ Use real project and conversation files with a fake RAG session.
 # pylint: disable=C0103:invalid-name
 
 
-from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -26,81 +24,7 @@ from kilin.project import configure_project, open_project
 
 from kilin.workspace import prepare_sources_workspace
 from tests.kilin._conversation_support import saved_turn
-
-
-@dataclass
-class Turn:
-    question: str
-    answer: str
-    parameters: dict = field(default_factory=dict)
-    evidence: tuple = ()
-    timestamp: str = "2026-01-01T00:00:00Z"
-    conversation_turn_uuid: str = ""
-    timeline: dict | None = None
-
-
-class FakeSession:
-    """Use real workspace/history files without loading model weights."""
-
-    def __init__(self, directory, *, conversation_path, **_options):
-        """Initialize a fake RAG session from saved project state."""
-        self.project = open_project(directory)
-        self.conversation_path = conversation_path
-        self.turns = [
-            Turn(**turn)
-            for turn in conversation_state(
-                json.loads(conversation_path.read_text(encoding="utf-8"))
-            ).get("turns", [])
-        ]
-        self.index_status = "rebuilt"
-        self.chat_session = SimpleNamespace(
-            temperature=0.1,
-            thinking=False,
-            max_new_tokens=self.project.profile.max_new_tokens,
-            configure_generation=self.configure,
-            bind_project_generation=self.bind_project_generation,
-        )
-        self.closed = False
-        self.backend = "mlx"
-        self.router_model = None
-
-    def use_router_model(self, model_id):
-        """Record the router selected for the fake session."""
-        self.router_model = model_id
-
-    def refresh_sources(self, project, *, on_organization=None):
-        """Index the copied sources again: one stand-in chunk per file."""
-
-        from kilin.source_manifest import refresh_source_manifest
-
-        self.project = project
-        outcome = refresh_source_manifest(project)
-        if on_organization is not None:
-            on_organization(outcome)
-        self.refreshed = getattr(self, "refreshed", 0) + 1
-        self.source_changes = {}
-        self.chunks = [
-            SimpleNamespace(path=path.relative_to(project.source))
-            for path in project.source.rglob("*")
-            if path.is_file()
-        ]
-
-    def bind_project_generation(self, root, settings):
-        """Use the active mode's project temperature without loading."""
-        values = dict(settings)
-        values["temperature"] = values.pop("thinking_temperature") if (
-            values["thinking"]
-        ) else values["temperature"]
-        self.configure(values)
-
-    def configure(self, settings):
-        """Apply generation settings to the fake chat session."""
-        for key, value in settings.items():
-            setattr(self.chat_session, key, value)
-
-    def close(self):
-        """Record that the fake session has closed."""
-        self.closed = True
+from tests.kilin.gui._engine_support import FakeSession
 
 
 class TestEngineProjectRecovery(unittest.TestCase):

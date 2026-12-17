@@ -6,7 +6,6 @@
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-from contextlib import nullcontext
 from dataclasses import FrozenInstanceError
 import unittest
 from unittest.mock import Mock, patch
@@ -20,23 +19,7 @@ from kilin.trace_logging import (
     TRACE_EVENT_LLM_CALL_OUTPUT,
     NullTraceLogger,
 )
-from tests.kilin._llm_fakes import fake_llm
-
-
-def _trace() -> Mock:
-    """Return a trace spy with explicit privacy flags and reusable spans.
-
-    Returns
-    -------
-    unittest.mock.Mock
-        Trace-like recorder that does not retain prompt/output artifacts.
-
-    """
-
-    trace = Mock(enabled=True, include_content=False, include_token_ids=False)
-    trace.new_id.side_effect = lambda prefix: f"id-{prefix}"
-    trace.span.side_effect = lambda *args, **kwargs: nullcontext()
-    return trace
+from tests.kilin._llm_fakes import fake_llm, _trace
 
 
 class TestStandaloneCalls(unittest.TestCase):

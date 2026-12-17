@@ -62,7 +62,7 @@ from dataclasses import dataclass
 import json
 import re
 from time import perf_counter
-from typing import Final, Literal, TypeAlias
+from typing import Final
 
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
@@ -98,10 +98,7 @@ from kilin.tools._shared.scan_settings import (
 )
 
 __all__ = [
-    "CANDIDATES_MENTIONS",
-    "CANDIDATE_CHOICES",
     "UNCLEAR",
-    "CandidateSource",
     "ClassifySettings",
     "parse_settings",
     "run",
@@ -129,14 +126,6 @@ _PROMPT_OVERHEAD_TOKENS: Final[int] = _config.PROMPT_OVERHEAD_TOKENS
 _RETRY_GROUP: Final[int] = _config.RETRY_GROUP
 
 
-# How the tool collects the items it labels. Only exact mentions of the
-# question's terms exist; whole-chunk collection comes with batched
-# document review.
-CandidateSource: TypeAlias = Literal["mentions"]
-CANDIDATES_MENTIONS: Final[CandidateSource] = "mentions"
-CANDIDATE_CHOICES: Final[tuple[CandidateSource, ...]] = (CANDIDATES_MENTIONS,)
-
-
 @dataclass(frozen=True, slots=True)
 class ClassifySettings:
     """Settings of ``batch_classify`` in a project type.
@@ -151,8 +140,6 @@ class ClassifySettings:
         Lines around each mention that the model sees (0-5).
     max_listed: int
         Mentions listed with citations (1-1000); counts include all.
-    candidates: CandidateSource
-        How items are collected; only ``mentions``.
     categories: tuple[str, ...]
         Fixed categories; empty lets the router model propose them from
         the question (shown in the plan before running).
@@ -173,7 +160,6 @@ class ClassifySettings:
     whole_words: bool = _config.DEFAULT_WHOLE_WORDS
     context_lines: int = _config.DEFAULT_CONTEXT_LINES
     max_listed: int = _config.DEFAULT_MAX_LISTED
-    candidates: CandidateSource = _config.DEFAULT_CANDIDATES
     categories: tuple[str, ...] = _config.DEFAULT_CATEGORIES
     batch_tokens: int = _config.DEFAULT_BATCH_TOKENS
     max_model_calls: int = _config.DEFAULT_MAX_MODEL_CALLS
@@ -209,7 +195,6 @@ def parse_settings(data: dict, where: str) -> ClassifySettings:
         data,
         (
             *SCAN_SETTING_NAMES,
-            "candidates",
             "categories",
             "batch_tokens",
             "max_model_calls",
@@ -237,9 +222,6 @@ def parse_settings(data: dict, where: str) -> ClassifySettings:
         )
     return ClassifySettings(
         **fields,
-        candidates=check_choice(
-            where, data, "candidates", defaults.candidates, CANDIDATE_CHOICES
-        ),
         categories=tuple(item.strip() for item in categories),
         batch_tokens=check_int(
             where, data, "batch_tokens", defaults.batch_tokens, 500, 8000

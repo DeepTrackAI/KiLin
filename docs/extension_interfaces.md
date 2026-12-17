@@ -422,7 +422,10 @@ its own limits (`TemplateRules`).
 `kilin/tools/_shared/report_selection.py` discovers templates in their
 owning report namespaces using those limits. It resolves qualified paths
 and explicit scope, and reports ambiguous requests instead of silently
-selecting a different report tool.
+selecting a different report tool. The same private module owns the common
+template-selection and dynamic routing algorithms. Each report tool supplies
+its own template loader, diagnostics, choice prompt, routing vocabulary and
+description limits; the tools do not import each other.
 The GUI offers PDF rendering through its optional `_report_pdf.py`; core
 tools should still function without Qt (Markdown output remains available).
 

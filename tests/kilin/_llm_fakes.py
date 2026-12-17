@@ -1,4 +1,4 @@
-"""Build real LLM/conversation objects around model-free test runtimes.
+"""Build model-free LLM, conversation and trace test fixtures.
 
 The shared fixtures exercise the production call boundary without importing a
 native backend or loading weights. Individual tests replace backend generation
@@ -8,6 +8,7 @@ or tokenizer behavior to inspect the behavior they actually cover.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -136,3 +137,19 @@ def mock_generation(session, *, return_value="Answer", side_effect=None):
         ),
         side_effect=side_effect,
     )
+
+
+def _trace() -> Mock:
+    """Return a trace spy with explicit privacy flags and reusable spans.
+
+    Returns
+    -------
+    unittest.mock.Mock
+        Trace-like recorder that does not retain prompt/output artifacts.
+
+    """
+
+    trace = Mock(enabled=True, include_content=False, include_token_ids=False)
+    trace.new_id.side_effect = lambda prefix: f"id-{prefix}"
+    trace.span.side_effect = lambda *args, **kwargs: nullcontext()
+    return trace

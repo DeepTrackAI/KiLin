@@ -31,58 +31,7 @@ from kilin.retrievals.source_cards.index import (
 from tests.kilin import _rag_support as fixtures
 from tests.kilin._rag_support import _answer_patches, _intent
 from tests.kilin.retrievals._support import chunk
-
-
-def _session(*, cards: bool = True) -> rag.RAGSession:
-    """Return a session with a card-ranked but passage-distant source.
-
-    Parameters
-    ----------
-    cards: bool, optional
-        Whether the distant source has a matching stored card.
-
-    Returns
-    -------
-    RAGSession
-        Deterministic in-memory index and one mocked query embedding.
-
-    """
-
-    session = fixtures._session()
-    session.chunks = [
-        chunk("a1", "memory experiments", path="a.pdf"),
-        chunk("a2", "memory tests", path="a.pdf"),
-        chunk("b1", "memory control", path="b.pdf"),
-        chunk("b2", "memory assessment", path="b.pdf"),
-        chunk("c1", "unrelated glucose", path="c.pdf"),
-    ]
-    session._current_index_source_state = {
-        "files": {chunk.path.as_posix(): {"size_bytes": len(chunk.text)}
-                  for chunk in session.chunks}
-    }
-    session.indexes = SimpleNamespace(
-        semantic=rag.SemanticIndex(
-            tuple(session.chunks),
-            (
-                (1.0, 0.0), (0.9, 0.1),
-                (0.8, 0.2), (0.7, 0.3), (0.0, 1.0),
-            ),
-        ),
-        lexical=build_lexical_index(session.chunks),
-        code_graph=CodeGraph((), ()),
-    )
-    session.embedding_session = Mock()
-    session.embedding_session.embed_query.return_value = [1.0, 0.0]
-    session.source_card_vectors = SourceCardVectorIndex(
-        "embed:test",
-        (
-            SourceCardVector(
-                Path("c.pdf"), "scientific_paper", "a" * 64,
-                "b" * 64, ((1.0, 0.0),),
-            ),
-        ) if cards else (),
-    )
-    return session
+from tests.kilin._rag_support import _source_first_session as _session
 
 
 class TestSourceFirstRAG(unittest.TestCase):

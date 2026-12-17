@@ -25,7 +25,9 @@ from kilin.tools.generate_paper_summary._report_template import (
     TemplateSection,
 )
 from tests.kilin.tools._shared._support import chunk
-from tests.kilin.tools.generate_paper_summary import test_tool__completion
+from tests.kilin.tools.generate_paper_summary import (
+    _support as report_fixtures,
+)
 
 
 def _failure():
@@ -44,7 +46,7 @@ class TestReportRecovery(unittest.TestCase):
         """Reuse the strict-publication fixture without duplicating tests."""
 
         self.section_writer = tool._write_section
-        test_tool__completion.TestReportCompletion.setUp(self)
+        report_fixtures.ReportCompletionFixture.setUp(self)
         self.save.side_effect = save_output_file
         self.template = ReportTemplate(
             "test", "Test Report", "", tuple(
@@ -59,7 +61,7 @@ class TestReportRecovery(unittest.TestCase):
     def _run(self):
         """Invoke the actual report runner with the prepared fixture."""
 
-        return test_tool__completion.TestReportCompletion._run(self)
+        return report_fixtures.ReportCompletionFixture._run(self)
 
     def test_middle_section_failure_keeps_later_sections(self):
         self.section.side_effect = [

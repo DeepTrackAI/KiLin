@@ -32,10 +32,6 @@ Module Structure
 
     Bound logical inventory, physical IDs and actual excerpt membership.
 
-- ``project_documents``
-
-    The project's documents, optionally limited to some paths.
-
 - ``prepare_excerpt``
 
     Bounded excerpt text and its original physical passages, for both
@@ -52,13 +48,12 @@ Examples
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
 from typing import Final
 
-from kilin.source_eligibility import document_candidate
 from kilin._evidence_provenance import _located_text, _source_location
 from kilin.chunking import Chunk
 from kilin.source_views import UnavailableMember
@@ -71,7 +66,6 @@ __all__ = [
     "group_documents",
     "physical_citations",
     "prepare_excerpt",
-    "project_documents",
     "query_words",
 ]
 
@@ -151,51 +145,6 @@ def _passage_order(chunk: Chunk) -> tuple[int, int, int]:
         page = _PDF_PAGE.fullmatch(chunk.section or "")
         unit = int(page.group(1)) if page else 0
     return unit, chunk.start_line, chunk.end_line
-
-
-def project_documents(
-    chunks: Sequence[Chunk],
-    card: Callable[[Path], Mapping[str, str] | None] | None,
-    paths: Sequence[Path] | None = None,
-) -> list[ProjectDocument]:
-    """Return the project's documents, numbered in path order.
-
-    Parameters
-    ----------
-    chunks: Sequence[Chunk]
-        The project's indexed passages.
-    card: Callable[[pathlib.Path], Mapping[str, str] | None] | None
-        ``ToolContext.card``, or None when cards cannot be read.
-    paths: Sequence[pathlib.Path] | None, optional
-        Only these documents, when given. Defaults to all.
-
-    Returns
-    -------
-    list[ProjectDocument]
-        One per eligible document path with passages, sorted by path, with its
-        passages in document order (notebook cells or PDF pages before
-        their local lines) and its card, if any.
-
-    """
-
-    by_path: dict[Path, list[Chunk]] = defaultdict(list)
-    for chunk in chunks:
-        if document_candidate(chunk.path):
-            by_path[chunk.path].append(chunk)
-    wanted = set(paths) if paths is not None else None
-    documents: list[ProjectDocument] = []
-    for path in sorted(by_path, key=lambda item: item.as_posix().casefold()):
-        if wanted is not None and path not in wanted:
-            continue
-        fields = card(path) if card is not None else None
-        title = (fields or {}).get("title", "").strip() or path.name
-        # PDF pages and notebook cells have local line ranges, so the
-        # enclosing unit must precede the line number in sort order.
-        passages = tuple(sorted(by_path[path], key=_passage_order))
-        documents.append(ProjectDocument(
-            len(documents) + 1, path, title, passages, fields or None,
-        ))
-    return documents
 
 
 def group_documents(

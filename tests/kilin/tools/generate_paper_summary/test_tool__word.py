@@ -24,7 +24,8 @@ from docx import Document
 
 from kilin.tools._contract import ToolRequest
 from kilin.tools.generate_paper_summary.tool import (
-    choose_paper,
+    SummarySettings,
+    _choose_paper,
     paper_citation,
 )
 
@@ -52,12 +53,15 @@ class TestWordPaperSummary(unittest.TestCase):
     def test_choose_word_output_and_cite_its_properties(self) -> None:
         """Select a named Word document without model inference."""
 
-        chosen = choose_paper(
+        chosen = _choose_paper(
             ToolRequest("Summarize sample.docx", "Summarize sample.docx"),
-            self.context,
+            self.context, "summary", SummarySettings(),
         )
         self.assertNotIsInstance(chosen, str)
-        path, passages, reason, guessed = chosen
+        path, passages = chosen.anchor, chosen.chunks
+        reason, guessed = chosen.reason, chosen.guessed
+        self.assertIsNone(chosen.services)
+        self.assertEqual(chosen.members, (path,))
         self.assertEqual(path, Path("outputs/sample.docx"))
         self.assertEqual((reason, guessed), ("named in the question", False))
         self.assertTrue(passages)
@@ -83,12 +87,15 @@ class TestWordPaperSummary(unittest.TestCase):
 
         legacy = self.file.with_suffix(".doc")
         shutil.copyfile(FIXTURE.with_suffix(".doc"), legacy)
-        chosen = choose_paper(
+        chosen = _choose_paper(
             ToolRequest("Summarize sample.doc", "Summarize sample.doc"),
-            self.context,
+            self.context, "summary", SummarySettings(),
         )
         self.assertNotIsInstance(chosen, str)
-        path, passages, reason, guessed = chosen
+        path, passages = chosen.anchor, chosen.chunks
+        reason, guessed = chosen.reason, chosen.guessed
+        self.assertIsNone(chosen.services)
+        self.assertEqual(chosen.members, (path,))
         self.assertEqual(path, Path("outputs/sample.doc"))
         self.assertTrue(passages)
         self.assertEqual((reason, guessed), ("named in the question", False))

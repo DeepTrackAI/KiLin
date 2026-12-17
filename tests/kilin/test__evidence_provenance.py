@@ -17,7 +17,9 @@ from types import SimpleNamespace
 import unittest
 
 from kilin import rag
-from kilin._evidence_provenance import _chunk_evidence, _page_from_section
+from kilin._evidence_provenance import (
+    _chunk_evidence, _exact_evidence_identity, _page_from_section,
+)
 from kilin.chunking import Chunk
 from kilin.gui._reference_preview import (
     _reference_context, _saved_reference_context,
@@ -58,8 +60,8 @@ class TestEvidenceProvenance(unittest.TestCase):
         second = rag.Evidence(**_chunk_evidence(_chunk(7), 2))
         merged = rag._merge_evidence(((first,), (second,), (first,)))
         self.assertEqual([item.page for item in merged], [2, 7])
-        self.assertNotEqual(rag._evidence_identity(first),
-                            rag._evidence_identity(second))
+        self.assertNotEqual(_exact_evidence_identity(first),
+                            _exact_evidence_identity(second))
 
     def test_known_page_and_legacy_turn_round_trip(self) -> None:
         known = rag.Evidence(**_chunk_evidence(_chunk(7), 1))
@@ -123,7 +125,12 @@ class TestReferencePagePreview(unittest.TestCase):
         self.assertEqual(preview["page"], 7)
         self.assertEqual(preview["start_line"], 12)
 
-    def test_legacy_unique_current_match_is_labelled(self) -> None:
-        preview = _reference_context("A\fB", "B", 1, 1, True)
-        self.assertEqual(preview["page"], 2)
-        self.assertIn("was not recorded", preview["note"])
+    def test_unknown_page_uses_saved_passage_even_for_unique_match(self):
+        preview = _reference_context("A\fBefore\nB\nAfter", "B", 9, 9,
+                                     True)
+        self.assertIsNone(preview["page"])
+        self.assertIn("Physical page not recorded", preview["note"])
+        self.assertEqual(preview["start_line"], 9)
+        self.assertEqual(preview["lines"], [
+            {"number": 9, "text": "B", "highlighted": True},
+        ])

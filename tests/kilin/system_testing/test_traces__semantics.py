@@ -14,15 +14,17 @@ from kilin.system_testing.reference import (
     _prefix_digest, inspect_receipt, publish_receipt,
 )
 from kilin.system_testing.traces import read_recording
-from tests.kilin import test_trace_logging__semantics as writer
-from tests.kilin.system_testing import test_experiment, test_replay
+from tests.kilin.system_testing import (
+    _semantic_support as writer,
+    _replay_support as replay_fixtures,
+)
 
 
 class TestSemanticReferenceResolution(unittest.TestCase):
     """Reject malformed references rather than guessing historical state."""
 
     def setUp(self):
-        fixture = writer.TestSemanticSnapshotRecording()
+        fixture = writer.SemanticSnapshotFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.fixture = fixture
@@ -160,7 +162,7 @@ class TestSemanticSnapshotInspection(unittest.TestCase):
     """Compare full and compact real engine histories before replay."""
 
     def setUp(self):
-        fixture = test_replay.TestReplay()
+        fixture = replay_fixtures.ReplayFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.fixture = fixture
@@ -187,12 +189,13 @@ class TestSemanticSnapshotInspection(unittest.TestCase):
         published = publish_receipt(self.workspace, self.report, [])
         receipt_before = published.read_bytes()
         status = inspect_receipt(self.workspace, self.report)["status"]
-        original = test_experiment._snapshot(self.workspace)
+        original = replay_fixtures._snapshot(self.workspace)
         with fixture._model():
             replay = fixture.experiment.replay(fixture.target)
         self.assertTrue(replay.validation.valid, replay.validation.issues)
         self.assertEqual(replay.operation_count, len(self.report.operations))
-        self.assertEqual(original, test_experiment._snapshot(self.workspace))
+        self.assertEqual(original,
+                         replay_fixtures._snapshot(self.workspace))
         self.assertEqual(
             (self.workspace / "source_manifest.json").read_bytes(),
             (fixture.target / "source_manifest.json").read_bytes(),
@@ -258,13 +261,13 @@ class TestSemanticSnapshotInspection(unittest.TestCase):
         add_retired_option(payload)
         self.assertGreater(changed, 0)
         self.path.write_text(json.dumps(payload), "utf-8")
-        before = test_experiment._snapshot(self.workspace)
+        before = replay_fixtures._snapshot(self.workspace)
         report = self.fixture.experiment.validate()
         self.assertFalse(report.valid)
         with self.assertRaises(InvalidRecordingError):
             self.fixture.experiment.replay(self.fixture.target)
         self.assertFalse(self.fixture.target.exists())
-        self.assertEqual(before, test_experiment._snapshot(self.workspace))
+        self.assertEqual(before, replay_fixtures._snapshot(self.workspace))
 
     def test_corrupt_reference_blocks_replay_and_creates_no_destination(self):
         payload = json.loads(self.path.read_text("utf-8"))
@@ -275,7 +278,7 @@ class TestSemanticSnapshotInspection(unittest.TestCase):
         else:
             self.fail("Real producer did not compact its semantic result.")
         self.path.write_text(json.dumps(payload), "utf-8")
-        before = test_experiment._snapshot(self.workspace)
+        before = replay_fixtures._snapshot(self.workspace)
         report = self.fixture.experiment.validate()
         self.assertFalse(report.valid)
         self.assertIn("semantic_snapshot.reference",
@@ -285,7 +288,7 @@ class TestSemanticSnapshotInspection(unittest.TestCase):
         with self.assertRaises(InvalidRecordingError):
             self.fixture.experiment.replay(self.fixture.target)
         self.assertFalse(self.fixture.target.exists())
-        self.assertEqual(test_experiment._snapshot(self.workspace), before)
+        self.assertEqual(replay_fixtures._snapshot(self.workspace), before)
 
 
 if __name__ == "__main__":

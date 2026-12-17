@@ -28,7 +28,7 @@ from kilin.project_type import project_type
 from kilin.rag import _answer_prompt, _invalid_citations
 from kilin.retrievals.document_reading import estimate_tokens
 from tests.kilin._rag_support import _evidence
-from tests.kilin.test__conversation_memory_index import FakeEmbedding
+from tests.kilin._conversation_support import FakeEmbedding
 
 
 class TestConversationMemoryRetrieval(unittest.TestCase):

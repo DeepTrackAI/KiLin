@@ -15,56 +15,12 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, PropertyMock, patch
+from unittest.mock import PropertyMock, patch
 
-from kilin import rag
-from kilin.answering import RouteDecision
-from kilin.tools import Tool, ToolResult, ToolUse
+from kilin.tools import Tool
 from kilin.tools._model_calls import load_model_call_settings
-from tests.kilin.test_answering import _FakeChat
-from tests.kilin._rag_support import _session
-
-
-def _run(name, budgets, *, chat=None, write=False):
-    """Run actual side adapters under a deterministic tool plan.
-
-    Parameters
-    ----------
-    name: str
-        Registered tool whose policy applies.
-    budgets: list[int | None]
-        Requested limits for internal calls.
-    chat: _FakeChat | None, optional
-        Chat implementation; defaults to a successful one.
-    write: bool, optional
-        Also generate a final answer with ``context.write``.
-
-    Returns
-    -------
-    tuple[ToolResult, _FakeChat]
-        Result metadata and observed model calls.
-
-    """
-
-    session = _session()
-    session.chat_session = chat or _FakeChat(response="Result")
-    if not hasattr(session.chat_session, "max_new_tokens"):
-        session.chat_session.max_new_tokens = 8192
-
-    def run(use, request, context):
-        """Call the supplied model services as a real tool would."""
-
-        for budget in budgets:
-            context.ask_model("system", "prompt", budget)
-        answer = context.write("system", "answer", 1024) if write else "Done"
-        return ToolResult(answer, (), {"name": use.name, "model_calls": 7})
-
-    with patch.object(rag, "run_tool", side_effect=run):
-        result = session._run_tool(
-            ToolUse(name, object()), "Question", RouteDecision("test", True),
-            trace_turn_id=None, report_phase=Mock(),
-        )
-    return result, session.chat_session
+from tests.kilin._answering_support import _FakeChat
+from tests.kilin._rag_support import _run_tool_plan as _run
 
 
 class TestToolThinking(unittest.TestCase):

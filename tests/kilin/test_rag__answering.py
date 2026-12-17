@@ -1499,8 +1499,41 @@ class TestRAGRoutingAndTools(unittest.TestCase):
                 "name": "project_inventory",
                 "plugin": identity,
                 "settings": asdict(ran.settings),
-                # The tool's own fixed values, from its defaults.json.
-                "internal": {"MODEL_CALLS": {"THINKING": "inherit"}},
+                # Inventory has no tool-owned defaults beyond SETTINGS.
+                "internal": {},
+            },
+            turn_id="t",
+        )
+
+    def test_tool_owned_internal_defaults_are_traced(self) -> None:
+        """Record fixed defaults when a tool declares internal policies."""
+        session = _session()
+        session._earlier_turns = Mock(return_value=())
+        trace = MagicMock()
+        session.trace = trace
+        descriptor = registered_tools()["paper_overview"]
+        use = ToolUse("paper_overview", descriptor.parse_settings({}, "test"))
+        result = ToolResult("result", (), {"ok": True})
+        with patch.object(rag, "run_tool", return_value=result) as runner:
+            session._run_tool(
+                use, "Overview", RouteDecision("test_intent", True),
+                trace_turn_id="t", report_phase=Mock(),
+            )
+        identity = next(
+            info.identity() for info in list_tools()
+            if info.name == use.name and info.available
+        )
+        trace.span.assert_any_call(
+            "tool.run",
+            component="tool",
+            data={
+                "name": use.name,
+                "plugin": identity,
+                "settings": asdict(runner.call_args.args[0].settings),
+                "internal": {
+                    "HEURISTICS": {"OPENING_PASSAGES": 2},
+                    "MODEL_CALLS": {"THINKING": "inherit"},
+                },
             },
             turn_id="t",
         )

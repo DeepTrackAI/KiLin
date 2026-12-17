@@ -15,23 +15,22 @@ from kilin._trace_configuration import (
 )
 from kilin.system_testing import analysis
 from kilin.system_testing.traces import read_recording
-from tests.kilin import test_trace_logging__configuration as configurations
-from tests.kilin import test_trace_logging__sources as sources
+from tests.kilin.system_testing import _trace_support as sources
 from tests.kilin.system_testing._trace_support import _trace_events
-from tests.kilin.system_testing.test__batch_diagnostics import report
+from tests.kilin.system_testing._analysis_support import report
 
 
 class TestLocalTraceInspection(unittest.TestCase):
     """Exercise real writer output and corrupted copies without model calls."""
 
     def setUp(self):
-        fixture = sources.TestSourceSnapshotRecording()
+        fixture = sources.SourceSnapshotFixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.fixture = fixture
         self.root = fixture.root
         self.path = fixture.path
-        self.config = configurations._configuration(self.root)
+        self.config = sources._configuration(self.root)
         logger = fixture._logger()
         for _ in range(2):
             logger.emit(CONFIGURATION_EVENT, component="fixture",
