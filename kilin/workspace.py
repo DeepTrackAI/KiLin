@@ -2835,7 +2835,11 @@ def include_explicit_imports(
     Raises
     ------
     ValueError
-        If the source manifest or scan entries are malformed.
+        If the source manifest, the scan entries, or the scan's
+        selected_files (a list of relative path strings, as produced by
+        scan_repository) are malformed or missing. The scan is checked
+        only for a project with managed sources (``sources.json``); for
+        any other project the report is returned as before.
     OSError
         If an existing source manifest or snapshot cannot be read.
 
@@ -2868,8 +2872,13 @@ def include_explicit_imports(
             f"{_VERSION_DIRECTORY}/"
         ):
             indexed[relative] = dict(item)
+    names = report.get("selected_files")
+    if not isinstance(names, list) or not all(
+        isinstance(name, str) for name in names
+    ):
+        raise ValueError("Invalid project source scan selection.")
     selected = {
-        name for name in report.get("selected_files", [])
+        name for name in names
         if not name.startswith(f"{_VERSION_DIRECTORY}/")
     }
     for record in records:
