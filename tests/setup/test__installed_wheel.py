@@ -174,5 +174,65 @@ class TestOcrInstallation(unittest.TestCase):
                         pending.append(dep["name"])
 
 
+class TestMacOpenCvBuilds(unittest.TestCase):
+    """Keep the two OpenCV distributions on Apple Silicon identical.
+
+    MLX pulls in opencv-python while the core requires the headless build.
+    Both install the same cv2 package folder, so different versions would
+    overwrite each other's files. Unpinned, opencv-python also resolves to
+    releases without macOS 14 wheels and is then compiled from source.
+
+    """
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        self.project = tomllib.loads(
+            (root / "pyproject.toml").read_text(encoding="utf-8")
+        )["project"]
+        lock = tomllib.loads(
+            (root / "uv.lock").read_text(encoding="utf-8")
+        )
+        self.packages = {item["name"]: item for item in lock["package"]}
+        self.mac = {**default_environment(), "sys_platform": "darwin",
+                    "platform_system": "Darwin", "platform_machine": "arm64",
+                    "os_name": "posix", "python_version": "3.12",
+                    "python_full_version": "3.12.0", "extra": ""}
+
+    def test_mlx_extras_pin_the_headless_opencv_build(self) -> None:
+        headless = next(
+            str(req.specifier)
+            for req in map(Requirement, self.project["dependencies"])
+            if canonicalize_name(req.name) == "opencv-python-headless"
+        )
+        for extra in ("mlx", "app"):
+            with self.subTest(extra=extra):
+                pins = [
+                    str(req.specifier) for req in map(
+                        Requirement,
+                        self.project["optional-dependencies"][extra],
+                    )
+                    if canonicalize_name(req.name) == "opencv-python"
+                    and req.marker is not None
+                    and req.marker.evaluate(self.mac)
+                ]
+                self.assertEqual(pins, [headless])
+
+    def test_locked_opencv_builds_match_and_have_macos14_wheels(self) -> None:
+        gui = self.packages["opencv-python"]
+        headless = self.packages["opencv-python-headless"]
+        self.assertEqual(gui["version"], headless["version"])
+        platforms = list(mac_platforms(version=(14, 0), arch="arm64"))
+        tags = set(cpython_tags((3, 12), abis=["cp312"],
+                                platforms=platforms))
+        tags.update(compatible_tags((3, 12), interpreter="cp312",
+                                    platforms=platforms))
+        for package in (gui, headless):
+            with self.subTest(package=package["name"]):
+                wheels = (parse_wheel_filename(
+                    urlparse(wheel["url"]).path.rsplit("/", 1)[-1]
+                )[3] for wheel in package.get("wheels", ()))
+                self.assertTrue(any(tags & wheel for wheel in wheels))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -353,7 +353,11 @@ The adapter renders candidate pages with PDFium and uses RapidOCR 3.10.0
 with ONNX Runtime CPU inference. OpenCV is pinned to 4.14.0.94 to retain a
 macOS 14-compatible Apple Silicon wheel and satisfy the existing NumPy
 requirement. This preserves the installer support target; wheel availability
-alone does not establish runtime compatibility.
+alone does not establish runtime compatibility. On Apple Silicon the MLX
+backend also requires `opencv-python`, which installs into the same `cv2`
+package folder. The `mlx` and `app` extras therefore pin it to the same
+OpenCV build, so that either installation order leaves one consistent
+version, and no OpenCV source build is attempted on macOS 14.
 The pinned bundled PP-OCRv6 detector and recognizer and PP-OCRv4 orientation
 classifier are validated against their published SHA-256 checksums. Missing
 or corrupt models are reported, not downloaded. The recognition model must
