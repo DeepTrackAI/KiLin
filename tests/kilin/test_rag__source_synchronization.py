@@ -2,6 +2,8 @@
 
 Model adapters alone are replaced; source selection, role reconciliation,
 incremental indexing, evidence checks and checkpoints are production code.
+Every guarantee is repeated with untrustworthy file stamps, as on Windows,
+where ``st_ctime`` is the creation time and accepted bytes must be hashed.
 
 """
 
@@ -18,7 +20,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from kilin import rag
+from kilin import _source_sync, rag
 from kilin.source_manifest import inspect_source_manifest
 from kilin.source_views import SourceViewConflict
 from kilin.system_testing import Experiment
@@ -215,6 +217,88 @@ class TestAutomaticSourceSynchronization(unittest.TestCase):
                 session.ask("Hello", use_router=False)
             self.assertEqual(session._index_generation(), original)
             self.assertEqual(len(session.turns), 0)
+
+
+def _unreliable_stamps(case: unittest.TestCase) -> None:
+    """Treat every snapshot as lacking trustworthy change stamps."""
+    patcher = patch.object(
+        _source_sync.SourceSnapshot, "reliable",
+        property(lambda snapshot: False),
+    )
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
+class TestUnreliableStampSynchronization(
+    TestAutomaticSourceSynchronization,
+):
+    """Repeat every synchronization guarantee with content hashing."""
+
+    def setUp(self):
+        super().setUp()
+        _unreliable_stamps(self)
+
+
+class TestUnreliableStampHashing(unittest.TestCase):
+    """Hash accepted bytes once per operation, not at every checkpoint."""
+
+    def setUp(self):
+        _unreliable_stamps(self)
+
+    def _hashed_during(self, action) -> list[str]:
+        hashed = []
+        original = _source_sync.build_repository_manifest
+
+        def record(report, **kwargs):
+            hashed.extend(report["selected_files"])
+            return original(report, **kwargs)
+
+        with patch.object(_source_sync, "build_repository_manifest",
+                          record):
+            action()
+        return hashed
+
+    def test_one_question_hashes_each_source_once(self):
+        with _prepared() as (session, embedding, a, b):
+            for _ in range(2):
+                hashed = self._hashed_during(
+                    lambda: session.ask("Explain diffusion",
+                                        use_router=False)
+                )
+                self.assertEqual(sorted(hashed), ["alpha.md", "beta.md"])
+
+    def test_each_question_checks_bytes_again(self):
+        with _prepared() as (session, embedding, a, b):
+            session.ask("Explain diffusion", use_router=False)
+            # Same size and modification time: only hashing can tell.
+            stamp = a.stat()
+            a.write_text(a.read_text().replace("original", "modified"))
+            os.utime(a, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            session.ask("Explain diffusion", use_router=False)
+            self.assertTrue(any("modified" in chunk.text
+                                for chunk in session.chunks))
+
+    def test_write_during_question_is_rejected(self):
+        with _prepared() as (session, embedding, a, b):
+            session.ask("Explain diffusion", use_router=False)
+            count = len(session.turns)
+
+            def mutate(*args, **kwargs):
+                a.write_text("# Changed during answering, longer\n")
+                return "Stale draft"
+
+            with patch.object(session.chat_session, "reply",
+                              side_effect=mutate):
+                with self.assertRaises(SourceViewConflict):
+                    session.ask("Explain diffusion", use_router=False)
+            self.assertEqual(len(session.turns), count)
+
+    def test_unaccepted_evidence_is_still_rejected(self):
+        with _prepared() as (session, embedding, a, b):
+            session.ensure_sources_current()
+            session._validate_source_snapshot()
+            with self.assertRaises(SourceViewConflict):
+                session._verify_source_paths((Path("missing.md"),))
 
 
 if __name__ == "__main__":

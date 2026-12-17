@@ -332,7 +332,9 @@ from kilin.source_manifest import (
     inspect_source_manifest, refresh_source_manifest, _report_lifecycle,
     _selected, read_source_manifest,
 )
-from kilin._source_sync import capture_snapshot, verify_content
+from kilin._source_sync import (
+    SourceSnapshot, capture_snapshot, verify_content,
+)
 from kilin.source_eligibility import (
     bibliography_lookup, document_candidate, paper_request,
 )
@@ -1349,6 +1351,8 @@ class RAGSession:
         self._source_refresh_failed = False
         self._frozen_source_state = None
         self._verified_source_paths = None
+        self._content_verified = None
+        self._content_scope = False
         _source_records(self.project.root, allow_mirror=True)
         self.conversation_path = self._resolve_conversation_path(
             conversation_path
@@ -1990,6 +1994,9 @@ class RAGSession:
                 raise GenerationCancelled("Stopped by the user.")
         with self._flush_project_diagnostics_on_error():
             self.ensure_sources_current(on_organization=on_organization)
+        # Hand the content check just made to this answer's operation only.
+        verified_content = getattr(self, "_content_verified", None)
+        self._content_verified = None
         if checking_sources and stop_requested is not None:
             if stop_requested():
                 raise GenerationCancelled("Stopped by the user.")
@@ -2105,7 +2112,7 @@ class RAGSession:
         usage = self.usage_mark()
         with (
             self._flush_project_diagnostics_on_error(),
-            self._freeze_sources(committed_messages),
+            self._freeze_sources(committed_messages, verified_content),
             trace.span(
                 "turn",
                 component="rag",
@@ -5483,6 +5490,8 @@ class RAGSession:
             return None
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        # Each new operation verifies the content again from scratch.
+        self._content_verified = None
         try:
             project = open_project(self.project.root)
             inspection = inspect_source_manifest(project)
@@ -5517,6 +5526,7 @@ class RAGSession:
                             "Sources changed while checking; retry."
                         )
                     self._source_snapshot = current
+                    self._content_verified = self._content_key(current)
                     return None
             before = self._current_index_source_state
             # Record detection before attempting writes, including failures.
@@ -5568,15 +5578,47 @@ class RAGSession:
                 )
             self._validate_index_behavior()
             if not snapshot.reliable:
-                verify_content(
-                    project, snapshot, self._current_index_source_state,
-                    tuple(self._current_index_source_state["files"]),
-                )
+                # Without trustworthy change stamps, hash all accepted
+                # bytes once per answer operation, not at every checkpoint.
+                # Later checkpoints still compare the stamps, so ordinary
+                # writes (new size or modification time) are rejected.
+                # Outside an operation, every check hashes again.
+                scoped = getattr(self, "_content_scope", False)
+                key = self._content_key(snapshot)
+                if not scoped or self._content_verified != key:
+                    verify_content(
+                        project, snapshot, self._current_index_source_state,
+                        tuple(self._current_index_source_state["files"]),
+                    )
+                    if scoped:
+                        self._content_verified = key
         except (OSError, ValueError, SourceViewConflict) as error:
             self._source_refresh_failed = True
+            self._content_verified = None
             raise SourceViewConflict(
                 f"Sources changed or cannot be checked: {error}. Retry."
             ) from error
+
+    def _content_key(self, snapshot: SourceSnapshot) -> tuple:
+        """Identify the stamps and accepted digests whose bytes were hashed.
+
+        Parameters
+        ----------
+        snapshot: SourceSnapshot
+            Physical selection whose accepted content was verified.
+
+        Returns
+        -------
+        tuple
+            Snapshot and the accepted digests that the bytes were checked
+            against. A refresh or any stamp change produces a different
+            key and so a new verification.
+
+        """
+        files = self._current_index_source_state["files"]
+        return snapshot, tuple(sorted(
+            (name, entry["sha256"]) for name, entry in files.items()
+        ))
 
     def _verify_source_paths(self, paths: Iterable[Path]) -> None:
         """Verify evidence bytes once per frozen operation, never globally.
@@ -5595,6 +5637,13 @@ class RAGSession:
         names = {path.as_posix() for path in paths}
         if verified is not None:
             names -= verified
+        if (not snapshot.reliable
+                and getattr(self, "_content_scope", False)
+                and self._content_verified == self._content_key(snapshot)):
+            # The operation's full pass already hashed every accepted file
+            # under these stamps. Unaccepted names are still checked below.
+            names -= (set(snapshot.names)
+                      & set(self._current_index_source_state["files"]))
         try:
             verify_content(
                 self.project, snapshot, self._current_index_source_state,
@@ -5671,6 +5720,7 @@ class RAGSession:
     @contextmanager
     def _freeze_sources(
         self, committed_messages: list[dict],
+        verified: tuple | None = None,
     ) -> Iterator[None]:
         """Keep one physical and semantic generation throughout an answer.
 
@@ -5678,6 +5728,10 @@ class RAGSession:
         ----------
         committed_messages: list[dict]
             Previous committed model history, restored on source conflicts.
+        verified: tuple or None, optional
+            Content check made by the synchronization immediately before
+            this operation, as returned by ``_content_key``. Defaults to
+            None, which verifies the content again.
 
         """
         if getattr(self, "_source_snapshot", None) is None:
@@ -5685,7 +5739,15 @@ class RAGSession:
             return
         if self._frozen_source_state is not None:
             raise SourceViewConflict("Another source operation is active.")
-        self._frozen_source_state = self._source_operation_state()
+        # A content check is reused only within this operation.
+        self._content_scope = True
+        self._content_verified = verified
+        try:
+            self._frozen_source_state = self._source_operation_state()
+        except BaseException:
+            self._content_scope = False
+            self._content_verified = None
+            raise
         self._verified_source_paths = set()
         try:
             yield
@@ -5695,6 +5757,8 @@ class RAGSession:
         finally:
             self._frozen_source_state = None
             self._verified_source_paths = None
+            self._content_scope = False
+            self._content_verified = None
 
     def _validate_frozen_sources(self) -> None:
         """Reject a changed generation before model calls or persistence."""

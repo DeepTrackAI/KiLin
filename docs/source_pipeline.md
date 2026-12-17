@@ -478,8 +478,13 @@ indexing configuration, and file device, inode, size, modification and change
 timestamps. An unchanged reliable snapshot requires no rehashing or indexing.
 A metadata-only change is confirmed by SHA-256; identical bytes reuse the
 existing generation, including its text, chunks, vectors and cards. Systems
-without reliable change timestamps use content verification. These identities
-are session-local; the portable index source manifest remains unchanged.
+without reliable change timestamps, including Windows, where the change
+timestamp is the creation time, use content verification: every selected
+source is hashed once at the start of each answer. Later checks within that
+answer compare the stamps and hash only evidence files the start-of-answer
+check did not cover. Outside an answer, each check hashes the selection again.
+These identities are session-local; the portable index source manifest
+remains unchanged.
 
 Manual additions, removals and changed bytes use the existing incremental
 indexing and saved default role/rule policy. A rename is a removal and an
