@@ -636,15 +636,30 @@ class _CitationNormalizer:
     ordinary text is forwarded immediately. Inline backtick code and
     backtick/tilde fenced blocks are preserved verbatim.
 
+    With drop_citations set, numbered citation groups such as "[1]" or
+    "[1, 3]" are removed together with the spaces before them, for an
+    answer that has no evidence to cite. Code, indexing such as
+    "items[1]", labels opening a line and Markdown links such as
+    "[1](url)" are kept. Spaces, and
+    a closed group, are then held until the next character shows whether
+    to keep them.
+
     """
 
     _MAX_PENDING: Final[int] = 256
 
-    def __init__(self) -> None:
+    def __init__(self, *, drop_citations: bool = False) -> None:
         """Start in ordinary Markdown text with no pending delimiters.
+
+        Parameters
+        ----------
+        drop_citations: bool, optional
+            Whether to remove numbered citation groups outside code.
+            Defaults to False. It may be changed between fragments.
 
         """
 
+        self.drop_citations = drop_citations
         self._code_marker: str | None = None
         self._code_width = 0
         self._fenced = False
@@ -652,6 +667,83 @@ class _CitationNormalizer:
         self._marker_at_line_start = False
         self._pending_citation = ""
         self._leading_spaces = 0
+        self._pending_space = ""
+        self._held_citation = ""
+        self._held_space = ""
+        self._last_char = ""
+
+    def _emit(self, result: list[str], text: str) -> None:
+        """Emit text after any spaces still held before it.
+
+        Parameters
+        ----------
+        result: list[str]
+            Pieces emitted by the current incremental operation.
+        text: str
+            Text to emit.
+
+        """
+
+        if self._pending_space:
+            result.append(self._pending_space)
+            self._last_char = self._pending_space[-1]
+            self._pending_space = ""
+        if text:
+            result.append(text)
+            self._last_char = text[-1]
+
+    def _release(self, result: list[str], char: str) -> None:
+        """Keep or drop a held citation once the next character is known.
+
+        Parameters
+        ----------
+        result: list[str]
+            Pieces emitted by the current incremental operation.
+        char: str
+            Character after the held citation, or "" at the end.
+
+        """
+
+        if not self._held_citation:
+            return
+        if char == "(":
+            # "[1](url)" is a Markdown link, not a citation.
+            self._pending_space = self._held_space
+            self._emit(result, self._held_citation)
+        else:
+            # The citation and the spaces before it are dropped. A next
+            # group, as in "[1][2]", follows a gap rather than a name.
+            self._last_char = " "
+        self._held_citation = ""
+        self._held_space = ""
+
+    def _close_citation(self, result: list[str], group: str) -> None:
+        """Emit a closed bracket group, or hold a citation to drop.
+
+        Parameters
+        ----------
+        result: list[str]
+            Pieces emitted by the current incremental operation.
+        group: str
+            Closed bracket group, with worded citations already numbered.
+
+        """
+
+        attached = not self._pending_space and (
+            self._last_char.isalnum() or self._last_char in ("_", ")", "]")
+        )
+        # A group opening a line, as in "[1] Smith", is a list label.
+        label = self._last_char in ("", "\n")
+        if (
+            self.drop_citations
+            and not (attached or label)
+            and _CITATION_GROUP.fullmatch(group) is not None
+        ):
+            self._held_citation = group
+            self._held_space = self._pending_space
+            self._pending_space = ""
+            return
+        self._emit(result, group)
 
     def _complete_marker(self, result: list[str]) -> None:
         """Emit a delimiter run and update Markdown code state.
@@ -683,7 +775,7 @@ class _CitationNormalizer:
                 self._code_marker = None
                 self._code_width = 0
                 self._fenced = False
-        result.append(marker)
+        self._emit(result, marker)
         self._pending_marker = ""
 
     def feed(self, fragment: str) -> str:
@@ -703,6 +795,7 @@ class _CitationNormalizer:
 
         result: list[str] = []
         for char in fragment:
+            self._release(result, char)
             at_start = self._leading_spaces <= 3
             if char == "\n":
                 self._leading_spaces = 0
@@ -726,33 +819,35 @@ class _CitationNormalizer:
             )
             if is_marker:
                 if self._pending_citation:
-                    result.append(self._pending_citation)
+                    self._emit(result, self._pending_citation)
                     self._pending_citation = ""
                 self._pending_marker = char
                 self._marker_at_line_start = at_start
                 continue
 
             if self._code_marker is not None:
-                result.append(char)
+                self._emit(result, char)
             elif char == "[":
                 if self._pending_citation:
-                    result.append(self._pending_citation)
+                    self._emit(result, self._pending_citation)
                 self._pending_citation = "["
             elif self._pending_citation:
                 self._pending_citation += char
                 if char == "]":
                     group = self._pending_citation
+                    self._pending_citation = ""
                     match = _WORDED_CITATION.fullmatch(group)
                     if match is not None:
                         numbers = re.findall(r"\d+", match.group(1))
                         group = f"[{', '.join(numbers)}]"
-                    result.append(group)
-                    self._pending_citation = ""
+                    self._close_citation(result, group)
                 elif len(self._pending_citation) >= self._MAX_PENDING:
-                    result.append(self._pending_citation)
+                    self._emit(result, self._pending_citation)
                     self._pending_citation = ""
+            elif self.drop_citations and char in " \t":
+                self._pending_space += char
             else:
-                result.append(char)
+                self._emit(result, char)
         return "".join(result)
 
     def finish(self) -> str:
@@ -766,30 +861,38 @@ class _CitationNormalizer:
         """
 
         result: list[str] = []
+        self._release(result, "")
         self._complete_marker(result)
         if self._pending_citation:
-            result.append(self._pending_citation)
+            self._emit(result, self._pending_citation)
             self._pending_citation = ""
+        self._emit(result, "")
         return "".join(result)
 
 
-def _numbered_citations(answer: str) -> str:
+def _numbered_citations(
+    answer: str, *, drop_citations: bool = False
+) -> str:
     """Write worded citations as plain numbers outside Markdown code.
 
     Parameters
     ----------
     answer: str
         Generated answer, possibly containing inline or fenced code.
+    drop_citations: bool, optional
+        Whether to remove numbered citations instead, for an answer
+        written without evidence. Defaults to False.
 
     Returns
     -------
     str
         The answer with prose citations such as ``[source 3]`` rewritten
-        to ``[3]`` while Markdown code examples remain unchanged.
+        to ``[3]``, or removed with drop_citations, while Markdown code
+        examples remain unchanged.
 
     """
 
-    normalizer = _CitationNormalizer()
+    normalizer = _CitationNormalizer(drop_citations=drop_citations)
     return normalizer.feed(answer) + normalizer.finish()
 
 
@@ -3210,6 +3313,13 @@ class RAGSession:
                     reply_options["thinking"] = intent.thinking
                 if token_callback is not None:
                     reply_options["token_callback"] = stream_token
+                # Without evidence there is nothing to cite, but small
+                # models still write "[1]" when the instructions ask for
+                # source numbers (#190). Remove such citations from the
+                # streamed and the saved answer; code is left unchanged.
+                uncited = not evidence
+                if citation_stream is not None:
+                    citation_stream.drop_citations = uncited
                 try:
                     answer = self.chat_session.reply(prompt, **reply_options)
                     require_complete_reply(
@@ -3220,6 +3330,10 @@ class RAGSession:
                             "_last_prompt_opens_thinking", False,
                         ) is True,
                     )
+                    if uncited:
+                        answer = _numbered_citations(
+                            answer, drop_citations=True
+                        )
                 except GenerationCancelled:
                     # Stopped: nothing is saved, and the next question
                     # starts from the committed history.
@@ -3248,6 +3362,10 @@ class RAGSession:
                         if thinking_is_open(error.raw_text):
                             stream_token("</think>\n\n")
                         stream_token("\n\n" + answer)
+                if citation_stream is not None:
+                    # Later text, such as the coverage notice, is not the
+                    # model's and keeps its brackets.
+                    citation_stream.drop_citations = False
 
                 # "length" marks an answer cut off by the token limit. Other
                 # values, or a session without the attribute, record nothing.

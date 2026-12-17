@@ -99,6 +99,55 @@ class TestCitationIdentifierValidation(unittest.TestCase):
                 emitted.append(normalizer.finish())
                 self.assertEqual("".join(emitted), expected)
 
+    def test_citations_without_evidence_are_removed(self) -> None:
+        """Drop "[1]" from an answer with nothing to cite (issue 190)."""
+
+        for text, expected in (
+            ("The sum is 55 [1].", "The sum is 55."),
+            ("It prints 55 [1], as shown [2, 3].",
+             "It prints 55, as shown."),
+            ("Worded too [source 2].", "Worded too."),
+            ("Adjacent [1][2] groups.", "Adjacent groups."),
+            ("Use items[1] and f(x)[0] here [1].",
+             "Use items[1] and f(x)[0] here."),
+            ("A link [1](https://example.org) stays.",
+             "A link [1](https://example.org) stays."),
+            ("[1] A list label stays.", "[1] A list label stays."),
+            ("A list [a, b] stays.", "A list [a, b] stays."),
+            ("Inline `a[1] [2]` stays [3].", "Inline `a[1] [2]` stays."),
+            ("```python\nprint([1])\n```\nDone [1].",
+             "```python\nprint([1])\n```\nDone."),
+            ("Unfinished [1", "Unfinished [1"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    rag._numbered_citations(text, drop_citations=True),
+                    expected,
+                )
+
+    def test_citation_removal_handles_arbitrary_token_boundaries(
+        self,
+    ) -> None:
+        """Streamed removal matches removal from the whole answer."""
+
+        original = (
+            "It is 55 [1], see `a[1]` [source 2]; "
+            "```python\nx = [1]\n```\n"
+            "Link [3](https://example.org), items[4] and [5][6].\n"
+            "[7] label, unfinished [8"
+        )
+        expected = rag._numbered_citations(original, drop_citations=True)
+        self.assertNotIn("55 [1]", expected)
+        for size in (1, 2, 3, 7, 53, len(original)):
+            with self.subTest(fragment_size=size):
+                normalizer = rag._CitationNormalizer(drop_citations=True)
+                emitted = [
+                    normalizer.feed(original[start:start + size])
+                    for start in range(0, len(original), size)
+                ]
+                emitted.append(normalizer.finish())
+                self.assertEqual("".join(emitted), expected)
+
     def test_saved_answer_has_numbered_citations(self) -> None:
         """The saved answer, which clients link, has plain numbers."""
         session = _session()
