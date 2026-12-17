@@ -54,7 +54,14 @@ before updating. Review custom project-type definitions against
 [schema generation 2](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b3/docs/PROJECT_TYPE_SCHEMA.md); memory `max_hits`
 now counts turns, not individual messages. Remove the obsolete
 `candidates: mentions` setting from custom `batch_classify` configurations
-and saved tool overrides. See the [upgrade guidance](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b3/docs/release.md#upgrading-from-beta-2).
+and saved tool overrides. See the 
+[upgrade guidance](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b3/docs/release.md#upgrading-from-beta-2).
+
+<p align="center">
+  <a href="https://play.ki.se/media/t/0_vkyrp51c">
+    <img src="https://raw.githubusercontent.com/DeepTrackAI/KiLin/v0.1.0b3/assets/demo/kilin_demo_poster.jpg"
+         alt="Watch the KíLín demo video (6 min)" width="640"></a>
+</p>
 
 ## Installation
 
