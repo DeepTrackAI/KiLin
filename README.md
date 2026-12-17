@@ -47,6 +47,13 @@ while citations retain their original physical source locations.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
+**Upgrading from beta 2:** Back up your managed projects and user plugins
+before updating. Review custom project-type definitions against
+[schema generation 2](docs/PROJECT_TYPE_SCHEMA.md); memory `max_hits`
+now counts turns, not individual messages. Remove the obsolete
+`candidates: mentions` setting from custom `batch_classify` configurations
+and saved tool overrides. See the [upgrade guidance](docs/release.md#upgrading-from-beta-2).
+
 ## Installation
 
 **KíLín `0.1.0b3` requires Python 3.12.** The supported setup targets are

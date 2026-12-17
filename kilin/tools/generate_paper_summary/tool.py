@@ -1889,7 +1889,8 @@ def run(
         )
     chosen.validate()
     saved = save_output_file(
-        context.project_root, path.stem + suffix, file_text
+        context.project_root, path.stem + suffix, file_text,
+        validate=getattr(context, "validate_publication", None),
     )
     trace.emit(
         "tool.generate_paper_summary.saved",
@@ -2324,6 +2325,9 @@ def _write_pdf(
                 raise ValueError("The PDF renderer produced an empty file.")
             if validate is not None:
                 validate()
+            publication_check = getattr(context, "validate_publication", None)
+            if publication_check is not None:
+                publication_check()
             pdf = publish_output_file(
                 context.project_root, f"{saved.stem}.pdf", staged
             )

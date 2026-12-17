@@ -591,6 +591,7 @@ def run(
             from_question=from_question,
         )
         + incomplete_notice(failures),
+        validate=getattr(context, "validate_publication", None),
     ) if findings or failures or dropped else None
     summary.update({
         "paragraphs": len(scope.paragraphs),

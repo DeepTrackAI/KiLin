@@ -78,6 +78,8 @@ class TestEngineWorkflow(unittest.TestCase):
             activity_callback=ANY,
             pdf_writer=ANY,
             stop_requested=ANY,
+            on_organization=ANY,
+            on_sources_synchronized=ANY,
             **options,
         )
         options = session.ask.call_args.kwargs
@@ -193,6 +195,30 @@ class TestEngineWorkflow(unittest.TestCase):
         engine.ask("Question", retrieval_count=8)
 
         self.assert_question_forwarded(session, "Question", retrieval_count=8)
+        self.assertEqual(events[-1]["event"], "answered")
+
+    def test_source_sync_is_owned_by_core(self) -> None:
+        """The GUI forwards observers, never performs an extra source check."""
+
+        events = []
+        engine = ChatEngine(self.root, events.append)
+        session = self.model_session()
+        engine.session = session
+        session.source_changes = {}
+        session.skipped_source_formats = ()
+        session.source_read_failures = ()
+
+        def answer(question, **options):
+            options["on_sources_synchronized"](None)
+            session.turns.append(_SavedTurn(question, "Answer"))
+
+        session.ask.side_effect = answer
+        engine.ask("Question")
+
+        session.ensure_sources_current.assert_not_called()
+        self.assert_question_forwarded(session, "Question")
+        self.assertIn("sources_synchronized",
+                      [event["event"] for event in events])
         self.assertEqual(events[-1]["event"], "answered")
 
     def test_stop_ends_the_answer_and_keeps_the_project_open(self) -> None:

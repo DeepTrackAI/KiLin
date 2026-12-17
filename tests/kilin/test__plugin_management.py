@@ -66,7 +66,7 @@ class TestPluginManagement(unittest.TestCase):
         self._version("a", "!")
         self.definition = self.drafts / "managed-example.json"
         raw = _type_data()
-        raw["schema_version"] = 1
+        raw["schema_version"] = 2
         intent = raw["intents"]["explain"]
         intent["tool"] = {"name": "managed_example", "count": 2}
         intent.pop("system_prompt")

@@ -40,7 +40,7 @@ reopening an existing project preserves its saved setting.
 - [30 · Independent LLM generation](./30_llm_generation.ipynb): Inspect parameters without loading weights, optionally generate structured results, compare call overrides, and share a loaded LLM between conversations.
 - [40 · Model chat](./40_model_chat.ipynb): Give a loaded LLM to a conversation, exchange messages, and close the borrowing conversation and then the separately owned LLM.
 - [50 · Repository files](./50_repository_files.ipynb): Select the files KíLín will read from a repository.
-- [60 · Source structure](./60_source_structure.ipynb): Read source files and split their structural units into searchable chunks.
+- [60 · Source structure](./60_source_structure.ipynb): Read source files, recognize scanned PDF pages locally, and split structural units into searchable chunks with provenance.
 - [70 · Embeddings](./70_embeddings.ipynb): Convert chunks and questions into vectors with an embedding model.
 - [80 · Semantic retrieval](./80_semantic_retrieval.ipynb): Rank chunks by similarity in meaning.
 - [90 · Lexical retrieval](./90_lexical_retrieval.ipynb): Rank chunks by matching words and identifiers without an embedding model.

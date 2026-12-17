@@ -358,6 +358,9 @@ backend also requires `opencv-python`, which installs into the same `cv2`
 package folder. The `mlx` and `app` extras therefore pin it to the same
 OpenCV build, so that either installation order leaves one consistent
 version, and no OpenCV source build is attempted on macOS 14.
+The two distributions still own overlapping files; uninstalling either
+in place can damage the other. Prefer a clean versioned runtime and verify
+OCR and MLX on the supported macOS 14 target.
 The pinned bundled PP-OCRv6 detector and recognizer and PP-OCRv4 orientation
 classifier are validated against their published SHA-256 checksums. Missing
 or corrupt models are reported, not downloaded. The recognition model must
@@ -484,9 +487,18 @@ A metadata-only change is confirmed by SHA-256; identical bytes reuse the
 existing generation, including its text, chunks, vectors and cards. Systems
 without reliable change timestamps, including Windows, where the change
 timestamp is the creation time, use content verification: every selected
-source is hashed once at the start of each answer. Later checks within that
-answer compare the stamps and hash only evidence files the start-of-answer
-check did not cover. Outside an answer, each check hashes the selection again.
+source is hashed at the start of each answer and accepted bytes are checked
+again immediately before committing it. Intermediate checks compare the
+stamps and hash evidence files not covered by the initial check. Generated
+reports are also checked immediately before publication; a PDF rendered
+after its Markdown report is checked separately. For unchanged sources,
+ordinary questions therefore require two full hashing passes, not one pass
+per model call or checkpoint. Fresh answers never reuse a standalone
+call's check. The desktop uses the same `ask()` operation and receives a
+notification when automatic synchronization and indexing have completed.
+Outside an answer, each check hashes the accepted selection again.
+These checks detect same-size, same-timestamp changes present at a content
+verification boundary, but do not lock files against concurrent edits.
 These identities are session-local; the portable index source manifest
 remains unchanged.
 

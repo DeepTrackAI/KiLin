@@ -117,6 +117,10 @@ manifest from a client. Successful semantic edits refresh session metadata
 and saved suggestions without model generation or index rebuilding. Physical
 source operations continue to refresh indexes; semantic reconciliation is
 reported independently, even if a subsequent index build fails.
+The engine delegates automatic synchronization to `RAGSession.ask()`, the
+same boundary used by headless callers. It receives semantic lifecycle and
+completed-index notifications through core callbacks; it neither hashes
+sources nor decides whether an accepted content check can be reused.
 
 The [semantic source command protocol](gui_protocol.md#semantic-source-commands)
 is available independently of Qt. `ChatBridge.sourceOrganization()` forwards

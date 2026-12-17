@@ -184,6 +184,7 @@ Treat indexed data and host-owned records as read-only.
 | `project_root`, `source_root` | Workspace root and optional canonical `sources/` root. |
 | `chunks`, `graph`, `rank`, `retrieval_count` | Indexed `Chunk` records, `CodeGraph`, complete hybrid ranking and configured retrieval count. |
 | `source_files()`, `unsearchable(paths)` | Selected source paths and sizes; files without indexed text. |
+| `validate_publication()` | Optional host callback to recheck accepted source bytes immediately before publishing a durable result. |
 | `source_view(policy, scope)` | Optional host factory returning `ToolSourceServices` bound to one operation generation. |
 | `retrieve(request)` | Optional bounded retrieval returning `RetrievalResult`. |
 | `card(path)` | Optional indexed metadata/statements mapping or `None`, without a new model call. |
@@ -297,6 +298,10 @@ records for an OCR-aware PDF generation, or None for native-only indexes.
 It never initiates recognition; incompatible cached text requires a source
 refresh. Hosts without the optional callback remain supported. Validate
 before saving derived output. Changed operation identities cause an explicit conflict.
+When the host supplies `context.validate_publication`, invoke it after
+staging file contents and immediately before making the file visible.
+This augments view validation with a fresh content check on systems with
+unreliable change timestamps. The callback is independent of the GUI.
 
 Tool evidence may include the source-owned `pdf_extraction` record for a
 physical PDF page. Supply its original `page`, `kind="pdf_page"`, and
@@ -486,7 +491,7 @@ the minimal tool above:
 ```json
 {
   "version": "0.1.0",
-  "schema_version": 1,
+  "schema_version": 2,
   "source_organization": {
     "roles": [
       "document",

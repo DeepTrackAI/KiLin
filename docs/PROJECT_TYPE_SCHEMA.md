@@ -1,4 +1,4 @@
-# Project-type JSON schema (version 1)
+# Project-type JSON schema (version 2)
 
 The authoritative [versioning policy](versioning.md) governs release numbers,
 compatibility generations, and changelog maintenance.
@@ -17,7 +17,7 @@ in `profile.ini`. Type and intent IDs match `[a-z][a-z0-9_-]{0,31}`. Tool IDs
 instead match `[a-z][a-z0-9_]*` and must match a Python package directory and
 its `PLUGIN.name`. Distribution IDs take precedence over user conflicts.
 Every definition must explicitly declare an independent SemVer 2.0.0
-`version` (initially `"0.1.0"`) and integer `schema_version: 1`. Missing
+`version` (initially `"0.1.0"`) and integer `schema_version: 2`. Missing
 or malformed declarations, unsupported schema generations, unknown fields
 and duplicate JSON object keys are errors. Booleans are not accepted as
 integers. Field names are case-sensitive.
@@ -30,7 +30,7 @@ independent of the Python tool API and the application version.
 | Field | Accepted value |
 | --- | --- |
 | `version` | Required independent implementation version, strict SemVer 2.0.0. |
-| `schema_version` | Required integer schema generation, currently 1. |
+| `schema_version` | Required integer schema generation, currently 2. |
 | `display_name` | Nonblank text shown in the selector. |
 | `description` | Nonblank text about the project, shown to the router. |
 | `extensions` | Nonempty list of literal file suffixes starting with `.`; normalized to lowercase. A suffix does not implement a new source reader. |
@@ -53,6 +53,10 @@ retrieval. The memory object accepts exactly:
 | `answers` | `none`, `selected`, or `all`. |
 | `max_hits` | Integer 1–20; maximum distinct retrieved conversation turns, each with up to two eligible messages within `max_tokens`. |
 | `max_tokens` | Integer 128–20000. |
+
+Generation 2 (beta 3) counts conversation turns rather than individual
+messages for `max_hits`. A generation-1 definition must be deliberately
+reviewed and updated before use; it is not silently reinterpreted.
 
 ## Optional project-wide fields
 
@@ -252,7 +256,7 @@ are still necessary project-wide fields even for a deterministic tool.
 ```json
 {
   "version": "0.1.0",
-  "schema_version": 1,
+  "schema_version": 2,
   "source_organization": {
     "roles": ["notes"],
     "default_role": "notes"

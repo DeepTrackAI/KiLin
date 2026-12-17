@@ -186,6 +186,22 @@ class TestReportOutputs(unittest.TestCase):
         validate.assert_called_once_with()
         self.assertEqual(list(self.outputs.iterdir()), [self.report])
 
+    def test_publication_callback_rechecks_rendered_pdf(self) -> None:
+        """A host can reject stale bytes immediately before publication."""
+
+        from kilin.source_views import SourceViewConflict
+
+        self.context.validate_publication = Mock(
+            side_effect=SourceViewConflict("Sources changed")
+        )
+        with self.assertRaises(SourceViewConflict):
+            _write_pdf(
+                "# Report\n", self.report, self.template, self.context,
+            )
+        self.writer.assert_called_once()
+        self.context.validate_publication.assert_called_once_with()
+        self.assertEqual(list(self.outputs.iterdir()), [self.report])
+
     def test_renderer_error_preserves_saved_markdown(self) -> None:
         """Surface PDF failures without losing the primary artifact.
 

@@ -490,6 +490,10 @@ class ToolContext:
     fixed_suggestions: tuple[str, ...], optional
         The project type's fixed example requests, for a project without
         sources. Defaults to ``()``.
+    validate_publication: Callable[[], None] | None, optional
+        Revalidate the operation, including accepted source bytes on systems
+        without reliable change timestamps, immediately before publishing a
+        durable output. None denotes a host without this additional service.
     source_view: Callable | None, optional
         Bind scoped operations to one captured generation for this tool
         run. None when the host cannot provide these services. A tool
@@ -526,6 +530,7 @@ class ToolContext:
     source_view: (
         Callable[[SourcePolicy, SourceScope], ToolSourceServices] | None
     ) = None
+    validate_publication: Callable[[], None] | None = None
 
 
 def require_source_services(

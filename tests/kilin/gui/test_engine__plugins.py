@@ -172,7 +172,7 @@ class TestPluginProtocol(unittest.TestCase):
             definition = root / "example-type.json"
             raw = json.loads((_ROOT / "kilin/project_types/writing.json")
                              .read_text(encoding="utf-8"))
-            raw["schema_version"] = 1
+            raw["schema_version"] = 2
             raw["display_name"] = "Example type"
             definition.write_text(json.dumps(raw), encoding="utf-8")
 
@@ -250,7 +250,7 @@ class TestPluginProtocol(unittest.TestCase):
             self.assertEqual(info["version"], "1.0.0")
             self.assertTrue(type_info(active)["available"])
             self.assertEqual(type_info(active)["version"], "0.1.0")
-            self.assertEqual(type_info(active)["schema_version"], 1)
+            self.assertEqual(type_info(active)["schema_version"], 2)
             execute_tool("example")
 
             updated_tool, updated_type = protocol({

@@ -267,7 +267,7 @@ assert not plugins.pending_changes()
         wrong = replace(verified, version="9.9.9")
         with self.assertRaisesRegex(ValueError, "identity differs"):
             _validate_payload(wrong, self.definition, runtime=False)
-        wrong = replace(verified, schema_version=2)
+        wrong = replace(verified, schema_version=1)
         with self.assertRaisesRegex(ValueError, "identity differs"):
             _validate_payload(wrong, self.definition, runtime=False)
 

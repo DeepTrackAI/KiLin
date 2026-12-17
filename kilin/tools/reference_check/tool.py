@@ -1250,6 +1250,7 @@ def run(
             context.project_root,
             f"{path.stem}_reference_check.md",
             report_markdown(report) + incomplete_notice(failures),
+            validate=getattr(context, "validate_publication", None),
         )
         if report.entries
         else None

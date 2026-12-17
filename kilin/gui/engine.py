@@ -155,7 +155,6 @@ from kilin.gui.model_catalog import (
     thinking_switches,
 )
 from kilin import RAGSession, prepare_sources_workspace
-from kilin._source_sync import SourceSnapshot
 from kilin.workspace import (
     _source_records,
     add_project_sources,
@@ -4287,48 +4286,50 @@ class ChatEngine:
             ):
                 self._answer_stop.clear()
                 self._answering = True
-                observer = None
-                if isinstance(getattr(self.session, "_source_snapshot", None),
-                              SourceSnapshot):
-                    publish = self._organization_observer(
-                        self.session.project, "automatic",
+                publish = self._organization_observer(
+                    self.session.project, "automatic",
+                )
+
+                def observer(result: SourceLifecycleResult) -> None:
+                    """Notify only meaningful semantic outcomes.
+
+                    Parameters
+                    ----------
+                    result: SourceLifecycleResult
+                        Outcome of source organization reconciliation.
+
+                    """
+                    if (result.changed or result.error
+                            or result.trace_error):
+                        publish(result)
+
+                def synchronized(result: SourceLifecycleResult) -> None:
+                    """Publish the completed source refresh.
+
+                    Parameters
+                    ----------
+                    result: SourceLifecycleResult
+                        Completed reconciliation and indexing outcome.
+
+                    """
+                    self._send(
+                        "status", message="Project sources synchronized."
                     )
-
-                    def observer(result: SourceLifecycleResult) -> None:
-                        """Notify only meaningful semantic outcomes.
-
-                        Parameters
-                        ----------
-                        result: SourceLifecycleResult
-                            Outcome of source organization reconciliation.
-
-                        """
-                        if (result.changed or result.error
-                                or result.trace_error):
-                            publish(result)
-
-                    outcome = self.session.ensure_sources_current(
-                        on_organization=observer,
+                    self._send(
+                        "sources_synchronized",
+                        project=str(self.session.project.root),
+                        index_status=self.session.index_status,
+                        changes=self.session.source_changes,
+                        skipped_source_formats=list(
+                            self.session.skipped_source_formats
+                        ),
+                        source_read_failures=list(
+                            self.session.source_read_failures
+                        ),
+                        workspace_files=list_project_files(
+                            self.session.project
+                        ),
                     )
-                    if outcome is not None:
-                        self._send(
-                            "status", message="Project sources synchronized."
-                        )
-                        self._send(
-                            "sources_synchronized",
-                            project=str(self.session.project.root),
-                            index_status=self.session.index_status,
-                            changes=self.session.source_changes,
-                            skipped_source_formats=list(
-                                self.session.skipped_source_formats
-                            ),
-                            source_read_failures=list(
-                                self.session.source_read_failures
-                            ),
-                            workspace_files=list_project_files(
-                                self.session.project
-                            ),
-                        )
                 if self._answer_stop.is_set():
                     raise GenerationCancelled("Stopped by the user.")
                 # Answer settings belong to the project; every chat uses them.
@@ -4408,8 +4409,8 @@ class ChatEngine:
                     options["choice_callback"] = self._choose_option
                 # Reports such as research briefings also get a one-page PDF.
                 options["pdf_writer"] = write_report_pdf
-                if observer is not None:
-                    options["on_organization"] = observer
+                options["on_organization"] = observer
+                options["on_sources_synchronized"] = synchronized
                 options["stop_requested"] = self._answer_stop.is_set
                 try:
                     with self._live_usage():

@@ -1230,7 +1230,8 @@ def run(
     )
     sources.validate()
     saved = save_output_file(
-        context.project_root, f"{template.name}_project_report.md", final
+        context.project_root, f"{template.name}_project_report.md", final,
+        validate=getattr(context, "validate_publication", None),
     )
     summary.update({
         "report": saved.as_posix(),

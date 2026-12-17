@@ -55,7 +55,7 @@ class TestUserPlugins(unittest.TestCase):
 
     def _type(self, name, tool, *, parent=None, **settings):
         raw = _type_data()
-        raw["schema_version"] = 1
+        raw["schema_version"] = 2
         raw["intents"]["explain"]["tool"] = {"name": tool, **settings}
         raw["intents"]["explain"].pop("system_prompt")
         path = (parent or self.types) / (name + ".json")

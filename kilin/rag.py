@@ -1841,6 +1841,9 @@ class RAGSession:
         ) = None,
         stop_requested: Callable[[], bool] | None = None,
         on_organization: Callable[[SourceLifecycleResult], None] | None = None,
+        on_sources_synchronized: (
+            Callable[[SourceLifecycleResult], None] | None
+        ) = None,
     ) -> str:
         """Retrieve evidence, generate an answer, and save the turn.
 
@@ -1925,6 +1928,10 @@ class RAGSession:
         on_organization: callable or None, optional
             Observer of automatic source reconciliation before answering.
             Defaults to None.
+        on_sources_synchronized: callable or None, optional
+            Notified after an automatic source refresh succeeds, including
+            completed indexing. Not called for unchanged sources. Defaults
+            to None.
 
         Returns
         -------
@@ -1988,15 +1995,23 @@ class RAGSession:
         if reuse_evidence and not self.turns:
             raise ValueError("There is no previous answer to reuse.")
 
+        if (on_sources_synchronized is not None
+                and not callable(on_sources_synchronized)):
+            raise TypeError("on_sources_synchronized must be callable.")
+
         checking_sources = getattr(self, "_source_snapshot", None) is not None
         if checking_sources and stop_requested is not None:
             if stop_requested():
                 raise GenerationCancelled("Stopped by the user.")
         with self._flush_project_diagnostics_on_error():
-            self.ensure_sources_current(on_organization=on_organization)
+            outcome = self.ensure_sources_current(
+                on_organization=on_organization,
+            )
         # Hand the content check just made to this answer's operation only.
         verified_content = getattr(self, "_content_verified", None)
         self._content_verified = None
+        if outcome is not None and on_sources_synchronized is not None:
+            on_sources_synchronized(outcome)
         if checking_sources and stop_requested is not None:
             if stop_requested():
                 raise GenerationCancelled("Stopped by the user.")
@@ -3365,7 +3380,7 @@ class RAGSession:
                 turn_id=turn_id,
             )
             try:
-                self._validate_frozen_sources()
+                self._validate_frozen_sources(rehash=True)
                 self._save_conversation(
                     pending_turn=turn,
                     trace_turn_id=turn_id,
@@ -5578,11 +5593,10 @@ class RAGSession:
                 )
             self._validate_index_behavior()
             if not snapshot.reliable:
-                # Without trustworthy change stamps, hash all accepted
-                # bytes once per answer operation, not at every checkpoint.
-                # Later checkpoints still compare the stamps, so ordinary
-                # writes (new size or modification time) are rejected.
-                # Outside an operation, every check hashes again.
+                # Without trustworthy change stamps, reuse content checks
+                # at intermediate checkpoints only. Publication boundaries
+                # invalidate that check; outside an answer every check hashes
+                # the accepted files again.
                 scoped = getattr(self, "_content_scope", False)
                 key = self._content_key(snapshot)
                 if not scoped or self._content_verified != key:
@@ -5590,6 +5604,12 @@ class RAGSession:
                         project, snapshot, self._current_index_source_state,
                         tuple(self._current_index_source_state["files"]),
                     )
+                    if capture_snapshot(project, _selected(project)) != (
+                        snapshot
+                    ):
+                        raise SourceViewConflict(
+                            "Sources changed while checking; retry."
+                        )
                     if scoped:
                         self._content_verified = key
         except (OSError, ValueError, SourceViewConflict) as error:
@@ -5760,9 +5780,20 @@ class RAGSession:
             self._content_scope = False
             self._content_verified = None
 
-    def _validate_frozen_sources(self) -> None:
-        """Reject a changed generation before model calls or persistence."""
+    def _validate_frozen_sources(self, *, rehash: bool = False) -> None:
+        """Reject a changed generation before model calls or persistence.
+
+        Parameters
+        ----------
+        rehash: bool, optional
+            Recheck accepted bytes when change timestamps are unreliable.
+            Use immediately before publishing durable results. Defaults
+            to False for intermediate checkpoints.
+
+        """
         frozen = getattr(self, "_frozen_source_state", None)
+        if frozen is not None and rehash:
+            self._content_verified = None
         if frozen is not None and self._source_operation_state() != frozen:
             raise SourceViewConflict(
                 "Source organization changed; restart the operation."
@@ -7255,6 +7286,9 @@ class RAGSession:
             ],
             fixed_suggestions=self._behavior_config().suggestions,
             source_view=source_host.bind,
+            validate_publication=lambda: self._validate_frozen_sources(
+                rehash=True
+            ),
         )
 
         request = ToolRequest(

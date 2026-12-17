@@ -92,6 +92,7 @@ from __future__ import annotations
 
 from kilin.workspace_resources import OUTPUTS_FOLDER
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import count
@@ -487,7 +488,10 @@ def publish_output_file(
     raise RuntimeError("Could not select an output filename.")
 
 
-def save_output_file(project_root: Path, name: str, text: str) -> Path:
+def save_output_file(
+    project_root: Path, name: str, text: str, *,
+    validate: Callable[[], None] | None = None,
+) -> Path:
     """Write generated text under a unique name without overwriting.
 
     Content is fully written to an exclusive staging file before its final
@@ -501,6 +505,9 @@ def save_output_file(project_root: Path, name: str, text: str) -> Path:
         Output filename, such as ``paper_summary.md``.
     text: str
         UTF-8 content to save.
+    validate: callable or None, optional
+        Revalidate the operation after staging and before publication.
+        Defaults to None.
 
     Returns
     -------
@@ -513,4 +520,6 @@ def save_output_file(project_root: Path, name: str, text: str) -> Path:
     _output_name(name)
     with staged_output_file(project_root) as staged:
         staged.write_text(text, encoding="utf-8")
+        if validate is not None:
+            validate()
         return publish_output_file(project_root, name, staged)

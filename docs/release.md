@@ -78,6 +78,29 @@ this workflow an unconditional branch-protection requirement.
 A manually downloaded CI image is a **development artifact**, not a
 validated public release.
 
+## Upgrading from beta 2
+
+Before upgrading, close KíLín and back up the complete managed projects
+folder and user plugin folder. Retain the previous backups until you have
+opened representative projects, verified their sources and conversation
+history, and successfully answered a question in the new version.
+
+Custom project types must be reviewed against
+[project-type schema generation 2](PROJECT_TYPE_SCHEMA.md) before changing
+their declared generation. In particular, `conversation_memory.max_hits`
+now counts turns, with up to two eligible messages each. Adjust its value
+if needed to retain a comparable memory budget. The Python tool API stays
+at generation 1. Remove the obsolete `candidates: mentions` key from
+custom `batch_classify` tool settings and any saved project profile
+overrides; mention scanning is now the sole candidate-selection mechanism.
+Do not modify historical project creation records or traces. Unsupported
+custom definitions are reported rather than silently migrated.
+
+For Apple Silicon, test both a clean and an upgraded runtime on macOS 14.
+Confirm that the pinned OpenCV builds import, local scanned-PDF OCR works,
+and an MLX model can answer. The smoke checker inspects installer integrity
+but does not perform those runtime checks.
+
 ## Manual acceptance for trusted testers
 
 Test a locally built DMG on a real Apple Silicon Mac, preferably from a

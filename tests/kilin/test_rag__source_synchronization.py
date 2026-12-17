@@ -13,10 +13,13 @@ where ``st_ctime`` is the creation time and accepted bytes must be hashed.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import errno
 import json
 from pathlib import Path
 import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -29,6 +32,34 @@ from tests.kilin._source_sync_support import _prepared
 
 class TestAutomaticSourceSynchronization(unittest.TestCase):
     """External changes cannot introduce stale passages into a new turn."""
+
+    def test_sync_and_answer_without_any_gui_import(self):
+        script = """
+import importlib.abc
+import sys
+
+class RejectGui(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if (fullname == "kilin.gui" or fullname.startswith("kilin.gui.")
+                or fullname.split(".")[0] == "PySide6"):
+            raise AssertionError("Unexpected GUI import: " + fullname)
+        return None
+
+sys.meta_path.insert(0, RejectGui())
+from tests.kilin._source_sync_support import _prepared
+with _prepared() as (session, embedding, a, b):
+    a.write_text("# Changed source\\nNew diffusion evidence.")
+    seen = []
+    session.ask("Explain diffusion", use_router=False,
+                on_sources_synchronized=seen.append)
+    assert len(seen) == 1
+    assert len(session.turns) == 1
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True,
+            text=True, timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_open_add_remove_and_empty(self):
         with _prepared() as (session, embedding, a, b):
@@ -221,12 +252,24 @@ class TestAutomaticSourceSynchronization(unittest.TestCase):
 
 def _unreliable_stamps(case: unittest.TestCase) -> None:
     """Treat every snapshot as lacking trustworthy change stamps."""
-    patcher = patch.object(
-        _source_sync.SourceSnapshot, "reliable",
-        property(lambda snapshot: False),
-    )
-    patcher.start()
-    case.addCleanup(patcher.stop)
+    original = rag.capture_snapshot
+
+    def capture(*args, **kwargs):
+        snapshot = original(*args, **kwargs)
+        # Windows ctime is not a content-change indicator. Retain all other
+        # identity fields so normal writes and replacements remain visible.
+        return replace(snapshot, files=tuple(
+            (name, (*stamp[:4], 0)) for name, stamp in snapshot.files
+        ))
+
+    for patcher in (
+        patch.object(_source_sync.SourceSnapshot, "reliable",
+                     property(lambda snapshot: False)),
+        patch.object(rag, "capture_snapshot", side_effect=capture),
+    ):
+        patcher.start()
+        case.addCleanup(patcher.stop)
+
 
 
 class TestUnreliableStampSynchronization(
@@ -240,7 +283,7 @@ class TestUnreliableStampSynchronization(
 
 
 class TestUnreliableStampHashing(unittest.TestCase):
-    """Hash accepted bytes once per operation, not at every checkpoint."""
+    """Hash at answer boundaries, not at every intermediate checkpoint."""
 
     def setUp(self):
         _unreliable_stamps(self)
@@ -258,14 +301,96 @@ class TestUnreliableStampHashing(unittest.TestCase):
             action()
         return hashed
 
-    def test_one_question_hashes_each_source_once(self):
+    def test_one_question_hashes_each_source_at_boundaries(self):
         with _prepared() as (session, embedding, a, b):
             for _ in range(2):
                 hashed = self._hashed_during(
                     lambda: session.ask("Explain diffusion",
                                         use_router=False)
                 )
-                self.assertEqual(sorted(hashed), ["alpha.md", "beta.md"])
+                self.assertEqual(sorted(hashed),
+                                 ["alpha.md"] * 2 + ["beta.md"] * 2)
+
+    def _desktop_question(self, session):
+        # Desktop and standalone callers use the same core boundary.
+        session.ask("Explain diffusion", use_router=False,
+                    on_sources_synchronized=lambda result: None)
+
+    def test_desktop_question_hashes_each_source_at_boundaries(self):
+        with _prepared() as (session, embedding, a, b):
+            for _ in range(2):
+                hashed = self._hashed_during(
+                    lambda: self._desktop_question(session)
+                )
+                self.assertEqual(sorted(hashed),
+                                 ["alpha.md"] * 2 + ["beta.md"] * 2)
+
+    def test_desktop_questions_check_bytes_again(self):
+        with _prepared() as (session, embedding, a, b):
+            self._desktop_question(session)
+            stamp = a.stat()
+            a.write_text(a.read_text().replace("original", "modified"))
+            os.utime(a, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self._desktop_question(session)
+            self.assertTrue(any("modified" in chunk.text
+                                for chunk in session.chunks))
+
+    def test_standalone_check_does_not_hide_stamp_changes(self):
+        with _prepared() as (session, embedding, a, b):
+            session.ensure_sources_current()
+            a.write_text("# Alpha\nA longer replacement written later.\n")
+            session.ask("Explain diffusion", use_router=False)
+            self.assertTrue(any("longer replacement" in chunk.text
+                                for chunk in session.chunks))
+
+    def test_standalone_check_cannot_authorize_later_answer(self):
+        with _prepared() as (session, embedding, a, b):
+            session.ensure_sources_current()
+            stamp = a.stat()
+            a.write_text(a.read_text().replace("original", "modified"))
+            os.utime(a, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            session.ask("Explain diffusion", use_router=False)
+            self.assertTrue(any("modified" in chunk.text
+                                for chunk in session.chunks))
+
+    def test_same_stamp_write_during_answer_is_not_committed(self):
+        with _prepared() as (session, embedding, a, b):
+            session.ask("Explain diffusion", use_router=False)
+            previous = session.conversation_path.read_bytes()
+            count = len(session.turns)
+
+            def mutate(*args, **kwargs):
+                stamp = a.stat()
+                a.write_text(a.read_text().replace("original", "modified"))
+                os.utime(a, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                return "Stale draft"
+
+            with patch.object(session.chat_session, "reply",
+                              side_effect=mutate):
+                with self.assertRaises(SourceViewConflict):
+                    session.ask("Explain diffusion", use_router=False)
+            self.assertEqual(len(session.turns), count)
+            self.assertEqual(session.conversation_path.read_bytes(), previous)
+
+    def test_publication_rejects_same_stamp_edit(self):
+        from kilin.tools._shared.outputs import save_output_file
+
+        with _prepared() as (session, embedding, a, b):
+            session.ensure_sources_current()
+            verified = session._content_verified
+            with session._freeze_sources([], verified):
+                stamp = a.stat()
+                a.write_text(a.read_text().replace("original", "modified"))
+                os.utime(a, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                with self.assertRaises(SourceViewConflict):
+                    save_output_file(
+                        session.project.root, "report.md", "Stale report",
+                        validate=lambda: session._validate_frozen_sources(
+                            rehash=True
+                        ),
+                    )
+            self.assertFalse((session.project.root / "outputs" /
+                              "report.md").exists())
 
     def test_each_question_checks_bytes_again(self):
         with _prepared() as (session, embedding, a, b):
@@ -299,6 +424,31 @@ class TestUnreliableStampHashing(unittest.TestCase):
             session._validate_source_snapshot()
             with self.assertRaises(SourceViewConflict):
                 session._verify_source_paths((Path("missing.md"),))
+
+    def test_unaccepted_evidence_is_rejected_inside_answer(self):
+        with _prepared() as (session, embedding, a, b):
+            session.ensure_sources_current()
+            verified = session._content_verified
+            with session._freeze_sources([], verified):
+                with self.assertRaises(SourceViewConflict):
+                    session._verify_source_paths((Path("missing.md"),))
+
+    def test_refresh_notifies_only_after_indexing(self):
+        with _prepared() as (session, embedding, a, b):
+            seen = []
+            session.ask("Explain diffusion", use_router=False,
+                        on_sources_synchronized=seen.append)
+            self.assertEqual(seen, [])
+            a.write_text("# Alpha\nModified diffusion result.\n")
+
+            def notify(result):
+                self.assertTrue(any("Modified" in chunk.text
+                                    for chunk in session.chunks))
+                seen.append(result)
+
+            session.ask("Explain diffusion", use_router=False,
+                        on_sources_synchronized=notify)
+            self.assertEqual(len(seen), 1)
 
 
 if __name__ == "__main__":

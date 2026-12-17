@@ -279,7 +279,7 @@ ProjectTypeId: TypeAlias = str
 
 # One JSON file per project type; the file name is the type's ID.
 PROJECT_TYPES_DIR: Final[Path] = Path(__file__).parent / "project_types"
-PROJECT_TYPE_SCHEMA_VERSION: Final[int] = 1
+PROJECT_TYPE_SCHEMA_VERSION: Final[int] = 2
 # Project type and intent IDs are short, lowercase, and safe in file names
 # and in ``profile.ini``.
 _ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"[a-z][a-z0-9_-]{0,31}")

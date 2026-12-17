@@ -13,7 +13,7 @@ trusted validation or installation. See the [authoring guide](../../docs/PLUGIN_
 
 All example tools use the public tool API v1 and declare their individual
 version as `0.1.0`. Each example project type declares version `0.1.0` and
-schema generation 1. The examples declare document and notes roles,
+schema generation 2. The examples declare document and notes roles,
 with the two generic relations and no discovery rules. Their tool-backed
 intents do not declare ordinary-intent relation policies. No model calls or third-party dependencies beyond KíLín are needed
 by the operations. Ordinary application startup and indexing can still
