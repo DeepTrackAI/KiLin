@@ -310,6 +310,11 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
             key: value for key, value in report.items()
             if key != "selected_files"
         }
+        files = sorted(
+            (path.relative_to(self.destination).as_posix(),
+             path.read_bytes() if path.is_file() else b"")
+            for path in self.destination.rglob("*")
+        )
         for malformed in (
             missing,
             {**report, "selected_files": [None]},
@@ -325,6 +330,14 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
                 self.assertEqual(
                     json.dumps(malformed, sort_keys=True), before
                 )
+        self.assertEqual(
+            sorted(
+                (path.relative_to(self.destination).as_posix(),
+                 path.read_bytes() if path.is_file() else b"")
+                for path in self.destination.rglob("*")
+            ),
+            files,
+        )
 
 
 if __name__ == "__main__":

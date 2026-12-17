@@ -2837,7 +2837,9 @@ def include_explicit_imports(
     ValueError
         If the source manifest, the scan entries, or the scan's
         selected_files (a list of relative path strings, as produced by
-        scan_repository) are malformed or missing.
+        scan_repository) are malformed or missing. The scan is checked
+        only for a project with managed sources (``sources.json``); for
+        any other project the report is returned as before.
     OSError
         If an existing source manifest or snapshot cannot be read.
 
