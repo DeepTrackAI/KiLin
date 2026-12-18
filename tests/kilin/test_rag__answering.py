@@ -11,7 +11,9 @@ Answer processing uses controlled offline model substitutes.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+import itertools
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -42,6 +44,14 @@ from tests.kilin._rag_support import (
     _turn,
     _type_config,
 )
+
+
+# Every project type that KíLín ships.
+BUNDLED_TYPES = tuple(sorted(
+    path.stem for path in (
+        Path(rag.__file__).resolve().parent / "project_types"
+    ).glob("*.json")
+))
 
 
 class TestRAGAnswerOrchestration(unittest.TestCase):
@@ -125,6 +135,67 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(answer, rag._numbered_citations(raw))
         self.assertEqual("".join(emitted), answer)
         self.assertEqual(session.turns[-1].answer, answer)
+
+    def test_citations_are_requested_only_with_evidence(self) -> None:
+        """A turn that retrieves nothing is not asked for "[1]" (#190).
+
+        The evidence prompt is the only place that asks for citation
+        numbers. The instructions of the bundled types, which reach every
+        turn, ask for none, so a search that finds nothing sends no order
+        to cite; with evidence, the evidence prompt asks for them.
+        """
+
+        order = "Put [1], [2], and so on"
+        for type_id in BUNDLED_TYPES:
+            config = project_type(type_id)
+            searching = [
+                intent_id for intent_id, intent in config.intents.items()
+                if intent.tool is None
+                and intent.retrieval_mode == RETRIEVAL_MODE_SEARCH
+            ]
+            self.assertTrue(searching, type_id)
+            for intent_id, evidence in itertools.product(
+                searching, ((), (_evidence(),)),
+            ):
+                with self.subTest(type=type_id, intent=intent_id,
+                                  evidence=len(evidence)), \
+                        TemporaryDirectory() as temporary:
+                    # Types with conversation memory write its index into
+                    # the project folder.
+                    session = _session(Path(temporary))
+                    session.chat_session.last_finish_reason = "stop"
+                    with _answer_patches(
+                        session, config.intents[intent_id],
+                        RouteDecision(intent_id, True),
+                    ) as mocks, patch.object(
+                        rag, "project_type", return_value=config,
+                    ):
+                        mocks.retrieve.return_value = evidence
+                        session.ask("What do the notes say?",
+                                    use_router=False)
+                    history = session.chat_session.restore_history
+                    system = history.call_args_list[0].args[0][0]["content"]
+                    prompt = session.chat_session.reply.call_args.args[0]
+                    self.assertIsNone(re.search(r"\[\d+\]", system))
+                    self.assertEqual(order in prompt, bool(evidence))
+                    if not evidence:
+                        self.assertIsNone(re.search(r"\[\d+\]", prompt))
+
+    def test_bundled_instructions_print_no_citation_numbers(self) -> None:
+        """No type or answering-intent instruction shows "[1]" (#190)."""
+
+        for type_id in BUNDLED_TYPES:
+            config = project_type(type_id)
+            texts = {"system_prompt": config.system_prompt,
+                     "answer_guidance": config.answer_guidance or ""}
+            for intent_id, intent in config.intents.items():
+                if intent.tool is None:
+                    texts[intent_id] = " ".join(
+                        (intent.system_prompt, intent.answer_guidance or "")
+                    )
+            for name, text in texts.items():
+                with self.subTest(type=type_id, text=name):
+                    self.assertIsNone(re.search(r"\[\d+\]", text))
 
     def test_model_summary_comes_from_the_core(self) -> None:
         """Keep the model label with the saved turn, not in the GUI."""

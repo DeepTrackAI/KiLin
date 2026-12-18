@@ -428,8 +428,8 @@ console.
 
 ### Public prerelease sequence
 
-The published betas are `0.1.0b1`, `0.1.0b2` and `0.1.0b3`, to be followed
-by `0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
+The published betas are `0.1.0b1`, `0.1.0b2`, `0.1.0b3` and `0.1.0b4`, to
+be followed by `0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
 beta or RC iterations are needed, increment their sequence numbers. Do
 not upload `0.1.0` to PyPI until it is the intended stable release.
 Public prereleases remain subject to the security and platform limits in

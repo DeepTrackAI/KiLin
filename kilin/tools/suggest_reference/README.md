@@ -53,14 +53,19 @@ cells", the tool:
    verdict determines the score band: supported 70–100, partly supported
    40–70, and background 10–40. A checked quotation and the coverage of
    distinctive statement words in that quote (or the best available
-   passage) refine the rating within its band. Unconfirmed quotations
-   are subject to a lower score cap within each verdict band. Ratings are
+   passage) refine the rating within its band. A supported or partly
+   supported verdict whose quote was not found in the passages, was too
+   short to check, or was not given rests on the model alone: it is not
+   rated, not counted as a suggestion, and listed as **to check**. A
+   background verdict without a found quote is unrated. Ratings are
    heuristic, **not** calibrated probabilities or measures of scientific
    quality. They require no extra model, embedding, or network call.
 5. Answers with directly or partly supporting papers first, best within
-   each verdict, each with its rating, comment,
-   and any confirmed quotation as evidence. Background (context-only)
-   papers are listed separately, without claiming direct support. Each
+   each verdict, each with Python's quote check (quote found, quote
+   close, quote not found, quote too short, no quote), its rating,
+   comment, and any confirmed quotation as evidence; then the papers to
+   check. Background (context-only) papers are listed once, separately,
+   without claiming direct support. Each
    star display includes
    its numerical suitability score in parentheses, for example
    `★★★★½ (88/100)`, using the unchanged score in the structured
@@ -72,8 +77,8 @@ Limits: only the project's files are searched, so a paper that is not in
 the folder cannot be suggested (the answer says so when none supports the
 statement); each paper is judged from a few passages, not all of it; and
 the model's verdicts can be wrong, so they are pointers for the reader to
-check. A positive verdict may have no confirmed quotation and is then marked
-provisional. Quote validation rejects changed numbers, negations and
+check. A positive verdict may have no confirmed quotation and is then listed
+as to check, unrated. Quote validation rejects changed numbers, negations and
 common direction-of-effect substitutions. Evidence status is also recorded
 in traces. An exact quote's source location is retained with its passage.
 Answering-model calls inherit the active session's temperature and output

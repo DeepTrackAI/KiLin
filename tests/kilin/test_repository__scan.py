@@ -554,6 +554,40 @@ class TestRepositoryScanFilesystem(_RepositoryFixture):
         self.assertNotIn("src/main.py", report["selected_files"])
         self.assertTrue(report["complete"])
 
+    @unittest.skipIf(os.name == "nt", "Windows forbids these names")
+    def test_names_a_manifest_cannot_record_are_skipped(self) -> None:
+        """Linux and macOS names with a backslash or drive are left out."""
+
+        for name in (
+            "src/win\\style.py", "c:notes.md", "odd\\folder/inside.py",
+            "src/a:b.py",
+        ):
+            self._write(name, "x = 1\n")
+        report = repository.scan_repository(self.root)
+        rows = self._by_path(report)
+        for name in ("src/win\\style.py", "c:notes.md", "odd\\folder"):
+            with self.subTest(name=name):
+                self.assertEqual(rows[name]["status"], "skipped")
+                self.assertEqual(
+                    rows[name]["reason_code"], "unsupported_entry"
+                )
+                self.assertEqual(
+                    rows[name]["reason"],
+                    "name with a backslash or drive letter",
+                )
+        # The folder is not entered, and only a leading drive is unsupported.
+        self.assertNotIn("odd\\folder/inside.py", rows)
+        self.assertIn("src/a:b.py", report["selected_files"])
+        # The manifest of the scan can be built and read back, in both modes.
+        for observer in (None, lambda path, error: None):
+            manifest = repository.build_repository_manifest(
+                report, _on_unreadable=observer,
+            )
+            self.assertEqual(
+                sorted(repository._manifest_files(manifest)),
+                report["selected_files"],
+            )
+
     def test_explicit_root_symlink_is_resolved(self) -> None:
         """Resolve the chosen root before descending into its files."""
 

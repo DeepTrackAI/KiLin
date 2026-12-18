@@ -16,6 +16,9 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 import unittest
+from unittest import mock
+
+import kilin
 
 from kilin.tools._shared.references import (
     ReferenceList,
@@ -570,6 +573,240 @@ class TestReferenceEntries(unittest.TestCase):
     def test_layout_is_immutable(self) -> None:
         with self.assertRaises(FrozenInstanceError):
             LAYOUT.entry_min_words = 1  # type: ignore[misc]
+
+
+# A Physical Review Letters layout (PhysRevLett.124.120603): the list
+# follows the acknowledgments and "Note added" with no heading, and a body
+# line starts with a citation.
+UNTITLED_ENTRIES = """[1] D. J. Evans, E. G. D. Cohen, and G. P. Morriss,
+Probability of Second Law Violations in Shearing Steady States, Phys.
+Rev. Lett. 71, 2401 (1993).
+
+[2] D. J. Evans and D. J. Searles, Equilibrium microstates which
+generate second law violating steady states, Phys. Rev. E 50,
+1645 (1994).
+
+[3] D. J. Searles and D. J. Evans, Ensemble dependence of the
+transient fluctuation theorem, J. Chem. Phys. 113, 3503
+(2000).
+
+[4] D. J. Searles and D. J. Evans, Fluctuation theorem for heat
+flow, Int. J. Thermophys. 22, 123 (2001).
+
+[5] G. Gallavotti and E. G. D. Cohen, Dynamical Ensembles in
+Nonequilibrium Statistical Mechanics, Phys. Rev. Lett. 74,
+2694 (1995).
+
+[6] J. Kurchan, Fluctuation theorem for stochastic dynamics, J.
+Phys. A 31, 3719 (1998).
+"""
+UNTITLED_BODY = """The scheme is built upon the finite time thermodynamic
+uncertainty relation
+[35,38] and its saturation in the very short time limit [1,2].
+
+D. G. acknowledges the support from University of Padova.
+
+Note added.—Recently, Refs. [5,6] have independently found further
+proofs of the short-time inference scheme.
+
+"""
+
+
+class TestUntitledReferenceList(unittest.TestCase):
+    """Find a list printed without a heading, and nothing else."""
+
+    def test_list_without_a_heading_is_found(self) -> None:
+        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)]
+        self.assertTrue(
+            reference_list(passages, LAYOUT).startswith("[1] D. J. Evans")
+        )
+        entries = numbered_reference_entries(passages, LAYOUT)
+        self.assertEqual([entry.number for entry in entries],
+                         [1, 2, 3, 4, 5, 6])
+        self.assertTrue(entries[0].text.startswith("D. J. Evans"))
+        self.assertEqual(
+            [found.label for found in reference_lists(passages, LAYOUT)],
+            ["References (no heading) (6 entries, 1–6)"],
+        )
+        # In-text citations are read from the text before the list.
+        body = joined_text(reference_body(passages))
+        self.assertIn("Note added", body)
+        self.assertNotIn("Gallavotti", body)
+
+    def test_list_split_across_passages(self) -> None:
+        entries = UNTITLED_ENTRIES.split("[4]")
+        passages = [chunk("a", UNTITLED_BODY + entries[0]),
+                    chunk("b", "[4]" + entries[1], line=40)]
+        self.assertEqual(
+            len(numbered_reference_entries(passages, LAYOUT)), 6
+        )
+        body = reference_body(passages)
+        self.assertEqual([passage.identifier for passage in body], ["a"])
+        self.assertNotIn("Evans", body[0].text)
+
+    def test_heading_still_wins(self) -> None:
+        # A paper with a heading is read from its heading, as before.
+        text = (UNTITLED_BODY + "References\n"
+                + UNTITLED_ENTRIES.replace("[6] J. Kurchan", "[6] J. Kurch"))
+        found = reference_lists([chunk("a", text)], LAYOUT)
+        self.assertEqual([item.label for item in found],
+                         ["References (6 entries, 1–6)"])
+
+    def test_two_untitled_lists_stay_apart(self) -> None:
+        supplement = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES
+                          + "\nSupplemental text cites [1].\n\n"
+                          + supplement)]
+        found = reference_lists(passages, LAYOUT)
+        self.assertEqual(
+            [item.label for item in found],
+            ["References (no heading, list 1) (6 entries, 1–6)",
+             "References (no heading, list 2) (6 entries, 1–6)"],
+        )
+        self.assertNotIn("Ritort", " ".join(
+            entry.text for entry in found[0].entries
+        ))
+        self.assertIn("Ritort", found[1].entries[0].text)
+        # The second list's citing text starts after the first list.
+        later = joined_text(reference_body(passages, which=1))
+        self.assertIn("Supplemental text cites", later)
+        self.assertNotIn("Note added", later)
+
+    def test_numbered_text_that_is_not_a_list(self) -> None:
+        for text in (
+            # Numbered headings or steps, without years.
+            "1. Introduction\n2. Methods\n3. Results\n4. Discussion\n"
+            "5. Conclusions\n6. Outlook\n",
+            # Too short to tell from numbered notes.
+            UNTITLED_BODY + UNTITLED_ENTRIES.split("[5]")[0],
+            # Citations that start lines, not a run from 1.
+            "Text\n[35,38] and its saturation.\n[2] then\n[3] again\n",
+        ):
+            with self.subTest(text=text[:30]):
+                passages = [chunk("a", text)]
+                self.assertEqual(reference_list(passages, LAYOUT), "")
+                self.assertEqual(reference_lists(passages, LAYOUT), [])
+                self.assertEqual(len(reference_body(passages)), 1)
+
+    def test_numbered_sections_and_events_with_years(self) -> None:
+        # Sections citing by author and year, under a heading that is not
+        # recognized, and dated events: numbered and dated, not references.
+        section = (
+            "{n}. {title}\nDeep learning changed imaging (LeCun et al., "
+            "2015), after hand-made features (Smith and Lee, 2009), and now "
+            "learns them (Wu et al., 2021). We extend this to live cells, "
+            "with the setting and the data described in detail below.\n"
+            "Further paragraphs follow without citations.\n\n"
+        )
+        sections = "".join(
+            section.format(n=n, title=title)
+            for n, title in enumerate(
+                ("Introduction", "Related work", "Methods", "Results",
+                 "Discussion", "Conclusions"), start=1,
+            )
+        ) + "Reference list\nLeCun, Y. (2015). Deep learning. Nature.\n"
+        events = "".join(
+            f"{n}. {2010 + n}: a milestone of the field is reached.\n"
+            for n in range(1, 7)
+        )
+        for text in (sections, events):
+            with self.subTest(text=text[:20]):
+                passages = [chunk("a", text)]
+                self.assertEqual(reference_lists(passages, LAYOUT), [])
+                self.assertEqual(reference_body(passages), tuple(passages))
+
+    def test_entries_printed_apart_from_their_numbers(self) -> None:
+        # The list's first line is its number alone, which also starts a
+        # body line ("[1] showed ...") or a numbered heading ("1. ...").
+        for number, body in (
+            ("[{n}]", "Text.\n[1] showed it [2,3], then [4-6] did.\n\n"),
+            ("{n}.", "Text.\n1. Introduction\nCells [1], [2-6].\n\n"),
+        ):
+            with self.subTest(number=number):
+                entries = "".join(
+                    number.format(n=n) + f"\nA. Author{n}, Title {n}, Phys."
+                    f" Rev. Lett. {70 + n}, {n}00 ({1990 + n}).\n"
+                    for n in range(1, 7)
+                )
+                passages = [chunk("a", body), chunk("b", entries, line=9)]
+                self.assertEqual(
+                    len(numbered_reference_entries(passages, LAYOUT)), 6
+                )
+                self.assertEqual(reference_body(passages), (passages[0],))
+
+    def test_two_lists_with_the_same_first_entry(self) -> None:
+        supplement = UNTITLED_ENTRIES.replace("[2] D. J. Evans",
+                                              "[2] F. Ritort")
+        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES
+                          + "\nSupplemental text cites [1].\n\n"
+                          + supplement)]
+        later = joined_text(reference_body(passages, which=1))
+        self.assertIn("Supplemental text cites", later)
+        self.assertNotIn("Note added", later)
+
+    def test_later_list_in_overlapping_passages(self) -> None:
+        # Indexed passages overlap by whole lines; the citing text of the
+        # second list starts after the whole first list, not at a passage
+        # boundary inside it.
+        text = (UNTITLED_BODY + UNTITLED_ENTRIES
+                + "\nSupplemental text cites [1].\n\n"
+                + UNTITLED_ENTRIES.replace("Evans", "Ritort"))
+        unit = kilin.SourceUnit(
+            path=Path("paper.txt"), text=text, start_line=1,
+            end_line=text.count("\n") + 1, kind="text",
+        )
+        passages = kilin.chunk_source_units(
+            [unit], count_tokens=len, target_tokens=300, max_tokens=400,
+            overlap_tokens=80,
+        )
+        self.assertGreater(len(passages), 3)
+        later = joined_text(reference_body(passages, which=1))
+        self.assertIn("Supplemental text cites", later)
+        self.assertNotIn("Kurchan", later)
+
+    def test_list_read_only_where_the_passages_show_it(self) -> None:
+        # The PDF's column order shows a list that the passages, with the
+        # numbers printed in a column of their own, do not: reading it
+        # would leave the list in the citing text, where each number
+        # would count as a citation.
+        entries = [
+            f"A. Author{n}, Title {n}, Phys. Rev. Lett. {70 + n}, {n}00 "
+            f"({1990 + n})." for n in range(1, 7)
+        ]
+        indexed = (UNTITLED_BODY + "".join(f"[{n}]\n" for n in range(1, 7))
+                   + "\n".join(entries) + "\n")
+        column = UNTITLED_BODY + "".join(
+            f"[{n}] {entry}\n" for n, entry in enumerate(entries, start=1)
+        )
+        passages = [chunk("a", indexed, path="paper.pdf")]
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text", return_value=column
+        ):
+            found = reference_lists(passages, LAYOUT, b"%PDF-1.7")
+        self.assertEqual(found, [])
+        self.assertEqual(reference_body(passages), tuple(passages))
+
+    def test_list_at_the_top_of_a_pdf_page(self) -> None:
+        # Pages of pdf_text are separated by a form feed alone.
+        page = "Text.\n1. Introduction\nCells [1] and [2-6].\nThanks."
+        column = page + "\f" + UNTITLED_ENTRIES
+        passages = [chunk("a", page + "\n", path="paper.pdf"),
+                    chunk("b", UNTITLED_ENTRIES, path="paper.pdf", line=5)]
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text", return_value=column
+        ):
+            entries = numbered_reference_entries(
+                passages, LAYOUT, b"%PDF-1.7"
+            )
+        self.assertEqual([entry.number for entry in entries],
+                         [1, 2, 3, 4, 5, 6])
+        self.assertTrue(entries[0].text.startswith("D. J. Evans"))
+
+    def test_many_numbered_runs_are_not_lists(self) -> None:
+        run = UNTITLED_ENTRIES + "\nText between the runs.\n\n"
+        passages = [chunk("a", UNTITLED_BODY + run * 4)]
+        self.assertEqual(reference_lists(passages, LAYOUT), [])
+        self.assertEqual(reference_body(passages), tuple(passages))
 
 
 class TestPdfText(unittest.TestCase):

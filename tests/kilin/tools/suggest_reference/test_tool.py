@@ -253,12 +253,24 @@ class TestSuggestReferenceRun(unittest.TestCase):
         # A verbatim match alone is not grounds to exclude a source.
         self.assertEqual(context.ask_model.call_count, 4)
         self.assertEqual(result.summary["left_out"], [])
-        self.assertEqual(result.summary["suggested"], 2)
+        # repeat.md gives no quote: its partial support is to check,
+        # listed but not counted as confirmed (issue 133).
+        self.assertEqual(result.summary["suggested"], 1)
+        self.assertEqual(result.summary["unconfirmed"], 1)
         answer = result.answer
         self.assertIn(f"**Statement:** “{STATEMENT}”", answer)
-        self.assertIn("**2 of the 4 papers checked could be cited", answer)
-        self.assertIn("1. **Supported** · `review.md`", answer)
-        self.assertIn("2. **Partly supported** · `repeat.md`", answer)
+        self.assertIn(
+            "**1 of the 4 papers checked could be cited for it, and 1 more "
+            "may be, if you check it:**", answer,
+        )
+        self.assertIn(
+            "1. **Supported** · `review.md` · quote found · ", answer
+        )
+        self.assertIn("**To check:**", answer)
+        self.assertIn(
+            "2. **Partly supported** · `repeat.md` · no quote · "
+            "☆☆☆☆☆ (unrated)", answer,
+        )
         self.assertLess(answer.index("review.md"), answer.index("repeat.md"))
         self.assertIn(
             "*It says:* “Anomalous diffusion has been observed in the "
@@ -282,9 +294,10 @@ class TestSuggestReferenceRun(unittest.TestCase):
         result, context = self._run()
         ratings = result.summary["suitability"]
         self.assertEqual(ratings["review.md"], {"stars": 5, "score": 96})
-        self.assertEqual(ratings["repeat.md"], {"stars": 3.0, "score": 54})
+        # Support without a quote is not rated (issue 133).
+        self.assertNotIn("repeat.md", ratings)
         self.assertIn("\u2605\u2605\u2605\u2605\u2605 (96/100)", result.answer)
-        self.assertIn("\u2605\u2605\u2605\u2606\u2606 (54/100)", result.answer)
+        self.assertNotIn("(54/100)", result.answer)
         for call in context.trace.emit.call_args_list:
             if call.args[0] != "tool.suggest_reference.paper":
                 continue

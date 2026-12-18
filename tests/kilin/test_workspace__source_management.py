@@ -293,6 +293,52 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
             include_explicit_imports(project, report)["selected_files"],
         )
 
+    def test_malformed_scan_selection_is_rejected(self) -> None:
+        """Only a list of path strings is a scan selection (issue 139)."""
+
+        project = prepare_sources_workspace(
+            [self._file("sample.py", "x = 1\n")], "code", self.destination
+        )
+        report = scan_repository(
+            project.source, extensions=project.profile.extensions
+        )
+        self.assertEqual(
+            include_explicit_imports(project, report)["selected_files"],
+            ["sample.py"],
+        )
+        missing = {
+            key: value for key, value in report.items()
+            if key != "selected_files"
+        }
+        files = sorted(
+            (path.relative_to(self.destination).as_posix(),
+             path.read_bytes() if path.is_file() else b"")
+            for path in self.destination.rglob("*")
+        )
+        for malformed in (
+            missing,
+            {**report, "selected_files": [None]},
+            {**report, "selected_files": [123]},
+            {**report, "selected_files": "sample.py"},
+            {**report, "selected_files": {"sample.py": True}},
+            {**report, "selected_files": ("sample.py",)},
+        ):
+            with self.subTest(selected=malformed.get("selected_files")):
+                before = json.dumps(malformed, sort_keys=True)
+                with self.assertRaisesRegex(ValueError, "selection"):
+                    include_explicit_imports(project, malformed)
+                self.assertEqual(
+                    json.dumps(malformed, sort_keys=True), before
+                )
+        self.assertEqual(
+            sorted(
+                (path.relative_to(self.destination).as_posix(),
+                 path.read_bytes() if path.is_file() else b"")
+                for path in self.destination.rglob("*")
+            ),
+            files,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

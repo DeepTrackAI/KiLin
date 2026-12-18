@@ -11,6 +11,7 @@ replacement, deletion, containment, and project inventory without models.
 
 from __future__ import annotations
 
+from collections import UserList
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -266,6 +267,27 @@ class TestProjectFiles(unittest.TestCase):
             )
         self.assertTrue((self.project.root / path).is_file())
 
+    def test_duplicate_and_nested_removals_are_rejected(self) -> None:
+        """Overlapping selections delete nothing, whatever their sequence."""
+
+        source = self.root / "custom"
+        (source / "nested").mkdir(parents=True)
+        (source / "nested/example.md").write_text(
+            "Example\n", encoding="utf-8"
+        )
+        folder = add_project_files(self.project, "templates", [source])[0]
+        child = f"{folder}/nested/example.md"
+        for selection in (list, tuple, UserList):
+            for paths, message in (
+                ([child, child], "Duplicate"),
+                ([folder, child], "child"),
+                ([child, folder], "child"),
+            ):
+                with self.subTest(selection=selection.__name__, paths=paths):
+                    with self.assertRaisesRegex(ValueError, message):
+                        remove_project_files(self.project, selection(paths))
+                    self.assertTrue((self.project.root / child).is_file())
+
     def test_add_rejects_importing_own_managed_directory(self) -> None:
         """A folder may not recursively import itself."""
 
@@ -283,6 +305,55 @@ class TestProjectFiles(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             add_project_files(self.project, "sources", [self.original])
+
+    def test_any_sequence_of_paths_is_accepted(self) -> None:
+        """Sequences other than lists behave like a list (issue 140)."""
+
+        for selection in (UserList, tuple):
+            with self.subTest(selection=selection.__name__):
+                paths = add_project_files(
+                    self.project, "outputs",
+                    selection([self.original]),
+                )
+                self.assertEqual(paths, ["outputs/report.md"])
+                paths = add_project_files(
+                    self.project, "templates",
+                    selection([str(self.original)]),
+                )
+                self.assertEqual(paths, ["templates/report.md"])
+                self.assertEqual(
+                    remove_project_files(
+                        self.project,
+                        selection(["outputs/report.md", *paths]),
+                    ),
+                    ["outputs/report.md", "templates/report.md"],
+                )
+                for folder in ("outputs", "templates"):
+                    self.assertFalse(
+                        (self.project.root / folder / "report.md").exists()
+                    )
+
+    def test_selections_that_are_not_path_sequences_are_rejected(
+        self,
+    ) -> None:
+        """Strings are never read as one name per character (issue 140)."""
+
+        path = add_project_files(
+            self.project, "outputs", [self.original]
+        )[0]
+        for selection in (
+            path, path.encode(), {path: True}, {path}, [], UserList(),
+            None, [None], [123],
+        ):
+            with self.subTest(selection=selection):
+                with self.assertRaises(ValueError):
+                    add_project_files(self.project, "templates", selection)
+                with self.assertRaises(ValueError):
+                    remove_project_files(self.project, selection)
+        self.assertTrue((self.project.root / path).is_file())
+        self.assertEqual(
+            list((self.project.root / "templates").iterdir()), []
+        )
 
 
 if __name__ == "__main__":
