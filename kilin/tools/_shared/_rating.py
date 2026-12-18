@@ -92,12 +92,13 @@ _BASE: Final[dict[str, int]] = {
 
 
 # Python's quotation checks that found no quotation in the passages.
-_UNFOUND: Final[tuple[str, ...]] = ("missing", "rejected")
+_UNFOUND: Final[tuple[str, ...]] = ("missing", "rejected", "short")
 # Words shown for each check; "not required" and "not checked" show none.
 _QUOTE_CHECKS: Final[dict[str, str]] = {
     "exact": "quote found",
     "approximate": "quote close",
     "rejected": "quote not found",
+    "short": "quote too short",
     "missing": "no quote",
 }
 
@@ -208,7 +209,8 @@ def quote_check(support: Support | Verdict) -> str:
     Returns
     -------
     str
-        "quote found", "quote close", "quote not found" or "no quote";
+        "quote found", "quote close", "quote not found", "quote too
+        short" (not looked for) or "no quote";
         ``""`` when a quotation was not needed or not checked.
 
     """

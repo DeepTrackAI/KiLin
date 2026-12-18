@@ -89,6 +89,7 @@ class TestSuitabilityRating(unittest.TestCase):
         for verdict, status, expected in (
             ("supported", "rejected", True),
             ("supported", "missing", True),
+            ("supported", "short", True),
             ("partly supported", "rejected", True),
             ("partly supported", "missing", True),
             # Background may rest on a described method, without a quote.
@@ -110,8 +111,8 @@ class TestSuitabilityRating(unittest.TestCase):
     def test_quote_check_words(self) -> None:
         for status, words in (
             ("exact", "quote found"), ("approximate", "quote close"),
-            ("rejected", "quote not found"), ("missing", "no quote"),
-            ("not required", ""), ("not checked", ""),
+            ("rejected", "quote not found"), ("short", "quote too short"),
+            ("missing", "no quote"), ("not required", ""), ("not checked", ""),
         ):
             with self.subTest(status=status):
                 self.assertEqual(quote_check(self._support(

@@ -266,8 +266,9 @@ class Verdict:
     passages: tuple[Chunk, ...]
         The passages the model read.
     evidence_status: str
-        ``exact``, ``approximate``, ``missing``, ``rejected``,
-        ``not required``, or ``not checked`` for a constructed result.
+        ``exact``, ``approximate``, ``missing``, ``rejected``, ``short``
+        (a quote too short to check), ``not required``, or ``not
+        checked`` for a constructed result.
 
     """
 
@@ -302,8 +303,9 @@ class Support:
     passages: tuple[Chunk, ...]
         The passages the model read.
     evidence_status: str
-        ``exact``, ``approximate``, ``missing``, ``rejected``,
-        ``not required``, or ``not checked`` for a constructed result.
+        ``exact``, ``approximate``, ``missing``, ``rejected``, ``short``
+        (a quote too short to check), ``not required``, or ``not
+        checked`` for a constructed result.
 
     """
 
@@ -771,17 +773,23 @@ def parse_verdict(
     shown = said_quote if len(said_quote) <= _SHOWN_QUOTE else (
         said_quote[:_SHOWN_QUOTE].rsplit(" ", 1)[0] + " …"
     )
+    # A quote too short to check is not looked for, so it is not called
+    # missing from the passages.
+    missing = (
+        "is too short to check" if len(said_quote) < _QUOTE_MIN_CHARACTERS
+        else "is not in the passages"
+    )
 
     if verdict == VERDICT_CONTRADICTED and chunk is None:
         verdict = VERDICT_NOT_SUPPORTED
         why = (
-            f"its quote, “{shown}”, is not in the passages" if unfound
+            f"its quote, “{shown}”, {missing}" if unfound
             else "it quoted no contradicting sentence"
         )
         comment = f"{comment} (Judged contradicted, but {why}.)".strip()
     elif unfound:
         comment = (
-            f"{comment} (Its quote, “{shown}”, is not in the passages.)"
+            f"{comment} (Its quote, “{shown}”, {missing}.)"
         ).strip()
 
     return verdict, quote, chunk, comment
@@ -803,7 +811,8 @@ def _checked_verdict(
     -------
     tuple[str, str, Chunk | None, str, str]
         The public parser's fields plus exact, approximate, missing,
-        rejected or not-required quotation status. Negative verdicts with
+        rejected, short (too short to look for) or not-required quotation
+        status. Negative verdicts with
         ``QUOTE: NONE`` need no confirming positive-evidence quote.
         A quote's presence does not verify
         the scientific correctness of the model's interpretation.
@@ -821,7 +830,9 @@ def _checked_verdict(
             else "approximate"
         )
     elif claimed and claimed.upper() != "NONE":
-        status = "rejected"
+        status = (
+            "short" if len(claimed) < _QUOTE_MIN_CHARACTERS else "rejected"
+        )
     elif verdict in (
         VERDICT_NOT_SUPPORTED, VERDICT_NOT_FOUND, VERDICT_UNCLEAR,
     ):

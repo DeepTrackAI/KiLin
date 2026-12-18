@@ -227,10 +227,10 @@ __all__ = [
     "run",
 ]
 
+# The label of supported or partly supported claims without a found quote.
+_TO_CHECK: Final[str] = "to check"
 # Order of the checked claims in the chat and the report: those needing
 # attention first, most serious first.
-# The count of supported or partly supported claims without a found quote.
-_TO_CHECK: Final[str] = "to check"
 _ORDER: Final[dict[str, int]] = {
     verdict: index
     for index, verdict in enumerate(
