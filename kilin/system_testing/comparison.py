@@ -148,7 +148,7 @@ def _replay_path(root: Path, destination: str | Path | None) -> Path:
         if not str(destination).strip():
             raise ValueError("Choose a replay workspace.")
         path = Path(destination).expanduser()
-    if path.is_symlink():
+    if path.is_symlink() or path.is_junction():
         raise ValueError("Replay comparison does not follow workspace links.")
     path = path.resolve()
     if path == root or path.parent != root.parent:

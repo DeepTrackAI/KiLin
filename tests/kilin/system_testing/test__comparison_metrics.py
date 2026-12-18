@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from kilin.system_testing._comparison_metrics import (
     cosine, evidence_metrics, file_changes, inventory, model_calls,
@@ -149,6 +150,18 @@ class TestComparisonMetrics(unittest.TestCase):
             second = inventory(root, "outputs")
             self.assertTrue(second["issues"])
             self.assertIsNone(file_changes(first, second)["changes"])
+
+    def test_inventory_prunes_junction_before_descent(self):
+        with TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            linked = root / "outputs/linked"
+            linked.mkdir(parents=True)
+            (linked / "private.txt").write_bytes(b"private")
+            with patch.object(Path, "is_junction", autospec=True,
+                              side_effect=lambda path: path == linked):
+                result = inventory(root, "outputs")
+            self.assertTrue(result["issues"])
+            self.assertEqual(result["files"], {})
 
     def test_inventory_excludes_only_unrecorded_regular_metadata(self):
         with TemporaryDirectory() as name:

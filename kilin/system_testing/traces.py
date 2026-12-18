@@ -30,7 +30,7 @@ import math
 import os
 from pathlib import Path
 
-from kilin._paths import relative_posix_path
+from kilin._paths import workspace_child_path
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
@@ -177,14 +177,7 @@ def safe_path(root: Path, relative: str) -> Path:
         Safe child path, which need not exist.
 
     """
-    if not isinstance(relative, str) or not relative_posix_path(relative):
-        raise ValueError("Expected a normalized workspace-relative path.")
-    path = root
-    for part in relative.split("/"):
-        path = path / part
-        if path.is_symlink():
-            raise ValueError(f"Linked workspace path: {relative}")
-    return path
+    return workspace_child_path(root, relative)
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -476,7 +469,7 @@ def _trace_paths(recording: Recording) -> list[str]:
         dirs.sort()
         for name in sorted(dirs):
             child = Path(parent) / name
-            if child.is_symlink():
+            if child.is_symlink() or child.is_junction():
                 recording.issue("trace.discovery", "Linked trace directory.",
                                 child.relative_to(root).as_posix())
                 dirs.remove(name)

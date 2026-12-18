@@ -213,9 +213,13 @@ are rejected at both the manifest and record levels.
 Source names, selected filenames, and version paths use the same canonical
 path rules as semantic source manifests. Ambiguous case or Unicode spellings,
 including directory prefixes, are rejected across effective managed paths.
-Names with control characters, colons, trailing spaces or dots, and other
-noncanonical components are rejected. Imports and synchronization validate
-selected destinations against recorded ownership and existing local names
+Names with control characters, Windows device names (such as `NUL.txt`),
+forbidden Windows characters (including colons in any component), trailing
+spaces or dots, and other noncanonical components are rejected. This
+portable rule applies on all platforms to managed paths. A preexisting
+nonportable name is rejected, not silently renamed or removed; the user
+must explicitly resolve the incompatible name. Imports and synchronization
+validate selected destinations against recorded ownership and existing local names
 before starting batch diagnostics or copying files. Selecting a valid subset
 of a folder is allowed; excluded originals do not gain workspace ownership.
 
@@ -396,7 +400,8 @@ destination must be a safe, relative POSIX file path. A resource under
 Different tools may use identical template filenames in their own folders.
 Absolute paths, traversal components, empty components, Windows drive
 paths, and destinations inside source, index, log, or output areas are
-rejected. The destination and its parents may not be symbolic links.
+rejected. Destination names must be portable, and neither the destination
+nor its managed parents may be symbolic links or junctions.
 Existing files are preserved even during explicit resource restoration.
 
 Bundled tools own their validated defaults and README. User tools may omit
@@ -612,8 +617,15 @@ The following GUI-independent core functions manage user-owned files:
   and junctions before enumerating their contents. An unavailable project
   type does not prevent listing, and missing derived folders remain missing.
 
-All paths are checked for containment and symlink traversal. These
-operations do not require a model or reindexing, and the GUI only delegates
+All editable paths are checked for portable spelling, physical containment
+and symbolic-link or junction traversal. Imported directory contents are
+checked before copying. Source and project-file deletion validate the
+complete selection before deleting any item, including duplicate or nested
+resolved destinations. Case and Unicode-normalized path aliases are treated
+conservatively as the same destination even on case-sensitive filesystems.
+These checks are preflight checks, not protection against concurrent
+filesystem changes. These operations do not require a
+model or reindexing, and the GUI only delegates
 the file operations and reports their results. The workspace tree's context
 menu adds files to the selected directory (or the selected file's parent)
 and creates subdirectories. Native file drops target the deepest visible
