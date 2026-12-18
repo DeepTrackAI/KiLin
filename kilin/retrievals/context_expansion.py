@@ -93,7 +93,12 @@ from kilin.defaults import (
     require_default_nonnegative_int,
     require_default_strings,
 )
-from kilin.retrievals.code_graph import CodeEntity, CodeGraph
+from kilin.retrievals.code_graph import (
+    CodeEntity,
+    CodeGraph,
+    module_names,
+    plain_name,
+)
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.sources import source_kinds as kinds
 
@@ -660,17 +665,23 @@ def _explicit_functions(
     functions = [
         entity for entity in graph.entities if entity.kind in _FUNCTION_KINDS
     ]
+    # A qualified module (pkg.utils:py) matches the words of its plain
+    # name (pkg.utils); a match keeps the entity's full name.
     leaf_counts = Counter(
-        entity.name.rsplit(".", 1)[-1].casefold() for entity in functions
+        plain_name(entity).rsplit(".", 1)[-1].casefold()
+        for entity in functions
     )
     matches = set()
     for entity in functions:
         # A period is part of an R function's identifier, not necessarily
         # a separator before the last leaf (e.g. ``read.data``).
         if entity.kind == "r_function":
-            module = ".".join(entity.path.with_suffix("").parts)
-            prefix = f"{module}."
-            if entity.name.startswith(prefix):
+            # The module may be qualified by its file type (pkg.utils:R).
+            prefix = next((
+                f"{module}." for module in module_names(entity.path)
+                if entity.name.startswith(f"{module}.")
+            ), None)
+            if prefix is not None:
                 symbol = entity.name[len(prefix) :]
                 if "." in symbol:
                     names = (symbol, entity.name)
@@ -686,7 +697,8 @@ def _explicit_functions(
                     ):
                         matches.add(entity.name)
                     continue
-        leaf = entity.name.rsplit(".", 1)[-1].casefold()
+        name = plain_name(entity)
+        leaf = name.rsplit(".", 1)[-1].casefold()
         # A plain word names a function only when it is unambiguous: one
         # top-level function, not a method, and longer than two letters.
         plain_word_ok = (
@@ -694,7 +706,7 @@ def _explicit_functions(
             and leaf_counts[leaf] == 1
             and len(leaf) > 2
         )
-        if _function_is_named(normalized, entity.name, plain_word_ok):
+        if _function_is_named(normalized, name, plain_word_ok):
             matches.add(entity.name)
     return tuple(sorted(matches))
 
@@ -1106,10 +1118,10 @@ def _chunk_matches_function(
         return False
 
     if entity.kind == "r_function" and chunk.kind == "r_function":
-        module = ".".join(chunk.path.with_suffix("").parts)
-        return entity.name.casefold() == (
+        return entity.name.casefold() in {
             f"{module}.{chunk.symbol}".casefold()
-        )
+            for module in module_names(chunk.path)
+        }
 
     symbol = chunk.symbol.casefold()
     name = entity.name.casefold()

@@ -532,9 +532,10 @@ class TestGraphDeterminismRegression(unittest.TestCase):
 
         Notes
         -----
-        Both paths become the qualified name ``a.b``. Their distinct source
-        file and module-context records must survive deduplication and keep
-        their order even when source inputs arrive in a different order.
+        Both paths would become the module name ``a.b``, with the same file
+        type, so each is qualified by its whole path (issue 188). Their
+        records must survive deduplication and keep their order even when
+        source inputs arrive in a different order.
 
         """
         files = [
@@ -550,10 +551,10 @@ class TestGraphDeterminismRegression(unittest.TestCase):
             ),
         ]
         expected = [
-            ("a.b", "python_module_context", "a.b.py"),
-            ("a.b", "python_module_context", "a/b.py"),
-            ("a.b", "source_file", "a.b.py"),
-            ("a.b", "source_file", "a/b.py"),
+            ("a.b:a.b.py", "python_module_context", "a.b.py"),
+            ("a.b:a.b.py", "source_file", "a.b.py"),
+            ("a.b:a/b.py", "python_module_context", "a/b.py"),
+            ("a.b:a/b.py", "source_file", "a/b.py"),
         ]
         graph = cg.build_code_graph(files, units)
         actual = [
@@ -566,3 +567,210 @@ class TestGraphDeterminismRegression(unittest.TestCase):
             cg.build_code_graph(files[::-1], units[::-1]),
         )
 
+
+
+class TestDistinctModuleNames(unittest.TestCase):
+    """Files sharing a module name keep distinct names (issue 188)."""
+
+    def _graph(self, files: dict[str, str]) -> cg.CodeGraph:
+        """Build the graph of source texts keyed by their paths."""
+
+        sources = [source_file(path, text) for path, text in files.items()]
+        return cg.build_code_graph(
+            sources, extract_source_units(sources, as_code=True)
+        )
+
+    def test_same_name_in_two_languages(self) -> None:
+        graph = self._graph({
+            "pkg/utils.py": "def helper(x):\n    return x + 1\n",
+            "pkg/utils.js": "function helper(x) {\n  return x + 1;\n}\n",
+            "pkg/main.py": (
+                "from pkg.utils import helper\n\n"
+                "def run():\n    return helper(1)\n"
+            ),
+            "pkg/page.js": "function go() { return helper(2); }\n",
+        })
+        names = {(e.name, e.path.as_posix()) for e in graph.entities}
+        self.assertLessEqual({
+            ("pkg.utils:py", "pkg/utils.py"),
+            ("pkg.utils:py.helper", "pkg/utils.py"),
+            ("pkg.utils:js", "pkg/utils.js"),
+            ("pkg.utils:js.helper", "pkg/utils.js"),
+            # Files without a collision keep their plain names.
+            ("pkg.main", "pkg/main.py"),
+            ("pkg.main.run", "pkg/main.py"),
+            ("pkg.page.go", "pkg/page.js"),
+        }, names)
+        self.assertFalse(any(name == "pkg.utils" for name, _ in names))
+        relations = set(graph.relations)
+        for relation in (
+            cg.CodeRelation("pkg.utils:py", "contains", "pkg.utils:py.helper"),
+            cg.CodeRelation("pkg.utils:js", "contains", "pkg.utils:js.helper"),
+            # Each call reaches the function of its own language.
+            cg.CodeRelation("pkg.main", "imports", "pkg.utils:py.helper"),
+            cg.CodeRelation("pkg.main.run", "calls", "pkg.utils:py.helper"),
+            cg.CodeRelation("pkg.page.go", "calls", "pkg.utils:js.helper"),
+        ):
+            with self.subTest(relation=relation):
+                self.assertIn(relation, relations)
+
+    def test_calls_into_other_languages_reach_the_right_file(self) -> None:
+        graph = self._graph({
+            "pkg/utils.py": "def helper(x):\n    return x + 1\n",
+            "pkg/utils.js": "function helper(x) {\n  return x + 1;\n}\n",
+            "pkg/utils.m": (
+                "function y = utils(x)\n    y = py.pkg.utils.helper(x);\n"
+                "end\n"
+            ),
+            "pkg/utils.R": "read.data <- function(path) {\n  path\n}\n",
+            "index.html": (
+                '<script src="pkg/utils.js"></script>'
+                '<button onclick="helper(3)">x</button>\n'
+            ),
+        })
+        relations = set(graph.relations)
+        for relation in (
+            # MATLAB's py. calls reach Python, HTML reaches JavaScript.
+            cg.CodeRelation(
+                "pkg.utils:m.utils", "calls", "pkg.utils:py.helper"
+            ),
+            cg.CodeRelation("index", "imports", "pkg.utils:js"),
+            cg.CodeRelation("index", "calls", "pkg.utils:js.helper"),
+            cg.CodeRelation(
+                "pkg.utils:R", "contains", "pkg.utils:R.read.data"
+            ),
+        ):
+            with self.subTest(relation=relation):
+                self.assertIn(relation, relations)
+
+    def test_same_language_collision_stays_ambiguous(self) -> None:
+        # Two Python files would both be module a.b, so each is qualified
+        # by its path, and a call naming their shared function cannot tell
+        # which is meant: it stays as written.
+        graph = self._graph({
+            "a.b.py": "def f():\n    return 1\n",
+            "a/b.py": "def f():\n    return 2\n",
+            "main.py": "import a.b\n\ndef run():\n    return a.b.f()\n",
+        })
+        names = {e.name for e in graph.entities}
+        self.assertLessEqual({"a.b:a.b.py.f", "a.b:a/b.py.f"}, names)
+        self.assertIn(
+            cg.CodeRelation("main.run", "calls", "a.b.f"),
+            set(graph.relations),
+        )
+
+    def test_inheritance_reaches_the_right_file(self) -> None:
+        graph = self._graph({
+            "pkg/utils.py": "class Base:\n    pass\n",
+            "pkg/utils.js": "class Base {\n}\n",
+            "pkg/main.py": (
+                "from pkg.utils import Base\n\n"
+                "class Child(Base):\n    pass\n"
+            ),
+        })
+        self.assertIn(
+            cg.CodeRelation("pkg.main.Child", "inherits", "pkg.utils:py.Base"),
+            set(graph.relations),
+        )
+
+    def test_search_and_expansion_keep_the_files_apart(self) -> None:
+        from kilin.chunking import chunk_source_units
+        from kilin.retrievals import context_expansion
+        from kilin.retrievals.strategies import retrieval_code
+
+        sources = [source_file(path, text) for path, text in {
+            "pkg/utils.py": "def helper(x):\n    return x + 1\n",
+            "pkg/utils.js": "function helper(x) {\n  return x + 1;\n}\n",
+            "pkg/main.py": (
+                "from pkg.utils import helper\n\n"
+                "def run():\n    return helper(1)\n"
+            ),
+            "pkg/page.js": "function go() { return helper(2); }\n",
+        }.items()]
+        units = extract_source_units(sources)
+        graph = cg.build_code_graph(sources, units)
+        chunks = chunk_source_units(
+            units, count_tokens=len, target_tokens=100, max_tokens=150,
+            overlap_tokens=0,
+        )
+        # The JavaScript caller reaches the JavaScript function only; the
+        # shared name used to send it to pkg/utils.py.
+        found = retrieval_code.code_search(
+            graph, chunks, "What does go call?", count=5
+        )
+        self.assertEqual(
+            [(r.chunk.path.as_posix(), r.chunk.symbol) for r in found],
+            [("pkg/page.js", "go"), ("pkg/utils.js", "helper")],
+        )
+        # A question naming a module by its file still matches its words.
+        self.assertIn("pkg.utils:py", {
+            entity.name for entity in retrieval_code.resolve_code_entities(
+                graph, "Explain the utils module"
+            )
+        })
+        self.assertEqual(
+            context_expansion._direct_function_neighbors(
+                ("pkg.utils:py.helper",), graph
+            ),
+            ("pkg.main.run",),
+        )
+        self.assertEqual(
+            cg.plain_name(cg.CodeEntity(
+                "pkg.utils:py.helper", "python_function",
+                Path("pkg/utils.py"),
+            )),
+            "pkg.utils.helper",
+        )
+
+    def test_page_loading_a_script_of_its_name(self) -> None:
+        """index.html loading index.js imports the script, not itself."""
+
+        graph = self._graph({
+            "index.js": "function save() {\n  return 1;\n}\n",
+            "index.html": (
+                '<script src="index.js"></script>\n'
+                '<button onclick="save()">Save</button>\n'
+            ),
+        })
+        relations = set(graph.relations)
+        self.assertIn(
+            cg.CodeRelation("index:html", "imports", "index:js"), relations
+        )
+        self.assertIn(
+            cg.CodeRelation("index:html", "calls", "index:js.save"), relations
+        )
+        self.assertFalse(any(
+            relation.source == relation.target for relation in relations
+        ))
+
+    def test_question_naming_a_shared_dotted_name(self) -> None:
+        """Context expansion matches the plain dotted name of both files."""
+
+        from kilin.retrievals import context_expansion
+
+        graph = self._graph({
+            "pkg/utils.py": "def helper(x):\n    return x + 1\n",
+            "pkg/utils.js": "function helper(x) {\n  return x + 1;\n}\n",
+        })
+        self.assertEqual(
+            context_expansion._explicit_functions(
+                "Who calls pkg.utils.helper?", graph, ()
+            ),
+            ("pkg.utils:js.helper", "pkg.utils:py.helper"),
+        )
+
+    def test_module_names(self) -> None:
+        self.assertEqual(
+            cg.module_names(Path("pkg/utils.py")),
+            ("pkg.utils", "pkg.utils:py", "pkg.utils:pkg/utils.py"),
+        )
+
+    def test_r_dotted_names_under_a_qualified_module(self) -> None:
+        from kilin.retrievals.strategies import retrieval_code
+
+        entity = cg.CodeEntity(
+            "pkg.utils:R.read.data", "r_function", Path("pkg/utils.R")
+        )
+        self.assertEqual(
+            retrieval_code._r_dotted_function_name(entity), "read.data"
+        )
