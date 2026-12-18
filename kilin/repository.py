@@ -13,9 +13,10 @@ Comparing manifests detects changes in selected content, not changes in every
 file in the repository.
 
 These routines are not a security sandbox or an atomic filesystem snapshot.
-Manifest construction expects a trusted scan report and does not repeat all
-scan-time path checks. A scan's ``complete`` flag reports recoverable I/O
-failures; manifest construction rejects incomplete reports.
+Manifest construction checks each selected path of a report again (relative,
+normalized, without links, inside the report's source folder) before reading
+it. A scan's ``complete`` flag reports recoverable I/O failures; manifest
+construction rejects incomplete reports.
 Relative repository paths use ``PROJECT_ROOT`` (the package's parent), while
 relative saved-manifest paths use the process working directory.
 
@@ -136,6 +137,9 @@ __all__ = [
 ]
 
 _MANIFEST_VERSION = 1
+# POSIX guarantees that (st_dev, st_ino) identifies a file. Windows does not
+# on every file system: some network drives give each opening a new file ID.
+_RELIABLE_FILE_IDS = os.name != "nt"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # Selection defaults are owned by this module; the JSON is loaded once.
@@ -316,8 +320,14 @@ def _skip_reason(
     if not in_scope and not leads_to_scope:
         return SELECTION_REASON_OUTSIDE_SCOPE, "outside your included paths"
 
+    # Linux and macOS allow names that a manifest cannot record, as it must
+    # read the same on every platform.
+    unsupported_name = None if _relative_path(relative) else (
+        SELECTION_REASON_UNSUPPORTED_ENTRY,
+        "name with a backslash or drive letter",
+    )
     if kind == "folder":
-        return None
+        return unsupported_name
 
     if kind != "file":
         return SELECTION_REASON_UNSUPPORTED_ENTRY, "not a regular file"
@@ -337,7 +347,7 @@ def _skip_reason(
             "larger than the file-size limit",
         )
 
-    return None
+    return unsupported_name
 
 
 def normalize_extensions(
@@ -501,8 +511,10 @@ def scan_repository(
     name/suffix rules still apply inside included paths. Link and containment
     checks are best-effort traversal checks, not race-free access control. A
     chosen root may resolve through a link before traversal; descendant links
-    and junctions are skipped. Check complete before treating the result as a
-    full inventory.
+    and junctions are skipped. Names a manifest cannot record, with a
+    backslash or a leading drive letter (possible on Linux and macOS), are
+    skipped too. Check complete before treating the result as a full
+    inventory.
 
     """
 
@@ -692,26 +704,30 @@ def build_repository_manifest(
     FileNotFoundError
         If the source root or selected regular file is missing.
     OSError
-        If a file cannot be opened, read, or inspected.
+        If a file cannot be opened, read, or inspected, or is replaced or
+        changed while it is read.
 
     Notes
     -----
     This function requires a complete scan and reads selected files in binary
-    blocks. A report is not trusted: each selected path must be a normalized
-    relative POSIX path (no empty, ``.`` or ``..`` parts, backslashes,
-    leading slash or drive), none of its parts may be a symbolic link or
-    junction, and it must resolve inside the source root, before the file is
-    opened. The internal project-index mode applies the same checks and
-    omits only files with local access failures.
+    blocks. The selected paths of a report are not trusted (its source
+    folder is): each must be a normalized relative POSIX path (no empty,
+    ``.`` or ``..`` parts, backslashes, leading slash or drive), none of its
+    parts may be a symbolic link or junction, and it must resolve inside the
+    source folder, before the file is opened. The internal project-index
+    mode applies the same checks and omits only files with local access
+    failures.
 
     Just before opening, the path itself (not a link target) must be a
-    regular file, and the file opened must be that same file (device and
-    inode), so a file replaced by a link or another file after the checks
-    is rejected on every platform. Metadata is checked before and after
-    hashing, rejecting detectable concurrent modifications. Two races
-    remain, between the checks of the path's parts and the opening: a
-    folder on the path replaced by a link is not detected, and a file
-    replaced by a named pipe can block the read. Scan only folders that
+    regular file and, on POSIX systems, the file opened must be that same
+    file (device and inode), so a file replaced by a link or another file
+    after the checks is rejected. Windows file IDs are not reliable on every
+    file system (some network drives give each opening a new one), so there
+    the file opened is not compared. Metadata is checked before and after
+    hashing, rejecting detectable concurrent modifications. Races remain
+    between the checks and the opening: a folder on the path replaced by a
+    link is not detected, nor, on Windows, a file replaced by one, and a
+    file replaced by a named pipe can block the read. Scan only folders that
     other processes do not change while KíLín reads them.
 
     """
@@ -751,19 +767,19 @@ def build_repository_manifest(
                     f"Selected source file disappeared during scanning: {path}"
                 )
             # The file opened must be the regular file just checked, not a
-            # link or other file put in its place since.
+            # link or other file put in its place since. Like a change while
+            # hashing, this is a change on disk, not an invalid report.
+            replaced = f"Selected source was replaced before reading: {path}"
             checked = os.lstat(path)
             if not stat.S_ISREG(checked.st_mode):
-                raise ValueError(f"Not a regular source file: {path}")
+                raise OSError(replaced)
             digest = sha256()
             with path.open("rb") as stream:
                 before = os.fstat(stream.fileno())
-                if (before.st_dev, before.st_ino) != (
+                if _RELIABLE_FILE_IDS and (before.st_dev, before.st_ino) != (
                     checked.st_dev, checked.st_ino,
                 ):
-                    raise ValueError(
-                        f"Selected source was replaced before reading: {path}"
-                    )
+                    raise OSError(replaced)
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(block)
                 after = os.fstat(stream.fileno())

@@ -859,7 +859,7 @@ both selected and skipped rows. The supported values are:
 | `outside_scope` | Entry outside the included paths |
 | `link_not_followed` | Descendant symbolic link or junction |
 | `excluded_directory` | Built-in protected or generated directory |
-| `unsupported_entry` | Nonregular filesystem entry |
+| `unsupported_entry` | Nonregular filesystem entry, or a name with a backslash or a leading drive letter |
 | `inspection_failed` | An entry or directory could not be inspected |
 
 The `settings` event includes a `selection_reason_codes` dictionary with
