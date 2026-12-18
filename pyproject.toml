@@ -1,8 +1,10 @@
 [project]
 name = "kilin"
-version = "0.1.0b3"
+version = "0.1.0b4"
 authors = [
     {name = "Io̍k-uí Tiunn"},
+    {name = "Anoop C. Patil"},
+    {name = "Sreekanth K. Manikandan"},
     {name = "Joana B. Pereira"},
     {name = "Carlo Manzo"},
     {name = "Giovanni Volpe"},

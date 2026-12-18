@@ -10,9 +10,9 @@
 <p align="center"><strong>Your AI. Your Knowledge. Your Control.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b3">
-    <img src="https://img.shields.io/badge/release-0.1.0b3%20beta-orange"
-         alt="0.1.0b3 beta release"></a>
+  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b4">
+    <img src="https://img.shields.io/badge/release-0.1.0b4%20beta-orange"
+         alt="0.1.0b4 beta release"></a>
   <img src="https://img.shields.io/badge/Python-3.12-blue"
        alt="Python 3.12">
   <a href="LICENSE">
@@ -43,17 +43,16 @@ reviewing. Source-grounded responses reference project files for independent
 inspection. Projects can organize selected files by role and relationship,
 while citations retain their original physical source locations.
 
-**Version `0.1.0b3` (beta):** This is the third public beta.
+**Version `0.1.0b4` (beta):** This is the fourth public beta.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
-**Upgrading from beta 2:** Back up your managed projects and user plugins
-before updating. Review custom project-type definitions against
-[schema generation 2](docs/PROJECT_TYPE_SCHEMA.md); memory `max_hits`
-now counts turns, not individual messages. Remove the obsolete
-`candidates: mentions` setting from custom `batch_classify` configurations
-and saved tool overrides. See the 
-[upgrade guidance](docs/release.md#upgrading-from-beta-2).
+**Upgrading from beta 3:** Back up your managed projects and user plugins
+before updating. No settings or custom project types need changes; code
+projects rebuild their code graph once, on first use. Reference checks now
+list support without a found quote as unrated, to check. See the
+[upgrade guidance](docs/release.md#upgrading-from-beta-3), which also
+covers upgrading from beta 2.
 
 <p align="center">
   <a href="https://play.ki.se/media/t/0_vkyrp51c">
@@ -63,7 +62,7 @@ and saved tool overrides. See the
 
 ## Installation
 
-**KíLín `0.1.0b3` requires Python 3.12.** The supported setup targets are
+**KíLín `0.1.0b4` requires Python 3.12.** The supported setup targets are
 native Apple Silicon macOS and Linux (x86-64 or ARM64). Windows x64 support
 is experimental; Intel macOS and Rosetta are not supported by the current
 setup. Language model inference runs locally. Package and model downloads
@@ -75,13 +74,13 @@ Once this version is available on PyPI, install the GUI and its model
 backend in a Python 3.12 environment:
 
 ```sh
-python -m pip install "kilin[app]==0.1.0b3"
+python -m pip install "kilin[app]==0.1.0b4"
 kilin-gui
 ```
 
 The `app` extra installs the graphical interface and the platform-default
 computation backend (MLX on supported Apple Silicon Macs, PyTorch elsewhere).
-The core package (`kilin==0.1.0b3`) includes local PDF recognition (OCR)
+The core package (`kilin==0.1.0b4`) includes local PDF recognition (OCR)
 and its pinned recognition weights, but neither an LLM backend nor the
 GUI. No separate OCR extra is needed. The `mlx` and `torch` extras select
 a backend explicitly, and the `gui` extra adds the graphical interface
@@ -91,9 +90,9 @@ without either backend. See the
 ### Experimental desktop installers
 
 Obtain the experimental desktop installers from the
-[v0.1.0b3 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b3)
-when its assets are available. Choose `KiLin-0.1.0b3-macos-arm64.dmg` for
-Apple Silicon Macs (macOS 14+) or `KiLin-Setup-0.1.0b3.exe` for 64-bit
+[v0.1.0b4 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b4)
+when its assets are available. Choose `KiLin-0.1.0b4-macos-arm64.dmg` for
+Apple Silicon Macs (macOS 14+) or `KiLin-Setup-0.1.0b4.exe` for 64-bit
 Windows 10 or 11. Both installers are built from the tagged source.
 
 The macOS launcher installs Python 3.12 and dependencies on first launch;
@@ -240,7 +239,8 @@ Contributions and issue reports can be filed at
 If KíLín contributes to your research, please cite the **specific version**
 used. The [CITATION.cff](CITATION.cff)
 file provides version-specific software citation metadata for Io̍k-uí
-Tiunn, Joana B. Pereira, Carlo Manzo, and Giovanni Volpe.
+Tiunn, Anoop C. Patil, Sreekanth K. Manikandan, Joana B. Pereira, Carlo
+Manzo, and Giovanni Volpe.
 
 ## License and attribution
 

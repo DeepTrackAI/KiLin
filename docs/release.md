@@ -20,12 +20,12 @@ macOS uses ad-hoc signing rather than Developer ID signing and is **not
 notarized**; Windows is unsigned. Gatekeeper or SmartScreen may block
 ordinary installation. No signing credentials are used by this workflow.
 
-The release sequence is `0.1.0b1` → `0.1.0b2` → `0.1.0b3` → `0.1.0rc1` →
-`0.1.0`, with matching immutable Git tags. Installer specs must match the
-exact PyPI version. On macOS, `CFBundleShortVersionString` uses the numeric
-base (`0.1.0` for all five), while `CFBundleVersion` distinguishes the
-release stages: `0.1.1001`, `0.1.1002`, `0.1.1003`, `0.1.2001`, and
-`0.1.3000`, respectively.
+The release sequence is `0.1.0b1` → `0.1.0b2` → `0.1.0b3` → `0.1.0b4` →
+`0.1.0rc1` → `0.1.0`, with matching immutable Git tags. Installer specs must
+match the exact PyPI version. On macOS, `CFBundleShortVersionString` uses the
+numeric base (`0.1.0` for all six), while `CFBundleVersion` distinguishes the
+release stages: `0.1.1001`, `0.1.1002`, `0.1.1003`, `0.1.1004`, `0.1.2001`,
+and `0.1.3000`, respectively.
 Later patch numbers occupy higher ranges.
 On Windows, update comparisons use the semantic order beta < RC < stable.
 
@@ -77,6 +77,23 @@ path-filtered jobs may remain pending as required checks, do not make
 this workflow an unconditional branch-protection requirement.
 A manually downloaded CI image is a **development artifact**, not a
 validated public release.
+
+## Upgrading from beta 3
+
+Before upgrading, close KíLín and back up the complete managed projects
+folder and user plugin folder, as for beta 2 below. No settings, custom
+project types or tools need changes: project-type schema generation 2 and
+the Python tool API generation 1 are unchanged.
+
+Code projects rebuild their code graph once, on first use, because its
+format changed: files that share a module name are now kept apart.
+Reference checks list a supported verdict whose quote was not found, was
+too short to check, or was not given as unrated and to check, rather than
+as a rated suggestion; review anything that reads these results. On Linux and macOS, source files whose names contain a backslash
+or begin with a drive letter (such as `c:notes.md`) are skipped and listed
+with their reason, rather than stopping the scan.
+
+From beta 2, also follow the steps below.
 
 ## Upgrading from beta 2
 
@@ -242,7 +259,7 @@ recovery, an NVIDIA computer, a model download and a basic answer.
 ## Automatic native release assets
 
 Push an annotated tag matching the version in `pyproject.toml`, such as
-`v0.1.0b3`, after validating the tagged commit. The tag workflow checks
+`v0.1.0b4`, after validating the tagged commit. The tag workflow checks
 the generated PyPI README and calls both reusable platform workflows.
 It packages `KiLin-<version>-macos-arm64.dmg`,
 `KiLin-Setup-<version>.exe`, and `SHA256SUMS.txt` for that same tag.
