@@ -158,8 +158,11 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 searching, ((), (_evidence(),)),
             ):
                 with self.subTest(type=type_id, intent=intent_id,
-                                  evidence=len(evidence)):
-                    session = _session()
+                                  evidence=len(evidence)), \
+                        TemporaryDirectory() as temporary:
+                    # Types with conversation memory write its index into
+                    # the project folder.
+                    session = _session(Path(temporary))
                     session.chat_session.last_finish_reason = "stop"
                     with _answer_patches(
                         session, config.intents[intent_id],
