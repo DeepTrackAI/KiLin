@@ -722,6 +722,43 @@ class TestDistinctModuleNames(unittest.TestCase):
             "pkg.utils.helper",
         )
 
+    def test_page_loading_a_script_of_its_name(self) -> None:
+        """index.html loading index.js imports the script, not itself."""
+
+        graph = self._graph({
+            "index.js": "function save() {\n  return 1;\n}\n",
+            "index.html": (
+                '<script src="index.js"></script>\n'
+                '<button onclick="save()">Save</button>\n'
+            ),
+        })
+        relations = set(graph.relations)
+        self.assertIn(
+            cg.CodeRelation("index:html", "imports", "index:js"), relations
+        )
+        self.assertIn(
+            cg.CodeRelation("index:html", "calls", "index:js.save"), relations
+        )
+        self.assertFalse(any(
+            relation.source == relation.target for relation in relations
+        ))
+
+    def test_question_naming_a_shared_dotted_name(self) -> None:
+        """Context expansion matches the plain dotted name of both files."""
+
+        from kilin.retrievals import context_expansion
+
+        graph = self._graph({
+            "pkg/utils.py": "def helper(x):\n    return x + 1\n",
+            "pkg/utils.js": "function helper(x) {\n  return x + 1;\n}\n",
+        })
+        self.assertEqual(
+            context_expansion._explicit_functions(
+                "Who calls pkg.utils.helper?", graph, ()
+            ),
+            ("pkg.utils:js.helper", "pkg.utils:py.helper"),
+        )
+
     def test_module_names(self) -> None:
         self.assertEqual(
             cg.module_names(Path("pkg/utils.py")),

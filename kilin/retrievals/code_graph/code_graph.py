@@ -292,7 +292,9 @@ def build_code_graph(
     still read and resolve plain names, per language; the names a colliding
     file defines, and relation targets naming them, are qualified
     afterwards. A target is qualified only when exactly one colliding file,
-    in a language the calling file can reach, defines it.
+    in a language the calling file can reach, defines it; a file's own
+    module name as a target names the other file sharing it, as when
+    ``index.html`` loads ``index.js``.
 
     A plain call is matched only to names of the caller's own language. A
     language hook that calls into another language declares it in
@@ -536,18 +538,23 @@ def _distinct_names(
         Returns
         -------
         str
-            The qualified name, or the target unchanged.
+            The qualified name, or the target unchanged. A file never
+            names itself by its own module name: such a target is another
+            file sharing that name, as ``index.js`` loaded by
+            ``index.html``.
 
         """
 
-        if path in defined and name in defined[path]:
+        own = name == _module_name(path)
+        if path in defined and name in defined[path] and not own:
             return qualified(name, path)
         reachable = {_language(path)} | set(getattr(
             extensions.get(path), "CALLS_INTO", {}
         ).values())
         owners = [
             other for other, names in defined.items()
-            if name in names and _language(other) in reachable
+            if other != path and name in names
+            and _language(other) in reachable
         ]
         return qualified(name, owners[0]) if len(owners) == 1 else name
 
@@ -572,7 +579,6 @@ def _distinct_names(
         for relation in produced
     }
     return renamed, relations
-
 
 
 def _add_unit(

@@ -93,7 +93,12 @@ from kilin.defaults import (
     require_default_nonnegative_int,
     require_default_strings,
 )
-from kilin.retrievals.code_graph import CodeEntity, CodeGraph, module_names
+from kilin.retrievals.code_graph import (
+    CodeEntity,
+    CodeGraph,
+    module_names,
+    plain_name,
+)
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.sources import source_kinds as kinds
 
@@ -660,8 +665,11 @@ def _explicit_functions(
     functions = [
         entity for entity in graph.entities if entity.kind in _FUNCTION_KINDS
     ]
+    # A qualified module (pkg.utils:py) matches the words of its plain
+    # name (pkg.utils); a match keeps the entity's full name.
     leaf_counts = Counter(
-        entity.name.rsplit(".", 1)[-1].casefold() for entity in functions
+        plain_name(entity).rsplit(".", 1)[-1].casefold()
+        for entity in functions
     )
     matches = set()
     for entity in functions:
@@ -689,7 +697,8 @@ def _explicit_functions(
                     ):
                         matches.add(entity.name)
                     continue
-        leaf = entity.name.rsplit(".", 1)[-1].casefold()
+        name = plain_name(entity)
+        leaf = name.rsplit(".", 1)[-1].casefold()
         # A plain word names a function only when it is unambiguous: one
         # top-level function, not a method, and longer than two letters.
         plain_word_ok = (
@@ -697,7 +706,7 @@ def _explicit_functions(
             and leaf_counts[leaf] == 1
             and len(leaf) > 2
         )
-        if _function_is_named(normalized, entity.name, plain_word_ok):
+        if _function_is_named(normalized, name, plain_word_ok):
             matches.add(entity.name)
     return tuple(sorted(matches))
 
