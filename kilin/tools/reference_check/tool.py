@@ -142,7 +142,9 @@ from kilin.tools import (
 from kilin.tools._shared.choose_document import choose_document
 from kilin.tools._shared._rating import (
     citation_suitability,
+    quote_check,
     suitability_stars,
+    unconfirmed,
 )
 from kilin.tools import save_output_file
 from kilin.tools import (
@@ -225,6 +227,8 @@ __all__ = [
     "run",
 ]
 
+# The label of supported or partly supported claims without a found quote.
+_TO_CHECK: Final[str] = "to check"
 # Order of the checked claims in the chat and the report: those needing
 # attention first, most serious first.
 _ORDER: Final[dict[str, int]] = {
@@ -243,6 +247,14 @@ _ORDER: Final[dict[str, int]] = {
         )
     )
 }
+# The verdict counts, in order, with claims to check after partial support.
+_COUNTED: Final[tuple[str, ...]] = tuple(
+    name
+    for verdict in VERDICTS
+    for name in (
+        (verdict, _TO_CHECK) if verdict == "partly supported" else (verdict,)
+    )
+)
 # Digits and separators as superscripts, to show citation markers as
 # printed ("NN⁸²") and keep "[12]" from reading as a link to evidence 12.
 _SUPERSCRIPT: Final[dict[int, str]] = str.maketrans(
@@ -1284,6 +1296,7 @@ def run(
                     "line": verdict.claim.sentence.line,
                     "verdict": verdict.verdict,
                     "evidence_status": verdict.evidence_status,
+                    "unconfirmed": unconfirmed(verdict),
                     "match_status": verdict.claim.match_status,
                     "stars": rating.stars if rating else None,
                     "score": rating.score if rating else None,
@@ -1292,6 +1305,8 @@ def run(
                 for rating in (citation_suitability(verdict),)
             ],
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
+            # Of these model verdicts, the support no found quote confirms.
+            "unconfirmed": sum(map(unconfirmed, report.verdicts)),
             "verification": report.verification,
             "links": {
                 str(number): {
@@ -1821,6 +1836,7 @@ def _verify(
                 "verdict": verdict.verdict,
                 "quote_found": verdict.quote_chunk is not None,
                 "evidence_status": verdict.evidence_status,
+                "unconfirmed": unconfirmed(verdict),
                 "match_status": claim.match_status,
                 "quote_lines": quote_line_range(
                     verdict.quote,
@@ -2214,12 +2230,18 @@ def _verdict_table(report: ReferenceReport) -> list[str]:
 
     """
 
-    counts = Counter(verdict.verdict for verdict in report.verdicts)
+    # Support without a found quotation is counted as to check, not as
+    # the model's verdict, so that it never inflates confirmed support.
+    counts = Counter(
+        _TO_CHECK if unconfirmed(verdict) else verdict.verdict
+        for verdict in report.verdicts
+    )
     lines = []
     if report.verdicts:
         listed = " · ".join(
-            f"{counts[verdict]} {verdict_label(verdict)}"
-            for verdict in VERDICTS
+            f"{counts[verdict]} "
+            + (verdict if verdict == _TO_CHECK else verdict_label(verdict))
+            for verdict in _COUNTED
             if counts[verdict]
         )
         claims = "claim" if len(report.verdicts) == 1 else "claims"
@@ -2233,6 +2255,13 @@ def _verdict_table(report: ReferenceReport) -> list[str]:
             "suitability rating; they do not prove that the cited paper "
             "offers no support.*",
         ]
+        if counts[_TO_CHECK]:
+            lines += [
+                "",
+                "*To check: judged supported or partly supported, but no "
+                "quote from the cited paper's passages confirms it, so the "
+                "verdict rests on the model alone and is not rated.*",
+            ]
     if report.verification:
         lines += (
             ["", f"*{report.verification}*"]
@@ -2256,15 +2285,33 @@ def _attention(report: ReferenceReport, limit: int | None) -> list[Verdict]:
     -------
     list[Verdict]
         Contradicted, not supported, partly supported, not found, unclear
-        and failed claims, then supported and background ones, in reading
-        order within each verdict.
+        and failed claims, then supported claims to check (without a found
+        quote), then supported and background ones, in reading order within
+        each group.
 
     """
 
-    ordered = sorted(
-        report.verdicts,
-        key=lambda v: _ORDER.get(v.verdict, len(_ORDER)),
-    )
+    def rank(verdict: Verdict) -> float:
+        """Return the group of one claim in the attention order.
+
+        Parameters
+        ----------
+        verdict: Verdict
+            A checked claim.
+
+        Returns
+        -------
+        float
+            Its verdict's position, with supported claims to check placed
+            just before the confirmed supported ones.
+
+        """
+
+        if verdict.verdict == "supported" and unconfirmed(verdict):
+            return _ORDER["supported"] - 0.5
+        return _ORDER.get(verdict.verdict, len(_ORDER))
+
+    ordered = sorted(report.verdicts, key=rank)
     return ordered if limit is None else ordered[:limit]
 
 
@@ -2302,10 +2349,13 @@ def _claim_block(
 
     claim = verdict.claim
     stars = suitability_stars(citation_suitability(verdict))
+    check = quote_check(verdict)
     lines = [
         f"**{index}. {verdict_label(verdict.verdict).capitalize()}** · "
         "reference "
-        f"{claim.number} → `{claim.cited.name}` · {stars}",
+        f"{claim.number} → `{claim.cited.name}` · "
+        + (f"{check} · " if check else "") + stars
+        + (f" · {_TO_CHECK}" if unconfirmed(verdict) else ""),
         f"> {_display(report, claim.sentence, claim.number)}",
         f"> — {report.paper.name}, {_where(claim.sentence)}",
     ]
@@ -2335,16 +2385,16 @@ def _claim_block(
             "*Provisional: the cited file is only a probable "
             "bibliography match; confirm its identity.*",
         ]
-    if verdict.evidence_status in ("missing", "rejected"):
+    if unconfirmed(verdict):
         lines += [
             "",
-            f"*Evidence {verdict.evidence_status}: the model verdict "
-            "was not independently supported by a validated quotation.*",
+            "*To check: no quote from the cited paper's passages confirms "
+            "this verdict, so it rests on the model alone.*",
         ]
     elif verdict.evidence_status == "approximate":
         lines += [
             "",
-            "*Evidence: approximate text match; check source wording.*",
+            "*Quote close: approximate text match; check source wording.*",
         ]
     if verdict.comment:
         lines += ["", f"*Why:* {_comment(verdict.comment)}"]
@@ -2378,11 +2428,15 @@ def _judgement(verdict: Verdict) -> list[str]:
     """
 
     stars = suitability_stars(citation_suitability(verdict))
-    line = f"**Verdict:** {verdict_label(verdict.verdict)} · {stars}"
+    check = quote_check(verdict)
+    line = (
+        f"**Verdict:** {verdict_label(verdict.verdict)} · "
+        + (f"{check} · " if check else "") + stars
+    )
+    if unconfirmed(verdict):
+        line += f" · {_TO_CHECK}"
     if verdict.claim.match_status == MATCH_PROBABLE:
         line += " · provisional bibliography match"
-    if verdict.evidence_status in ("missing", "rejected", "approximate"):
-        line += f" · evidence {verdict.evidence_status}"
     if verdict.comment:
         line += f" — {_comment(verdict.comment)}"
     lines = [line]
