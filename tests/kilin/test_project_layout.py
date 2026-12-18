@@ -553,6 +553,28 @@ class TestProjectLayout(unittest.TestCase):
             install_project_resources(root, layout)
         self.assertEqual(outside.read_text(encoding="utf-8"), "unchanged")
 
+    def test_junction_resources_are_not_installed(self) -> None:
+        root = self._project("code")
+        folder = templates_folder(root, "generate_paper_summary")
+        folder.mkdir()
+        layout = ProjectLayout((WorkspaceResource(
+            SHIPPED_TEMPLATES_DIR / "research_briefing.md",
+            "templates/generate_paper_summary/unsafe.md",
+        ),))
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == folder):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                install_project_resources(root, layout)
+        self.assertFalse((folder / "unsafe.md").exists())
+
+    def test_junction_core_folder_is_rejected(self) -> None:
+        root = self._project("code")
+        folder = root / "templates"
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == folder):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                ensure_project_folders(root)
+
     def test_linked_core_folder_is_rejected(self) -> None:
         """Core folders never follow symbolic links on reopening."""
 

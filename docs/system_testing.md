@@ -206,7 +206,9 @@ for difference in result.differences:
 `replay()` validates again before any execution. An optional `destination`
 argument selects another absent sibling directory. By default the suffix
 `_original` is replaced with `_replay`, or `_replay` is appended. Existing
-paths, including empty directories and symbolic links, are refused. Move or
+paths, including empty directories, symbolic links and junctions, are
+refused. Trace and artifact readers also reject nonportable or escaping
+managed child paths and do not descend into linked directories. Move or
 remove an earlier replay yourself before running another. The package never
 automatically replaces or deletes a workspace.
 

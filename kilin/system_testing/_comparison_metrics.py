@@ -1139,7 +1139,7 @@ def inventory(root: Path, directory: str, *,
                 dirs.sort()
                 for name in list(dirs):
                     child = Path(parent) / name
-                    if child.is_symlink():
+                    if child.is_symlink() or child.is_junction():
                         dirs.remove(name)
                         issues.append(f"Linked directory: {child}")
                 for name in sorted(names):

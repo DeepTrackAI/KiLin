@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from kilin.project import initialize_project, open_project
 from kilin.repository import scan_repository
@@ -252,6 +254,78 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symbolic"):
             remove_workspace_sources(project, ["sources/linked.md"])
         self.assertTrue(original.is_file())
+
+    @unittest.skipIf(os.name == "nt", "POSIX-only filename fixture")
+    def test_nonportable_name_rejects_entire_removal_batch(self) -> None:
+        original = self._file("note.md")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        invalid = project.source / "nested" / "C:note.md"
+        invalid.parent.mkdir()
+        invalid.write_text("protected", encoding="utf-8")
+        before = (project.root / "sources.json").read_bytes()
+        with self.assertRaises(ValueError):
+            remove_workspace_sources(
+                project, ["sources/note.md", "sources/nested/C:note.md"]
+            )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertTrue(invalid.is_file())
+        self.assertEqual((project.root / "sources.json").read_bytes(), before)
+        self.assertTrue(original.is_file())
+
+    def test_junction_parent_rejects_entire_removal_batch(self) -> None:
+        original = self._file("note.md")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        linked = project.source / "linked"
+        linked.mkdir()
+        protected = linked / "protected.md"
+        protected.write_text("protected", encoding="utf-8")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                remove_workspace_sources(
+                    project, ["sources/note.md", "sources/linked/protected.md"]
+                )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertTrue(protected.is_file())
+        self.assertTrue(original.is_file())
+
+    def test_reserved_version_folder_alias_is_not_removable(self) -> None:
+        original = self._file("note.md")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        reserved = project.source / ".KILIN_VERSIONS"
+        reserved.mkdir()
+        (reserved / "history.md").write_text("history", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "retained versions"):
+            remove_workspace_sources(
+                project, ["sources/note.md", "sources/.KILIN_VERSIONS"]
+            )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertTrue((reserved / "history.md").is_file())
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction fixture")
+    def test_real_junction_cannot_redirect_source_deletion(self) -> None:
+        original = self._file("note.md")
+        outside = self._file("outside/protected.md", "protected")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        linked = project.source / "linked"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(linked),
+                        str(outside.parent)], check=True, capture_output=True)
+        self.addCleanup(linked.rmdir)
+        self.assertTrue(linked.is_junction())
+        with self.assertRaisesRegex(ValueError, "junction"):
+            remove_workspace_sources(
+                project, ["sources/note.md", "sources/linked/protected.md"]
+            )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertEqual(outside.read_text(encoding="utf-8"), "protected")
 
     def test_external_source_projects_cannot_delete_original_files(
         self,

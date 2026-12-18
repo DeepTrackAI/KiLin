@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from kilin.system_testing.generation import check_output
 from kilin.system_testing.reference import (
@@ -79,6 +80,16 @@ class TestReferenceTools(unittest.TestCase):
             (self.original / folder / ".DS_Store").write_bytes(b"Finder")
         self.assertEqual(inspect_receipt(self.original, self.report)["status"],
                          "unchanged")
+
+    def test_junction_artifact_rejects_receipt(self):
+        linked = self.original / "outputs/linked"
+        linked.mkdir()
+        (linked / "private.txt").write_text("private", encoding="utf-8")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            with self.assertRaisesRegex(ValueError, "junction"):
+                publish_receipt(self.original, self.report, [])
+        self.assertFalse(receipt_path(self.original).exists())
 
     def test_changed_artifact(self):
         publish_receipt(self.original, self.report, [])
@@ -162,6 +173,21 @@ class TestReferenceTools(unittest.TestCase):
         receipt_path(self.original).write_text("{", encoding="utf-8")
         self.assertEqual(inspect_receipt(self.original, self.report)["status"],
                          "error")
+
+    def test_output_coverage_rejects_linked_parent(self):
+        expected = "outputs/linked/summary.md"
+        linked = self.original / "outputs/linked"
+        linked.mkdir()
+        (self.original / expected).write_text("report", encoding="utf-8")
+        summary = dict(name="generate_paper_summary", saved=expected)
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            result = check_output(
+                self.original, summary, label="Q02",
+                tool="generate_paper_summary", field="saved",
+                expected=expected,
+            )
+        self.assertTrue(result[0].startswith("REVIEW:"))
 
     def test_output_coverage(self):
         expected = "outputs/paper_summary.md"

@@ -194,12 +194,12 @@ def _destination(reference: Path, destination: str | Path | None) -> Path:
         if not str(destination).strip():
             raise ValueError("Choose a replay destination.")
         path = Path(destination).expanduser()
-    if path.is_symlink():
+    if path.is_symlink() or path.is_junction():
         raise ValueError("Replay destination must not be a symbolic link.")
     path = path.resolve()
     if path == reference or path.parent != reference.parent:
         raise ValueError("Replay must be a separate sibling workspace.")
-    if path.exists() or path.is_symlink():
+    if path.exists() or path.is_symlink() or path.is_junction():
         raise FileExistsError(f"Replay destination already exists: {path}")
     if not path.parent.is_dir():
         raise ValueError("Replay destination parent does not exist.")

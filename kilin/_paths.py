@@ -9,12 +9,15 @@ Key Features
 ------------
 - One rule for stored paths: no NUL, backslash or Windows drive, and no
   empty, ``.`` or ``..`` part (so no empty path and no leading slash).
-- A portable variant that also rejects ``:`` anywhere and parts ending in a
-  dot or a space.
+- A portable variant that rejects Windows device names, forbidden
+  characters, and parts ending in a dot or a space.
+- A workspace boundary check that rejects links and junctions before use.
 
 Module Structure
 ----------------
 - ``relative_posix_path``: return whether a path follows the rule.
+- ``workspace_child_path``: validate a physical managed child path.
+- ``portable_path_identity``: compare resolved paths before deletion.
 
 Examples
 --------
@@ -29,9 +32,20 @@ False
 
 from __future__ import annotations
 
-from pathlib import PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import unicodedata
 
 __all__ = []
+
+# Use an explicit, platform-independent rule, including the superscript
+# device-number spellings recognized by Windows. PurePath.is_reserved is
+# deprecated in Python 3.13 and its behavior differs between versions.
+_WINDOWS_DEVICES = frozenset(
+    ("CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$")
+    + tuple(prefix + number for prefix in ("COM", "LPT")
+            for number in "123456789¹²³")
+)
+_WINDOWS_FORBIDDEN = frozenset('<>:"|?*')
 
 
 def relative_posix_path(path: str, *, portable: bool = False) -> bool:
@@ -42,15 +56,16 @@ def relative_posix_path(path: str, *, portable: bool = False) -> bool:
     path: str
         Path relative to a root, with ``/`` between its parts.
     portable: bool, optional
-        Also reject a ``:`` anywhere and parts ending in a dot or a space,
-        which Windows cannot create. Defaults to False.
+        Also reject Windows device names, forbidden characters, control
+        characters, and parts ending in a dot or a space. Defaults to False.
+        Use this for managed paths and native Windows filesystem access.
 
     Returns
     -------
     bool
         False for a NUL, a backslash, an empty, ``.`` or ``..`` part (as in
         an empty path or one with a leading slash), or a Windows drive; if
-        portable, also for a ``:`` or a part ending in a dot or a space.
+        portable, also for a component that is unsafe on Windows.
 
     """
 
@@ -61,7 +76,81 @@ def relative_posix_path(path: str, *, portable: bool = False) -> bool:
         or PureWindowsPath(path).drive
     ):
         return False
-    return not portable or (
-        ":" not in path
-        and not any(part.endswith((".", " ")) for part in parts)
+    return not portable or not any(
+        part.endswith((".", " "))
+        or part.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICES
+        or any(c in _WINDOWS_FORBIDDEN or ord(c) < 32 for c in part)
+        for part in parts
+    )
+
+
+def workspace_child_path(root: Path, relative: str) -> Path:
+    """Check a managed workspace-relative path before filesystem access.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Trusted workspace root. Ancestor aliases of the chosen root are
+        permitted, but no child may be a symbolic link or junction.
+    relative: str
+        Portable relative POSIX path strictly beneath the root.
+
+    Returns
+    -------
+    pathlib.Path
+        Checked lexical child path, which need not exist.
+
+    Raises
+    ------
+    ValueError
+        If the path is invalid, linked, or resolves outside the root.
+    OSError
+        If filesystem inspection fails.
+
+    Notes
+    -----
+    Validate components before joining them using native path semantics.
+    This is a preflight check, not protection against concurrent changes
+    to the filesystem between validation and use.
+
+    """
+
+    if not isinstance(relative, str) or not relative_posix_path(
+        relative, portable=True
+    ):
+        raise ValueError("Expected a normalized workspace-relative path.")
+    path = root
+    for part in relative.split("/"):
+        path = path / part
+        if path.is_symlink() or path.is_junction():
+            raise ValueError(
+                f"Linked workspace path (symbolic link or junction): "
+                f"{relative}"
+            )
+    resolved_root = root.resolve()
+    resolved = path.resolve()
+    if resolved == resolved_root or not resolved.is_relative_to(resolved_root):
+        raise ValueError(f"Workspace path escaped its root: {relative}")
+    return path
+
+
+def portable_path_identity(path: Path) -> PurePosixPath:
+    """Compare resolved paths conservatively for destructive operations.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Existing path, already resolved and checked for containment.
+
+    Returns
+    -------
+    pathlib.PurePosixPath
+        Case- and NFC-normalized comparison key, never for filesystem
+        access. This rejects ambiguous batch selections even on a
+        case-sensitive filesystem.
+
+    """
+
+    return PurePosixPath(
+        unicodedata.normalize("NFC", path.as_posix()).casefold()
     )

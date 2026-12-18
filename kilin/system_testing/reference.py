@@ -29,7 +29,7 @@ from typing import Final
 
 from ._filesystem import is_incidental_metadata
 from ._inspection import inspection_suffix
-from .traces import TraceEvent, read_json
+from .traces import TraceEvent, read_json, safe_path
 from .validation import ValidationReport
 
 __all__ = [
@@ -93,26 +93,40 @@ def _artifacts(original: Path) -> dict[str, str]:
     """
     files = {}
     for folder in ("sources", "templates", "outputs"):
-        root = original / folder
-        if root.is_symlink() or not root.is_dir():
+        root = safe_path(original, folder)
+        if not root.is_dir():
             raise ValueError(f"Expected a real artifact directory: {root}")
-        for path in sorted(root.rglob("*")):
-            if path.is_symlink():
-                raise ValueError(f"Linked artifact: {path}")
-            if path.is_dir():
-                continue
-            if not path.is_file():
-                raise ValueError(f"Nonregular artifact: {path}")
-            # Preserve the format-1 receipt's existing metadata exclusion.
-            if is_incidental_metadata(
-                path, path.relative_to(original).as_posix()
-            ):
-                continue
-            digest = sha256()
-            with path.open("rb") as stream:
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
-            files[path.relative_to(original).as_posix()] = digest.hexdigest()
+
+        def on_error(error: OSError) -> None:
+            """Propagate a failed artifact inspection.
+
+            Parameters
+            ----------
+            error: OSError
+                Error raised during directory enumeration.
+
+            """
+            raise error
+
+        # Inspect children before descent; recursive globbing can enumerate
+        # junction targets before a later link check sees the junction.
+        for directory, folders, names in root.walk(on_error=on_error):
+            folders.sort()
+            for name in sorted(folders + names):
+                relative = (directory / name).relative_to(original).as_posix()
+                path = safe_path(original, relative)
+                if path.is_dir():
+                    continue
+                if not path.is_file():
+                    raise ValueError(f"Nonregular artifact: {path}")
+                # Preserve the format-1 receipt metadata exclusion.
+                if is_incidental_metadata(path, relative):
+                    continue
+                digest = sha256()
+                with path.open("rb") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(block)
+                files[relative] = digest.hexdigest()
     return files
 
 
@@ -139,7 +153,7 @@ def publish_receipt(original: Path, report: ValidationReport,
     """
     report.raise_for_errors()
     original = Path(original)
-    if original.is_symlink():
+    if original.is_symlink() or original.is_junction():
         raise ValueError("Reference must not be a symbolic link.")
     if (not isinstance(coverage, list) or
             any(not isinstance(item, str) for item in coverage)):
@@ -147,7 +161,7 @@ def publish_receipt(original: Path, report: ValidationReport,
     if report.workspace != original.resolve():
         raise ValueError("Receipt must describe this validated reference.")
     target = receipt_path(original)
-    if target.exists() or target.is_symlink():
+    if target.exists() or target.is_symlink() or target.is_junction():
         raise FileExistsError(target)
     data = {"format_version": REFERENCE_RECEIPT_FORMAT_VERSION,
             "reference": original.name,
@@ -192,10 +206,12 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
     if not original.name.endswith("_original"):
         return {"status": "unavailable"}
     path = receipt_path(original)
-    if not path.exists() and not path.is_symlink():
+    if not (path.exists() or path.is_symlink() or path.is_junction()):
         return {"status": "unavailable"}
     try:
-        if original.is_symlink() or path.is_symlink() or not path.is_file():
+        if (original.is_symlink() or original.is_junction()
+                or path.is_symlink() or path.is_junction()
+                or not path.is_file()):
             raise ValueError(f"Nonregular receipt: {path}")
         data = read_json(path.parent, path.name)
         if (type(data["format_version"]) is not int or
