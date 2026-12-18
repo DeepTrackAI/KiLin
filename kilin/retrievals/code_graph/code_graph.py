@@ -473,8 +473,9 @@ def _distinct_names(
     Returns
     -------
     tuple[set[CodeEntity], set[CodeRelation]]
-        Entities and relations, with the names defined by colliding files
-        qualified by their file type, and every other name unchanged.
+        Entities and relations, with the names of colliding files (what
+        they define and the sources of their relations) qualified, and
+        every other name unchanged.
 
     """
 
@@ -569,9 +570,10 @@ def _distinct_names(
     }
     relations = {
         CodeRelation(
+            # A source is code of the file that produced the relation, even
+            # a nested function no entity records.
             qualified(relation.source, path)
-            if path in defined and relation.source in defined[path]
-            else relation.source,
+            if path in defined else relation.source,
             relation.relation,
             target(relation.target, path),
         )

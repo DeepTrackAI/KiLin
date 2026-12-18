@@ -117,8 +117,9 @@ Language extensions still read and resolve plain names, per language;
 and the relation targets naming them, but only when exactly one colliding
 file, in a language the caller can reach, defines the target. A file's
 own module name as a target names the other file sharing it, as when
-`index.html` loads `index.js`. Ambiguous references stay as written. Matching names against question words uses
-the plain name (`plain_name`), so `pkg.utils:py` still matches "utils";
+`index.html` loads `index.js`. Ambiguous references stay as written.
+Matching names against question words uses the plain name (`plain_name`),
+so `pkg.utils:py` still matches "utils";
 `module_names(path)` lists the three forms a file's module can take.
 
 JavaScript entities (`js_function`, `js_method`, `js_class`) participate in

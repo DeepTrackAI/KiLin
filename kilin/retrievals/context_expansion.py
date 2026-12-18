@@ -684,7 +684,7 @@ def _explicit_functions(
             if prefix is not None:
                 symbol = entity.name[len(prefix) :]
                 if "." in symbol:
-                    names = (symbol, entity.name)
+                    names = (symbol, plain_name(entity))
                     if any(
                         re.search(
                             rf"(?<![A-Za-z0-9_.])"

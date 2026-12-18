@@ -296,7 +296,8 @@ def _r_dotted_name_matches(query_text: str, entity: CodeEntity) -> bool:
     Returns
     -------
     bool
-        Whether the full R name or its module-qualified form is named.
+        Whether the full R name or its module-qualified form
+        (``pkg.utils.read.data``) is named.
 
     """
 
@@ -310,7 +311,7 @@ def _r_dotted_name_matches(query_text: str, entity: CodeEntity) -> bool:
             r"(?![A-Za-z0-9_.])",
             text,
         ) is not None
-        for name in (symbol, entity.name)
+        for name in (symbol, plain_name(entity))
     )
 
 
