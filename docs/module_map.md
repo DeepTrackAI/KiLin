@@ -26,6 +26,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_citation_text.py`](../kilin/_citation_text.py) | Isolate historical citations from current documentary evidence and detect unresolved placeholders. | [Answering pipeline](answering_pipeline.md) | [Citation text tests](../tests/kilin/test__citation_text.py) |
 | [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
 | [`kilin/_model_completion.py`](../kilin/_model_completion.py) | Validate completed model replies and diagnose incomplete output. | [Answering pipeline](answering_pipeline.md) | [Completion tests](../tests/kilin/test__model_completion.py) |
+| [`kilin/_paths.py`](../kilin/_paths.py) | Check the relative paths stored in manifests, workspace records, tool resources and traces. | [Source pipeline](source_pipeline.md) | [Path tests](../tests/kilin/test__paths.py) |
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
 | [`kilin/_latex_sources.py`](../kilin/_latex_sources.py) | Extract literal LaTeX bibliography names and resolve selected paths. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_source_access.py`](../kilin/_source_access.py) | Resolve authorized source files within a project workspace. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
@@ -306,7 +307,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Project-type schema | 1 |
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
-| Source pipeline | 28 |
+| Source pipeline | 29 |
 | System testing | 23 |
 | Tool extension contracts | 30 |
 | Tool packages | 2 |
@@ -314,7 +315,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 266.**
+**Total production Python modules: 267.**
 
 ## Non-Python resources and UI assets
 

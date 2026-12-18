@@ -46,10 +46,11 @@ True
 from __future__ import annotations
 
 from collections.abc import Sequence
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 import shutil
 from tempfile import NamedTemporaryFile
 
+from kilin._paths import relative_posix_path
 from kilin.project import QAProject, _read_project
 from kilin.project_layout import (
     CORE_PROJECT_FOLDERS, validate_project_sources,
@@ -152,18 +153,9 @@ def _relative_path(value: str) -> PurePosixPath:
 
     if not isinstance(value, str) or not value:
         raise ValueError("Choose a workspace-relative path.")
-    path = PurePosixPath(value)
-    if (
-        path.is_absolute()
-        or PureWindowsPath(value).drive
-        or "\\" in value
-        or ":" in value
-        or "\x00" in value
-        or any(part.endswith((".", " ")) for part in value.split("/"))
-        or any(part in ("", ".", "..") for part in value.split("/"))
-    ):
+    if not relative_posix_path(value, portable=True):
         raise ValueError(f"Invalid workspace path: {value}")
-    return path
+    return PurePosixPath(value)
 
 
 def _target(root: Path, value: str) -> Path:

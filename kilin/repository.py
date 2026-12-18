@@ -108,6 +108,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import stat
 
+from kilin._paths import relative_posix_path
 from kilin.defaults import (
     load_defaults_section,
     require_default_strings,
@@ -322,7 +323,7 @@ def _skip_reason(
 
     # Linux and macOS allow names that a manifest cannot record, as it must
     # read the same on every platform.
-    unsupported_name = None if _relative_path(relative) else (
+    unsupported_name = None if relative_posix_path(relative) else (
         SELECTION_REASON_UNSUPPORTED_ENTRY,
         "name with a backslash or drive letter",
     )
@@ -749,7 +750,7 @@ def build_repository_manifest(
     for relative in selected_value:
         # The report is not trusted (issue 42): check every path before
         # touching the file system, in both modes.
-        if not isinstance(relative, str) or not _relative_path(relative):
+        if not isinstance(relative, str) or not relative_posix_path(relative):
             raise ValueError("Repository report contains an invalid path.")
         path = root / Path(relative)
         current = root
@@ -1014,29 +1015,6 @@ def detect_repository_changes(
     return compare_repository_manifests(saved, current)
 
 
-def _relative_path(path: str) -> bool:
-    """Return whether a path is a normalized relative POSIX path.
-
-    Parameters
-    ----------
-    path: str
-        Path of a selected file, relative to the source root.
-
-    Returns
-    -------
-    bool
-        False for an empty path, a backslash, a leading slash, an empty,
-        ``.`` or ``..`` part, or a Windows drive.
-
-    """
-
-    return not (
-        not path or "\\" in path or path.startswith("/")
-        or any(part in ("", ".", "..") for part in path.split("/"))
-        or PureWindowsPath(path).drive
-    )
-
-
 def _manifest_files(
     manifest: dict[str, object],
 ) -> dict[str, dict[str, object]]:
@@ -1079,7 +1057,7 @@ def _manifest_files(
     for path, record in files.items():
         if not isinstance(path, str) or not isinstance(record, dict):
             raise ValueError("Repository manifest contains invalid records.")
-        if not _relative_path(path):
+        if not relative_posix_path(path):
             raise ValueError("Repository manifest contains invalid paths.")
         size = record.get("size_bytes")
         digest = record.get("sha256")

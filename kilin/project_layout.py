@@ -67,10 +67,11 @@ Examples
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 import shutil
 from typing import Final
 
+from kilin._paths import relative_posix_path
 from kilin.project_type import project_type
 from kilin.tools import Tool, registered_tools
 from kilin.workspace_resources import (
@@ -138,16 +139,10 @@ def _safe_destination(destination: str) -> PurePosixPath:
     parts = destination.split("/")
     path = PurePosixPath(destination)
     if (
-        path.is_absolute()
-        or PureWindowsPath(destination).is_absolute()
-        or "\\" in destination
+        not relative_posix_path(destination, portable=True)
         or len(parts) < 2
-        or any(part in ("", ".", "..") for part in parts)
         or parts[0].casefold() in _RESERVED_RESOURCE_ROOTS
         or parts[0].casefold() == "profile.ini"
-        or ":" in destination
-        or "\x00" in destination
-        or any(part.endswith((".", " ")) for part in parts)
     ):
         raise ValueError(f"Unsafe tool resource destination: {destination}")
     if parts[0].casefold() == TEMPLATES_FOLDER:

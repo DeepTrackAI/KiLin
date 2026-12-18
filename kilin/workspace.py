@@ -132,7 +132,7 @@ from dataclasses import asdict
 from hashlib import sha256
 import json
 import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 import shutil
 import stat
 from tempfile import NamedTemporaryFile
@@ -144,6 +144,7 @@ from typing import (
 )
 import unicodedata
 
+from kilin._paths import relative_posix_path
 from kilin._project_creation import check_available, destination_path
 from kilin._source_ownership import read_mirror_manifest, source_ownership
 from kilin._source_manifest import canonical_path, check_aliases
@@ -1943,10 +1944,7 @@ def remove_workspace_sources(
             raise ValueError("Choose a workspace-relative source path.")
         relative = PurePosixPath(value)
         if (
-            relative.is_absolute()
-            or PureWindowsPath(value).drive
-            or "\\" in value
-            or any(part in ("", ".", "..") for part in value.split("/"))
+            not relative_posix_path(value)
             or len(relative.parts) < 2
             or relative.parts[0] != PROJECT_SOURCES_DIRECTORY
         ):

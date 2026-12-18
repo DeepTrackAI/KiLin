@@ -256,6 +256,7 @@ class TestRepositoryManifestBuild(unittest.TestCase):
             "", "/etc/passwd", str(outside), "../outside.py",
             "src/../../outside.py", "src/../code.py", "src//code.py",
             "./README.md", "src/./code.py", "src\\code.py", "C:/code.py",
+            "src/co\x00de.py",
         ):
             for observer in (None, Mock()):
                 with self.subTest(path=relative, index=observer is not None):
