@@ -99,6 +99,17 @@ _COMPARE_BACK = re.compile(
     rf"|\b(?:compare|contrast)\s+{_REFERENT}\b",
     re.I,
 )
+# A reference to a prior result can concern several established operands,
+# unlike a reference to "that paper". Demonstrative plurals only inherit
+# a set when the caller supplied conversational antecedents.
+_RESULT_BACK = re.compile(
+    r"\b(?:this|that|the (?:same|previous|earlier|above|last))\s+"
+    r"(?:comparison|contrast)\b", re.I,
+)
+_SET_BACK = re.compile(
+    r"\b(both|these|those)\s+(?:papers|articles|studies|documents|sources"
+    r"|pdfs|files|candidates)\b", re.I,
+)
 _REVISION = re.compile(
     r"^\s*(?:please\s+)?(?:make (?:it|that|the (?:answer|response)) "
     r"(?:shorter|longer|more concise|clearer|simpler)|"
@@ -135,7 +146,8 @@ def has_document_antecedent(question: str) -> bool:
         rather than merely containing a topical pronoun.
 
     """
-    return bool(_ORPHAN_BACK.search(question)
+    return bool(_RESULT_BACK.search(question)
+                or _ORPHAN_BACK.search(question)
                 or (_COMPARISON.search(question)
                     and _COMPARE_BACK.search(question)))
 
@@ -425,6 +437,7 @@ def _mentions(
 def _antecedent(
     request: ToolRequest, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], authors: bool,
+    *, allow_set: bool = False,
 ) -> DocumentResolution:
     """Resolve the nearest linked documentary antecedent before fallback.
 
@@ -438,12 +451,16 @@ def _antecedent(
         Accepted document-identifying metadata.
     authors: bool
         Whether author-prefix inference is enabled.
+    allow_set: bool, optional
+        Accept a previously resolved set of exact operands. Without a
+        successful saved resolution, multiple paths might be alternatives
+        or incidental evidence, not an established set.
 
     Returns
     -------
     DocumentResolution
-        One historical operand identity or a negative decision, without
-        granting permission to read that path.
+        Historical operand identities or a negative decision, without
+        granting permission to read those paths.
 
     """
     linked = [turn for turn in request.earlier if turn.linked]
@@ -476,7 +493,7 @@ def _antecedent(
                 paths = _unique(turn.paths)
         if not paths:
             continue
-        if len(paths) != 1:
+        if len(paths) != 1 and not (allow_set and recorded is not None):
             return DocumentResolution(
                 "ambiguous", paths, f"Turn {turn.number} concerns several "
                 "documents.", (turn.number,),
@@ -587,16 +604,64 @@ def resolve_documents(
     )
     remainder = comparison and bool(_REMAINDER.search(text))
     back = bool(_COMPARE_BACK.search(text)) if comparison else False
+    # Explicit names and requests for the whole project retain precedence.
+    # Remove retrospective phrases when checking for a separate wider
+    # request, e.g. "that comparison across all papers".
+    result_back = bool(_RESULT_BACK.search(text))
+    plural_back = _SET_BACK.search(text) if request.earlier else None
+    remaining = _RESULT_BACK.sub(" ", text)
+    if plural_back:
+        remaining = _SET_BACK.sub(" ", remaining)
+    set_back = bool(
+        not paths and not back and not _ORPHAN_BACK.search(text)
+        and (result_back or plural_back)
+        and not _PLURAL.search(remaining)
+        and not asks_for_all_sources(
+            remaining, allow_implicit_documents=authors,
+        )
+    )
     antecedents = ()
-    if back or (not paths and _BACK.search(text)
+    if set_back or back or (not paths and _BACK.search(text)
                 and not project_wide
                 and (request.earlier or
                      authors and has_document_antecedent(text))):
         if not paths and allow_revision and _REVISION.search(text):
             return DocumentResolution("output_only", reason="answer revision")
-        earlier = _antecedent(request, known, cards, authors)
+        earlier = _antecedent(
+            request, known, cards, authors, allow_set=set_back,
+        )
+        # A generic plural can still mean the project. Without an
+        # established set, preserve that existing interpretation, but
+        # never widen an explicit reference to a prior comparison.
+        if set_back and plural_back and not result_back and (
+            not earlier.resolved or len(earlier.paths) < 2
+        ):
+            return DocumentResolution(
+                "project", reason="project-wide request",
+            )
         if not earlier.resolved:
             return earlier
+        if set_back and plural_back and comparison and re.match(
+            r"\s+(?:with|against|versus|vs\.?)\s+"
+            r"(?!respect to\b|(?:a )?focus on\b)",
+            text[plural_back.end():],
+        ):
+            return DocumentResolution(
+                "unresolved", earlier.paths,
+                "The comparison has an unresolved additional operand.",
+                earlier.antecedents,
+            )
+        if set_back and plural_back and (
+            len(earlier.paths) < 2 or (
+                plural_back.group(1).casefold() == "both"
+                and len(earlier.paths) != 2
+            )
+        ):
+            return DocumentResolution(
+                "unresolved", earlier.paths,
+                "The earlier source set does not match the requested set.",
+                earlier.antecedents,
+            )
         paths = _unique((*earlier.paths, *paths))
         antecedents = earlier.antecedents
         if not matches:

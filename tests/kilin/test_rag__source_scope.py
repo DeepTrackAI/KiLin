@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 
 import kilin
 from kilin import rag
+from kilin._document_resolution import DocumentResolution
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.answering import RouteDecision
 from kilin.repository import build_repository_manifest
@@ -1026,6 +1027,56 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(session.turns[-1].evidence, ())
         session.embedding_session.embed_query.assert_not_called()
         session.chat_session.reply.assert_not_called()
+
+    def test_comparison_follow_up_reaches_generation_with_both_sources(self):
+        """A saved comparison's operands, not incidental evidence, persist."""
+
+        session = self.session
+        prior = self.earlier_turn()
+        record = DocumentResolution("restricted", (self.a, self.b)).record()
+        session.turns = [replace(
+            prior, question="Compare manuscript.md and unrelated.md.",
+            parameters={**prior.parameters, "source_resolution": record},
+        )]
+        intent = replace(
+            _intent(related=True), retrieval_strategy="source_first",
+            max_sources=2, passages_per_source=2,
+        )
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        config.conditional_prompts = (
+            ("evidence_available", "Cite the selected sources."),
+            ("multiple_sources", "Compare physical sources."),
+        )
+        decision = RouteDecision(intent.intent_id, False,
+                                 related_turn_ids=(1,))
+        question = (
+            "Summarize that comparison as two differences and one shared "
+            "principle. Attribute each claim to its physical paper."
+        )
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=decision),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+            patch.object(session, "_ask_router") as scope_router,
+        ):
+            session.ask(question, use_router=False)
+        turn = session.turns[-1]
+        resolution = turn.parameters["source_resolution"]
+        self.assertEqual(resolution["status"], "restricted")
+        self.assertEqual(resolution["paths"], [self.a.as_posix(),
+                                               self.b.as_posix()])
+        self.assertEqual(resolution["antecedents"], [1])
+        self.assertEqual({item.path for item in turn.evidence},
+                         {self.a, self.b})
+        system = session.chat_session.restore_history.call_args.args[0]
+        self.assertIn("Cite the selected sources.", system[0]["content"])
+        self.assertIn("Compare physical sources.", system[0]["content"])
+        scope_router.assert_not_called()
+        session.embedding_session.embed_query.assert_called_once()
+        session.chat_session.reply.assert_called_once()
 
     def test_standalone_topical_pronoun_does_not_inherit_document(self):
         session = self.session
