@@ -414,6 +414,47 @@ class TestUnavailableReferences(ReportCompletionFixture):
         self.assertIn("## Summary\nA supported report", text)
         self.assertIn("Not completed: Truncated", text)
 
+    def test_complete_unheaded_bibliography_uses_real_extractor(self):
+        """Select unusual entries without triggering warning publication."""
+
+        from kilin.sources._extraction import PdfPageExtraction
+        from kilin.tools._shared.references import reference_entries
+        from tests.kilin.tools._shared._pdf_support import pdf_chunk
+
+        fixture = (Path(__file__).resolve().parents[3] / "fixtures"
+                   / "references" / "synthetic_59.txt")
+        path = Path("paper.pdf")
+        pages = fixture.read_text(encoding="utf-8").split("\f")
+        passages = tuple(
+            replace(pdf_chunk(str(n), page, page=n, path=path.name),
+                    pdf_extraction=PdfPageExtraction(n, "native"))
+            for n, page in enumerate(pages, 1)
+        )
+        self.stack.enter_context(patch.object(
+            tool, "_choose_paper", return_value=GroupReading(
+                path, passages, (path,), (), "named", False,
+            ),
+        ))
+        self.stack.enter_context(patch.object(
+            tool, "reference_entries", new=reference_entries,
+        ))
+        self.context.ask_model.side_effect = None
+        self.context.ask_model.return_value = "46, 49, 59"
+        result = self._run()
+        self.assertTrue(result.summary["valid"])
+        self.assertEqual(result.summary["saved"],
+                         "outputs/paper_summary.md")
+        self.context.choose.assert_not_called()
+        self.context.ask_model.assert_called_once()
+        text = (self.root / result.summary["saved"]).read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("- See Supplemental Material at ", text)
+        self.assertIn("- The normalization is arbitrary.", text)
+        self.assertIn("- F. Example, An estimation method", text)
+        self.assertNotIn("Not available:", text)
+        self.assertNotIn("120603-6", text)
+
     def test_readable_references_keep_normal_publication(self):
         tool.reference_entries.return_value = [
             "First actual reference", "Second actual reference",
