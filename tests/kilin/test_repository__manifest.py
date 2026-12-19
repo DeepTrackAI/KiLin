@@ -271,6 +271,21 @@ class TestRepositoryManifestBuild(unittest.TestCase):
                                 _on_unreadable=observer,
                             )
 
+    def test_windows_unsafe_components_are_rejected_before_io(self) -> None:
+        for relative in (
+            "src/C:code.py", "src/NUL.py", "src/part. /code.py",
+            "src/code.py:stream", "src/code?.py",
+        ):
+            with self.subTest(relative=relative):
+                with (
+                    patch.object(repository, "_WINDOWS_PATHS", True),
+                    patch.object(Path, "open", side_effect=AssertionError),
+                    self.assertRaisesRegex(ValueError, "invalid path"),
+                ):
+                    repository.build_repository_manifest(
+                        self._report(relative)
+                    )
+
     @unittest.skipUnless(hasattr(os, "symlink"), "needs symbolic links")
     def test_links_cannot_redirect_reads(self) -> None:
         """Neither a linked file nor a linked folder is read (issue 42)."""

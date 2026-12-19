@@ -633,6 +633,167 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertIn("Note added", body)
         self.assertNotIn("Gallavotti", body)
 
+    def test_parenthesis_numbering_inline_and_detached(self) -> None:
+        """Detect and split all numbering formats with the same bounds."""
+
+        expected = numbered_reference_entries(
+            [chunk("base", UNTITLED_BODY + UNTITLED_ENTRIES)], LAYOUT,
+        )
+        for detached in (False, True):
+            with self.subTest(detached=detached):
+                text = UNTITLED_ENTRIES
+                for n in range(1, 7):
+                    separator = "\n" if detached else " "
+                    text = text.replace(f"[{n}] ", f"{n}){separator}")
+                first, rest = text.split("\n4)", 1)
+                passages = [chunk("a", UNTITLED_BODY),
+                            chunk("b", first + "\n", line=20),
+                            chunk("c", "4)" + rest, line=40)]
+                found = reference_lists(passages, LAYOUT)
+                self.assertEqual(len(found), 1)
+                self.assertEqual(list(found[0].entries), expected)
+                self.assertEqual(found[0].body, (passages[0],))
+                self.assertEqual(reference_body(passages), found[0].body)
+                self.assertTrue(reference_list(
+                    passages, LAYOUT,
+                ).startswith("1)"))
+                page = UNTITLED_BODY.rstrip() + "\f" + text
+                self.assertEqual(numbered_reference_entries(
+                    [chunk("page", page)], LAYOUT,
+                ), expected)
+
+    def test_protocol_from_issue_is_not_a_bibliography(self) -> None:
+        """Keep the numbered experimental protocol in the citing body."""
+
+        protocol = (
+            "Experimental protocol\n\n"
+            "1. Prepare the apparatus using the configuration established\n"
+            "during the preliminary experiments (2019).\n\n"
+            "2. Calibrate the detector according to the procedure "
+            "introduced\n"
+            "during the second development phase (2020).\n\n"
+            "3. Record the baseline signal using the acquisition "
+            "settings\n"
+            "established during instrument validation (2021).\n\n"
+            "4. Perform the measurements using the updated experimental\n"
+            "procedure (2022).\n\n"
+            "5. Process the recorded trajectories according to the revised\n"
+            "analysis workflow (2023).\n\n"
+            "6. Compare the results with the measurements obtained during\n"
+            "the final validation campaign (2024).\n"
+        )
+        for text in (protocol, protocol.replace(". ", ") ")):
+            with self.subTest(text=text[:40]):
+                passages = [chunk("a", text)]
+                self.assertEqual(reference_list(passages, LAYOUT), "")
+                self.assertEqual(reference_lists(passages, LAYOUT), [])
+                self.assertEqual(numbered_reference_entries(
+                    passages, LAYOUT,
+                ), [])
+                self.assertEqual(reference_body(passages), tuple(passages))
+
+    def test_identifiers_in_instructions_are_not_bibliographies(self):
+        """Require more than identifiers embedded in numbered prose."""
+
+        for identifier in ("https://doi.org/10.1000/example",
+                           "arXiv:2001.12345", "PMID: 12345678"):
+            with self.subTest(identifier=identifier):
+                for marker in (".", ")"):
+                    protocol = "".join(
+                        f"{n}{marker} Follow the calibration procedure "
+                        f"described in {identifier}.\n"
+                        for n in range(1, 7)
+                    )
+                    passages = [chunk("a", protocol)]
+                    self.assertEqual(reference_lists(passages, LAYOUT), [])
+                    self.assertEqual(reference_body(passages),
+                                     tuple(passages))
+
+    def test_unheaded_compact_locator_only_entries(self) -> None:
+        """Keep standalone DOI/arXiv references as strong evidence."""
+
+        entries = [
+            f"{n}) DOI: 10.1000/example{n}" for n in range(1, 4)
+        ] + ["4) arXiv:2001.12345.", "5) PMID: 12345678.",
+             "6) https://doi.org/10.1000/example6"]
+        passages = [chunk("a", "\n".join(entries))]
+        found = numbered_reference_entries(
+            passages, LAYOUT, accept_short=lambda text: True,
+        )
+        self.assertEqual([e.number for e in found], list(range(1, 7)))
+        self.assertTrue(all(e.printed for e in found))
+
+    def test_note_and_supplement_are_bounded_by_printed_numbers(self):
+        """Preserve compact weak items, but reject intervening prose."""
+
+        text = UNTITLED_ENTRIES.replace(
+            "[3] D. J. Searles and D. J. Evans, Ensemble dependence of the\n"
+            "transient fluctuation theorem, J. Chem. Phys. 113, 3503\n"
+            "(2000).",
+            "[3] See Supplemental Material at\n"
+            "https://example.org/supplement/10.1000/test for details\n"
+            "of the experimental procedure.",
+        ).replace(
+            "[4] D. J. Searles and D. J. Evans, Fluctuation theorem for heat\n"
+            "flow, Int. J. Thermophys. 22, 123 (2001).",
+            "[4] The normalization is arbitrary. We use this\n"
+            "convention throughout the analysis.",
+        )
+        found = numbered_reference_entries([chunk("a", text)], LAYOUT)
+        self.assertEqual([e.number for e in found], list(range(1, 7)))
+        self.assertIn("for details of the experimental procedure.",
+                      found[2].text)
+        self.assertTrue(found[3].text.endswith(
+            "convention throughout the analysis."
+        ))
+        self.assertTrue(all(e.printed for e in found))
+        ambiguous = text.replace(
+            "convention throughout the analysis.",
+            "convention throughout the analysis.\n\nUnrelated new prose.",
+        )
+        self.assertEqual(reference_lists(
+            [chunk("a", ambiguous)], LAYOUT,
+        ), [])
+
+    def test_detached_numbers_preserve_notes_and_preprints(self):
+        """Keep the same entries when their printed numbers detach."""
+
+        text = UNTITLED_ENTRIES.replace(
+            "[3] D. J. Searles and D. J. Evans, Ensemble dependence of the\n"
+            "transient fluctuation theorem, J. Chem. Phys. 113, 3503\n"
+            "(2000).",
+            "[3] The normalization is arbitrary throughout this analysis.",
+        ).replace(
+            "[5] G. Gallavotti and E. G. D. Cohen, Dynamical Ensembles in\n"
+            "Nonequilibrium Statistical Mechanics, Phys. Rev. Lett. 74,\n"
+            "2694 (1995).",
+            "[5] A. Example, An estimation method, arXiv:2001.12345.",
+        )
+        expected = numbered_reference_entries([chunk("a", text)], LAYOUT)
+        self.assertEqual(len(expected), 6)
+        for marker in ("[{n}]", "{n}.", "{n})"):
+            with self.subTest(marker=marker):
+                detached = text
+                for n in range(1, 7):
+                    detached = detached.replace(
+                        f"[{n}] ", marker.format(n=n) + "\n",
+                    )
+                self.assertEqual(numbered_reference_entries(
+                    [chunk("a", detached)], LAYOUT,
+                ), expected)
+
+    def test_numbered_first_line_not_removed_as_running_head(self):
+        """An inline marker distinguishes its text from running lines."""
+
+        first = UNTITLED_ENTRIES.splitlines()[0][4:]
+        body = (first + "\n") * 3 + UNTITLED_BODY
+        expected = numbered_reference_entries(
+            [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)], LAYOUT,
+        )
+        self.assertEqual(numbered_reference_entries(
+            [chunk("a", body + UNTITLED_ENTRIES)], LAYOUT,
+        ), expected)
+
     def test_list_split_across_passages(self) -> None:
         entries = UNTITLED_ENTRIES.split("[4]")
         passages = [chunk("a", UNTITLED_BODY + entries[0]),
@@ -808,6 +969,290 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertEqual(reference_lists(passages, LAYOUT), [])
         self.assertEqual(reference_body(passages), tuple(passages))
 
+    def test_exact_bounds_exclude_inter_list_prose_and_captions(self) -> None:
+        extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        between = "Supplemental prose cites [1] and [2]."
+        caption = "Fig. 2 | Additional data and body text."
+        passages = [chunk(
+            "a", UNTITLED_BODY + UNTITLED_ENTRIES
+            + "\n" + between + "\n\n" + extra + "\n" + caption,
+        )]
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual(len(lists), 2)
+        for found in lists:
+            for entry in found.entries:
+                self.assertNotIn(between, entry.text)
+                self.assertNotIn(caption, entry.text)
+            self.assertEqual(found.body, reference_body(passages, found.index))
+        self.assertEqual(joined_text(lists[1].body).strip(), between)
+        self.assertEqual(
+            lists[0].entries[-1].text, lists[1].entries[-1].text,
+        )
+
+    def test_year_only_milestones_are_not_references(self) -> None:
+        for prefix in ("Milestone reached", "Project A completed"):
+            with self.subTest(prefix=prefix):
+                text = "".join(
+                    f"{n}. {prefix} ({2000+n}).\n" for n in range(1, 7)
+                )
+                passages = [chunk("a", text)]
+                self.assertEqual(reference_lists(passages, LAYOUT), [])
+                self.assertEqual(reference_body(passages), tuple(passages))
+
+    def test_mixed_headed_and_unheaded_lists_in_both_orders(self) -> None:
+        extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        between = "The supplement cites [1]."
+        for main_heading, extra_heading in (
+            ("References\n", ""), ("", "Supplementary References\n"),
+        ):
+            with self.subTest(main_heading=main_heading):
+                passages = [chunk(
+                    "a", UNTITLED_BODY + main_heading + UNTITLED_ENTRIES
+                    + "\n" + between + "\n\n" + extra_heading + extra,
+                )]
+                lists = reference_lists(passages, LAYOUT)
+                self.assertEqual(len(lists), 2)
+                self.assertEqual([len(x.entries) for x in lists], [6, 6])
+                self.assertEqual(joined_text(lists[1].body).strip(), between)
+                self.assertNotIn(between, lists[0].entries[-1].text)
+                self.assertNotIn("Kurchan", joined_text(lists[1].body))
+
+    def test_short_headed_main_and_unheaded_supplement(self) -> None:
+        first = UNTITLED_ENTRIES.split("[3]")[0]
+        extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        passages = [chunk(
+            "a", "Main cites [1].\nReferences\n" + first
+            + "\nSupplement cites [2].\n\n" + extra,
+        )]
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual([len(x.entries) for x in lists], [2, 6])
+        self.assertEqual(joined_text(lists[1].body).strip(),
+                         "Supplement cites [2].")
+
+    def test_last_entry_keeps_wrapped_ids_and_skipped_numbers(self) -> None:
+        text = UNTITLED_ENTRIES.replace("[5]", "[6]").replace(
+            "[6] J. Kurchan", "[8] J. Kurchan",
+        )
+        text += "https://doi.org/10.1000/article.\n1234\nPMID: 1772\n8438\n"
+        passages = [chunk("a", UNTITLED_BODY + text
+                          + "\nFollowing text cites [2].\n")]
+        entries = numbered_reference_entries(passages, LAYOUT)
+        self.assertEqual([e.number for e in entries], [1, 2, 3, 4, 6, 8])
+        self.assertIn("article.1234", entries[-1].text)
+        self.assertIn("PMID: 17728438", entries[-1].text)
+        self.assertNotIn("Following text", entries[-1].text)
+
+    def test_bare_doi_and_pmcid_remain_with_the_last_entry(self) -> None:
+        text = (UNTITLED_BODY + UNTITLED_ENTRIES
+                + "10.1000/standalone.doi\nPMCID: PMC123456\n"
+                "Afterwards the supplement cites [1].\n")
+        entries = numbered_reference_entries([chunk("a", text)], LAYOUT)
+        self.assertEqual(len(entries), 6)
+        self.assertIn("10.1000/standalone.doi", entries[-1].text)
+        self.assertIn("PMCID: PMC123456", entries[-1].text)
+        self.assertNotIn("Afterwards", entries[-1].text)
+
+    def test_ambiguous_inter_entry_prose_does_not_make_a_list(self) -> None:
+        passages = [chunk(
+            "a", UNTITLED_BODY + UNTITLED_ENTRIES.replace(
+                "[4]", "Another body paragraph cites [1].\n\n[4]",
+            ),
+        )]
+        self.assertEqual(reference_lists(passages, LAYOUT), [])
+
+    def test_short_earlier_run_is_not_later_citing_text(self) -> None:
+        short = UNTITLED_ENTRIES.split("[4]")[0]
+        passages = [chunk(
+            "a", UNTITLED_BODY + short + "\nLater study cites [1].\n"
+            "References\n" + UNTITLED_ENTRIES,
+        )]
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual(len(lists), 1)
+        self.assertEqual(len(lists[0].entries), 6)
+        self.assertEqual(lists[0].body, ())
+        self.assertEqual(reference_body(passages), ())
+
+    def test_empty_index_chunks_do_not_authorize_pdf_fallback(self) -> None:
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text",
+            return_value="References\n" + UNTITLED_ENTRIES,
+        ):
+            self.assertEqual(reference_lists(
+                [chunk("a", "", path="paper.pdf")], LAYOUT, b"%PDF-1.7",
+            ), [])
+
+    def test_file_only_heading_does_not_allow_unheaded_list(self) -> None:
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text",
+            return_value=("References\n" + UNTITLED_ENTRIES
+                          + "\nOther work cites [1].\n"
+                          + UNTITLED_ENTRIES.replace("Evans", "Ritort")),
+        ):
+            found = reference_lists((), LAYOUT, b"%PDF-1.7")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Evans", found[0].entries[0].text)
+        self.assertEqual(found[0].body, ())
+
+    def test_out_of_range_does_not_silently_select_another_list(self) -> None:
+        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)]
+        self.assertEqual(reference_list(passages, LAYOUT, which=7), "")
+        self.assertEqual(numbered_reference_entries(
+            passages, LAYOUT, which=7), [])
+        self.assertEqual(reference_body(passages, which=7), ())
+
+    def test_same_count_different_extraction_keeps_indexed(self) -> None:
+        indexed = UNTITLED_BODY + UNTITLED_ENTRIES
+        preferred = indexed.replace("Evans", "Ritort")
+        passages = [chunk("a", indexed, path="paper.pdf")]
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text", return_value=preferred
+        ):
+            found = reference_lists(passages, LAYOUT, b"%PDF-1.7")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Evans", found[0].entries[0].text)
+        self.assertNotIn("Ritort", found[0].entries[0].text)
+        self.assertEqual(found[0].body, reference_body(passages))
+
+    def test_cached_unindexed_lists_are_not_recovered(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+
+        source = kilin.SourceFile(
+            Path("paper.pdf"),
+            "Indexed body.\f" + UNTITLED_ENTRIES,
+            (PdfPageExtraction(1, "native"), PdfPageExtraction(2, "ocr",
+              engine_version="test", model_id="test", render_dpi=144.0)),
+        )
+        passages = [chunk("a", "Indexed body.", path="paper.pdf")]
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text", return_value=""
+        ):
+            self.assertEqual(reference_lists(
+                passages, LAYOUT, b"%PDF-1.7", cached_pdf=source,
+            ), [])
+
+    def test_mixed_pdf_page_bounds_and_provenance(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+        from tests.kilin.tools._shared._pdf_support import pdf_chunk
+
+        native = PdfPageExtraction(1, "native")
+        ocr = PdfPageExtraction(2, "ocr", engine_version="test",
+                                model_id="test", render_dpi=144.0)
+        first, rest = UNTITLED_ENTRIES.split("[4]")
+        page1 = "Main cites [1].\n" + first
+        page2 = ("[4]" + rest + "\nThe supplement cites [2].\n"
+                 + UNTITLED_ENTRIES.replace("Evans", "Ritort"))
+        passages = [
+            replace(pdf_chunk("first", page1, page=1), pdf_extraction=native),
+            replace(pdf_chunk("next", page2, page=2), pdf_extraction=ocr),
+        ]
+        # The alternate text contains a different OCR list. It must not
+        # replace text accepted into the index, even on the same page.
+        cached = kilin.SourceFile(
+            Path("paper.pdf"), page1 + "\f" + page2.replace("Ritort", "Other"),
+            (native, ocr),
+        )
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text",
+            return_value=page1 + "\fDifferent native OCR substitute.",
+        ):
+            lists = reference_lists(
+                passages, LAYOUT, b"%PDF-1.7", cached_pdf=cached,
+            )
+        self.assertEqual(len(lists), 2)
+        self.assertEqual(lists[0].body[0].pdf_extraction, native)
+        self.assertEqual(lists[1].body[0].pdf_extraction, ocr)
+        self.assertEqual(lists[1].body[0].identifier, "next")
+        self.assertIn("Ritort", lists[1].entries[0].text)
+        self.assertEqual(joined_text(lists[1].body).strip(),
+                         "The supplement cites [2].")
+        self.assertEqual(
+            lists[1].body[0].start_line + lists[1].body[0].text[
+                :lists[1].body[0].text.index("The supplement")
+            ].count("\n"),
+            page2[:page2.index("The supplement")].count("\n") + 1,
+        )
+
+
+class TestCompleteUnheadedBibliography(unittest.TestCase):
+    """Check a synthetic 59-entry bibliography with page provenance."""
+
+    def test_complete_bibliography_and_page_furniture(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+
+        fixture = (PAPER_FIXTURES.parent / "references"
+                   / "synthetic_59.txt")
+        text = fixture.read_text(encoding="utf-8")
+        source = kilin.SourceFile(
+            Path("synthetic.pdf"), text, tuple(
+                PdfPageExtraction(n, "native") for n in range(1, 7)
+            ),
+        )
+        passages = kilin.chunk_source_units(
+            kilin.extract_source_units([source]),
+            count_tokens=lambda part: len(part.split()),
+            target_tokens=100, max_tokens=125, overlap_tokens=20,
+        )
+        self.assertGreater(len(passages), 6)
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text", return_value=text,
+        ):
+            lists = reference_lists(
+                passages, LAYOUT, b"%PDF-1.7", cached_pdf=source,
+            )
+        self.assertEqual(len(lists), 1)
+        entries = lists[0].entries
+        expected = {
+            n: (f"A. Example{n}, Study of synthetic systems {n}, "
+                f"Example Journal {n}, {1000+n} (2020).")
+            for n in range(1, 60)
+        }
+        expected.update({
+            12: "B. Example, A synthetic book on measurements "
+                "(Example Press, 2018).",
+            18: "C. Example, Measurements at equilibrium, Example "
+                "Journal 18, 123–145 (2019).",
+            26: "D. Example, Data identifier for a synthetic study, "
+                "123456-7 Example Journal 26, 123456 (2020).",
+            46: "See Supplemental Material at "
+                "https://example.org/supplement/10.1000/example "
+                "for details of the measurements.",
+            49: "The normalization is arbitrary. We use this "
+                "convention throughout the analysis.",
+            58: "E. Example, A study of hypothetical currents, "
+                "arXiv:2001.12345.",
+            59: "F. Example, An estimation method for synthetic data, "
+                "arXiv:2002.12345.",
+        })
+        self.assertEqual(
+            [(e.number, e.text, e.printed) for e in entries],
+            [(n, expected[n], True) for n in range(1, 60)],
+        )
+        self.assertEqual(
+            numbered_reference_entries(passages, LAYOUT), list(entries),
+        )
+        self.assertEqual(lists[0].body, reference_body(passages))
+        body = joined_text(lists[0].body)
+        self.assertIn("Acknowledgments.", body)
+        self.assertIn("Note added.", body)
+        self.assertNotIn("A. Example1", body)
+        self.assertNotIn("Subsequent discussion", body)
+        self.assertTrue(all(c.pdf_extraction is not None
+                            for c in lists[0].body))
+
+    def test_unconfirmed_numeric_line_is_retained(self) -> None:
+        """A lone page-like identifier can be genuine metadata."""
+
+        from kilin.sources._extraction import PdfPageExtraction
+        from tests.kilin.tools._shared._pdf_support import pdf_chunk
+
+        text = ("References\n"
+                "1. A. Example, An identifier printed on its own line.\n"
+                "120603-1\n")
+        passage = replace(pdf_chunk("first", text, page=1),
+                          pdf_extraction=PdfPageExtraction(1, "native"))
+        self.assertIn("120603-1", reference_list([passage], LAYOUT))
+        self.assertIn("120603-1", reference_entries([passage], LAYOUT)[0])
+
 
 class TestPdfText(unittest.TestCase):
     """Read PDF pages in column order."""
@@ -822,6 +1267,32 @@ class TestPdfText(unittest.TestCase):
         self.assertEqual([e.number for e in entries], list(range(1, 97)))
         self.assertTrue(all(e.printed for e in entries))
         self.assertTrue(entries[26].text.startswith("LeCun, Y."))
+
+    def test_column_order_matches_indexed_native_page_content(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+        from kilin.sources.extensions.sources_pdf import read_source_file
+
+        file = PAPER_FIXTURES / "mijalkov25computational.pdf"
+        source = read_source_file(file, Path(file.name))
+        source = replace(source, pdf_pages=tuple(
+            PdfPageExtraction(page, "native")
+            for page in range(1, len(source.text.split("\f")) + 1)
+        ))
+        passages = kilin.chunk_source_units(
+            kilin.extract_source_units([source]),
+            count_tokens=lambda text: len(text.split()),
+            target_tokens=250, max_tokens=350, overlap_tokens=40,
+        )
+        found = reference_lists(
+            passages, LAYOUT, file, cached_pdf=source,
+        )
+        self.assertEqual(len(found), 1)
+        self.assertEqual([e.number for e in found[0].entries],
+                         list(range(1, 97)))
+        self.assertTrue(found[0].entries[26].text.startswith("LeCun, Y."))
+        self.assertTrue(all(c.pdf_extraction is not None
+                            for c in found[0].body))
+        self.assertNotIn("References\n", joined_text(found[0].body))
 
     def test_other_committed_pdf_reference_lists(self) -> None:
         papers = (

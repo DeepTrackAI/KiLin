@@ -78,7 +78,10 @@ from kilin.tools import (
     check_int,
     reject_unknown,
 )
-from kilin.retrievals.document_reading import named_paths
+from kilin._document_resolution import DocumentResolution
+from kilin.tools._shared.search_sources import (
+    resolve_tool_documents, record_resolution, discover_documents,
+)
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources import SourceFile
 from kilin.tools._shared.choose_document import choose_document
@@ -325,8 +328,7 @@ def run(
     if line is not None:
         return _rewrite(settings, request, context, line, summary)
     context.progress("Finding the document")
-    documents = require_source_services(context)
-    chosen = _choose_physical(request, context, documents)
+    chosen = _choose_physical(request, context)
     if isinstance(chosen, str):
         context.done("No document chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
@@ -335,6 +337,7 @@ def run(
         {"document": path.as_posix(), "reason": reason, "guessed": guessed}
     )
 
+    documents = _document_context(path, context)
     raw = _raw_source(path, context, documents)
     text, read_as, cached_pdf = _source_text(path, raw)
     if raw is None or text is None:
@@ -670,27 +673,42 @@ def _rewrite(
 
     """
 
-    documents = require_source_services(context)
+    decision = resolve_tool_documents(
+        request, context, SourcePolicy(purpose="lookup"), route=False,
+    )
+    if not decision.resolved or len(decision.paths) > 1:
+        record_resolution(context, decision)
+        context.done("No document chosen", evidence_count=0)
+        return ToolResult(decision.message(), (), summary)
     findings: list[ShownFinding] = []
     path = None
-    for turn in request.earlier:  # Latest first.
+    for turn in request.earlier:
         shown = shown_findings(turn.answer)
         if shown or "**Writing check of" in turn.answer:
             findings = shown
-            path = turn.paths[0] if turn.paths else None
+            paths = tuple(dict.fromkeys(turn.paths))
+            path = paths[0] if len(paths) == 1 else None
             break
-    named = named_paths(
-        request.question, documents.view.operation.inventory.selected
-    )
-    if named and (len(named) != 1 or named[0] != path):
-        # A new explicit operand takes precedence over the old finding.
-        path, findings = None, []
+    if decision.paths and decision.paths != (path,):
+        path, findings = decision.paths[0], []
     if path is None:
-        chosen = _choose_physical(request, context, documents)
+        chosen = _choose_physical(request, context)
         if isinstance(chosen, str):
             context.done("No document chosen", evidence_count=0)
             return ToolResult(chosen, (), summary)
         path = chosen[0]
+    # Named and historical paths are reauthorized by the current view.
+    view, _, _ = discover_documents(context, SourcePolicy(purpose="lookup"))
+    if path.as_posix() not in {p.as_posix() for p in view.targets}:
+        negative = DocumentResolution("unavailable", (path,),
+                                      f"Source {path} is no longer selected.")
+        record_resolution(context, negative)
+        context.done("No document chosen", evidence_count=0)
+        return ToolResult(negative.message(), (), summary)
+    documents = _document_context(path, context)
+    record_resolution(context, DocumentResolution(
+        "restricted", (path,), "writing-check operand",
+    ))
     summary.update({"document": path.as_posix(), "rewrite_line": line})
     raw = _raw_source(path, context, documents)
     text, read_as, cached_pdf = _source_text(path, raw)
@@ -827,37 +845,62 @@ def _paragraph_evidence(
 
 def _choose_physical(
     request: ToolRequest, context: ToolContext,
-    documents: ToolSourceServices,
 ) -> tuple[Path, str, bool] | str:
-    """Choose one physical file, never an automatically assembled group.
+    """Choose one current physical file, never a related-file group.
 
     Parameters
     ----------
     request: ToolRequest
-        Current writing or rewriting request.
+        Original writing request or eligible rewrite follow-up.
     context: ToolContext
-        Host services for user choice and scoped ranking.
-    documents: ToolSourceServices
-        Independent document candidates from the accepted generation.
+        Host owning the accepted physical selection.
 
     Returns
     -------
     tuple[pathlib.Path, str, bool] | str
-        Selected file and selection reason, or an explanatory response.
+        Exact selected path, reason and False (not guessed), or a
+        clarification when no operand can be selected.
 
     """
-    selected = documents.view.operation.inventory.selected
-    named = named_paths(request.question, selected)
-    if len(named) == 1:
-        return named[0], "named in the question", False
-    if len(named) > 1:
-        return "Please name just one physical file to check or rewrite."
+    policy = SourcePolicy(purpose="lookup")
+    decision = resolve_tool_documents(request, context, policy)
+    if decision.status == "restricted" and len(decision.paths) == 1:
+        record_resolution(context, decision)
+        return decision.paths[0], decision.reason, False
+    if not decision.resolved and decision.status != "ambiguous":
+        record_resolution(context, decision)
+        return decision.message()
     return choose_document(
         request, context,
         question="Which document should I check?",
         example="check the grammar and style of draft.tex",
         prefer=(".tex", ".md", ".docx", ".txt"),
-        services=documents,
+        policy=policy, allow_unindexed=True, decision=decision,
+    )
+
+
+def _document_context(path: Path, context: ToolContext) -> ToolSourceServices:
+    """Bind card context for an independent file, otherwise physical lookup.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Current exact physical source operand.
+    context: ToolContext
+        Host owning the captured source generation.
+
+    Returns
+    -------
+    ToolSourceServices
+        Restricted documentary or physical services for the one file.
+
+    """
+    policy = SourcePolicy()
+    view, _, _ = discover_documents(context, policy)
+    if path.as_posix() not in {p.as_posix() for p in view.targets}:
+        policy = SourcePolicy(purpose="lookup")
+    return require_source_services(
+        context, policy, SourceScope("restricted", (path,)),
     )
 
 

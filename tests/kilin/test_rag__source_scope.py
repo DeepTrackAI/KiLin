@@ -864,8 +864,9 @@ class TestLiveSourceScope(unittest.TestCase):
         )
         with patch.object(self.session, "_ask_router") as router:
             view = self.session._ordinary_source_view(
-                ToolRequest(question, question), intent,
-                compare=True, route_scope=True,
+                ToolRequest(question, question, earlier=(
+                    EarlierTurn(1, "Read unrelated.md", (self.b,)),
+                )), intent, compare=True, route_scope=True,
             )
         router.assert_not_called()
         self.assertEqual(view.operation.scope.mode, "restricted")
@@ -881,6 +882,148 @@ class TestLiveSourceScope(unittest.TestCase):
                     self.session._ordinary_source_view(
                         ToolRequest(unavailable, unavailable), intent,
                     )
+
+    def test_unresolved_answer_stops_before_retrieval_or_generation(self):
+        """The real answer state machine must save a clarification only."""
+        session = self.session
+        intent = _intent()
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        question = "Compare manuscript.md with unknown.pdf."
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=RouteDecision(
+                intent.intent_id, True,
+            )),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+        ):
+            answer = session.ask(question, use_router=False)
+        self.assertIn("unknown.pdf", answer)
+        self.assertEqual(session.turns[-1].evidence, ())
+        record = session.turns[-1].parameters["source_resolution"]
+        self.assertEqual(record["status"], "unresolved")
+        self.assertIsNotNone(record["index_generation"])
+        session.embedding_session.embed_query.assert_not_called()
+        session.chat_session.reply.assert_not_called()
+
+    def test_multiple_named_documents_cannot_enter_single_document_read(self):
+        session = self.session
+        intent = _intent("document")
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=RouteDecision(
+                intent.intent_id, True,
+            )),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+        ):
+            answer = session.ask("Read manuscript.md and unrelated.md",
+                                 use_router=False)
+        self.assertIn("needs one document", answer)
+        self.assertEqual(session.turns[-1].evidence, ())
+        session.embedding_session.embed_query.assert_not_called()
+        session.chat_session.reply.assert_not_called()
+
+    def test_standalone_topical_pronoun_does_not_inherit_document(self):
+        session = self.session
+        prior = replace(self.earlier_turn(), question="Read manuscript.md")
+        intent = _intent()
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        for question, status in (
+            ("What is optical trapping, and how does it work?", "project"),
+            ("Explain that paper.", "restricted"),
+        ):
+            with self.subTest(question=question):
+                session.turns = [prior]
+                with (
+                    patch.object(session, "_behavior_config",
+                                 return_value=config),
+                    patch.object(session, "_route",
+                                 return_value=RouteDecision(
+                                     intent.intent_id, True,
+                                 )),
+                    patch.object(session, "_save_conversation",
+                                 side_effect=lambda pending_turn, **options:
+                                 session.turns.append(pending_turn)),
+                ):
+                    session.ask(question, use_router=False)
+                record = session.turns[-1].parameters["source_resolution"]
+                self.assertEqual(record["status"], status)
+                self.assertEqual(record["paths"], ["manuscript.md"]
+                                 if status == "restricted" else [])
+
+    def test_revision_uses_history_without_new_documentary_evidence(self):
+        session = self.session
+        prior = self.earlier_turn()
+        session.turns = [prior]
+        intent = _intent()
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=RouteDecision(
+                intent.intent_id, True,
+            )),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+            patch.object(session, "sync_conversation_memory") as memory,
+        ):
+            session.ask("Make it shorter.", use_router=False)
+        turn = session.turns[-1]
+        self.assertEqual(turn.evidence, ())
+        self.assertEqual(turn.parameters["source_resolution"]["status"],
+                         "output_only")
+        self.assertIn(1, turn.parameters["history_turn_ids"])
+        memory.assert_not_called()
+        session.embedding_session.embed_query.assert_not_called()
+        session.chat_session.reply.assert_called_once()
+
+    def test_discovery_does_not_bind_excluded_passage_services(self):
+        """Real tool host must not bind chunks for a negative decision."""
+        from kilin._tool_sources import ToolSourceHost
+        from kilin.tools.find_fact import tool as fact
+        from kilin.tools.find_passages import tool as passages
+        from kilin.tools.scan_and_list import tool as scan
+        from kilin.tools.batch_review import tool as review
+        from kilin.tools.paper_overview import tool as overview
+        from kilin.tools.reference_check import tool as references
+        from kilin.tools.writing_check import tool as writing
+
+        cases = (
+            (fact, "Find a fact in missing.pdf"),
+            (passages, "Find sentences about memory in missing.pdf"),
+            (scan, 'List mentions of "memory" in missing.pdf'),
+            (review, "Read missing.pdf"),
+            (overview, "Summarize missing.pdf"),
+            (references, "Check the references of missing.pdf"),
+            (writing, "Check the grammar of missing.pdf"),
+        )
+        for tool, question in cases:
+            with self.subTest(tool=tool.__name__):
+                host = ToolSourceHost(self.session, None)
+                context = self.reading_context()
+                context.source_discovery = host.discover
+                context.record_source_resolution = host.record_resolution
+                context.source_view = Mock(side_effect=host.bind)
+                with patch.object(host, "_bind_view") as bind:
+                    result = tool.run(tool.parse_settings({}, "test"),
+                                      ToolRequest(question, question),
+                                      context)
+                self.assertEqual(result.evidence, ())
+                self.assertEqual(host.resolution["status"], "unresolved")
+                context.source_view.assert_not_called()
+                bind.assert_not_called()
+                context.ask_model.assert_not_called()
+                context.ask_router.assert_not_called()
+                context.write.assert_not_called()
+        self.session.embedding_session.embed_query.assert_not_called()
 
     def test_removed_known_target_never_becomes_project_search(self):
         (self.project.source / self.a).unlink()

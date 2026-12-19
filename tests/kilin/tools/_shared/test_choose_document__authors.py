@@ -16,7 +16,19 @@ import unittest
 from unittest.mock import Mock
 
 from kilin.tools._contract import EarlierTurn, ToolRequest
-from kilin.tools._shared.choose_document import document_scope, earlier_file
+from kilin.tools._shared.choose_document import (
+    document_scope as resolve_scope, earlier_file,
+)
+
+def document_scope(*args, **kwargs):
+    """Express positive typed scopes in the legacy assertion notation."""
+    decision = resolve_scope(*args, **kwargs)
+    if decision.status == "project":
+        return [], None
+    if decision.status == "restricted":
+        return list(decision.paths), decision.reason
+    raise AssertionError(f"Unexpected negative decision: {decision}")
+
 
 
 class TestDocumentScopeAuthors(unittest.TestCase):

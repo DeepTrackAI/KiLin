@@ -16,7 +16,17 @@ import unittest
 from unittest.mock import Mock
 
 from kilin.tools._contract import EarlierTurn, ToolRequest
-from kilin.tools._shared.choose_document import document_scope
+from kilin.tools._shared.choose_document import document_scope as resolve_scope
+
+def document_scope(*args, **kwargs):
+    """Express positive typed scopes in the legacy assertion notation."""
+    decision = resolve_scope(*args, **kwargs)
+    if decision.status == "project":
+        return [], None
+    if decision.status == "restricted":
+        return list(decision.paths), decision.reason
+    raise AssertionError(f"Unexpected negative decision: {decision}")
+
 
 SOURCES = [Path("tiunn26braph2.pdf"), Path("patil25deep.pdf")]
 EARLIER = (EarlierTurn(1, "Summarize the BRAPH 2 article.",
@@ -36,8 +46,7 @@ class TestDocumentScopeWording(unittest.TestCase):
     def test_words_for_one_document_mean_the_earlier_file(self):
         for question in ("What are its main limitations?",
                          "What kind of measurements does that study "
-                         "analyze?", "How does it compare with the 2017 "
-                         "paper?"):
+                         "analyze?"):
             with self.subTest(question=question):
                 scope, router = self._scope(question)
                 self.assertEqual(scope, [Path("tiunn26braph2.pdf")])
@@ -87,12 +96,12 @@ class TestDocumentScopeWording(unittest.TestCase):
                 self.assertEqual(why, "described in the question")
         router.assert_not_called()
         # Without cards, descriptions are not resolved.
-        scope, why = document_scope(
+        decision = resolve_scope(
             ToolRequest("Summarize the 2017 paper.",
                         "Summarize the 2017 paper.", earlier=EARLIER),
             router, sources,
         )
-        self.assertNotEqual(why, "described in the question")
+        self.assertEqual(decision.status, "unresolved")
 
     def test_unresolved_comparison_does_not_narrow_to_one_paper(self):
         sources = [Path("mijalkov17braph.pdf"),
@@ -108,10 +117,10 @@ class TestDocumentScopeWording(unittest.TestCase):
             "Compare mijalkov17braph.pdf with an unknown article.",
         ):
             with self.subTest(question=question):
-                scope, why = document_scope(
+                decision = resolve_scope(
                     ToolRequest(question, question), router, sources, cards,
                 )
-                self.assertEqual((scope, why), ([], None))
+                self.assertEqual(decision.status, "unresolved")
         router.assert_not_called()
         # "All" modifies functions here, not the document scope.
         focused = "List all functions in mijalkov17braph.pdf."
@@ -161,9 +170,9 @@ class TestDocumentScopeWording(unittest.TestCase):
         )
         self.assertEqual((scope, why),
                          ([Path("patil25deep.pdf")], "named in the question"))
-        scope, _ = document_scope(ToolRequest("Its methods?", "x"), router,
-                                  SOURCES)
-        self.assertEqual(scope, [])
+        decision = resolve_scope(ToolRequest("Its methods?", "x"), router,
+                                 SOURCES)
+        self.assertEqual(decision.status, "unresolved")
         router.assert_not_called()
 
 

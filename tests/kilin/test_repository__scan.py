@@ -554,6 +554,19 @@ class TestRepositoryScanFilesystem(_RepositoryFixture):
         self.assertNotIn("src/main.py", report["selected_files"])
         self.assertTrue(report["complete"])
 
+    @unittest.skipIf(os.name == "nt", "POSIX-only filename fixture")
+    def test_windows_policy_prunes_nonportable_names(self) -> None:
+        self._write("src/CON/inside.py", "x = 1\n")
+        self._write("src/a:b.py", "x = 1\n")
+        self._write("src/normal.py", "x = 1\n")
+        with patch.object(repository, "_WINDOWS_PATHS", True):
+            report = repository.scan_repository(self.root)
+        rows = self._by_path(report)
+        self.assertNotIn("src/CON/inside.py", rows)
+        self.assertIn("src/normal.py", report["selected_files"])
+        for name in ("src/CON", "src/a:b.py"):
+            self.assertEqual(rows[name]["reason_code"], "unsupported_entry")
+
     @unittest.skipIf(os.name == "nt", "Windows forbids these names")
     def test_names_a_manifest_cannot_record_are_skipped(self) -> None:
         """Linux and macOS names with a backslash or drive are left out."""

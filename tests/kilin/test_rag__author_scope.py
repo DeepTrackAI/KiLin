@@ -137,7 +137,7 @@ class TestRAGAuthorScope(unittest.TestCase):
 
     def test_live_and_fallback_search_pass_the_same_policy(self):
         question = "Explain how the downloaded model files are stored."
-        real_scope = rag.document_scope
+        real_scope = rag.resolve_documents
         for live in (True, False):
             for prefer_code in (True, False):
                 with self.subTest(live=live, prefer_code=prefer_code):
@@ -152,7 +152,7 @@ class TestRAGAuthorScope(unittest.TestCase):
                             _evidence(path=path.as_posix()),
                         )
                         with (
-                            patch.object(rag, "document_scope",
+                            patch.object(rag, "resolve_documents",
                                          wraps=real_scope) as scope,
                             patch.object(session, "_behavior_config",
                                          return_value=_type_config(intent)),
@@ -182,14 +182,14 @@ class TestRAGAuthorScope(unittest.TestCase):
             question="Explain how the model is loaded.",
             evidence=(_evidence(path=self.hub.as_posix()),),
         )]
-        real_scope = rag.document_scope
+        real_scope = rag.resolve_documents
         decision = RouteDecision(self.intent.intent_id, False,
                                  related_turn_ids=(1,))
         with _answer_patches(session, self.intent, decision) as mocks:
             mocks.retrieve.return_value = (
                 _evidence(path=self.hub.as_posix()),
             )
-            with patch.object(rag, "document_scope", wraps=real_scope):
+            with patch.object(rag, "resolve_documents", wraps=real_scope):
                 session.ask("How does it handle errors?", use_router=False)
         self.assertEqual(tuple(mocks.retrieve.call_args.kwargs["scope"]),
                          (self.hub,))

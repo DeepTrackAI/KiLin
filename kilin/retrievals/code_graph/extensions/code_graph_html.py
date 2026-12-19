@@ -52,6 +52,7 @@ from typing import Final
 
 from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
+    _file_reference,
     _module_name,
     _resolve_name,
 )
@@ -174,7 +175,9 @@ def extract_code_relations(
         if path.startswith(".."):
             continue
         relations.add(
-            CodeRelation(page, "imports", _module_name(PurePosixPath(path)))
+            CodeRelation(page, "imports", _file_reference(
+                PurePosixPath(path), known,
+            ))
         )
     for handler in markup.handlers:
         relations.add(

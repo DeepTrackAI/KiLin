@@ -144,7 +144,9 @@ from typing import (
 )
 import unicodedata
 
-from kilin._paths import relative_posix_path
+from kilin._paths import (
+    portable_path_identity, relative_posix_path, workspace_child_path,
+)
 from kilin._project_creation import check_available, destination_path
 from kilin._source_ownership import read_mirror_manifest, source_ownership
 from kilin._source_manifest import canonical_path, check_aliases
@@ -573,7 +575,7 @@ def preview_project_sources(
             raise ValueError("Choose source files or folders.")
         try:
             requested = Path(value).expanduser()
-            if requested.is_symlink():
+            if requested.is_symlink() or requested.is_junction():
                 raise ValueError(f"Do not add a symbolic link: {requested}")
             source = requested.resolve(strict=True)
             if not source.is_file() and not source.is_dir():
@@ -766,7 +768,7 @@ def _prepare_sources_workspace(
     chosen: list[Path] = []
     for value in source_paths:
         source = Path(value).expanduser()
-        if source.is_symlink():
+        if source.is_symlink() or source.is_junction():
             raise ValueError(f"Do not add a symbolic link: {source}")
         source = source.resolve(strict=True)
         if not source.is_file() and not source.is_dir():
@@ -809,7 +811,9 @@ def _prepare_sources_workspace(
             )
 
     source_root = workspace / PROJECT_SOURCES_DIRECTORY
-    if not allocate and source_root.is_symlink():
+    if not allocate and (
+        source_root.is_symlink() or source_root.is_junction()
+    ):
         raise ValueError("The workspace sources folder must not be a link.")
     preparation = (
         nullcontext((existing, None))
@@ -1384,10 +1388,10 @@ def _copy_file(
 
     """
 
-    if destination.is_symlink():
+    if destination.is_symlink() or destination.is_junction():
         raise ValueError(f"Do not copy through a symbolic link: {destination}")
     for parent in destination.parents:
-        if parent.is_symlink():
+        if parent.is_symlink() or parent.is_junction():
             raise ValueError(f"Do not copy through a symbolic link: {parent}")
     if destination.exists():
         if not destination.is_file():
@@ -1921,7 +1925,8 @@ def remove_workspace_sources(
 
     Notes
     -----
-    All paths are checked before deletion. Source-origin records are updated
+    All paths are checked for portable names, links, junctions and physical
+    containment before deletion. Source-origin records are updated
     after deletion, including when an I/O error interrupts a batch. Index
     refresh is intentionally left to the caller.
 
@@ -1939,35 +1944,36 @@ def remove_workspace_sources(
         raise ValueError("Choose source files or folders to delete.")
 
     targets: list[Path] = []
+    identities: list[PurePosixPath] = []
     for value in paths:
         if not isinstance(value, str) or not value:
             raise ValueError("Choose a workspace-relative source path.")
         relative = PurePosixPath(value)
         if (
-            not relative_posix_path(value)
+            not relative_posix_path(value, portable=True)
             or len(relative.parts) < 2
             or relative.parts[0] != PROJECT_SOURCES_DIRECTORY
         ):
             raise ValueError(
                 f"Only items inside sources/ can be removed: {value}"
             )
-        target = root.joinpath(*relative.parts)
-        current = root
-        for part in relative.parts:
-            current = current / part
-            if current.is_symlink():
-                raise ValueError(f"Do not remove symbolic links: {value}")
+        target = workspace_child_path(root, value)
         if not target.exists():
             raise ValueError(f"Source not found: {value}")
-        if target == managed / _VERSION_DIRECTORY:
+        resolved = target.resolve(strict=True)
+        if resolved == managed or not resolved.is_relative_to(managed):
+            raise ValueError(f"Source path escaped its root: {value}")
+        identity = portable_path_identity(resolved)
+        if identity == portable_path_identity(managed / _VERSION_DIRECTORY):
             raise ValueError("Remove retained versions individually.")
         targets.append(target)
-    if len(set(targets)) != len(targets):
+        identities.append(identity)
+    if len(set(identities)) != len(identities):
         raise ValueError("Duplicate source paths.")
-    for index, target in enumerate(targets):
+    for index, target in enumerate(identities):
         if any(
             target.is_relative_to(other)
-            for j, other in enumerate(targets) if index != j
+            for j, other in enumerate(identities) if index != j
         ):
             raise ValueError("Cannot remove a folder and its child together.")
 
@@ -2031,7 +2037,7 @@ def _prune_removed_records(
         retained: list[_SourceRecord] = []
         for record in records:
             destination = managed / record["name"]
-            if destination.is_symlink():
+            if destination.is_symlink() or destination.is_junction():
                 record["files"] = []
             elif record["kind"] == "file" and destination.is_file():
                 record["files"] = [
@@ -2667,13 +2673,13 @@ def _linked_source_parent(original: Path, source: Path) -> bool:
     -------
     bool
         True if a parent of the tracked file, below the source root, is a
-        symbolic link. The direct-file case has no such parents.
+        symbolic link or junction. The direct-file case has no such parents.
 
     """
 
     parent = source.parent
     while source != original and parent != original:
-        if parent.is_symlink():
+        if parent.is_symlink() or parent.is_junction():
             return True
         parent = parent.parent
     return False
@@ -2722,7 +2728,10 @@ def _differences(
     for record in records:
         original = Path(record["original"])
         destination = managed / record["name"]
-        if original.is_symlink() or destination.is_symlink():
+        if (
+            original.is_symlink() or original.is_junction()
+            or destination.is_symlink() or destination.is_junction()
+        ):
             continue
         kind = record["kind"]
         if kind == "file":
@@ -2781,7 +2790,9 @@ def _differences(
                 found.append((
                     record, group, original, destination, original.name
                 ))
-        elif original.is_dir() and not original.is_symlink():
+        elif original.is_dir() and not (
+            original.is_symlink() or original.is_junction()
+        ):
             excluded = (
                 (root.relative_to(original).as_posix(),)
                 if root.is_relative_to(original) else ()

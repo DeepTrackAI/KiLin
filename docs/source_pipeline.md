@@ -61,6 +61,12 @@ preserved. Supported-format extraction errors and filesystem errors still
 propagate. Do not add a security prohibition to the GUI by reinterpreting a
 scanner explanation.
 
+External POSIX repository records can retain valid local names that are
+not portable across platforms. Native Windows scans and manifest reads
+reject nonportable path components before interpreting them as filesystem
+paths. Managed workspace imports and operations use the stricter portable
+rule on every platform (see the [workspace contract](project_workspaces.md)).
+
 Packaged `REPOSITORY` exclusions and default suffixes are documented in
 [Package defaults](package_defaults.md). A project type and saved profile
 also set selection rules; see [Configuration](configuration.md).

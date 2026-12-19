@@ -113,10 +113,10 @@ from typing import Final
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
-from kilin.retrievals.document_reading import estimate_tokens, named_paths
-from kilin.tools._shared.choose_document import document_scope
+from kilin.retrievals.document_reading import estimate_tokens
+from kilin._document_resolution import DocumentResolutionError
 from kilin.tools._shared.search_sources import (
-    restrict_sources, search_sources, unindexed_sources,
+    resolved_search_sources, unindexed_sources,
 )
 from . import _configuration as _config
 from kilin.tools._shared.model_results import selected_numbers
@@ -386,7 +386,15 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "find_passages"}
-    sources = search_sources(request, context)
+    try:
+        sources, resolution = resolved_search_sources(request, context)
+    except DocumentResolutionError as error:
+        context.done("Unresolved document", evidence_count=0)
+        return ToolResult(error.decision.message(), (), {
+            **summary, "source_resolution": error.decision.record(),
+        })
+    scope = (list(resolution.paths)
+             if resolution.status == "restricted" else [])
     summary["unsearchable_files"] = [
         p.as_posix() for p in unindexed_sources(sources)
     ]
@@ -408,14 +416,6 @@ def run(
             summary,
         )
 
-    # The router's document phrase is a fallback for a document that
-    # ``document_scope`` does not find in the question itself.
-    targets = list(sources.view.targets)
-    scope, _ = document_scope(request, context.ask_router, targets)
-    if not scope and document:
-        scope = named_paths(document, targets, authors=True)
-    if scope:
-        sources = restrict_sources(context, sources, scope)
     unavailable = unindexed_sources(sources)
     summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
     eligible = {chunk.path for chunk in sources.chunks}

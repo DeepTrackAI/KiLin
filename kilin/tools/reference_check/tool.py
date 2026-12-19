@@ -140,6 +140,7 @@ from kilin.tools import (
     reject_unknown,
 )
 from kilin.tools._shared.choose_document import choose_document
+from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared._rating import (
     citation_suitability,
     quote_check,
@@ -160,8 +161,6 @@ from kilin.tools import (
 from kilin.tools._shared.references import (
     ReferenceEntry,
     ReferenceList,
-    numbered_reference_entries,
-    reference_body,
     reference_lists,
 )
 from kilin.tools._shared.sentences import Sentence, split_sentences
@@ -647,6 +646,7 @@ def check_references(
     bibliography_files: Mapping[Path, Path | bytes] | None = None,
     selected_bibliographies: tuple[Path, ...] | None = None,
     cached_pdf: SourceFile | None = None,
+    selected_list: ReferenceList | None = None,
 ) -> ReferenceReport:
     """Check one paper's references against the project's files.
 
@@ -676,6 +676,9 @@ def check_references(
 
     cached_pdf: SourceFile | None, optional
         Accepted indexed PDF text and page metadata. Defaults to None.
+    selected_list: ReferenceList | None, optional
+        The exact list already selected from the current indexed passages.
+        If absent, resolve the list and its citing passages together.
 
     Returns
     -------
@@ -697,20 +700,24 @@ def check_references(
         if paper.suffix.lower() == ".tex"
         else None
     )
-    entries = (
-        latex.entries
-        if latex is not None
-        else tuple(
-            numbered_reference_entries(
-                passages,
-                _config.REFERENCE_LAYOUT,
-                file,
-                accept_short=linkable_entry,
-                which=which,
-                cached_pdf=cached_pdf,
-            )
+    if latex is None and selected_list is None:
+        lists = reference_lists(
+            passages, _config.REFERENCE_LAYOUT, file,
+            accept_short=linkable_entry, cached_pdf=cached_pdf,
         )
-    )
+        if which < 0:
+            try:
+                selected_list = lists[which]
+            except IndexError:
+                pass
+        else:
+            selected_list = next(
+                (item for item in lists if item.index == which), None,
+            )
+    entries = (latex.entries if latex is not None else
+               selected_list.entries if selected_list is not None else ())
+    body = (latex.body if latex is not None else
+            selected_list.body if selected_list is not None else ())
     matches = settle_duplicates(
         [
             match_reference(
@@ -731,10 +738,9 @@ def check_references(
     superscripts = (
         superscript_runs(file, _config.CITATION_RULES)
         if file is not None and paper.suffix.lower() == ".pdf"
-        and not recognized
+        and not recognized and body
         else None
     )
-    body = latex.body if latex is not None else reference_body(passages, which)
     scan = find_citations(
         body,
         max((entry.number for entry in entries), default=0),
@@ -747,6 +753,14 @@ def check_references(
             else ()
         ),
     )
+
+    source_note = latex.note if latex is not None else ""
+    if latex is None and entries and not body:
+        source_note = (
+            "No reliably isolated indexed citing text for this list; "
+            "citations and claims were not assessed."
+        )
+        scan = replace(scan, uncited=())
 
     cited_by: dict[int, list[Sentence]] = defaultdict(list)
     for citation in scan.citations:
@@ -775,7 +789,7 @@ def check_references(
         before=before,
         after=after,
         links=links,
-        source_note=latex.note if latex is not None else "",
+        source_note=source_note,
     )
 
 
@@ -1063,8 +1077,8 @@ def chat_answer(
         return f"I found no references in {name}. {report.source_note}", ()
     if not report.entries:
         return (
-            f"I found no reference list in {name}: no “References” (or "
-            "“Bibliography”) heading followed by entries.",
+            f"I found no reference list in {name} that could be reliably "
+            "identified in the indexed text.",
             (),
         )
 
@@ -1140,7 +1154,6 @@ def run(
     """
 
     citing_policy, support_policy = source_policies(settings)
-    citing = require_source_services(context, citing_policy)
     context.progress("Finding the paper")
     chosen = choose_document(
         request,
@@ -1149,28 +1162,28 @@ def run(
         example="check the references of smith2020.pdf or paper.tex",
         prefer=(".pdf", ".tex"),
         paper_only=True,
-        services=citing,
+        policy=citing_policy,
     )
     summary: dict[str, object] = {"name": "reference_check"}
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
     path, reason, guessed = chosen
-    selected = citing.view.operation.inventory.selected
-    summary.update(
-        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
-    )
-    if path.as_posix() not in {p.as_posix() for p in citing.view.targets}:
+    view, _, _ = discover_documents(context, citing_policy)
+    if path.as_posix() not in {p.as_posix() for p in view.targets}:
         context.done("Paper not eligible", evidence_count=0)
         summary["status"] = "incomplete"
         return ToolResult(
-            "That paper is no longer an eligible selected source. "
-            "Check its selection and role before checking references.",
-            (), summary,
+            "That paper is no longer an eligible selected source.", (),
+            summary,
         )
+    summary.update(
+        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
+    )
     citing = require_source_services(
         context, citing_policy, SourceScope("restricted", (path,)),
     )
+    selected = citing.view.operation.inventory.selected
     passages = [chunk for chunk in citing.chunks if chunk.path == path]
     original = (optional_source_bytes(citing, path)
                 if path.suffix.lower() in (".tex", ".pdf") else None)
@@ -1233,6 +1246,9 @@ def run(
         bibliography_files=bibliography_files, cached_pdf=cached_pdf,
         selected_bibliographies=tuple(p for p in selected
                                       if is_bibliography(p)),
+        selected_list=next(
+            (item for item in lists if item.index == which), None,
+        ),
     )
     if list_note:
         report = replace(report, list_note=list_note)
@@ -1295,6 +1311,7 @@ def run(
                     "reference": verdict.claim.number,
                     "line": verdict.claim.sentence.line,
                     "verdict": verdict.verdict,
+                    "display_verdict": _display_verdict(verdict),
                     "evidence_status": verdict.evidence_status,
                     "unconfirmed": unconfirmed(verdict),
                     "match_status": verdict.claim.match_status,
@@ -1304,8 +1321,13 @@ def run(
                 for verdict in report.verdicts
                 for rating in (citation_suitability(verdict),)
             ],
+            # Preserve accepted verdicts for existing trace readers.
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
-            # Of these model verdicts, the support no found quote confirms.
+            "display_verdicts": _display_verdict_counts(report.verdicts),
+            "evidence_status_counts": dict(Counter(
+                verdict.evidence_status for verdict in report.verdicts
+            )),
+            # Support for which no quotation was found.
             "unconfirmed": sum(map(unconfirmed, report.verdicts)),
             "verification": report.verification,
             "links": {
@@ -1834,6 +1856,7 @@ def _verify(
                 "cited": claim.cited.as_posix(),
                 "line": claim.sentence.line,
                 "verdict": verdict.verdict,
+                "display_verdict": _display_verdict(verdict),
                 "quote_found": verdict.quote_chunk is not None,
                 "evidence_status": verdict.evidence_status,
                 "unconfirmed": unconfirmed(verdict),
@@ -2214,6 +2237,47 @@ def _problems(report: ReferenceReport) -> list[str]:
     return problems
 
 
+def _display_verdict(verdict: Verdict) -> str:
+    """Return the report category without replacing the accepted verdict.
+
+    Parameters
+    ----------
+    verdict: Verdict
+        Accepted claim verdict, including its quotation check.
+
+    Returns
+    -------
+    str
+        To check for positive support without a located quote, otherwise
+        the accepted verdict. An approximate match remains distinguishable
+        through its evidence status; neither match verifies scientific
+        correctness.
+
+    """
+
+    return _TO_CHECK if unconfirmed(verdict) else verdict.verdict
+
+
+def _display_verdict_counts(verdicts: Sequence[Verdict]) -> dict[str, int]:
+    """Count the same categories in the report and structured summary.
+
+    Parameters
+    ----------
+    verdicts: Sequence[Verdict]
+        Each checked claim, exactly once.
+
+    Returns
+    -------
+    dict[str, int]
+        Nonzero display counts in report order, separate from the
+        accepted verdict counts and quotation validation statuses.
+
+    """
+
+    counts = Counter(map(_display_verdict, verdicts))
+    return {name: counts[name] for name in _COUNTED if counts[name]}
+
+
 def _verdict_table(report: ReferenceReport) -> list[str]:
     """Return the verdict counts as one line.
 
@@ -2230,19 +2294,14 @@ def _verdict_table(report: ReferenceReport) -> list[str]:
 
     """
 
-    # Support without a found quotation is counted as to check, not as
-    # the model's verdict, so that it never inflates confirmed support.
-    counts = Counter(
-        _TO_CHECK if unconfirmed(verdict) else verdict.verdict
-        for verdict in report.verdicts
-    )
+    counts = _display_verdict_counts(report.verdicts)
     lines = []
     if report.verdicts:
         listed = " · ".join(
             f"{counts[verdict]} "
             + (verdict if verdict == _TO_CHECK else verdict_label(verdict))
             for verdict in _COUNTED
-            if counts[verdict]
+            if verdict in counts
         )
         claims = "claim" if len(report.verdicts) == 1 else "claims"
         lines.append(f"**{len(report.verdicts)} {claims} checked:** {listed}")
@@ -2255,7 +2314,7 @@ def _verdict_table(report: ReferenceReport) -> list[str]:
             "suitability rating; they do not prove that the cited paper "
             "offers no support.*",
         ]
-        if counts[_TO_CHECK]:
+        if counts.get(_TO_CHECK):
             lines += [
                 "",
                 "*To check: judged supported or partly supported, but no "

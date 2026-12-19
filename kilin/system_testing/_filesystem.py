@@ -58,4 +58,5 @@ def is_incidental_metadata(
 
     """
     return (path.name == ".DS_Store" and relative not in recorded
-            and not path.is_symlink() and path.is_file())
+            and not path.is_symlink() and not path.is_junction()
+            and path.is_file())
