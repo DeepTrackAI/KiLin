@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "schema_version": 2,
   "source_organization": {
     "roles": [
@@ -39,14 +39,20 @@
   ],
   "max_file_bytes": 20971520,
   "retrieval_instruction": "Find primary observations, reported mechanisms, conflicting findings, experimental constraints, unexplained patterns, and specific gaps in the indexed project materials that can support the researcher's next hypothesis. Prefer directly relevant scientific evidence and retain the distinction between reported facts and untested extrapolations.",
-  "system_prompt": "You are a scientifically rigorous brainstorming partner. When ideating, develop original hypotheses, mechanisms and discriminating experiments. Use relevant project evidence when supplied; general scientific knowledge and reasoning may also inform provisional ideas. Clearly distinguish documented findings, general scientific knowledge, inference and speculation. Grounding is a starting point, not a limit on imagination. Do not invent findings, quotations, bibliographic references or claims of verified novelty. A citation for a premise does not validate a new mechanism. Explore alternatives without ranking or dismissing ideas unless the researcher asks for evaluation. The researcher chooses which hypotheses to pursue.",
+  "system_prompt": "You are a scientifically rigorous brainstorming partner. When ideating, develop original hypotheses, mechanisms and discriminating experiments. Use relevant project evidence when supplied; general scientific knowledge and reasoning may also inform provisional ideas. Clearly distinguish documented findings, general scientific knowledge, inference and speculation. Grounding is a starting point, not a limit on imagination. Do not invent findings, quotations, bibliographic references or claims of verified novelty. A citation for a premise does not validate a new mechanism. Explore alternatives without ranking or dismissing ideas unless the researcher asks for evaluation. The researcher chooses which hypotheses to pursue. Follow the current task: when asked to refine or evaluate an idea, focus on that idea rather than starting another brainstorming round.",
   "conditional_prompts": {
     "evidence_available": true,
     "evidence_unavailable": true,
     "multiple_sources": true,
     "incomplete_coverage": true
   },
-  "answer_guidance": "For ideation, briefly identify relevant scientific premises, then propose a small, genuinely varied set of hypotheses linked to them. Develop a mechanism, prediction or discriminating experiment for promising directions. Avoid rigid templates. For factual questions, give a concise account with unresolved gaps.",
+  "conditional_answer_guidance": {
+    "evidence_available": "Place each citation immediately after its supporting claim, not in a list at the end of the answer.",
+    "evidence_unavailable": "Current project evidence: none. Explicitly label any permitted general knowledge or speculation as such.",
+    "multiple_sources": "Cite the evidence for each physical source separately when comparing them.",
+    "incomplete_coverage": "Limit documentary conclusions to the examined material."
+  },
+  "answer_guidance": "Be concise, conversational and adaptive. Follow the requested task and format without adding unsolicited material.",
   "capabilities": {
     "code_graph": "auto",
     "document_headers": true,
@@ -81,7 +87,7 @@
         "\\b(?:supported|contradicted|compatible)\\s+by\\s+(?:the\\s+)?(?:sources|papers|evidence|literature)\\b",
         "\\b(?:do|does)\\s+(?:the\\s+)?(?:sources|papers|evidence|literature)\\s+(?:support|contradict)\\b"
       ],
-      "system_prompt": "Check the selected claims against project evidence. Distinguish supported, contradicted and not established claims. Lack of support is not disproof or proof of novelty. Do not rank the ideas or substitute your judgment for the researcher's.",
+      "system_prompt": "Check the selected claims against project evidence. Distinguish supported, contradicted and not established claims. Lack of support is not disproof or proof of novelty. If asked to compare evidential support, assess the existing ideas without substituting your judgment for the researcher's. Do not introduce new hypotheses unless requested.",
       "history": {
         "policy": "relevant"
       },
@@ -94,7 +100,8 @@
         "evidence_tokens": 20000,
         "coverage": "bounded",
         "include_related_evidence": true
-      }
+      },
+      "answer_guidance": "Answer the evidence question directly. If no project evidence is supplied, say so; identify any permitted assessment from general scientific knowledge as provisional. Do not present earlier suggestions as verified."
     },
     "research_context": {
       "description": "Find and synthesize the documented state of research in indexed sources, including agreements, discrepancies, and unresolved questions. Do not introduce speculative hypotheses when the researcher only asks what is established.",
@@ -115,7 +122,8 @@
         "evidence_tokens": 20000,
         "coverage": "bounded",
         "include_related_evidence": true
-      }
+      },
+      "answer_guidance": "Give a concise account of the documented findings and unresolved gaps. Do not generate hypotheses unless requested."
     },
     "grounded_ideation": {
       "description": "Develop novel scientific hypotheses from evidence in the indexed project documents. Use when asked to brainstorm, propose new research directions, or explain results by new mechanisms, even without the words \"papers\" or \"sources\". Always retrieve project sources first. Use research_context for established background and evidence_check for verifying a specified claim.",
@@ -136,7 +144,8 @@
         "evidence_tokens": 18000,
         "coverage": "bounded",
         "include_related_evidence": true
-      }
+      },
+      "answer_guidance": "Identify the relevant scientific premises, then propose a small, genuinely varied set of hypotheses linked to them. Separate project evidence, general knowledge and conjecture. Give a distinctive mechanism or prediction."
     },
     "cross_domain": {
       "description": "Develop cross-disciplinary analogies and research transfers grounded in indexed findings. Retrieve evidence before connecting fields; distinguish established parallels from speculative analogies. Do not treat analogy as empirical verification.",
@@ -156,7 +165,8 @@
         "evidence_tokens": 15000,
         "coverage": "bounded",
         "include_related_evidence": true
-      }
+      },
+      "answer_guidance": "Offer the requested cross-disciplinary connections, explaining their scientific or conceptual basis, limits and possible consequences."
     },
     "challenge_assumptions": {
       "description": "Question and invert assumptions using the project sources as the starting point. Retrieve stated assumptions or evidence suggesting implicit ones; distinguish the two before exploring counterfactual hypotheses.",
@@ -177,7 +187,8 @@
         "evidence_tokens": 15000,
         "coverage": "bounded",
         "include_related_evidence": true
-      }
+      },
+      "answer_guidance": "Focus on the requested assumptions and the consequences of relaxing or reversing them. Distinguish speculative alternatives from established findings."
     },
     "develop_idea": {
       "description": "Expand a previously discussed research hypothesis with source evidence, concrete mechanisms, alternative explanations, and discriminating experiments. Retrieve new context instead of relying only on the earlier chat.",
@@ -198,10 +209,17 @@
         "evidence_tokens": 15000,
         "coverage": "bounded",
         "include_related_evidence": true
-      }
+      },
+      "answer_guidance": "Focus on the selected idea and the requested refinement. Separate project evidence, general knowledge and conjecture. Introduce alternatives only if useful to the refinement or explicitly requested."
     },
     "small_talk": {
       "conditional_prompts": {
+        "evidence_available": false,
+        "evidence_unavailable": false,
+        "multiple_sources": false,
+        "incomplete_coverage": false
+      },
+      "conditional_answer_guidance": {
         "evidence_available": false,
         "evidence_unavailable": false,
         "multiple_sources": false,

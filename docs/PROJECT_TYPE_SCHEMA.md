@@ -37,7 +37,8 @@ independent of the Python tool API and the application version.
 | `max_file_bytes` | Positive integer size limit per source file. |
 | `retrieval_instruction` | Nonblank task description for embedding queries. |
 | `system_prompt` | Nonblank shared answer instructions. |
-| `conditional_prompts` | Optional object of named conditions (see below); absent means no project-wide conditions. |
+| `conditional_prompts` | Optional object of named system conditions (see below); absent means no project-wide conditions. |
+| `conditional_answer_guidance` | Optional object of project-owned final-answer conditions (see below). |
 | `history.exclude_disliked_answers` | Required boolean, excludes disliked answers from context without deleting history. |
 | `conversation_memory` | Object with all five fields below, even when disabled. |
 | `intents` | Nonempty object mapping intent IDs to their definitions, in routing order. |
@@ -182,6 +183,7 @@ citation mapping and validation remain core-owned.
 | `description` | Required nonblank text describing when to select this intent. |
 | `system_prompt` | Instruction added to shared prompt; required for ordinary intents, optional text for a tool. |
 | `conditional_prompts` | Optional object; each named value overrides the project-wide value. Omitted names inherit. |
+| `conditional_answer_guidance` | Optional object; each named value overrides the project-wide final-answer guidance. Omitted names inherit. |
 | `answer_guidance` | Text or null, defaults to null (inherit). |
 | `history.policy` | `none`, `recent`, or `relevant` (default). |
 | `shortcuts` | List of regular expressions matching entire questions; skips model routing. |
@@ -263,8 +265,39 @@ Literature, Reviewing, Code or Writing.
 
 Older custom type definitions without the field retain their previous
 conditional behavior; schema version 2 is unchanged. The conditions add
-no model requests, and operate only for direct answers and tools that
-supply call-local evidence facts (see [answering pipeline](answering_pipeline.md#effective-behavioral-instructions)).
+no model requests. System conditions operate only for direct answers and
+tools that supply call-local evidence facts (see [answering pipeline](answering_pipeline.md#effective-behavioral-instructions)).
+
+### Conditional answer guidance
+
+The optional `conditional_answer_guidance` object accepts the same condition
+names as `conditional_prompts`, but is an independent instruction channel.
+Values must be nonblank text or `false`; there is no framework text default
+and `true` is invalid. An omitted project-wide name contributes nothing.
+An omitted intent name inherits the matching project setting, while false
+explicitly disables it. Local saved overrides and Restore defaults work as
+for other project settings.
+
+For example, a project definition can declare:
+
+```json
+{
+  "conditional_answer_guidance": {
+    "evidence_available": "Cite the supporting passage after each claim.",
+    "evidence_unavailable": "Identify the absence of project evidence."
+  }
+}
+```
+
+The ordinary answering path resolves this text from the same call-local
+evidence facts as system conditions, but supplies it near the final
+request, separately from the system prompt and ordinary answer guidance.
+The two maps are editable independently; when customizing citation
+behavior, review both to avoid conflicting guidance. Each bundled type
+declares its text in its JSON definition; source-free opt-outs explicitly
+disable both maps. Grounded writing uses guidance for separate Evidence
+notes. Tool-specific synthesis still uses its existing system-condition
+and ordinary guidance contracts; this field does not change tool prompts.
 
 ### Retrieval object
 

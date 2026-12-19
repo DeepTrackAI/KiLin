@@ -153,6 +153,45 @@ class TestProjectBehavior(ProjectBehaviorFixture):
             self.assertEqual((self.first / PROJECT_BEHAVIOR_FILE).read_bytes(),
                              before)
 
+    def test_conditional_answer_guidance_round_trip(self):
+        """Persist sparse overrides independently of system conditions."""
+
+        self.save_global(conditional_answer_guidance={
+            "evidence_available": "Project guidance.",
+        })
+        self.save_intent("question_answering", conditional_answer_guidance={
+            "evidence_available": False,
+            "multiple_sources": "Compare independently.",
+        })
+        config = effective_project_type(self.first)
+        self.assertEqual(dict(config.conditional_answer_guidance), {
+            "evidence_available": "Project guidance.",
+        })
+        intent = config.intents["question_answering"]
+        self.assertEqual(dict(intent.conditional_answer_guidance), {
+            "evidence_available": False,
+            "multiple_sources": "Compare independently.",
+        })
+        self.assertTrue(dict(config.conditional_prompts)["evidence_available"])
+        self.assertEqual(effective_project_type(self.second),
+                         project_type("literature"))
+        with self.assertRaises(ValueError):
+            self.save_global(conditional_answer_guidance={
+                "evidence_available": True,
+            })
+        payload = project_behavior_settings(self.first)
+        for record in payload["intents"]:
+            if record["id"] == "question_answering":
+                self.save_intent(record["id"],
+                    conditional_answer_guidance=record["defaults"][
+                        "conditional_answer_guidance"
+                    ])
+        self.save_global(conditional_answer_guidance=payload["global"][
+            "defaults"
+        ]["conditional_answer_guidance"])
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+
     def test_grounded_writing_citation_overrides_are_editable(self):
         workspace = self.root / "writing_citations"
         kilin.initialize_project(workspace, "writing")

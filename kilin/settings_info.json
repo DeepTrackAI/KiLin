@@ -495,6 +495,16 @@
       "title": "Run intent router",
       "summary": "Controls whether intent classification uses the routing model.",
       "description": "When disabled, the project-type default intent is selected rather than running the router."
+    },
+    "project_behavior.global.conditional_answer_guidance": {
+      "title": "Conditional answer guidance",
+      "summary": "Configures project-owned text near the final answering request.",
+      "description": "Specify text, disable the condition, or leave it unconfigured (inherit for intents). Uses the same evidence conditions as system instructions, independently of their settings. Applies to ordinary answers."
+    },
+    "project_behavior.intents.conditional_answer_guidance": {
+      "title": "Conditional answer guidance",
+      "summary": "Configures project-owned text near the final answering request.",
+      "description": "Specify text, disable the condition, or leave it unconfigured (inherit for intents). Uses the same evidence conditions as system instructions, independently of their settings. Applies to ordinary answers."
     }
   }
 }

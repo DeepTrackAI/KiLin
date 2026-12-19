@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "schema_version": 2,
   "source_organization": {
     "roles": [
@@ -58,6 +58,12 @@
     "evidence_unavailable": true,
     "multiple_sources": true,
     "incomplete_coverage": true
+  },
+  "conditional_answer_guidance": {
+    "evidence_available": "Place each citation immediately after its supporting claim, not in a list at the end of the answer.",
+    "evidence_unavailable": "Current project evidence: none. Explicitly label any permitted general knowledge or speculation as such.",
+    "multiple_sources": "Cite the evidence for each physical source separately when comparing them.",
+    "incomplete_coverage": "Limit documentary conclusions to the examined material."
   },
   "answer_guidance": "Respect the requested language, length and format. For ordinary drafting or editing, provide the text directly without an unnecessary preamble. For research or verification, give a clear, concise account.",
   "capabilities": {
@@ -165,6 +171,10 @@
         "evidence_available": "In the Evidence notes, restate the project-supported claims from the manuscript draft and cite each immediately after the statement it supports. Use only evidence numbers supplied for the current answer. Distinguish what the sources establish from your own reasoning.",
         "multiple_sources": "In the Evidence notes, attribute each source-specific claim to the evidence from that source. When comparing sources, cite each side separately. Clearly identify which source reports each finding."
       },
+      "conditional_answer_guidance": {
+        "evidence_available": "Place claim-local citations in the separate Evidence notes, not in the manuscript draft.",
+        "multiple_sources": "Attribute each physical source separately in the Evidence notes."
+      },
       "description": "Write or expand manuscript text using indexed project sources when the requested scientific or technical details are not already established by the supplied text or conversation. Examples: \"write a section describing the architecture using project documentation\", \"draft a methods overview from the indexed sources\", \"expand this section with evidence\", \"write a technical section on indexing\". Retrieve evidence before drafting and identify unsupported details. Not for purely stylistic editing or drafting from adequate supplied notes (writing), a standalone factual question (research), or a claim check without drafting (verification).",
       "cues": [
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve|suggest|edit|proofread|rephrase|shorten|tighten)\\b[^\\n]{0,220}\\b(?:from|of|in|for|using|based\\s+on|drawing\\s+on|grounded\\s+in)\\s+[^\\n]{0,100}?[\\w./\\\\-]+\\.(?:pdf|md|txt|tex|bib|bbl|docx?|ipynb|py|m|json|js|html?|r|csv|tsv|rst)\\b",
@@ -193,6 +203,12 @@
     },
     "writing": {
       "conditional_prompts": {
+        "evidence_available": false,
+        "evidence_unavailable": false,
+        "multiple_sources": false,
+        "incomplete_coverage": false
+      },
+      "conditional_answer_guidance": {
         "evidence_available": false,
         "evidence_unavailable": false,
         "multiple_sources": false,

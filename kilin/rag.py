@@ -2310,6 +2310,8 @@ class RAGSession:
                 config.system_prompt, intent.system_prompt,
                 tuple(dict((*config.conditional_prompts,
                             *intent.conditional_prompts)).items()),
+                tuple(dict((*config.conditional_answer_guidance,
+                            *intent.conditional_answer_guidance)).items()),
             )
             # Retain this turn's historical intent semantics across edits.
             effective["intent_history_policy"] = intent.history_policy
@@ -3262,6 +3264,10 @@ class RAGSession:
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
                 )
+                active_guidance = instructions.active_guidance(
+                    source_count=source_count,
+                    incomplete_coverage=incomplete_coverage,
+                )
                 system_prompt = instructions.compose(
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
@@ -3309,6 +3315,9 @@ class RAGSession:
                     conditional_guidance=frozenset(
                         name for name, _ in instructions.conditional
                     ),
+                    final_guidance=tuple(
+                        text for _, text in active_guidance
+                    ),
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
                 trace.emit(
@@ -3325,6 +3334,9 @@ class RAGSession:
                         "evidence_count": len(evidence),
                         "source_evidence_count": len(evidence),
                         "conditional_prompts": [name for name, _ in active],
+                        "conditional_answer_guidance": [
+                            name for name, _ in active_guidance
+                        ],
                         "conditional_source_count": source_count,
                         "conditional_incomplete_coverage": incomplete_coverage,
                         "memory_hit_count": len(memory_hits),
@@ -9678,6 +9690,7 @@ def _answer_prompt(
     groups: Sequence[SourceGroupCoverage] = (),
     allow_implicit_documents: bool = True,
     conditional_guidance: frozenset[str] = frozenset(),
+    final_guidance: tuple[str, ...] = (),
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -9707,6 +9720,8 @@ def _answer_prompt(
         Configured condition names (including disabled ones). Replace
         legacy citation placement and bounded-coverage wording only for
         the named configurable behaviors, retaining the technical rules.
+    final_guidance: tuple[str, ...], optional
+        Resolved project-owned guidance to place near the final request.
 
     Returns
     -------
@@ -9743,6 +9758,7 @@ def _answer_prompt(
         ]
         if isinstance(guidance, str) and guidance.strip():
             sections.append(guidance.strip())
+        sections.extend(final_guidance)
         return "\n\n".join(sections)
 
     if memory_hits and not evidence:
@@ -9757,15 +9773,18 @@ def _answer_prompt(
             sections.append(_MEMORY_RECALL_RULES)
         if isinstance(guidance, str) and guidance.strip():
             sections.append(guidance.strip())
+        sections.extend(final_guidance)
         sections.append(f"CURRENT REQUEST:\n{question}")
         return "\n\n".join(sections)
 
     if not evidence:
         # Without evidence (for example small talk) the message is sent as
         # written; an instruction here was echoed back by the model.
-        if isinstance(guidance, str) and guidance.strip():
-            return f"{question}\n\n{guidance.strip()}"
-        return question
+        return "\n\n".join(filter(None, (
+            question,
+            guidance.strip() if isinstance(guidance, str) else "",
+            *final_guidance,
+        )))
     evidence_label = (
         "PROJECT SOURCE EVIDENCE " "(numbered documentary citations only):"
         if memory_hits
@@ -9830,6 +9849,7 @@ def _answer_prompt(
                 "were found in this project."
             )
         sections.append(_MEMORY_RECALL_RULES)
+    sections.extend(final_guidance)
     # The question again, last, so its own length or format wins.
     sections.append(
         "Answer this question as asked, including any length or format it "

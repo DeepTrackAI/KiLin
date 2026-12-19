@@ -54,7 +54,10 @@ import json
 from pathlib import Path
 from typing import Final
 
-from kilin._instructions import CONDITIONAL_PROMPTS, parse_conditional_prompts
+from kilin._instructions import (
+    CONDITIONAL_PROMPTS, parse_conditional_answer_guidance,
+    parse_conditional_prompts,
+)
 from kilin.atomic_writes import atomic_write_text
 from kilin.project import open_project
 from kilin.project_type import (
@@ -80,7 +83,7 @@ _DELETE: Final[dict[str, bool]] = {"$delete": True}
 _MAX_BYTES: Final[int] = 1_048_576
 _GLOBAL_FIELDS: Final[frozenset[str]] = frozenset((
     "description", "system_prompt", "answer_guidance",
-    "conditional_prompts",
+    "conditional_prompts", "conditional_answer_guidance",
     "retrieval_instruction", "history", "default_intent",
     "welcome_prompts", "suggestions",
 ))
@@ -96,7 +99,7 @@ _INTENT_MEMORY_FIELDS: Final[frozenset[str]] = frozenset((
 ))
 _INTENT_FIELDS: Final[frozenset[str]] = frozenset((
     "description", "system_prompt", "answer_guidance",
-    "conditional_prompts", "history",
+    "conditional_prompts", "conditional_answer_guidance", "history",
     "retrieval", "shortcuts", "cues", "requires", "thinking",
 ))
 _RETRIEVAL_FIELDS: Final[frozenset[str]] = frozenset((
@@ -126,6 +129,9 @@ def _global_values(definition: ProjectType) -> dict[str, object]:
         "description": definition.description,
         "system_prompt": definition.system_prompt,
         "conditional_prompts": dict(definition.conditional_prompts),
+        "conditional_answer_guidance": dict(
+            definition.conditional_answer_guidance
+        ),
         "answer_guidance": definition.answer_guidance,
         "retrieval_instruction": definition.retrieval_instruction,
         "history": {"recent_turns": definition.recent_turns},
@@ -248,6 +254,9 @@ def _intent_values(intent: Intent) -> dict[str, object]:
         "description": intent.description,
         "system_prompt": intent.system_prompt,
         "conditional_prompts": dict(intent.conditional_prompts),
+        "conditional_answer_guidance": dict(
+            intent.conditional_answer_guidance
+        ),
         "answer_guidance": intent.answer_guidance,
         "history": {"policy": intent.history_policy},
         "retrieval": retrieval,
@@ -307,11 +316,10 @@ def _check_override_shape(saved: dict, defaults: ProjectType) -> None:
     global_values = _check_keys(
         saved.get("global", {}), _GLOBAL_FIELDS, "Behavior global settings"
     )
-    if ("conditional_prompts" in global_values
-            and global_values["conditional_prompts"] != _DELETE):
-        _check_keys(global_values["conditional_prompts"],
-                    frozenset(CONDITIONAL_PROMPTS),
-                    "Behavior global conditional prompts")
+    for key in ("conditional_prompts", "conditional_answer_guidance"):
+        if key in global_values and global_values[key] != _DELETE:
+            _check_keys(global_values[key], frozenset(CONDITIONAL_PROMPTS),
+                        f"Behavior global {key}")
     if "history" in global_values and global_values["history"] != _DELETE:
         _check_keys(
             global_values["history"], frozenset(("recent_turns",)),
@@ -337,6 +345,7 @@ def _check_override_shape(saved: dict, defaults: ProjectType) -> None:
             ("retrieval", _RETRIEVAL_FIELDS),
             ("memory", _INTENT_MEMORY_FIELDS),
             ("conditional_prompts", frozenset(CONDITIONAL_PROMPTS)),
+            ("conditional_answer_guidance", frozenset(CONDITIONAL_PROMPTS)),
         ):
             if key in fields and fields[key] != _DELETE:
                 _check_keys(fields[key], allowed,
@@ -672,6 +681,9 @@ def save_project_behavior(
         if set(values) != _GLOBAL_FIELDS:
             raise ValueError("Supply all project-wide behavior fields.")
         parse_conditional_prompts(values["conditional_prompts"], "Global")
+        parse_conditional_answer_guidance(
+            values["conditional_answer_guidance"], "Global",
+        )
         _check_keys(values["history"], frozenset(("recent_turns",)),
                     "Project history")
         saved["global"] = _diff(_global_values(defaults), values)
@@ -687,6 +699,9 @@ def save_project_behavior(
         if set(values) != _INTENT_FIELDS:
             raise ValueError("Supply all editable intent fields.")
         parse_conditional_prompts(values["conditional_prompts"], "Intent")
+        parse_conditional_answer_guidance(
+            values["conditional_answer_guidance"], "Intent",
+        )
         _check_keys(values["history"], frozenset(("policy",)),
                     "Intent history")
         _check_keys(values["retrieval"], _RETRIEVAL_FIELDS,

@@ -203,6 +203,83 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                     if not evidence:
                         self.assertIsNone(re.search(r"\[\d+\]", prompt))
 
+    def test_configured_final_guidance_uses_current_evidence(self):
+        """Use project text, intent precedence and actual source counts."""
+
+        for setting, evidence in itertools.product(
+            (False, "Intent marker."),
+            ((), (_evidence(),),
+             (_evidence(), _evidence(2, start=10)),
+             (_evidence(), _evidence(2, path="src/b.py"))),
+        ):
+            with self.subTest(setting=setting, evidence=len(evidence)), \
+                    TemporaryDirectory() as temporary:
+                session = _session(Path(temporary))
+                intent = replace(_intent(), conditional_answer_guidance=(
+                    ("evidence_available", setting),
+                ))
+                config = _type_config(intent)
+                config.conditional_answer_guidance = (
+                    ("evidence_available", "Project marker."),
+                    ("evidence_unavailable", "No evidence marker."),
+                    ("multiple_sources", "Multiple sources marker."),
+                )
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = evidence
+                    session.ask("Compare the findings.", use_router=False)
+                prompt = session.chat_session.reply.call_args.args[0]
+                system = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )[0]["content"]
+                self.assertNotIn("marker.", system)
+                self.assertNotIn("Project marker.", prompt)
+                self.assertEqual(
+                    "Intent marker." in prompt,
+                    isinstance(setting, str) and bool(evidence),
+                )
+                self.assertEqual("No evidence marker." in prompt,
+                                 not evidence)
+                self.assertEqual(
+                    "Multiple sources marker." in prompt,
+                    len({item.path for item in evidence}) > 1,
+                )
+                if evidence:
+                    self.assertTrue(prompt.endswith("Compare the findings."))
+                else:
+                    self.assertIsNone(re.search(r"\[\d+\]", prompt))
+                session.chat_session.reply.assert_called_once()
+
+    def test_brainstorming_followups_use_selected_intent_guidance(self):
+        """Refine and evaluate without inheriting ideation instructions."""
+
+        for type_id, name in itertools.product(
+            ("creative_brainstorming", "grounded_brainstorming"),
+            ("develop_idea", "evidence_check"),
+        ):
+            with self.subTest(type_id=type_id, intent=name), \
+                    TemporaryDirectory() as temporary:
+                config = project_type(type_id)
+                intent = config.intents[name]
+                session = _session(Path(temporary))
+                with (
+                    _answer_patches(
+                        session, intent, RouteDecision(name, True)
+                    ) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = ()
+                    session.ask("Follow up on the first idea.",
+                                use_router=False)
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertIn(intent.answer_guidance, prompt)
+                self.assertNotIn(config.answer_guidance, prompt)
+                self.assertNotIn("wild-card", prompt)
+                self.assertIn("Current project evidence: none.", prompt)
+                session.chat_session.reply.assert_called_once()
+
     def test_conditional_resolution_uses_final_sources_and_overrides(self):
         for evidence, count in (
             ((), 0), ((_evidence(),), 1),

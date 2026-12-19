@@ -171,6 +171,17 @@ grant new filesystem access. The global editor cannot edit
 `source_organization`; actual accepted vocabulary and graph state belong to
 the semantic manifest, not `project_behavior.json` or `profile.ini`.
 
+### Conditional answer guidance
+
+The Global and Intent editors expose a separate Conditional answer guidance
+panel. Its values are project-owned text or Disabled; an unconfigured
+intent inherits the project setting. It uses the same evidence conditions
+as the system-instructions panel but places the resolved text near the
+ordinary answering request. Both panels can be independently customized;
+review both when overriding citation behavior. Restore defaults restores
+the corresponding packaged JSON values. Existing saved overrides are
+retained.
+
 ### Source-first retrieval limits
 
 Project types can define source-first search caps per intent:

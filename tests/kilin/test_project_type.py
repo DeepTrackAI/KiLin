@@ -277,6 +277,51 @@ class TestPackagedProjectTypes(unittest.TestCase):
                     type_id,
                 )
 
+    def test_packaged_conditional_answer_guidance_respects_opt_outs(self):
+        """Keep all project-owned conditions explicit, including writing."""
+
+        for type_id, config in load_project_types().items():
+            with self.subTest(type_id=type_id):
+                settings = dict(config.conditional_answer_guidance)
+                self.assertEqual(len(settings), 4)
+                self.assertTrue(all(isinstance(v, str)
+                                    for v in settings.values()))
+                for intent in config.intents.values():
+                    guidance = dict(intent.conditional_answer_guidance)
+                    for name, value in intent.conditional_prompts:
+                        if value is False:
+                            self.assertIs(guidance[name], False)
+        writing = project_type("writing").intents["grounded_writing"]
+        guidance = dict(writing.conditional_answer_guidance)
+        for name in ("evidence_available", "multiple_sources"):
+            self.assertIn("Evidence notes", guidance[name])
+
+    def test_brainstorming_guidance_is_scoped_to_the_intent(self) -> None:
+        """Keep divergent ideation separate from refinement and evaluation."""
+
+        for type_id in (
+            "creative_brainstorming", "grounded_brainstorming",
+        ):
+            with self.subTest(type_id=type_id):
+                config = project_type(type_id)
+                self.assertNotIn("wild-card", config.answer_guidance)
+                self.assertNotIn("set of hypotheses", config.answer_guidance)
+                for name in (
+                    "grounded_ideation", "develop_idea", "evidence_check",
+                    "research_context", "cross_domain",
+                    "challenge_assumptions",
+                ):
+                    self.assertTrue(config.intents[name].answer_guidance)
+                self.assertIn("selected idea",
+                              config.intents["develop_idea"].answer_guidance)
+                self.assertIn("provisional",
+                              config.intents["evidence_check"].answer_guidance)
+                self.assertIn("Do not introduce new hypotheses",
+                              config.intents["evidence_check"].system_prompt)
+        creative = project_type("creative_brainstorming")
+        self.assertIn("wild-card",
+                      creative.intents["open_ideation"].answer_guidance)
+
     def test_packaged_generation_defaults_are_explicit(self) -> None:
         """Use nonzero, type-specific temperatures without thinking."""
 

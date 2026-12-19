@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 from kilin import rag
 from kilin._instructions import (
     CONDITIONAL_PROMPTS, InstructionContext, parse_conditional_prompts,
+    parse_conditional_answer_guidance,
 )
 from kilin.answering import RouteDecision
 from kilin.llm._backends import BackendResult
@@ -28,6 +29,30 @@ from tests.kilin._rag_support import _answer_patches, _intent, _session
 
 
 class TestInstructionComposition(unittest.TestCase):
+
+    def test_conditional_answer_guidance_is_project_owned(self):
+        """Select text from configuration without a framework fallback."""
+
+        settings = parse_conditional_answer_guidance({
+            "multiple_sources": " Compare separately. ",
+            "evidence_available": "Cite claims.",
+            "evidence_unavailable": False,
+        }, "test")
+        context = InstructionContext(conditional_answer_guidance=settings)
+        self.assertEqual(context.active_guidance(source_count=2), (
+            ("evidence_available", "Cite claims."),
+            ("multiple_sources", "Compare separately."),
+        ))
+        self.assertEqual(context.active_guidance(source_count=0), ())
+        self.assertEqual(context.active_guidance(), ())
+        self.assertEqual(context.compose(source_count=2), "")
+        for value in (True, None, " ", 1, {}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_conditional_answer_guidance(
+                    {"evidence_available": value}, "test",
+                )
+        with self.assertRaises(ValueError):
+            parse_conditional_answer_guidance({"unknown": "text"}, "test")
 
     def test_layers_and_empty_text(self):
         instructions = InstructionContext("Project", "Intent")

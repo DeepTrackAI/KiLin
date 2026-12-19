@@ -52,7 +52,7 @@ from typing import TypeAlias
 
 __all__ = [
     "CONDITIONAL_PROMPTS", "ConditionalPrompts", "InstructionContext",
-    "parse_conditional_prompts",
+    "parse_conditional_prompts", "parse_conditional_answer_guidance",
 ]
 
 # Registry order is the composition order, not the user's JSON key order.
@@ -128,6 +128,50 @@ def parse_conditional_prompts(value: object, where: str) -> ConditionalPrompts:
     )
 
 
+def parse_conditional_answer_guidance(
+    value: object, where: str,
+) -> ConditionalPrompts:
+    """Validate project-owned answer guidance for named evidence conditions.
+
+    Unlike system conditions, guidance has no framework text default:
+    configure nonblank text, disable it with false, or omit to inherit.
+
+    Parameters
+    ----------
+    value: object
+        JSON object mapping registered conditions to text or false.
+    where: str
+        Configuration location used in validation errors.
+
+    Returns
+    -------
+    ConditionalPrompts
+        Immutable settings in registry order.
+
+    Raises
+    ------
+    ValueError
+        If the mapping, condition name or value is invalid.
+
+    """
+
+    field = f"{where}.conditional_answer_guidance"
+    if not isinstance(value, dict):
+        raise ValueError(f"{field} must be an object.")
+    for name, text in value.items():
+        if name not in CONDITIONAL_PROMPTS:
+            raise ValueError(f"{field}: unknown condition {name!r}.")
+        if text is not False and not (
+            isinstance(text, str) and text.strip()
+        ):
+            raise ValueError(f"{field}.{name} needs nonblank text or false.")
+    return tuple(
+        (name, value[name].strip() if isinstance(value[name], str)
+         else value[name])
+        for name in CONDITIONAL_PROMPTS if name in value
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class InstructionContext:
     """Hold the effective behavioral instructions for one request.
@@ -139,13 +183,16 @@ class InstructionContext:
     intent: str
         Resolved selected intent system prompt. Defaults to empty text.
     conditional: ConditionalPrompts
-        Effective project settings merged with intent overrides.
+        Effective project system settings merged with intent overrides.
+    conditional_answer_guidance: ConditionalPrompts
+        Effective project-owned final-answer guidance settings.
 
     """
 
     project: str = ""
     intent: str = ""
     conditional: ConditionalPrompts = ()
+    conditional_answer_guidance: ConditionalPrompts = ()
 
     def active(
         self, *, source_count: int | None = None,
@@ -170,6 +217,57 @@ class InstructionContext:
 
         """
 
+        return self._active(self.conditional, source_count,
+                            incomplete_coverage)
+
+    def active_guidance(
+        self, *, source_count: int | None = None,
+        incomplete_coverage: bool = False,
+    ) -> tuple[tuple[str, str], ...]:
+        """Resolve final-answer guidance from the same call-local facts.
+
+        Text belongs solely to project configuration.
+
+        Parameters
+        ----------
+        source_count: int | None, optional
+            Distinct citable physical sources; None opts out.
+        incomplete_coverage: bool, optional
+            Whether original-document coverage is incomplete or unknown.
+
+        Returns
+        -------
+        tuple[tuple[str, str], ...]
+            Active guidance names and text in registry order.
+
+        """
+
+        return self._active(self.conditional_answer_guidance, source_count,
+                            incomplete_coverage)
+
+    @staticmethod
+    def _active(
+        settings: ConditionalPrompts, source_count: int | None,
+        incomplete_coverage: bool,
+    ) -> tuple[tuple[str, str], ...]:
+        """Resolve a validated instruction channel in registry order.
+
+        Parameters
+        ----------
+        settings: ConditionalPrompts
+            Effective named settings for the requested channel.
+        source_count: int | None
+            Distinct citable physical sources; None opts out.
+        incomplete_coverage: bool
+            Whether original-document coverage is incomplete or unknown.
+
+        Returns
+        -------
+        tuple[tuple[str, str], ...]
+            Active names and resolved text.
+
+        """
+
         if source_count is None:
             return ()
         facts = {
@@ -178,7 +276,7 @@ class InstructionContext:
             "multiple_sources": source_count > 1,
             "incomplete_coverage": incomplete_coverage,
         }
-        configured = dict(self.conditional)
+        configured = dict(settings)
         return tuple(
             (name, default if configured[name] is True else configured[name])
             for name, default in CONDITIONAL_PROMPTS.items()

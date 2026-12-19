@@ -254,7 +254,10 @@ restored user and assistant messages, excluding the system prompt and
 skipped incomplete turns. Its history instruction is present only when
 these messages are restored. Existing LLM input events retain actual token
 counts and, only in content-enabled traces, the complete composed messages. No transcript or checkpoint format
-changes are required.
+changes are required. Direct generation also records
+`conditional_answer_guidance` (active names only, in registry order).
+The editable wording is available from the project-type configuration and
+is not duplicated in this event.
 
 ### Project-type metadata
 

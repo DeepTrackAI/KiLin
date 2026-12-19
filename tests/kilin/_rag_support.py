@@ -255,6 +255,7 @@ def _type_config(
         ),
         system_prompt="Project instruction",
         conditional_prompts=(),
+        conditional_answer_guidance=(),
         code_graph=True,
         answer_guidance=guidance,
         suggestions=(),

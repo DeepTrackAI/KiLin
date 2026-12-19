@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "schema_version": 2,
   "source_organization": {
     "roles": [
@@ -55,6 +55,12 @@
     "evidence_unavailable": true,
     "multiple_sources": true,
     "incomplete_coverage": true
+  },
+  "conditional_answer_guidance": {
+    "evidence_available": "Place each citation immediately after its supporting claim, not in a list at the end of the answer.",
+    "evidence_unavailable": "Current project evidence: none. Explicitly label any permitted general knowledge or speculation as such.",
+    "multiple_sources": "Cite the evidence for each physical source separately when comparing them.",
+    "incomplete_coverage": "Limit documentary conclusions to the examined material."
   },
   "answer_guidance": "Follow the requested length or format. Otherwise keep the answer concise (about 150-300 words), or provide more detail when requested. Prioritize the main points without repetition and finish with a complete sentence.",
   "capabilities": {
@@ -523,6 +529,12 @@
     },
     "small_talk": {
       "conditional_prompts": {
+        "evidence_available": false,
+        "evidence_unavailable": false,
+        "multiple_sources": false,
+        "incomplete_coverage": false
+      },
+      "conditional_answer_guidance": {
         "evidence_available": false,
         "evidence_unavailable": false,
         "multiple_sources": false,

@@ -527,7 +527,19 @@ mapping, source authorization and validation still apply. In ordinary
 answer prompts, a configured condition replaces its legacy generic
 citation-placement or coverage wording, even if explicitly disabled;
 unconfigured names retain the earlier wording for custom-type
-compatibility.
+compatibility. A separate `conditional_answer_guidance` map in project
+and intent definitions supplies optional project-owned text near the
+final direct answering request. It uses the same evidence facts and name
+order as the system conditions, with independent per-name inheritance.
+Only text or false is permitted; absent settings add nothing. RAG passes
+the resolved text to the prompt formatter and does not choose its
+wording. Tool-owned final prompts retain their existing contract.
+
+The brainstorming project types use neutral global answer guidance and
+intent-specific guidance for generating ideas, refining a selected idea,
+checking evidence, and exploring research context. This prevents a default
+request for divergent alternatives from leaking into follow-up evaluation.
+Existing saved overrides retain their precedence.
 
 The existing formatted-message token accounting includes the composed
 system prompt, including conditional text and the history instruction.
