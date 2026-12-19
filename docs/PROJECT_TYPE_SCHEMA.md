@@ -278,9 +278,9 @@ An omitted intent name inherits the matching project setting, while false
 explicitly disables it. Local saved overrides and Restore defaults work as
 for other project settings.
 
-For example, a project definition can declare:
+For example, this fragment belongs at the root of a complete type:
 
-```json
+```text
 {
   "conditional_answer_guidance": {
     "evidence_available": "Cite the supporting passage after each claim.",
