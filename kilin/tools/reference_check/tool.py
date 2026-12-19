@@ -161,8 +161,6 @@ from kilin.tools import (
 from kilin.tools._shared.references import (
     ReferenceEntry,
     ReferenceList,
-    numbered_reference_entries,
-    reference_body,
     reference_lists,
 )
 from kilin.tools._shared.sentences import Sentence, split_sentences
@@ -648,6 +646,7 @@ def check_references(
     bibliography_files: Mapping[Path, Path | bytes] | None = None,
     selected_bibliographies: tuple[Path, ...] | None = None,
     cached_pdf: SourceFile | None = None,
+    selected_list: ReferenceList | None = None,
 ) -> ReferenceReport:
     """Check one paper's references against the project's files.
 
@@ -677,6 +676,9 @@ def check_references(
 
     cached_pdf: SourceFile | None, optional
         Accepted indexed PDF text and page metadata. Defaults to None.
+    selected_list: ReferenceList | None, optional
+        The exact list already selected from the current indexed passages.
+        If absent, resolve the list and its citing passages together.
 
     Returns
     -------
@@ -698,20 +700,24 @@ def check_references(
         if paper.suffix.lower() == ".tex"
         else None
     )
-    entries = (
-        latex.entries
-        if latex is not None
-        else tuple(
-            numbered_reference_entries(
-                passages,
-                _config.REFERENCE_LAYOUT,
-                file,
-                accept_short=linkable_entry,
-                which=which,
-                cached_pdf=cached_pdf,
-            )
+    if latex is None and selected_list is None:
+        lists = reference_lists(
+            passages, _config.REFERENCE_LAYOUT, file,
+            accept_short=linkable_entry, cached_pdf=cached_pdf,
         )
-    )
+        if which < 0:
+            try:
+                selected_list = lists[which]
+            except IndexError:
+                pass
+        else:
+            selected_list = next(
+                (item for item in lists if item.index == which), None,
+            )
+    entries = (latex.entries if latex is not None else
+               selected_list.entries if selected_list is not None else ())
+    body = (latex.body if latex is not None else
+            selected_list.body if selected_list is not None else ())
     matches = settle_duplicates(
         [
             match_reference(
@@ -732,10 +738,9 @@ def check_references(
     superscripts = (
         superscript_runs(file, _config.CITATION_RULES)
         if file is not None and paper.suffix.lower() == ".pdf"
-        and not recognized
+        and not recognized and body
         else None
     )
-    body = latex.body if latex is not None else reference_body(passages, which)
     scan = find_citations(
         body,
         max((entry.number for entry in entries), default=0),
@@ -748,6 +753,14 @@ def check_references(
             else ()
         ),
     )
+
+    source_note = latex.note if latex is not None else ""
+    if latex is None and entries and not body:
+        source_note = (
+            "No reliably isolated indexed citing text for this list; "
+            "citations and claims were not assessed."
+        )
+        scan = replace(scan, uncited=())
 
     cited_by: dict[int, list[Sentence]] = defaultdict(list)
     for citation in scan.citations:
@@ -776,7 +789,7 @@ def check_references(
         before=before,
         after=after,
         links=links,
-        source_note=latex.note if latex is not None else "",
+        source_note=source_note,
     )
 
 
@@ -1064,8 +1077,8 @@ def chat_answer(
         return f"I found no references in {name}. {report.source_note}", ()
     if not report.entries:
         return (
-            f"I found no reference list in {name}: no “References” (or "
-            "“Bibliography”) heading followed by entries.",
+            f"I found no reference list in {name} that could be reliably "
+            "identified in the indexed text.",
             (),
         )
 
@@ -1233,6 +1246,9 @@ def run(
         bibliography_files=bibliography_files, cached_pdf=cached_pdf,
         selected_bibliographies=tuple(p for p in selected
                                       if is_bibliography(p)),
+        selected_list=next(
+            (item for item in lists if item.index == which), None,
+        ),
     )
     if list_note:
         report = replace(report, list_note=list_note)

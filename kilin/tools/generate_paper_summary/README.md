@@ -99,8 +99,12 @@ extractor in `kilin/tools/_shared/references.py`. This tool owns the
 thresholds: the first five keys below are passed to it as
 `REFERENCE_LAYOUT`, so other tools using the extractor keep their own
 values. The tool passes the paper's file, so a PDF's reference list is
-read again in column order (two-column lists are otherwise interleaved)
-and the lines that indexed passages overlap on are read once. `DEFAULT_REFERENCE_ITEMS` and `COMMON_WORDS` are used only by this
+read again in column order when that layout corresponds to the indexed
+bibliography and physical page content (two-column lists are otherwise
+interleaved). An unmatched extraction never supplies an unindexed list.
+Heading-free lists require recognizable bibliography structure and bounds;
+following prose and captions are not reference entries. The lines that
+indexed passages overlap on are read once. `DEFAULT_REFERENCE_ITEMS` and `COMMON_WORDS` are used only by this
 tool, when choosing entries for a report.
 
 | Key | Default | Meaning and validation |
