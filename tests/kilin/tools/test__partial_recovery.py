@@ -51,7 +51,7 @@ def _context(replies):
     """Construct the common plain-callable services for tool tests."""
 
     return SimpleNamespace(
-        instruct=lambda system: system,
+        instruct=lambda system, **kwargs: system,
         ask_model=Mock(side_effect=replies), progress=Mock(), done=Mock(),
         trace=SimpleNamespace(emit=Mock(), include_content=True),
         trace_turn_id="test", model_id="fake", confirm=None,

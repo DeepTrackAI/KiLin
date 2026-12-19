@@ -76,3 +76,8 @@ Only the shared internal-call adapter owns the one nonthinking retry.
 Cited reading notes and the final answer opt into project and intent
 instructions; term selection and evidence sufficiency checks remain
 isolated.
+
+Only final prose opts into conditional instructions, counting physical
+sources represented by the actual ranked passages or validated cited notes. Indexed excerpts
+and notes cannot establish exhaustive coverage of the originals.
+Technical citation instructions and validation remain unchanged.

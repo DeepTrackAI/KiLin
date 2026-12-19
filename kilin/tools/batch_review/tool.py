@@ -263,7 +263,7 @@ def answer_prompt(
         "You answer questions for KíLín from notes taken while reading a "
         "selected document and permitted related sources. Distinguish their "
         "physical origins. Use only the notes, and cite passage numbers "
-        "exactly as the notes give them, like [12]."
+        "only as the notes give them. If none are given, do not cite."
     )
     blocks = "\n\n".join(
         f"Part {part}:\n" + ("\n".join(lines) if lines else NOTHING)
@@ -276,7 +276,7 @@ Notes from reading {parts} parts of {name}:
 {blocks}
 
 Answer the question from these notes. If they do not settle it, say what
-the document does say."""
+the examined material does say."""
     if guidance:
         user += f"\n\n{guidance}"
     return system, user
@@ -507,7 +507,13 @@ def run(
             "notes; do not infer absence from missing notes."
         )
     reading.validate()
-    answer = context.write(context.instruct(system), prompt, None)
+    cited = inspect_citations(
+        "\n".join(line for _, lines in notes for line in lines), len(passages),
+    ).valid
+    paths = {passages[i].path for i in read if i + 1 in cited}
+    answer = context.write(context.instruct(
+        system, source_count=len(paths), incomplete_coverage=True,
+    ), prompt, None)
     reading.validate()
     citation_report = inspect_citations(answer, len(passages))
     invalid = sorted(set(citation_report.invalid_numbers) | (

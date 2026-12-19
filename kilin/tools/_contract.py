@@ -557,7 +557,10 @@ class ToolContext:
     )
     instructions: InstructionContext = InstructionContext()
 
-    def instruct(self, system: str) -> str:
+    def instruct(
+        self, system: str, *, source_count: int | None = None,
+        incomplete_coverage: bool = False,
+    ) -> str:
         """Opt a substantive model call into behavioral instructions.
 
         Compose before any operation-owned prompt-size checks. Use the
@@ -568,6 +571,11 @@ class ToolContext:
         ----------
         system: str
             Nonempty operation-specific system prompt.
+        source_count: int | None, optional
+            Distinct physical sources actually citable in this call. None
+            leaves conditional instructions off; zero means unavailable.
+        incomplete_coverage: bool, optional
+            Incomplete or unestablished original-document coverage.
 
         Returns
         -------
@@ -584,7 +592,10 @@ class ToolContext:
 
         if not isinstance(system, str) or not system.strip():
             raise ValueError("Tool system prompt must be nonempty.")
-        composed = self.instructions.compose(system)
+        facts = dict(source_count=source_count,
+                     incomplete_coverage=incomplete_coverage)
+        active = self.instructions.active(**facts)
+        composed = self.instructions.compose(system, **facts)
         self.trace.emit(
             "tool.instructions.prepared",
             component="tool",
@@ -592,6 +603,9 @@ class ToolContext:
                 "project": bool(self.instructions.project.strip()),
                 "intent": bool(self.instructions.intent.strip()),
                 "added_characters": len(composed) - len(system),
+                "conditional_prompts": [name for name, _ in active],
+                "conditional_source_count": source_count,
+                "conditional_incomplete_coverage": incomplete_coverage,
             },
             turn_id=self.trace_turn_id,
         )

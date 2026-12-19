@@ -271,8 +271,8 @@ def fact_prompt(
     material = "passages" if quick else "notes"
     system = (
         f"You answer a factual question for KíLín from {material} about "
-        "documents. Use only them, cite passage numbers exactly as given, "
-        "like [12], and never guess a number or name they do not state. "
+        "documents. Use only them, cite only passage numbers actually "
+        "supplied, and never guess a number or name they do not state. "
         "Citation numbers are not page or cell numbers; use only explicit "
         "source coordinates."
     )
@@ -286,11 +286,13 @@ def fact_prompt(
 
 Answer only what the question asks, directly. The {material} often repeat
 the same fact from different parts of a document: state each fact once and
-cite every passage that supports it together, like [6, 64]. Leave out
-details the question does not ask for. When it asks for a list, include
-every distinct item once. With several documents, give the answer for each
-document, and say plainly when a document does not state it. Follow any
-length or format the question asks for.\
+group the citation numbers of every supporting passage together, separated
+by commas. If there are no cited notes or numbered passages, give no passage
+numbers. Leave out details the question does not ask for. When it asks for a
+list, include every distinct item once. With several documents, give the answer
+for each
+document, and say plainly when the examined material does not state it.
+Follow any length or format the question asks for.\
 {f" {guidance}" if guidance else ""}
 
 Question: {question}"""
@@ -560,7 +562,21 @@ def run(
     if unavailable:
         prompt += ("\n\nSome selected files have no indexed text. "
                    "Do not infer facts or absence from those files.")
-    answer = context.write(context.instruct(system), prompt, None)
+    # Final notes may omit even successfully read passages. In the ranked
+    # quick path, raw numbered passages rather than notes are supplied.
+    if choice == PLAN_CHOICE_QUICK and not terms:
+        cited = set(numbering)
+    else:
+        cited = inspect_citations(
+            "\n".join(line for _, lines in material for line in lines),
+            len(numbering),
+        ).valid
+    given_set = set(given)
+    paths = {passages[numbering[number]].path for number in cited
+             if numbering[number] in given_set}
+    answer = context.write(context.instruct(
+        system, source_count=len(paths), incomplete_coverage=True,
+    ), prompt, None)
     sources.validate()
     number_of = {index: number for number, index in numbering.items()}
     answer, quotes = quote_citations(

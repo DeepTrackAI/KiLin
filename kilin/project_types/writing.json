@@ -1,5 +1,5 @@
 {
-  "version": "0.1.1",
+  "version": "0.2.0",
   "schema_version": 2,
   "source_organization": {
     "roles": [
@@ -53,6 +53,12 @@
   "max_file_bytes": 20971520,
   "retrieval_instruction": "Retrieve relevant scientific or technical material when the user asks to draft from project sources, research a topic, or verify a manuscript claim.",
   "system_prompt": "Assist with scientific and technical writing. Follow the user's requested language, format, and level of detail. Preserve scientific meaning, equations, LaTeX commands, labels, and existing bibliography keys when editing supplied text, unless the user explicitly requests changes. Do not invent research findings, bibliographic references, or technical details. Distinguish manuscript text from research evidence: numbered KíLín evidence labels are not manuscript citation keys. Ask for missing essential information or clearly flag it rather than fabricate it.",
+  "conditional_prompts": {
+    "evidence_available": true,
+    "evidence_unavailable": true,
+    "multiple_sources": true,
+    "incomplete_coverage": true
+  },
   "answer_guidance": "For ordinary drafting or editing, provide the requested text without an unnecessary preamble. For source-grounded drafting, give a clean manuscript draft followed by separate evidence notes. For research or verification, give a clear evidence-based answer. Respect any requested length or format.",
   "capabilities": {
     "code_graph": "auto",
@@ -182,6 +188,12 @@
       }
     },
     "writing": {
+      "conditional_prompts": {
+        "evidence_available": false,
+        "evidence_unavailable": false,
+        "multiple_sources": false,
+        "incomplete_coverage": false
+      },
       "description": "Draft, outline, rewrite, edit, polish, shorten, expand, translate, or improve manuscript text using facts and text already provided by the user or recent conversation, without project retrieval. Examples: \"rewrite this abstract\", \"improve the introduction\", \"draft a conclusion from these notes\", \"make this paragraph clearer\". Use grounded_writing when creating or substantively expanding scientific text requires new factual information from project sources; use research or verification for questions or claim checks that do not ask for a draft.",
       "cues": [
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:rewrite|revise|edit|polish|proofread|rephrase|shorten|expand|tighten)\\s+(?:this|the|my|our|following)\\b",

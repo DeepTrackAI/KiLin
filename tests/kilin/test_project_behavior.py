@@ -100,6 +100,59 @@ class TestProjectBehavior(ProjectBehaviorFixture):
                          values["global"]["defaults"])
         self.assertEqual(len(values["intents"]), len(base.intents))
 
+    def test_conditional_defaults_customization_inheritance_and_reset(self):
+        from kilin._instructions import CONDITIONAL_PROMPTS
+
+        defaults = project_behavior_settings(self.first)
+        self.assertEqual(defaults["conditional_prompt_defaults"],
+                         dict(CONDITIONAL_PROMPTS))
+        global_settings = defaults["global"]["values"]["conditional_prompts"]
+        self.assertTrue(all(global_settings.values()))
+        self.save_global(conditional_prompts={
+            **global_settings, "evidence_available": "Project citation style.",
+        })
+        self.save_intent("question_answering", conditional_prompts={
+            "evidence_available": "Intent citation style.",
+            "multiple_sources": False,
+        })
+        config = effective_project_type(self.first)
+        self.assertEqual(
+            dict(config.conditional_prompts)["evidence_available"],
+            "Project citation style.",
+        )
+        intent = config.intents["question_answering"]
+        self.assertEqual(dict(intent.conditional_prompts), {
+            "evidence_available": "Intent citation style.",
+            "multiple_sources": False,
+        })
+        self.assertEqual(effective_project_type(self.second),
+                         project_type("literature"))
+        # Removing the packaged small-talk override genuinely inherits;
+        # restoring it returns to the packaged disabled setting.
+        self.save_intent("small_talk", conditional_prompts={})
+        actual = effective_project_type(self.first)
+        self.assertEqual(actual.intents["small_talk"].conditional_prompts, ())
+        payload = project_behavior_settings(self.first)
+        for name in ("small_talk", "question_answering"):
+            record = next(i for i in payload["intents"] if i["id"] == name)
+            payload = save_project_behavior(
+                self.first, "intent", record["defaults"], intent_id=name,
+                expected_revision=payload["revision"],
+            )
+        save_project_behavior(
+            self.first, "global", payload["global"]["defaults"],
+            expected_revision=payload["revision"],
+        )
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+        for value in ({"bad": True}, {"evidence_available": " "},
+                      {"evidence_available": {"$delete": True}}, None):
+            before = (self.first / PROJECT_BEHAVIOR_FILE).read_bytes()
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.save_global(conditional_prompts=value)
+            self.assertEqual((self.first / PROJECT_BEHAVIOR_FILE).read_bytes(),
+                             before)
+
     def test_writing_default_inherits_unless_project_overrides(self):
         """Keep an explicit project-local writing preference authoritative.
 

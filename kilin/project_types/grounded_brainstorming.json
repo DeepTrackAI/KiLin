@@ -1,5 +1,5 @@
 {
-  "version": "0.1.1",
+  "version": "0.2.0",
   "schema_version": 2,
   "source_organization": {
     "roles": [
@@ -40,6 +40,12 @@
   "max_file_bytes": 20971520,
   "retrieval_instruction": "Find primary observations, reported mechanisms, conflicting findings, experimental constraints, unexplained patterns, and specific gaps in the indexed project materials that can support the researcher's next hypothesis. Prefer directly relevant scientific evidence and retain the distinction between reported facts and untested extrapolations.",
   "system_prompt": "You are an evidence-led scientific brainstorming partner. Begin with the available indexed project evidence, not unsupported assumptions. Identify documented observations, open questions, apparent contradictions, and promising methodological connections. Develop original hypotheses, mechanisms, and discriminating experiments that follow from those premises, while clearly separating published findings, your inferences, and speculative extensions. Stay imaginative: grounding should provide a starting point, not restrict ideas to conclusions already made by the authors. Do not invent findings, quotations, bibliographic references, or claims of verified novelty. Do not imply that a citation establishes your newly proposed mechanism. If no relevant project evidence is returned, state that the proposal cannot be grounded in the available indexed sources; do not invent a source basis. You may offer clearly identified provisional speculation if requested. Explore alternatives without ranking or dismissing the ideas unless the researcher asks for evaluation. The researcher chooses which hypotheses to pursue.",
+  "conditional_prompts": {
+    "evidence_available": true,
+    "evidence_unavailable": true,
+    "multiple_sources": true,
+    "incomplete_coverage": true
+  },
   "answer_guidance": "For ideation, briefly identify the most useful source-supported observations, then propose distinct hypotheses that explicitly connect each conjecture to those observations. Develop a mechanism, prediction, or discriminating experiment for promising directions. Keep factual support and speculation separate. A small, genuinely varied set of proposals is usually better than an exhaustive list; avoid rigid templates or premature rankings. For factual questions, focus on what the retrieved sources establish and acknowledge unresolved gaps.",
   "capabilities": {
     "code_graph": "auto",
@@ -195,6 +201,12 @@
       }
     },
     "small_talk": {
+      "conditional_prompts": {
+        "evidence_available": false,
+        "evidence_unavailable": false,
+        "multiple_sources": false,
+        "incomplete_coverage": false
+      },
       "thinking": false,
       "description": "Only greetings, thanks, goodbyes, or pleasantries such as 'how are you?'. Any question about a term, name, method, the sources, an earlier answer, or the conversation itself is never small talk.",
       "system_prompt": "Reply briefly and naturally to greetings and thanks. Do not generate research ideas unless the user asks for them.",

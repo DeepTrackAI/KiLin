@@ -111,6 +111,27 @@ reading permissions for each intent. These controls use the core's validated
 editors and revision checks; the GUI does not own memory persistence.
 See [Conversation memory](conversation_memory.md) for their contracts.
 
+### Conditional instructions
+
+In Settings → Intents, expand **Conditional instructions** in the project
+or individual intent editor. For each of the four registered conditions,
+choose the framework default, Disabled, or Custom text. An unset
+project-level value is not configured; an unset intent value inherits
+the project's setting. Restore the editor's defaults to discard its
+project-local differences.
+
+These are ordinary sparse overrides under `global.conditional_prompts`
+and `intents.<id>.conditional_prompts` in the same behavior file. Saving
+uses the existing validation and revision checks. The core editor
+payload supplies `conditional_prompt_defaults`, mapping the condition
+names to framework default text; the editor's `values` and `defaults`
+include the configured map. Changes apply to the next answer without
+model reload, reindexing or rewriting prior turns. See the
+[project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions)
+for the values and exact activation rules. A disabled conditional
+instruction does not change core evidence authorization or citation
+validation, or remove a tool's required technical output format.
+
 ### Source-organization declarations and intent policies
 
 A project type may declare its role vocabulary, default role, relation types

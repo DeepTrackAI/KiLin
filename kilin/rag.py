@@ -2307,7 +2307,9 @@ class RAGSession:
                     decision = replace(decision, intent=fallback.intent_id)
                     intent = fallback
             instructions = InstructionContext(
-                config.system_prompt, intent.system_prompt
+                config.system_prompt, intent.system_prompt,
+                tuple(dict((*config.conditional_prompts,
+                            *intent.conditional_prompts)).items()),
             )
             # Retain this turn's historical intent semantics across edits.
             effective["intent_history_policy"] = intent.history_policy
@@ -3247,7 +3249,23 @@ class RAGSession:
                 if token_callback is not None and not result.streamed:
                     stream_token(answer)
             else:
-                system_prompt = instructions.compose()
+                # Citation IDs belong only to the material actually sent,
+                # after source authorization, selection and renumbering.
+                source_count = len({item.path for item in evidence})
+                incomplete_coverage = mode in (
+                    RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_REUSE,
+                    RETRIEVAL_MODE_DOCUMENT,
+                )
+                # All these paths work from indexed text. Even full indexed
+                # coverage cannot certify the original document's content.
+                active = instructions.active(
+                    source_count=source_count,
+                    incomplete_coverage=incomplete_coverage,
+                )
+                system_prompt = instructions.compose(
+                    source_count=source_count,
+                    incomplete_coverage=incomplete_coverage,
+                )
                 if history_ids and evidence:
                     system_prompt += (
                         "\n\nEarlier assistant messages are conversational "
@@ -3279,6 +3297,9 @@ class RAGSession:
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
                     allow_implicit_documents=not intent.prefer_source_code,
+                    conditional_guidance=frozenset(
+                        name for name, _ in instructions.conditional
+                    ),
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
                 trace.emit(
@@ -3294,6 +3315,9 @@ class RAGSession:
                         "retrieval_strategy": intent.retrieval_strategy,
                         "evidence_count": len(evidence),
                         "source_evidence_count": len(evidence),
+                        "conditional_prompts": [name for name, _ in active],
+                        "conditional_source_count": source_count,
+                        "conditional_incomplete_coverage": incomplete_coverage,
                         "memory_hit_count": len(memory_hits),
                         "memory_token_estimate": estimate_tokens(
                             render_memory_hits(memory_hits)
@@ -9648,6 +9672,7 @@ def _answer_prompt(
     memory_recall_checked: bool = False,
     groups: Sequence[SourceGroupCoverage] = (),
     allow_implicit_documents: bool = True,
+    conditional_guidance: frozenset[str] = frozenset(),
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -9673,6 +9698,10 @@ def _answer_prompt(
     allow_implicit_documents: bool, optional
         Assume documents for otherwise unresolved plural pronouns.
         Defaults to ``True``; disabled for source-code-oriented intents.
+    conditional_guidance: frozenset[str], optional
+        Configured condition names (including disabled ones). Replace
+        legacy citation placement and bounded-coverage wording only for
+        the named configurable behaviors, retaining the technical rules.
 
     Returns
     -------
@@ -9752,11 +9781,17 @@ def _answer_prompt(
         "An alternative name match is not proof of identity: attribute it to "
         "its actual source and do not equate differently qualified symbols "
         "without supporting evidence. "
-        "The evidence is a search selection, not the whole documents: when "
-        "it does not state something, say the evidence does not state it, "
-        "not that the documents do not. "
-        "Answer using the evidence above. Put [1], [2], and so on immediately "
-        "after the claims they support. Cite only the evidence numbers "
+        + ("" if "incomplete_coverage" in conditional_guidance else (
+            "The evidence is a search selection, not the whole documents: "
+            "when it does not state something, say the evidence does not "
+            "state it, not that the documents do not. "
+        ))
+        + "Answer using the evidence above. "
+        + ("" if "evidence_available" in conditional_guidance else (
+            "Put [1], [2], and so on immediately after the claims they "
+            "support. "
+        ))
+        + "Cite only the evidence numbers "
         f"{cited}: numbers in brackets inside the evidence text are the "
         "documents' own references, not evidence. "
         "Citation numbers are not PDF page or notebook cell numbers. Use "

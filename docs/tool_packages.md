@@ -202,6 +202,27 @@ answer guidance, generation settings, parsers, or evidence checks. Compose
 only once per system prompt, before any operation-owned prompt-size check or
 actual prompt-work accounting. No additional inference is required.
 
+For final evidence-based prose, tools may also opt into configured
+conditional instructions using call-local facts:
+
+~~~python
+system = context.instruct(
+    system,
+    source_count=len(citable_source_paths),
+    incomplete_coverage=True,
+)
+answer = context.write(system, prompt, None)
+~~~
+
+Count distinct physical paths actually represented by citable material
+in the final prompt, not all selected files or conversation turns.
+`source_count=0` means no citable sources; omitting it (the default)
+means conditional instructions are not applied. Report incomplete or
+unestablished original-document coverage explicitly. Do not opt
+structured intermediate outputs into final-answer citation prose merely
+because they refer to evidence. See the
+[conditional instructions schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
+
 Use this for analytical reading and notes, synthesis, report prose (including
 headlines and repairs), source explanations, and writing suggestions.
 Leave routing, term/document selection, evidence sufficiency, literal

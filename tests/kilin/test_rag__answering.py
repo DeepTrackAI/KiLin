@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import answering, rag
+from kilin._instructions import CONDITIONAL_PROMPTS
 from kilin.llm._backends import BackendResult
 from kilin.answering import RouteDecision
 from kilin.plugins import list_tools
@@ -139,13 +140,12 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
     def test_citations_are_requested_only_with_evidence(self) -> None:
         """A turn that retrieves nothing is not asked for "[1]" (#190).
 
-        The evidence prompt is the only place that asks for citation
-        numbers. The instructions of the bundled types, which reach every
-        turn, ask for none, so a search that finds nothing sends no order
-        to cite; with evidence, the evidence prompt asks for them.
+        The system instruction asks for claim-local citations only when
+        citable evidence reaches this answer. Technical numbering remains
+        in the evidence prompt. No-evidence turns request no citation IDs.
         """
 
-        order = "Put [1], [2], and so on"
+        order = CONDITIONAL_PROMPTS["evidence_available"]
         for type_id in BUNDLED_TYPES:
             config = project_type(type_id)
             searching = [
@@ -177,9 +177,91 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                     system = history.call_args_list[0].args[0][0]["content"]
                     prompt = session.chat_session.reply.call_args.args[0]
                     self.assertIsNone(re.search(r"\[\d+\]", system))
-                    self.assertEqual(order in prompt, bool(evidence))
+                    self.assertEqual(order in system, bool(evidence))
+                    self.assertEqual(
+                        "Cite only the evidence numbers" in prompt,
+                        bool(evidence),
+                    )
+                    self.assertNotIn("Put [1], [2], and so on", prompt)
+                    self.assertEqual(
+                        CONDITIONAL_PROMPTS["evidence_unavailable"] in system,
+                        not evidence,
+                    )
                     if not evidence:
                         self.assertIsNone(re.search(r"\[\d+\]", prompt))
+
+    def test_conditional_resolution_uses_final_sources_and_overrides(self):
+        for evidence, count in (
+            ((), 0), ((_evidence(),), 1),
+            ((_evidence(), _evidence(2, start=10)), 1),
+            ((_evidence(), _evidence(2, path="src/b.py")), 2),
+        ):
+            with self.subTest(count=count, evidence=len(evidence)):
+                session = _session()
+                session.trace = MagicMock()
+                intent = replace(_intent(), conditional_prompts=(
+                    ("evidence_available", "Intent citation marker."),
+                    ("multiple_sources", False),
+                ))
+                config = _type_config(intent)
+                config.conditional_prompts = (
+                    ("evidence_available", "Project citation marker."),
+                    ("evidence_unavailable", "No evidence marker."),
+                    ("multiple_sources", "Multi-source marker."),
+                    ("incomplete_coverage", "Partial coverage marker."),
+                )
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = evidence
+                    session.ask("What do the notes say?", use_router=False)
+                system = session.chat_session.restore_history.call_args.args[0]
+                system = system[0]["content"]
+                self.assertEqual("Intent citation marker." in system,
+                                 count > 0)
+                self.assertEqual("No evidence marker." in system, count == 0)
+                self.assertNotIn("Project citation marker.", system)
+                self.assertNotIn("Multi-source marker.", system)
+                self.assertIn("Partial coverage marker.", system)
+                event, = [c.kwargs["data"] for c in
+                          session.trace.emit.call_args_list
+                          if c.args[0] == "generation.input.prepared"]
+                self.assertEqual(event["conditional_source_count"], count)
+                self.assertEqual(event["conditional_prompts"], [
+                    "evidence_available" if count else "evidence_unavailable",
+                    "incomplete_coverage",
+                ])
+                self.assertNotIn("marker", repr(event))
+                session.chat_session.reply.assert_called_once()
+
+    def test_conditions_distinguish_reuse_and_history_only(self):
+        for mode, expected in (
+            (RETRIEVAL_MODE_REUSE, "evidence_available"),
+            (RETRIEVAL_MODE_NONE, "evidence_unavailable"),
+        ):
+            with self.subTest(mode=mode):
+                session = _session()
+                session.turns = [_turn(evidence=(_evidence(8),))]
+                intent = replace(_intent(mode), conditional_prompts=(
+                    ("evidence_available", True),
+                    ("evidence_unavailable", True),
+                    ("multiple_sources", True),
+                ))
+                decision = RouteDecision(intent.intent_id, False,
+                                         related_turn_ids=(1,))
+                with _answer_patches(session, intent, decision) as mocks:
+                    session.ask("Follow up", use_router=False)
+                messages = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )
+                system = messages[0]["content"]
+                self.assertIn(CONDITIONAL_PROMPTS[expected], system)
+                self.assertNotIn("[8]", str(messages))
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertEqual("[1]" in prompt, mode == RETRIEVAL_MODE_REUSE)
+                self.assertNotIn("[8]", prompt)
+                mocks.retrieve.assert_not_called()
 
     def test_bundled_instructions_print_no_citation_numbers(self) -> None:
         """No type or answering-intent instruction shows "[1]" (#190)."""

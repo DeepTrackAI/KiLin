@@ -34,7 +34,7 @@ class TestRemainingSourceConsumers(unittest.TestCase):
         self.bib = Path("refs.bib")
         self.missing = Path("unread.pdf")
         self.context = SimpleNamespace(
-            instruct=lambda system: system,
+            instruct=lambda system, **kwargs: system,
             chunks=[
                 chunk("parent", "The method uses a unique marker.",
                       path=self.parent.as_posix()),

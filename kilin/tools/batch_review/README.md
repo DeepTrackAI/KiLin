@@ -90,3 +90,8 @@ missing and completed members.
 Both intermediate cited notes and final synthesis opt into the effective
 project and intent instructions. Document and term selection remain
 isolated.
+
+Only final prose opts into conditional instructions, counting physical
+sources represented by validated cited notes from completed reads. Indexed excerpts
+and notes cannot establish exhaustive coverage of the originals.
+Technical citation instructions and validation remain unchanged.

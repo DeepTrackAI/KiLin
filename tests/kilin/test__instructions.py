@@ -16,7 +16,9 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 from kilin import rag
-from kilin._instructions import InstructionContext
+from kilin._instructions import (
+    CONDITIONAL_PROMPTS, InstructionContext, parse_conditional_prompts,
+)
 from kilin.answering import RouteDecision
 from kilin.llm._backends import BackendResult
 from kilin.project_type import RETRIEVAL_MODE_NONE
@@ -42,6 +44,51 @@ class TestInstructionComposition(unittest.TestCase):
         self.assertEqual(InstructionContext().compose(), "")
         with self.assertRaises(FrozenInstanceError):
             instructions.project = "Other"
+
+    def test_conditions_order_customization_and_call_isolation(self):
+        settings = parse_conditional_prompts({
+            "incomplete_coverage": True,
+            "multiple_sources": "Attribute each source.",
+            "evidence_unavailable": "No evidence marker.",
+            "evidence_available": "Cite marker.",
+        }, "test")
+        context = InstructionContext("Project", "Intent", settings)
+        self.assertEqual(context.active(), ())
+        self.assertEqual(context.active(source_count=0), (
+            ("evidence_unavailable", "No evidence marker."),
+        ))
+        self.assertEqual(context.active(source_count=1), (
+            ("evidence_available", "Cite marker."),
+        ))
+        self.assertEqual(context.active(
+            source_count=2, incomplete_coverage=True,
+        ), (
+            ("evidence_available", "Cite marker."),
+            ("multiple_sources", "Attribute each source."),
+            ("incomplete_coverage",
+             CONDITIONAL_PROMPTS["incomplete_coverage"]),
+        ))
+        system = context.compose("Return prose.", source_count=2)
+        self.assertTrue(system.startswith(
+            "Project\n\nIntent\n\nCite marker.\n\nAttribute each source."
+        ))
+        self.assertTrue(system.endswith("Return prose."))
+        self.assertNotIn("No evidence marker.", system)
+        self.assertNotIn("Cite marker.", context.compose("Return JSON."))
+        disabled = InstructionContext(conditional=(
+            ("evidence_available", False),
+        ))
+        self.assertEqual(disabled.compose(source_count=1), "")
+
+    def test_reject_invalid_conditional_settings(self):
+        for value in (None, [], True, {"unknown": True},
+                      {"evidence_available": None},
+                      {"evidence_available": 1},
+                      {"evidence_available": "  "},
+                      {"evidence_available": {"enabled": True}}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_conditional_prompts(value, "test")
+        self.assertEqual(parse_conditional_prompts({}, "test"), ())
 
     def test_direct_answer_keeps_existing_system_prompt(self):
         session = _session()
@@ -135,8 +182,9 @@ class TestInstructionComposition(unittest.TestCase):
             """Exercise the actual side-call and tokenizer path."""
 
             context.ask_model("Local task", "Input", None)
-            answer = context.write(context.instruct("Local task"),
-                                   "Input", None)
+            answer = context.write(
+                context.instruct("Local task", source_count=1), "Input", None
+            )
             return ToolResult(answer, (), {"name": use.name})
 
         def invoke(instructions):
@@ -153,22 +201,31 @@ class TestInstructionComposition(unittest.TestCase):
             patch.object(runtime, "generate",
                          return_value=BackendResult("Answer")) as generate,
         ):
-            instructions = InstructionContext("Use neutral words.", "Facts.")
+            instructions = InstructionContext(
+                "Use neutral words.", "Facts.",
+                (("evidence_available", "Cite the actual evidence."),),
+            )
             invoke(instructions)
-            composed = instructions.compose("Local task")
+            composed = instructions.compose("Local task", source_count=1)
             expected = 100 - len((composed + " Input").split())
             self.assertEqual(
                 [c.args[1].max_new_tokens for c in generate.call_args_list],
                 [97, expected],
             )
-            generate.reset_mock()
-            with self.assertRaisesRegex(
-                ValueError, "filled the model context"
+            for oversized in (
+                InstructionContext("word " * 120),
+                InstructionContext(conditional=(
+                    ("evidence_available", "word " * 120),
+                )),
             ):
-                invoke(InstructionContext("word " * 120))
-            # The mechanical call fits; generation of the oversized
-            # substantive call is rejected without dropping instructions.
-            generate.assert_called_once()
+                with self.subTest(conditional=bool(oversized.conditional)):
+                    generate.reset_mock()
+                    with self.assertRaisesRegex(
+                        ValueError, "filled the model context"
+                    ):
+                        invoke(oversized)
+                    # Reject the oversized call without dropping text.
+                    generate.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -787,6 +787,39 @@ class TestProjectTypeLoading(ProjectTypeFixture):
 class TestProjectTypeFields(ProjectTypeFixture):
     """Check project-type field types, defaults, and boundaries."""
 
+    def test_conditional_prompts_parse_at_both_scopes(self):
+        raw = _type_data()
+        base = self._load("legacy_conditional", raw)
+        self.assertEqual(base.conditional_prompts, ())
+        self.assertEqual(base.intents["explain"].conditional_prompts, ())
+        raw["conditional_prompts"] = {
+            "evidence_available": "  Custom citation text.  ",
+            "evidence_unavailable": True,
+        }
+        raw["intents"]["explain"]["conditional_prompts"] = {
+            "evidence_available": False,
+        }
+        loaded = self._load("conditional", raw)
+        self.assertEqual(dict(loaded.conditional_prompts), {
+            "evidence_available": "Custom citation text.",
+            "evidence_unavailable": True,
+        })
+        self.assertEqual(dict(loaded.intents["explain"].conditional_prompts),
+                         {"evidence_available": False})
+        for index, value in enumerate((None, {"bad_name": True},
+                                       {"evidence_available": 0},
+                                       {"multiple_sources": " "})):
+            for intent in (False, True):
+                candidate = deepcopy(raw)
+                scope = (
+                    candidate["intents"]["explain"] if intent else candidate
+                )
+                scope["conditional_prompts"] = value
+                with self.subTest(value=value, intent=intent):
+                    with self.assertRaisesRegex(ValueError, "conditional"):
+                        self._load(f"bad_conditional_{index}_{intent}",
+                                   candidate)
+
     def test_private_parser_rejects_non_object_definitions(self) -> None:
         """Defensively validate direct calls to the JSON object parser."""
 

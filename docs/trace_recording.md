@@ -243,7 +243,12 @@ inclusion flags and `added_characters` (the extra system-prompt length,
 including separators and the task boundary). The event describes prompt
 preparation, not necessarily a completed call: a tool-owned size limit can
 reject the prompt afterwards, or an existing retry can reuse it. Operational
-calls do not emit this event. It contains no instruction text. The existing
+calls do not emit this event. Both this event and direct-answer
+`generation.input.prepared` include `conditional_prompts` (active names
+in registry order), `conditional_source_count` (distinct citable physical
+sources, or null for a tool call without conditional opt-in), and
+`conditional_incomplete_coverage`. These fields contain no instruction
+text or source content. The existing
 LLM input events retain actual token counts and, only in content-enabled
 traces, the complete composed messages. No transcript or checkpoint format
 changes are required.

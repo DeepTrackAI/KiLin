@@ -37,6 +37,7 @@ independent of the Python tool API and the application version.
 | `max_file_bytes` | Positive integer size limit per source file. |
 | `retrieval_instruction` | Nonblank task description for embedding queries. |
 | `system_prompt` | Nonblank shared answer instructions. |
+| `conditional_prompts` | Optional object of named conditions (see below); absent means no project-wide conditions. |
 | `history.exclude_disliked_answers` | Required boolean, excludes disliked answers from context without deleting history. |
 | `conversation_memory` | Object with all five fields below, even when disabled. |
 | `intents` | Nonempty object mapping intent IDs to their definitions, in routing order. |
@@ -162,19 +163,18 @@ Every intent requires a nonblank `description` for the router. An ordinary
 (non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
 own answer, so that prompt may be omitted for tool-backed intents.
 
-KíLín itself asks for citation numbers, in the evidence prompt of each
-answer that has evidence ([answering pipeline](answering_pipeline.md)).
-Do not ask for citations, or show "[1]"-style numbers, in a type's or an
-intent's `system_prompt` or `answer_guidance`: those instructions reach
-every answer, including one without evidence (small talk, or a search
-that found nothing), where small models then add numbers that cite
-nothing. Instructions may still say how evidence is used, such as where
-citations go or that a citation does not establish a new hypothesis.
+KíLín assigns citation numbers to the citable evidence of each answer.
+Use conditional instructions for citation behavior instead of asking for
+citations or showing "[1]"-style examples in an unconditional
+`system_prompt` or `answer_guidance`. Those layers also reach answers
+without evidence, where smaller models may invent numbers. The technical
+citation mapping and validation remain core-owned.
 
 | Field | Accepted values and defaults |
 | --- | --- |
 | `description` | Required nonblank text describing when to select this intent. |
 | `system_prompt` | Instruction added to shared prompt; required for ordinary intents, optional text for a tool. |
+| `conditional_prompts` | Optional object; each named value overrides the project-wide value. Omitted names inherit. |
 | `answer_guidance` | Text or null, defaults to null (inherit). |
 | `history.policy` | `none`, `recent`, or `relevant` (default). |
 | `shortcuts` | List of regular expressions matching entire questions; skips model routing. |
@@ -189,6 +189,47 @@ citations go or that a citation does not establish a new hypothesis.
 Patterns are compiled case-insensitively. Missing pattern lists are empty.
 Write distinguishing descriptions and narrowly scoped patterns; do not make
 all intents match the same broad question.
+
+### Conditional instructions
+
+The optional `conditional_prompts` object can appear at the project-type
+root and in individual intents. It contains only the following names, in
+their deterministic composition order:
+
+| Condition | When active |
+| --- | --- |
+| `evidence_available` | At least one physical source provides citable material to this call. |
+| `evidence_unavailable` | No physical source provides citable material to this call. |
+| `multiple_sources` | More than one distinct physical source provides citable material (not passages, logical groups or past turns). |
+| `incomplete_coverage` | Original-document coverage is incomplete or cannot be established; indexed text alone cannot establish complete extraction. |
+
+Each value is `true` (use KíLín's default text), `false` (disable the
+condition), or nonblank text (replace the default). An omitted intent
+name inherits the project-wide setting. An omitted project-wide name
+has no conditional instruction. Unknown names, null, empty text and other
+types are rejected. The keys are not expressions or executable code.
+
+For example, this fragment belongs at the root of a complete type:
+
+```text
+{
+  "conditional_prompts": {
+    "evidence_available": true,
+    "evidence_unavailable": true,
+    "multiple_sources": "Explain agreements and disagreements with citations.",
+    "incomplete_coverage": true
+  }
+}
+```
+
+A source-free intent can set these four names to `false`; it can also
+override only one name without affecting the others. All six bundled
+types enable the four conditions, except for explicit opt-outs in
+small talk and dedicated source-free editing intents. Older custom type
+definitions without the field retain their previous behavior; schema
+version 2 is unchanged. The conditions add no model requests, and
+operate only for direct answers and tools that supply call-local
+evidence facts (see [answering pipeline](answering_pipeline.md#effective-behavioral-instructions)).
 
 ### Retrieval object
 

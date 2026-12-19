@@ -14,11 +14,24 @@ Key Features
 
 - **Deterministic composition**
 
-    Project instructions precede intent instructions and local task
-    requirements; blank layers are omitted.
+    Project and intent instructions precede active named conditions and
+    local task requirements; blank layers are omitted.
+
+- **Explicit evidence facts**
+
+    Conditions are resolved from call-local facts without inference,
+    indexing, or access to conversation state.
 
 Module Structure
 ----------------
+
+- ``CONDITIONAL_PROMPTS``
+
+    Ordered immutable registry of supported names and default text.
+
+- ``parse_conditional_prompts``
+
+    Validate and freeze project-type conditional settings.
 
 - ``InstructionContext``
 
@@ -34,8 +47,83 @@ Examples
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TypeAlias
 
-__all__ = ["InstructionContext"]
+__all__ = [
+    "CONDITIONAL_PROMPTS", "ConditionalPrompts", "InstructionContext",
+    "parse_conditional_prompts",
+]
+
+# Registry order is the composition order, not the user's JSON key order.
+# Only named facts supplied by the actual answering operation can activate it.
+CONDITIONAL_PROMPTS = MappingProxyType({
+    "evidence_available": (
+        "Support claims derived from project evidence with the corresponding "
+        "source numbers. Place citations directly after the claims they "
+        "support. Use only source numbers supplied for this answer."
+    ),
+    "evidence_unavailable": (
+        "No citable project evidence is available for this answer. Do not "
+        "invent source numbers or present claims as established by project "
+        "sources. Distinguish general knowledge, inference and speculation "
+        "from project evidence, as permitted by the project and intent."
+    ),
+    "multiple_sources": (
+        "Attribute claims about individual sources to the corresponding "
+        "physical sources. When comparing sources, cite the evidence "
+        "supporting each side of the comparison."
+    ),
+    "incomplete_coverage": (
+        "Distinguish information not found in the examined material from "
+        "information established to be absent. Do not infer absence from "
+        "incomplete coverage. Even reading all indexed text does not "
+        "establish that the original documents were fully extracted."
+    ),
+})
+
+ConditionalPrompts: TypeAlias = tuple[tuple[str, bool | str], ...]
+
+
+def parse_conditional_prompts(value: object, where: str) -> ConditionalPrompts:
+    """Validate named conditional instruction settings in registry order.
+
+    Parameters
+    ----------
+    value: object
+        JSON object mapping known conditions to true, false or nonblank text.
+    where: str
+        Configuration location used in validation errors.
+
+    Returns
+    -------
+    ConditionalPrompts
+        Immutable settings; omitted names remain absent for inheritance.
+
+    Raises
+    ------
+    ValueError
+        If a condition is unknown or a value is invalid.
+
+    """
+
+    if not isinstance(value, dict):
+        raise ValueError(f"{where}.conditional_prompts must be an object.")
+    for name, text in value.items():
+        if name not in CONDITIONAL_PROMPTS:
+            raise ValueError(f"{where}: unknown conditional prompt {name!r}.")
+        if type(text) is not bool and not (
+            isinstance(text, str) and text.strip()
+        ):
+            raise ValueError(
+                f"{where}.conditional_prompts.{name} needs a boolean "
+                "or nonblank text."
+            )
+    return tuple(
+        (name, value[name].strip() if isinstance(value[name], str)
+         else value[name])
+        for name in CONDITIONAL_PROMPTS if name in value
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,13 +136,58 @@ class InstructionContext:
         Resolved project system prompt. Defaults to empty text.
     intent: str
         Resolved selected intent system prompt. Defaults to empty text.
+    conditional: ConditionalPrompts
+        Effective project settings merged with intent overrides.
 
     """
 
     project: str = ""
     intent: str = ""
+    conditional: ConditionalPrompts = ()
 
-    def compose(self, local: str = "") -> str:
+    def active(
+        self, *, source_count: int | None = None,
+        incomplete_coverage: bool = False,
+    ) -> tuple[tuple[str, str], ...]:
+        """Select enabled instructions using the current model-call facts.
+
+        Parameters
+        ----------
+        source_count: int | None, optional
+            Number of distinct physical sources with citable material.
+            None means this call did not opt into evidence conditions;
+            zero means it opted in but has no citable material.
+        incomplete_coverage: bool, optional
+            Whether coverage of the original material is incomplete or
+            cannot be established. Defaults to False.
+
+        Returns
+        -------
+        tuple[tuple[str, str], ...]
+            Active condition names and resolved text, in registry order.
+
+        """
+
+        if source_count is None:
+            return ()
+        facts = {
+            "evidence_available": source_count > 0,
+            "evidence_unavailable": source_count == 0,
+            "multiple_sources": source_count > 1,
+            "incomplete_coverage": incomplete_coverage,
+        }
+        configured = dict(self.conditional)
+        return tuple(
+            (name, default if configured[name] is True else configured[name])
+            for name, default in CONDITIONAL_PROMPTS.items()
+            if facts[name] and configured.get(name, False) is not False
+        )
+
+    def compose(
+        self, local: str = "", *,
+        source_count: int | None = None,
+        incomplete_coverage: bool = False,
+    ) -> str:
         """Combine behavioral and optional task-specific instructions.
 
         Parameters
@@ -62,17 +195,26 @@ class InstructionContext:
         local: str, optional
             System prompt owned by the model-call operation. Defaults to
             empty text for ordinary answering.
+        source_count: int | None, optional
+            Distinct sources with citable material; None opts out.
+        incomplete_coverage: bool, optional
+            Incomplete or unestablished original-document coverage.
 
         Returns
         -------
         str
-            Instructions in project, intent, task order, with technical
-            output requirements distinguished from behavioral constraints.
+            Instructions in project, intent, condition and task order.
+            Technical output requirements are distinguished from
+            behavioral constraints.
 
         """
 
         layers = [text for text in (self.project, self.intent)
                   if text.strip()]
+        layers.extend(text for _, text in self.active(
+            source_count=source_count,
+            incomplete_coverage=incomplete_coverage,
+        ))
         if not layers:
             return local
         if local.strip():

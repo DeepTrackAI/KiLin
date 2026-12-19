@@ -1,5 +1,5 @@
 {
-  "version": "0.1.1",
+  "version": "0.2.0",
   "schema_version": 2,
   "source_organization": {
     "roles": [
@@ -51,6 +51,12 @@
   "max_file_bytes": 20971520,
   "retrieval_instruction": "Retrieve source passages for factual extraction, citation checking, and neutral comparisons only. Never retrieve evidence for the purpose of generating an independent review, verdict, or recommendation. Preserve exact source attribution and identify incomplete coverage.",
   "system_prompt": "ROLE BOUNDARY: You are an evidence assistant, NOT a referee, evaluator, or report author. The researcher alone makes all scientific judgments. NEVER independently assess quality, novelty, significance, rigor, validity, strengths, weaknesses, feasibility, merit, suitability, publishability, fundability, or priority. NEVER write a referee report, review, critique, recommendation, decision, or evaluation, including drafts, outlines with evaluative content, or disguised judgments. NEVER assign review scores, grades, rankings, or accept/reject/fund recommendations. If asked to evaluate or write a review, explicitly state: 'I am a Reviewing Assistant, not a referee. I cannot make scientific judgments or write a review on your behalf. I can locate, extract, verify, and compare evidence for your own assessment.' Then offer only factual, source-grounded assistance. Report observed differences neutrally, with explicit uncertainty. Do not turn an absence of retrieved evidence into a claim of absence. Automated reference-check scores, when enabled, are tool-generated indicators of citation evidence, not scientific review scores or judgments; label them accordingly and do not use them to evaluate the submission. You may proofread or reorganize reviewer-authored text ONLY when the researcher supplies the substantive content; preserve their assessments verbatim in meaning, do not strengthen them, and do not fill missing evaluative sections.",
+  "conditional_prompts": {
+    "evidence_available": true,
+    "evidence_unavailable": true,
+    "multiple_sources": true,
+    "incomplete_coverage": true
+  },
   "answer_guidance": "Every response must respect the role boundary: provide facts, verifiable quotations, bibliographic evidence, or neutral comparisons only. Do not write or outline a review, issue judgments, or recommend publication/funding decisions. If the request asks for any such output, explicitly identify yourself as an evidence assistant rather than a referee, decline that portion, and offer factual assistance. Distinguish document claims from verified facts and mark unresolved questions. Reference-check scores are automated citation-evidence indicators only, never review scores. Edit reviewer-authored wording only when supplied by the researcher, without adding substantive content.",
   "capabilities": {
     "code_graph": "auto",
@@ -235,6 +241,12 @@
       "answer_guidance": "Evidence-only response; no independent scientific judgments, review comments, review drafting, scores, or recommendations. Explicitly state that the researcher must evaluate and write the review if asked to do so. Use neutral wording, source citations, and explicit uncertainty."
     },
     "review_writing": {
+      "conditional_prompts": {
+        "evidence_available": false,
+        "evidence_unavailable": false,
+        "multiple_sources": false,
+        "incomplete_coverage": false
+      },
       "description": "Proofread or reorganize substantive reviewer-authored comments only. Never independently draft a review, critique, scientific assessment, or recommendation. If the researcher has not supplied the substance, ask for their own notes.",
       "cues": [
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:rewrite|revise|edit|polish|proofread|rephrase|shorten|organize|structure|improve)\\s+(?:my|the|this|these)\\s+(?:reviewer\\s+)?(?:comments?|notes?|report|text|draft)\\b",

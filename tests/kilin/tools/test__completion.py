@@ -36,7 +36,7 @@ class TestToolCompletion(unittest.TestCase):
             "Token limit", reason="token_limit", finish_reason="length"
         )
         self.context = SimpleNamespace(
-            instruct=lambda system: system,
+            instruct=lambda system, **kwargs: system,
             ask_model=Mock(side_effect=self.failure), progress=Mock(),
             trace=SimpleNamespace(emit=Mock(), include_content=True),
             trace_turn_id="t",

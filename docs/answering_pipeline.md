@@ -486,8 +486,37 @@ Tools opt in explicitly with `context.instruct(system)`; isolated
 operational model calls keep their own system prompts. Project-wide
 behavioral constraints and intent-specific specialization are additive.
 Technical local output requirements and existing answer guidance remain
-separate. No configuration format, model selection, call schedule, or
-conversation persistence is changed.
+separate. The optional `conditional_prompts` map adds named instructions
+after the project and intent text, before any local task instructions.
+Intent values override project values by name. See the
+[project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
+
+For a direct reply, the core counts distinct physical sources in the
+final citable evidence tuple, after filtering, budgeting, authorization
+and renumbering. Conversation memory, previous answers and stale
+citation IDs do not count as evidence. Zero sources activates
+`evidence_unavailable`; one or more activates `evidence_available`;
+more than one also activates `multiple_sources`. Search, document
+reading and evidence reuse work from indexed material, so
+`incomplete_coverage` conservatively applies to these operations,
+even when indexed coverage is exhaustive. Source-free direct answers
+do not assert incomplete documentary coverage.
+
+The final synthesis in batch review, fact finding and paper overview
+also supplies actual citable-source counts and conservative coverage
+facts. Analytical structured notes and operational calls do not
+automatically receive conditional prose. Existing technical citation
+mapping, source authorization and validation still apply. In ordinary
+answer prompts, a configured condition replaces its legacy generic
+citation-placement or coverage wording, even if explicitly disabled;
+unconfigured names retain the earlier wording for custom-type
+compatibility.
+
+The existing formatted-message token accounting includes the composed
+system prompt, including conditional text. With Auto output tokens,
+runtime context checks account for it; explicit numeric output caps
+retain their existing backend behavior. No new model requests, schema
+generation, model selection, or conversation persistence are introduced.
 
 The exact composed messages and token counts use the existing LLM input
 trace. For tool integration and prompt-budget boundaries, see

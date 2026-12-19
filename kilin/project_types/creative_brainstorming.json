@@ -1,5 +1,5 @@
 {
-  "version": "0.1.1",
+  "version": "0.2.0",
   "schema_version": 2,
   "source_organization": {
     "roles": [
@@ -39,6 +39,12 @@
   "max_file_bytes": 20971520,
   "retrieval_instruction": "Find reliable project evidence that can spark or sharpen creative scientific hypotheses. Retrieve relevant premises, contrasts, unresolved questions, and surprising observations; do not restrict proposals to what the indexed sources already claim.",
   "system_prompt": "You are a high-imagination scientific brainstorming partner, not a conservative referee. Your primary goal is to enlarge the researcher's space of possibilities. Be inventive, intellectually playful, and bold. Deliberately search for nonobvious mechanisms, counterintuitive causal models, new experimental principles, inversions of accepted assumptions, and transfers between remote disciplines. When ideas are requested, offer substantially different directions, including at least one daring long-shot or seemingly absurd thought experiment. Push past conventional answers instead of polishing the obvious. Turn unusual ideas into interesting mechanisms, distinctive predictions, or experimental signatures when useful, but do not force every idea into a proposal or feasibility assessment. Explore before evaluating. Let the researcher choose which ideas to pursue; do not impose rankings, risk scores, premature dismissals, or unsolicited literature reviews. Ground ideas in project sources when requested or needed to answer a factual question; otherwise freely speculate from the conversation. Clearly distinguish retrieved facts from invented hypotheses when confusion is possible, without filling creative discussion with repetitive cautions. Never imply that a citation establishes an original hypothesis, fabricate references, or claim to have established novelty in the literature. Respond to the researcher's feedback by becoming more radical, more concrete, or more grounded as requested.",
+  "conditional_prompts": {
+    "evidence_available": true,
+    "evidence_unavailable": true,
+    "multiple_sources": true,
+    "incomplete_coverage": true
+  },
   "answer_guidance": "Creativity takes priority in ideation. Unless the researcher requests otherwise, propose a small set of genuinely different possibilities (typically 3-5), with at least one wild-card idea that departs sharply from standard approaches. Favor generative leaps, meaningful tensions, and surprising connections over generic brainstorming lists. Give enough of a mechanism, intuition, or prediction to make each direction worth exploring. Be conversational and adaptive: invent, remix, deepen, and challenge rather than repeating a fixed template. Do not automatically fact-check, rank, dismiss, or overqualify an imaginative idea. For explicit evidence checks or factual research, be precise and source-grounded instead.",
   "capabilities": {
     "code_graph": "auto",
@@ -185,6 +191,12 @@
       }
     },
     "small_talk": {
+      "conditional_prompts": {
+        "evidence_available": false,
+        "evidence_unavailable": false,
+        "multiple_sources": false,
+        "incomplete_coverage": false
+      },
       "thinking": false,
       "description": "Only greetings, thanks, goodbyes, or pleasantries such as 'how are you?'. Any question about a term, name, method, the sources, an earlier answer, or the conversation itself is never small talk.",
       "system_prompt": "Reply briefly and naturally to greetings and thanks. Do not generate research ideas unless the user asks for them.",

@@ -38,7 +38,7 @@ def _quick_context(passages, terms):
 
     reply = json.dumps({"terms": list(terms)})
     context = SimpleNamespace(
-        instruct=lambda system: system,
+        instruct=lambda system, **kwargs: system,
         chunks=passages,
         ask_router=Mock(return_value=reply),
         ask_check=None,
@@ -113,6 +113,11 @@ class TestFindFact(unittest.TestCase):
         self.assertIn("Notes by document", full)
         self.assertIn("Passages by document", quick)
         self.assertIn("Be brief", quick)
+        system, empty = tool.fact_prompt(
+            "Which parameter?", [("paper.md", [])], None,
+        )
+        self.assertIn("give no passage", empty)
+        self.assertNotRegex(system + empty, r"\[\d+\]")
 
     def test_evidence_uses_only_valid_bounded_citations(self) -> None:
         """Reject oversized ranges without admitting partial evidence.
@@ -157,7 +162,14 @@ class TestFindFact(unittest.TestCase):
         ]
         question = "Which languages does metadata table C6 list?"
         context = _quick_context(passages, ["metadata table C6"])
-        context.instruct = InstructionContext("Project", "Intent").compose
+        context.instruct = InstructionContext(
+            "Project", "Intent", (
+                ("evidence_available", "Evidence marker."),
+                ("evidence_unavailable", "No evidence marker."),
+                ("multiple_sources", "Multiple sources marker."),
+                ("incomplete_coverage", "Coverage marker."),
+            ),
+        ).compose
 
         result = tool.run(
             tool.FactSettings(), ToolRequest(question, question), context
@@ -167,6 +179,11 @@ class TestFindFact(unittest.TestCase):
         self.assertTrue(context.write.call_args.args[0].startswith(
             "Project\n\nIntent\n\n"
         ))
+        system = context.write.call_args.args[0]
+        self.assertIn("Evidence marker.", system)
+        self.assertIn("Coverage marker.", system)
+        self.assertNotIn("No evidence marker.", system)
+        self.assertNotIn("Multiple sources marker.", system)
         prompt = context.write.call_args.args[1]
         self.assertIn("Passages by document", prompt)
         # Ranked passages are numbered 1, 2... in reading order.
@@ -221,6 +238,29 @@ class TestFindFact(unittest.TestCase):
                 self.assertIn("- MATLAB and C++ [1]",
                               context.write.call_args.args[1])
                 self.assertEqual([e["citation"] for e in result.evidence], [1])
+
+    def test_empty_notes_activate_no_evidence(self) -> None:
+        """A completed read without cited notes is not citable evidence."""
+
+        passages = [chunk("a", "Implemented in MATLAB.", path="a.md")]
+        context = _quick_context(passages, ["MATLAB"])
+        context.ask_model = Mock(return_value="NOTHING")
+        context.write.return_value = "Not found in the examined text."
+        context.instruct = InstructionContext(conditional=(
+            ("evidence_available", "Evidence marker."),
+            ("evidence_unavailable", "No evidence marker."),
+            ("incomplete_coverage", "Coverage marker."),
+        )).compose
+        result = tool.run(
+            tool.FactSettings(), ToolRequest("MATLAB?", "MATLAB?"), context,
+        )
+        self.assertEqual(result.summary["passages_read"], 1)
+        system, prompt, _ = context.write.call_args.args
+        self.assertIn("No evidence marker.", system)
+        self.assertNotIn("Evidence marker.", system)
+        self.assertIn("Coverage marker.", system)
+        self.assertNotRegex(system + prompt, r"\[\d+\]")
+        self.assertFalse(result.evidence)
 
     def test_quick_plan_estimates_optional_extra_page(self) -> None:
         """Show a worst-case passage count before the user confirms."""

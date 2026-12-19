@@ -219,7 +219,7 @@ class TestLiveSourceScope(unittest.TestCase):
 
         host = ToolSourceHost(self.session, None)
         return SimpleNamespace(
-            instruct=lambda system: system,
+            instruct=lambda system, **kwargs: system,
             source_view=host.bind, project_root=self.project.root,
             graph=self.session.indexes.code_graph, retrieval_count=4,
             progress=Mock(), done=Mock(), trace=Mock(), trace_turn_id=None,
@@ -427,6 +427,15 @@ class TestLiveSourceScope(unittest.TestCase):
                         self.assertNotIn("FIRST", system)
                 systems = [c.args[0][0]["content"]
                            for c in chat.generate.call_args_list]
+                from kilin._instructions import CONDITIONAL_PROMPTS
+
+                for name, text in CONDITIONAL_PROMPTS.items():
+                    self.assertNotIn(text, systems[0])
+                    self.assertNotIn(text, systems[1])
+                    if name == "evidence_unavailable":
+                        self.assertNotIn(text, systems[2])
+                    else:
+                        self.assertEqual(systems[2].count(text), 1)
                 self.assertIn("take notes", systems[0])
                 self.assertIn("take notes", systems[1])
                 self.assertIn("cite passage numbers", systems[2])
@@ -1400,6 +1409,11 @@ class TestLiveSourceScope(unittest.TestCase):
         )
         config = _type_config(intent)
         config.retrieval_instruction = "Retrieve evidence"
+        config.conditional_prompts = (
+            ("evidence_available", "Cite the selected sources."),
+            ("multiple_sources", "Compare physical sources."),
+            ("incomplete_coverage", "Coverage marker."),
+        )
         decision = RouteDecision(
             intent.intent_id, False, related_turn_ids=(1,),
         )
@@ -1429,6 +1443,12 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertIn("do not count a supplement as another paper", rendered)
         self.assertIn("Coverage incomplete", turn.answer)
         self.assertLessEqual(evidence_tokens(turn.evidence), 2000)
+        messages = session.chat_session.restore_history.call_args.args[0]
+        system = messages[0]["content"]
+        self.assertIn("Cite the selected sources.", system)
+        self.assertEqual("Compare physical sources." in system,
+                         len({item.path for item in turn.evidence}) > 1)
+        self.assertIn("Coverage marker.", system)
         session.embedding_session.embed_query.assert_called_once()
 
     def test_grouped_intent_explicit_lookup_remains_physical(self):
