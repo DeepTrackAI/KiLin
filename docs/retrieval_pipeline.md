@@ -112,12 +112,20 @@ qualifier after a colon: their file type when that tells them apart
 (`pkg/utils.py` and `pkg/utils.js` give `pkg.utils:py.helper` and
 `pkg.utils:js.helper`), otherwise their whole path (`a.b.py` and `a/b.py`
 give `a.b:a.b.py` and `a.b:a/b.py`). All other names are unchanged.
-Language extensions still read and resolve plain names, per language;
-`build_code_graph` qualifies afterwards the names a colliding file defines
-and the relation targets naming them, but only when exactly one colliding
-file, in a language the caller can reach, defines the target. A file's
-own module name as a target names the other file sharing it, as when
-`index.html` loads `index.js`. Ambiguous references stay as written.
+Language extensions match plain names within their declared reachability.
+Prefixed calls preserve the target language's qualified identity before
+the relation is emitted: even when MATLAB and Python define the same
+module and function, an explicit `py.` call can reach only Python.
+Multiple physical Python owners (including notebooks) remain ambiguous.
+An unresolved reference keeps its spelling unless that spelling is already
+a graph entity identity; then an explicit `unresolved:` label prevents a
+false graph hop to that entity.
+Literal HTML script and R source imports resolve the exact selected path,
+not another file with the same module spelling; missing paths remain
+unresolved. Remaining plain relation targets use only the caller's
+plain-call languages, not languages reachable exclusively by a prefix.
+The graph format advances to v4 so that previously stored v3 relations
+are rebuilt on the next graph-enabled index refresh.
 Matching names against question words uses the plain name (`plain_name`),
 so `pkg.utils:py` still matches "utils";
 `module_names(path)` lists the three forms a file's module can take.
