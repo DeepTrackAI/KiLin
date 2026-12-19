@@ -2917,6 +2917,28 @@ class RAGSession:
                             coverage_notice = "Coverage incomplete: " + (
                                 shortfall[0].lower() + shortfall[1:]
                             )
+                    # A file-level coverage count does not establish an
+                    # exhaustive inventory of the entities inside it.
+                    if (intent.intent_id == "report_generation"
+                            and {"passages", "tokens"}.intersection(
+                                coverage["limits_hit"]
+                            )):
+                        content_note = (
+                            "Content coverage limited: the evidence budget "
+                            "excluded passages. Represented sources do not "
+                            "establish a complete inventory of people or "
+                            "items within those files."
+                        )
+                        coverage_notice = " ".join(filter(None, (
+                            coverage_notice, content_note,
+                        )))
+                        resolved_guidance = " ".join(filter(None, (
+                            resolved_guidance,
+                            content_note,
+                            "Report only the represented items and do not "
+                            "claim complete coverage.",
+                        )))
+                        effective["answer_guidance"] = resolved_guidance
                 report_phase(
                     ANSWER_PHASE_EVIDENCE_READY,
                     message=f"{found} references found",
@@ -6793,10 +6815,15 @@ class RAGSession:
                 for index, item in enumerate(selected.items, start=1)
             )
             if source_report is not None:
+                # The initial source-first selection can discard passages
+                # before the final allocator ever sees them.
+                hits = set(selected.limits_hit)
+                if source_metadata.get("initial_passage_limit_hit"):
+                    hits.add("passages")
                 source_report.update(
                     {
                         "budget_omitted": selected.omitted,
-                        "budget_limits_hit": selected.limits_hit,
+                        "budget_limits_hit": tuple(sorted(hits)),
                         "budget_estimated_tokens": selected.estimated_tokens,
                     }
                 )
@@ -7830,8 +7857,17 @@ class RAGSession:
                 full_passages, chosen, count=count, per_source=per_source,
             )
         if metadata is not None:
+            chosen_paths = set(chosen)
+            initial_passage_limit_hit = (
+                groups is None and len(passages) >= count
+                and len({
+                    item.chunk.identifier for item in full_passages
+                    if item.chunk.path in chosen_paths
+                }) > count
+            )
             metadata.update(
                 {
+                    "initial_passage_limit_hit": initial_passage_limit_hit,
                     "selected_sources": tuple(chosen),
                     "candidate_sources": tuple(
                         item.path for item in available

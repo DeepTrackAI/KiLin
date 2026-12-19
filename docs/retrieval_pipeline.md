@@ -550,6 +550,19 @@ citation header, source-relative path and provenance label, and follows
 `document_reading.estimate_tokens` (one token per four characters, rounded
 up). This **is not** exact tokenizer or total conversation accounting.
 
+A source is represented if at least one original passage reaches the
+answer, not if its entire content was read. A compound PDF may contain
+many people, applications, or experiments. Even if every requested file
+is represented, not all of those records need be present. The coverage
+diagnostics include the initial passage-selection cap as well as final
+allocation limits; the former can exclude passages before final token
+budgeting. When `report_generation` hits a passage or token limit, the
+answering prompt and returned answer state that content coverage is
+limited and that the report is not an exhaustive inventory. This does
+not change retrieval quotas or supply missing content. For a complete
+inventory, a separately planned full-document reading workflow with
+explicit item-level coverage is needed.
+
 ### Per-intent source-first configuration
 
 Add these fields to an ordinary model-answering intent's `retrieval` object
