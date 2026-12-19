@@ -759,6 +759,10 @@ class TestRAGLifecycle(unittest.TestCase):
                     legacy = dict(metadata)
                     legacy.pop("code_graph_format")
                     self.assertNotEqual(legacy, metadata)
+                    legacy["code_graph_format"] = (
+                        "qualified-cross-language-v3"
+                    )
+                    self.assertNotEqual(legacy, metadata)
                 if ".json" in extensions:
                     self.assertEqual(
                         metadata["json_source_units"],

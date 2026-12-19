@@ -643,6 +643,209 @@ class TestDistinctModuleNames(unittest.TestCase):
             with self.subTest(relation=relation):
                 self.assertIn(relation, relations)
 
+    def test_matlab_same_name_keeps_explicit_and_local_calls(self) -> None:
+        """A prefixed Python call must not become a MATLAB self-edge."""
+
+        graph = self._graph({
+            "pkg/utils.py": "def helper(x):\n    return x\n",
+            "pkg/utils.m": (
+                "function y = helper(x)\n"
+                "y = py.pkg.utils.helper(x);\n"
+                "z = helper(x);\n"
+                "end\n"
+            ),
+            "bridge.m": (
+                "function bridge(x)\n"
+                "y = py.pkg.utils.helper(x);\n"
+                "z = py.external.helper(x);\n"
+                "end\n"
+            ),
+        })
+        calls = {r for r in graph.relations if r.relation == "calls"}
+        self.assertEqual(calls, {
+            cg.CodeRelation("pkg.utils:m.helper", "calls",
+                            "pkg.utils:py.helper"),
+            cg.CodeRelation("pkg.utils:m.helper", "calls",
+                            "pkg.utils:m.helper"),
+            cg.CodeRelation("bridge.bridge", "calls",
+                            "pkg.utils:py.helper"),
+            cg.CodeRelation("bridge.bridge", "calls",
+                            "py.external.helper"),
+        })
+
+    def test_module_named_like_prefix_keeps_local_containment(self):
+        graph = self._graph({
+            "py.py": "def helper():\n    return 1\n",
+            "py.m": "function helper()\nhelper();\npy.helper();\nend\n",
+        })
+        self.assertIn(cg.CodeRelation("py:m", "contains", "py:m.helper"),
+                      graph.relations)
+        self.assertIn(cg.CodeRelation(
+            "py:m.helper", "calls", "py:m.helper",
+        ), graph.relations)
+        self.assertIn(cg.CodeRelation(
+            "py:m.helper", "calls", "py:py.helper",
+        ), graph.relations)
+
+    def test_local_lexical_call_but_not_ambiguous_qualified_call(self):
+        graph = self._graph({
+            "a.b.py": "def f():\n    return 1\n"
+                      "def run():\n    f()\n    a.b.f()\n",
+            "a/b.py": "def f():\n    return 2\n",
+        })
+        calls = {r.target for r in graph.relations
+                 if r.source == "a.b:a.b.py.run" and r.relation == "calls"}
+        self.assertEqual(calls, {"a.b:a.b.py.f", "a.b.f"})
+
+    def test_prefixed_same_language_physical_ambiguity(self) -> None:
+        """Do not collapse identical Python spellings into one operand."""
+
+        graph = self._graph({
+            "a.b.py": "def f():\n    return 1\n",
+            "a/b.py": "def f():\n    return 2\n",
+            "a/b.m": "function f()\nend\n",
+            "main.m": "function run()\npy.a.b.f();\nend\n",
+        })
+        calls = {r.target for r in graph.relations
+                 if r.source == "main.run" and r.relation == "calls"}
+        self.assertEqual(calls, {"py.a.b.f"})
+
+    def test_unresolved_prefix_cannot_name_another_language(self) -> None:
+        """A missing Python target cannot reach a same-spelled MATLAB one."""
+
+        from kilin.retrievals.context_expansion import (
+            _direct_function_neighbors,
+        )
+
+        graph = self._graph({
+            "py/external.m": "function helper()\nend\n",
+            "bridge.m": (
+                "function invoke()\n"
+                "py.external.helper();\n"
+                "py.missing.helper();\n"
+                "end\n"
+            ),
+        })
+        calls = {r.target for r in graph.relations
+                 if r.source == "bridge.invoke" and r.relation == "calls"}
+        self.assertEqual(calls, {
+            "unresolved:py.external.helper", "py.missing.helper",
+        })
+        self.assertEqual(
+            _direct_function_neighbors(("bridge.invoke",), graph), (),
+        )
+
+    def test_prefixed_notebook_and_python_module_ambiguity(self) -> None:
+        """The two physical files still belong to the Python language."""
+
+        graph = self._graph({
+            "pkg/utils.py": "value = 1\n",
+            "pkg/utils.ipynb": (
+                '{"cells": [{"cell_type": "code", "source": "value = 2"}]}'
+            ),
+            "run.m": "function run()\npy.pkg.utils();\nend\n",
+        })
+        self.assertIn(cg.CodeRelation("run.run", "calls", "py.pkg.utils"),
+                      graph.relations)
+        self.assertFalse(any(
+            r.source == "run.run" and r.target.startswith("pkg.utils:")
+            for r in graph.relations
+        ))
+
+    def test_html_imports_literal_colliding_script_paths(self) -> None:
+        """Exact script paths disambiguate even identical module names."""
+
+        graph = self._graph({
+            "web.app.js": "function save() { return 1; }\n",
+            "web/app.js": "function save() { return 2; }\n",
+            "web/app.html": (
+                '<script src="/web.app.js"></script>'
+                '<script src="app.js"></script>'
+                '<button onclick="save()">x</button>'
+            ),
+        })
+        imports = {r.target for r in graph.relations
+                   if r.relation == "imports"}
+        self.assertEqual(imports, {
+            "web.app:web.app.js", "web.app:web/app.js",
+        })
+        # A handler whose two reachable implementations share a name
+        # remains unresolved, rather than choosing an arbitrary script.
+        self.assertIn(cg.CodeRelation(
+            "web.app:web/app.html", "calls", "save",
+        ), graph.relations)
+
+    def test_missing_literal_script_does_not_import_another_file(self):
+        graph = self._graph({
+            "web.app.js": "function save() { return 1; }\n",
+            "web/app.html": '<script src="app.js"></script>',
+        })
+        self.assertIn(cg.CodeRelation(
+            "web.app:html", "imports", "web/app.js",
+        ), graph.relations)
+        self.assertNotIn(cg.CodeRelation(
+            "web.app:html", "imports", "web.app:js",
+        ), graph.relations)
+
+    def test_r_source_uses_exact_path_and_dotted_symbol(self):
+        graph = self._graph({
+            "lib.data.R": "read.data <- function() { 1 }\n",
+            "lib/data.R": "read.data <- function() { 2 }\n",
+            "run.R": 'source("lib/data.R")\nread.data()\n',
+        })
+        self.assertIn(cg.CodeRelation(
+            "run", "imports", "lib.data:lib/data.R",
+        ), graph.relations)
+        self.assertNotIn(cg.CodeRelation(
+            "run", "imports", "lib.data:lib.data.R",
+        ), graph.relations)
+
+    def test_prefixed_graph_search_and_scoped_expansion(self) -> None:
+        """A graph hop reaches Python, never the colliding MATLAB file."""
+
+        from kilin.chunking import chunk_source_units
+        from kilin.retrievals import context_expansion
+        from kilin.retrievals._scope import scoped_graph
+        from kilin.retrievals.persistence import _repository_fingerprint
+        from kilin.retrievals.strategies import retrieval_code
+
+        sources = [source_file(path, text) for path, text in {
+            "pkg/utils.py": "def helper(x):\n    return x\n",
+            "pkg/utils.m": "function y = helper(x)\ny = x;\nend\n",
+            "bridge.m": "function invoke(x)\npy.pkg.utils.helper(x);\nend\n",
+        }.items()]
+        units = extract_source_units(sources)
+        graph = cg.build_code_graph(sources, units)
+        reordered = cg.build_code_graph(sources[::-1], units[::-1])
+        self.assertEqual(graph, reordered)
+        self.assertEqual(_repository_fingerprint([], graph),
+                         _repository_fingerprint([], reordered))
+        chunks = chunk_source_units(
+            units, count_tokens=len, target_tokens=100, max_tokens=150,
+            overlap_tokens=0,
+        )
+        query = "What does invoke call?"
+        found = retrieval_code.code_search(graph, chunks, query, count=10)
+        self.assertEqual({result.chunk.path for result in found}, {
+            Path("bridge.m"), Path("pkg/utils.py"),
+        })
+        self.assertEqual(
+            context_expansion._direct_function_neighbors(
+                ("bridge.invoke",), graph
+            ), ("pkg.utils:py.helper",),
+        )
+        allowed = frozenset({Path("bridge.m"), Path("pkg/utils.m")})
+        restricted = scoped_graph(graph, allowed)
+        self.assertEqual(
+            context_expansion._direct_function_neighbors(
+                ("bridge.invoke",), restricted
+            ), (),
+        )
+        found = retrieval_code.code_search(restricted, chunks, query,
+                                           count=10)
+        self.assertEqual({result.chunk.path for result in found},
+                         {Path("bridge.m")})
+
     def test_same_language_collision_stays_ambiguous(self) -> None:
         # Two Python files would both be module a.b, so each is qualified
         # by its path, and a call naming their shared function cannot tell

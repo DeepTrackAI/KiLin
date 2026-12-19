@@ -52,6 +52,7 @@ from typing import Final
 
 from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
+    _file_reference,
     _module_name,
     _resolve_name,
 )
@@ -269,8 +270,15 @@ def _sourced_module(
     for base in (folder, PurePosixPath(".")):
         normalized = posixpath.normpath((base / location).as_posix())
         if not normalized.startswith(".."):
-            readings.append(_module_name(PurePosixPath(normalized)))
-    for reading in readings:
-        if reading in known.get(reading.rsplit(".", 1)[-1], set()):
-            return reading
-    return readings[0] if readings else None
+            readings.append(PurePosixPath(normalized))
+    targets = getattr(known, "file_targets", None)
+    if targets is not None:
+        for reading in readings:
+            if reading.as_posix() in targets:
+                return _file_reference(reading, known)
+    else:
+        for reading in readings:
+            module = _module_name(reading)
+            if module in known.get(module.rsplit(".", 1)[-1], set()):
+                return module
+    return _file_reference(readings[0], known) if readings else None
