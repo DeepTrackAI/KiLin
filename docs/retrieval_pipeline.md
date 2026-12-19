@@ -177,8 +177,15 @@ because they use a question's words more often.
 Retrieval resolves an explicit source scope before ranking. A `project`
 scope considers eligible project-wide members; a `preferred` scope
 prioritizes explicit operands while permitting other eligible candidates;
-a `restricted` scope admits only the authorized members. Semantic, lexical,
-card and graph ranking and subsequent context expansion must stay within
+a `restricted` scope admits only the authorized members. The shared
+documentary resolver distinguishes these scopes from negative decisions
+(ambiguous, unresolved or unavailable documents) and output-only operations.
+Explicit operands restrict the scope unless the request explicitly invites
+other candidates. Missing operands never authorize a broader search.
+Resolution identifies paths using metadata before opening a bound view;
+current selection, policy and the operation snapshot still determine
+authorization. Semantic, lexical, card and graph ranking and subsequent
+context expansion must stay within
 that membership. Related helpers, tests, documentation and alternatives
 can contribute only when admitted by the resolved view. The complete
 eligible semantic ranking can be reused without another embedding call.

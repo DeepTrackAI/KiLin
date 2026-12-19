@@ -65,13 +65,15 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 import re
 from typing import Final
 
 from kilin._model_completion import strip_thinking
+from kilin._document_resolution import DocumentResolutionError
+from kilin.tools._shared.search_sources import resolved_search_sources
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
@@ -82,7 +84,6 @@ from kilin.tools import (
     ToolRouting,
     SourcePolicy,
     check_source_ids,
-    require_source_services,
     check_choice,
     check_int,
     reject_unknown,
@@ -100,6 +101,7 @@ from kilin.tools._registry import TOOL_PROJECT_SUMMARY
 from kilin.tools._shared.group_reading import reading_policy
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
+    without_report_references,
     ReportEntry,
     ReportSelectionMessages,
     TEMPLATE_CHOOSE,
@@ -941,7 +943,17 @@ def run(
     summary["template"] = template.name
 
     # Template validation must complete before any source service is used.
-    sources = require_source_services(context, source_policies(settings)[0])
+    try:
+        sources, _ = resolved_search_sources(
+            replace(request, question=without_report_references(
+                request.question, selected_name=template.name,
+            )), context, policy=source_policies(settings)[0],
+        )
+    except DocumentResolutionError as error:
+        context.done("Unresolved document", evidence_count=0)
+        return ToolResult(error.decision.message(), (), {
+            **summary, "source_resolution": error.decision.record(),
+        })
     documents = group_documents(sources, card_limit=settings.max_documents)
     if not documents:
         context.done("No documents", evidence_count=0)

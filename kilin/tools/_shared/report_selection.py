@@ -292,13 +292,17 @@ def qualified_references(question: str) -> tuple[tuple[str, str], ...]:
     ))
 
 
-def without_report_references(question: str) -> str:
-    """Remove qualified template paths before selecting a source document.
+def without_report_references(
+    question: str, *, selected_name: str | None = None,
+) -> str:
+    """Remove accepted template references before selecting source files.
 
     Parameters
     ----------
     question: str
         Original request, possibly naming a template and a source.
+    selected_name: str | None, optional
+        Validated template name, if already selected by the report tool.
 
     Returns
     -------
@@ -310,6 +314,16 @@ def without_report_references(question: str) -> str:
     # Remove exactly the same spans used to resolve the requested format.
     for _, _, (start, end) in reversed(_qualified_mentions(question)):
         question = question[:start] + " " + question[end:]
+    if selected_name is not None:
+        # A bare template filename is a format only in an explicit format
+        # clause. A separately named source with that basename stays.
+        name = re.escape(selected_name + ".md")
+        question = re.sub(
+            rf"\b(?:use|using|with|template)\s+(?:the\s+)?"
+            rf"(?:template\s+)?[`\"']?{name}[`\"']?"
+            r"(?![\w/-]|\.[\w./-])",
+            " ", question, flags=re.I,
+        )
     return question
 
 

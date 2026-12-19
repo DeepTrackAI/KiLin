@@ -241,8 +241,6 @@ class TestIndependentRecovery(unittest.TestCase):
             with (
                 patch.object(passages_tool, "_topic",
                              return_value=("results", None, False)),
-                patch.object(passages_tool, "document_scope",
-                             return_value=([], None)),
                 patch.object(
                     passages_tool, "term_hits", return_value=([], [])
                 ),

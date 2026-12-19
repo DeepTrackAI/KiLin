@@ -71,11 +71,14 @@ from typing import Final
 
 from kilin.retrievals.document_reading import (
     DOCUMENT_REASON_NAMED_FUNCTION,
-    named_paths,
     estimate_tokens,
     read_document,
 )
 from kilin.retrievals._scope import scoped_graph
+from kilin._document_resolution import DocumentResolution
+from kilin.tools._shared.search_sources import (
+    resolve_tool_documents, record_resolution,
+)
 from kilin.tools._shared.group_reading import (
     choose_group, reading_policy, bind_group,
 )
@@ -310,16 +313,14 @@ def run(
     trace = context.trace
     context.progress("Finding the document to read")
     policy = source_policies(settings)[0]
-    targets = require_source_services(
-        context, SourcePolicy(target_roles=policy.target_roles),
-    )
+    discovery = SourcePolicy(target_roles=policy.target_roles)
+    decision = resolve_tool_documents(request, context, discovery)
     summary: dict[str, object] = {"name": "batch_review"}
-    # Exact functions remain a physical operation. Do not let an excluded
-    # file or graph endpoint influence the initial document choice.
     selection = None
-    if targets.chunks and not named_paths(
-        request.question, targets.view.operation.inventory.selected
-    ):
+    # Code-function reading is allowed only for a genuinely project-wide
+    # request. Explicit documentary operands resolve before any ranking.
+    if decision.status == "project" and context.graph.entities:
+        targets = require_source_services(context, discovery)
         ranked = targets.rank(request.text)
         selection = read_document(
             request.text, targets.chunks,
@@ -329,6 +330,9 @@ def run(
     if selection is not None and selection.reason == (
         DOCUMENT_REASON_NAMED_FUNCTION
     ):
+        record_resolution(context, DocumentResolution(
+            "restricted", (selection.path,), selection.reason,
+        ))
         reading = bind_group(
             context, SourcePolicy(target_roles=policy.target_roles),
             selection.path, selection.reason, False,
@@ -337,7 +341,7 @@ def run(
                           functions=selection.functions)
     else:
         reading = choose_group(
-            request, context, policy, targets=targets,
+            request, context, policy,
             question="Which document should I read in full?",
             example="read smith2020.pdf and say which software it uses",
         )

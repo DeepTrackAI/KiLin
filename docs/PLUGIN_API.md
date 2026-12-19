@@ -175,7 +175,9 @@ it produces a nonfatal warning and empty metadata. See
 
 `ToolRequest` contains `question`, `text`, optional `guidance`, and `earlier`
 (a tuple of `EarlierTurn` records containing number, question, evidence
-paths/texts/lines, link status and answer). Use the supplied context rather
+paths/texts/lines, link status, answer and an optional `source_resolution`
+record). The resolution record preserves earlier operand identity, not
+current authorization to read. Use the supplied context rather
 than constructing a RAG session, importing the GUI, or invoking another tool.
 Treat indexed data and host-owned records as read-only.
 
@@ -186,6 +188,8 @@ Treat indexed data and host-owned records as read-only.
 | `source_files()`, `unsearchable(paths)` | Selected source paths and sizes; files without indexed text. |
 | `validate_publication()` | Optional host callback to recheck accepted source bytes immediately before publishing a durable result. |
 | `source_view(policy, scope)` | Optional host factory returning `ToolSourceServices` bound to one operation generation. |
+| `source_discovery(policy)` | Optional internal host callback exposing documentary identification metadata before binding retrieval services. |
+| `record_source_resolution(decision)` | Optional internal host callback for persisting an operand decision, separate from the resulting evidence. |
 | `retrieve(request)` | Optional bounded retrieval returning `RetrievalResult`. |
 | `card(path)` | Optional indexed metadata/statements mapping or `None`, without a new model call. |
 | `ask_router(system, prompt, max_new_tokens)` | Controlled router call, greedy and without thinking. |

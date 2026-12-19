@@ -664,7 +664,7 @@ class TestWritingCheckRun(unittest.TestCase):
     def test_unselected_document(self) -> None:
         context = self._context(source_files=lambda: {})
         result, _ = self._run("check draft.tex", context)
-        self.assertIn("no eligible indexed document", result.answer)
+        self.assertIn("could not be identified", result.answer)
         self.assertEqual(result.evidence, ())
         context.ask_model.assert_not_called()
         self.assertFalse((self.root / "outputs").exists())

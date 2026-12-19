@@ -27,11 +27,11 @@ True
 from __future__ import annotations
 
 from pathlib import Path
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from kilin.retrievals.document_reading import named_paths
+from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.source_eligibility import paper_request
-from kilin.source_views import SourcePolicy, SourceScope
+from kilin.source_views import SourcePolicy, SourceScope, SourceView
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
@@ -39,37 +39,147 @@ from kilin.tools._contract import (
 __all__ = ["search_sources", "restrict_sources", "unindexed_sources"]
 
 
-def search_sources(
-    request: ToolRequest, context: ToolContext,
-) -> ToolSourceServices:
-    """Bind the project scope for a paper or physical-file search.
+def discover_documents(
+    context: ToolContext, policy: SourcePolicy,
+    services: ToolSourceServices | None = None,
+) -> tuple[SourceView, tuple[Path, ...], Mapping[Path, Mapping[str, str]]]:
+    """Discover identities before opening any data-bearing source service.
+
+    Compatibility hosts may expose only the existing bound-service API.
+    They still apply the same resolution before ranking or model use.
+
+    Parameters
+    ----------
+    context: ToolContext
+        Host supporting accepted source-discovery or binding services.
+    policy: SourcePolicy
+        Purpose and role restrictions of the requested operation.
+    services: ToolSourceServices | None, optional
+        Previously bound compatibility-host view, if supplied.
+
+    Returns
+    -------
+    tuple
+        Policy view, known physical identities and identifying metadata.
+
+    """
+    if getattr(context, "source_discovery", None) is not None:
+        return context.source_discovery(policy)
+    services = services or require_source_services(context, policy)
+    view = services.view
+    cards = {}
+    if getattr(context, "card", None) is not None:
+        for path in view.candidates:
+            fields = context.card(path)
+            if isinstance(fields, Mapping):
+                cards[path] = fields
+    return view, view.operation.inventory.selected, cards
+
+
+def record_resolution(
+    context: ToolContext, decision: DocumentResolution,
+) -> None:
+    """Publish a decision to the host's accepted-generation trace.
+
+    Parameters
+    ----------
+    context: ToolContext
+        Host that may expose the diagnostic recording callback.
+    decision: DocumentResolution
+        Positive or negative documentary interpretation.
+
+    """
+    if getattr(context, "record_source_resolution", None) is not None:
+        context.record_source_resolution(decision)
+
+
+def resolve_tool_documents(
+    request: ToolRequest, context: ToolContext, policy: SourcePolicy,
+    *, services: ToolSourceServices | None = None,
+    allow_revision: bool = False, route: bool = True,
+) -> DocumentResolution:
+    """Apply the shared documentary resolver under the tool's policy.
 
     Parameters
     ----------
     request: ToolRequest
-        User wording determines documentary versus literal physical scope.
+        Original request and eligible earlier turns.
     context: ToolContext
-        Host that owns the accepted semantic and indexed generation.
+        Host owning the accepted workspace and index generation.
+    policy: SourcePolicy
+        Restrictions on the documentary operands to resolve.
+    services: ToolSourceServices | None, optional
+        Previously bound compatibility-host view.
+    allow_revision: bool, optional
+        Recognize output-only revisions; defaults to False for tools.
+    route: bool, optional
+        Enable the existing topical follow-up router fallback.
+
+    Returns
+    -------
+    DocumentResolution
+        Positive scope or a reason to stop before ranking.
+
+    """
+    view, known, cards = discover_documents(context, policy, services)
+    return resolve_documents(
+        request, context.ask_router, known,
+        selected=view.operation.inventory.selected, eligible=view.targets,
+        cards=cards, allow_revision=allow_revision, route=route,
+    )
+
+
+def resolved_search_sources(
+    request: ToolRequest, context: ToolContext,
+    *, policy: SourcePolicy | None = None,
+) -> tuple[ToolSourceServices, DocumentResolution]:
+    """Resolve first, then bind only the authorized physical scope.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        Actual request, with source operands distinct from search text.
+    context: ToolContext
+        Accepted operation host.
+    policy: SourcePolicy | None, optional
+        Explicit scope policy. By default, distinguish paper requests
+        from physical lookups.
+
+    Returns
+    -------
+    tuple[ToolSourceServices, DocumentResolution]
+        Authorized services and the decision that selected their scope.
+
+    """
+    if policy is None:
+        policy = SourcePolicy(
+            purpose="document" if paper_request(request.question)
+            else "lookup",
+        )
+    decision = resolve_tool_documents(request, context, policy)
+    record_resolution(context, decision)
+    return require_source_services(context, policy, decision.scope()), decision
+
+
+def search_sources(
+    request: ToolRequest, context: ToolContext,
+) -> ToolSourceServices:
+    """Bind the resolved scope or raise a typed resolution conflict.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        Original documentary or physical-search request.
+    context: ToolContext
+        Host owning accepted source metadata and binding services.
 
     Returns
     -------
     ToolSourceServices
-        Bound project selection. Named ineligible documentary files produce
-        an empty restriction rather than silently searching other files.
+        Services constrained to the positive resolution.
 
     """
-    policy = SourcePolicy(
-        purpose="document" if paper_request(request.question) else "lookup",
-    )
-    services = require_source_services(context, policy)
-    # A named physical file must not disappear from the document operands
-    # just because it cannot be treated as an independent publication.
-    selected = services.view.operation.inventory.selected
-    named = named_paths(request.question, selected, authors=True)
-    eligible = {path.as_posix() for path in services.view.targets}
-    if any(path.as_posix() not in eligible for path in named):
-        return restrict_sources(context, services, ())
-    return services
+    return resolved_search_sources(request, context)[0]
 
 
 def restrict_sources(
