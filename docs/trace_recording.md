@@ -248,9 +248,12 @@ calls do not emit this event. Both this event and direct-answer
 in registry order), `conditional_source_count` (distinct citable physical
 sources, or null for a tool call without conditional opt-in), and
 `conditional_incomplete_coverage`. These fields contain no instruction
-text or source content. The existing
-LLM input events retain actual token counts and, only in content-enabled
-traces, the complete composed messages. No transcript or checkpoint format
+text or source content.
+`generation.input.prepared.history_message_count` counts the actual
+restored user and assistant messages, excluding the system prompt and
+skipped incomplete turns. Its history instruction is present only when
+these messages are restored. Existing LLM input events retain actual token
+counts and, only in content-enabled traces, the complete composed messages. No transcript or checkpoint format
 changes are required.
 
 ### Project-type metadata

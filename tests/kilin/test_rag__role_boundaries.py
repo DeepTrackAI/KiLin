@@ -16,10 +16,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from kilin._instructions import CONDITIONAL_PROMPTS
 from kilin.answering import RouteDecision
 from kilin.project_type import project_type
 from kilin.rag import RAGSession
-from tests.kilin._rag_support import _answer_patches, _session
+from tests.kilin._rag_support import _answer_patches, _evidence, _session
 
 
 class TestIntentRoleBoundaries(unittest.TestCase):
@@ -84,6 +85,99 @@ class TestIntentRoleBoundaries(unittest.TestCase):
         self.assertIn(intent.answer_guidance,
                       session.chat_session.reply.call_args.args[0])
         self.assertEqual(session.chat_session.reply.call_count, 1)
+
+    def _model_input(self, type_id, intent_id, evidence):
+        """Capture a direct answer's composed system and user messages."""
+
+        config = project_type(type_id)
+        intent = config.intents[intent_id]
+        session = self._isolated_session()
+        session.project.profile.type_id = config.id
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            _answer_patches(
+                session, intent, RouteDecision(intent_id, True),
+            ) as mocks,
+        ):
+            mocks.retrieve.return_value = evidence
+            session.ask("Address the research question", use_router=False)
+        session.chat_session.reply.assert_called_once()
+        messages = session.chat_session.restore_history.call_args.args[0]
+        return (messages[0]["content"],
+                session.chat_session.reply.call_args.args[0])
+
+    def test_brainstorming_without_documentary_evidence(self):
+        for type_id, intent_id, permission in (
+            ("grounded_brainstorming", "grounded_ideation",
+             "general scientific knowledge and reasoning may also inform "
+             "provisional ideas"),
+            ("creative_brainstorming", "grounded_ideation",
+             "freely speculate from the conversation and general knowledge"),
+        ):
+            with self.subTest(type=type_id):
+                system, prompt = self._model_input(type_id, intent_id, ())
+                self.assertIn(permission, system)
+                self.assertIn(CONDITIONAL_PROMPTS["evidence_unavailable"],
+                              system)
+                self.assertNotIn(CONDITIONAL_PROMPTS["evidence_available"],
+                                 system)
+                self.assertNotIn("Cite only the evidence numbers", prompt)
+                self.assertNotIn("source-supported observations", prompt)
+                if type_id == "creative_brainstorming":
+                    self.assertIn("wild-card idea", prompt)
+                else:
+                    self.assertIn("scientific premises", prompt)
+
+    def test_research_intents_retain_documentary_boundary(self):
+        for type_id, intent_id in (
+            ("literature", "question_answering"),
+            ("creative_brainstorming", "research_context"),
+            ("grounded_brainstorming", "research_context"),
+            ("writing", "research"),
+        ):
+            with self.subTest(type=type_id):
+                system, _ = self._model_input(type_id, intent_id, ())
+                self.assertIn("Limit factual claims", system)
+                self.assertIn("project evidence", system)
+                self.assertIn(CONDITIONAL_PROMPTS["evidence_unavailable"],
+                              system)
+
+    def test_code_generation_distinguishes_proposals_from_existing_code(self):
+        system, prompt = self._model_input("code", "code_generation", ())
+        self.assertIn("general programming knowledge", system)
+        self.assertIn("not existing repository behavior", system)
+        self.assertIn("Do not invent existing APIs", system)
+        self.assertIn(CONDITIONAL_PROMPTS["evidence_unavailable"], system)
+        self.assertIn("the code can be as long as it needs to be", prompt)
+
+    def test_grounded_writing_scopes_citations_to_evidence_notes(self):
+        for evidence in ((), (_evidence(),),
+                         (_evidence(), _evidence(2, path="src/b.py"))):
+            with self.subTest(count=len(evidence)):
+                system, prompt = self._model_input(
+                    "writing", "grounded_writing", evidence,
+                )
+                self.assertIn("Keep numbered retrieval citations out", system)
+                self.assertIn('"Manuscript draft"', prompt)
+                self.assertIn('"Evidence notes"', prompt)
+                self.assertEqual(
+                    "In the Evidence notes, restate" in system,
+                    bool(evidence),
+                )
+                self.assertEqual(
+                    "In the Evidence notes, attribute" in system,
+                    len(evidence) > 1,
+                )
+                self.assertNotIn(CONDITIONAL_PROMPTS["evidence_available"],
+                                 system)
+                self.assertNotIn(CONDITIONAL_PROMPTS["multiple_sources"],
+                                 system)
+                self.assertEqual(
+                    CONDITIONAL_PROMPTS["evidence_unavailable"] in system,
+                    not evidence,
+                )
+                self.assertEqual("Cite only the evidence numbers" in prompt,
+                                 bool(evidence))
 
 
 if __name__ == "__main__":

@@ -3266,26 +3266,35 @@ class RAGSession:
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
                 )
-                if history_ids and evidence:
-                    system_prompt += (
-                        "\n\nEarlier assistant messages are conversational "
-                        "context, not documentary evidence. Cite only "
-                        "numbered evidence supplied for the current answer."
+                # Conversation history provides continuity, not evidence.
+                # Apply the guard only to messages actually restored.
+                messages = history_messages(
+                    self.turns, history_ids,
+                    excluded_turn_ids=excluded_turn_ids,
+                )
+                if messages:
+                    history_policy = (
+                        "Use earlier conversation messages for continuity. "
+                        "Earlier assistant statements are not independently "
+                        "verified facts or documentary evidence. Do not treat "
+                        "previously proposed hypotheses as established "
+                        "findings."
                     )
+                    if evidence:
+                        history_policy += (
+                            " Cite only documentary evidence supplied for "
+                            "the current answer."
+                        )
+                    system_prompt = "\n\n".join(filter(None, (
+                        system_prompt, history_policy,
+                    )))
                 if memory_hits or memory_recall_checked:
                     system_prompt += "\n\n" + _MEMORY_SYSTEM_POLICY
                 self._validate_frozen_sources()
-                # The model sees only the selected turns (questions and
-                # answers, without their evidence), so the history is
-                # rebuilt for every question.
                 self.chat_session.restore_history(
                     [
                         {"role": SYSTEM_ROLE, "content": system_prompt},
-                        *history_messages(
-                            self.turns,
-                            history_ids,
-                            excluded_turn_ids=excluded_turn_ids,
-                        ),
+                        *messages,
                     ]
                 )
                 if operation_view is not None:
@@ -3310,7 +3319,7 @@ class RAGSession:
                         "project_type_id": config.id,
                         "intent": intent.intent_id,
                         "history_turn_ids": history_ids,
-                        "history_message_count": 2 * len(history_ids),
+                        "history_message_count": len(messages),
                         "retrieval_mode": mode,
                         "retrieval_strategy": intent.retrieval_strategy,
                         "evidence_count": len(evidence),
@@ -3343,11 +3352,7 @@ class RAGSession:
                     "language_context": (
                         *(
                             message["content"]
-                            for message in history_messages(
-                                self.turns,
-                                history_ids,
-                                excluded_turn_ids=excluded_turn_ids,
-                            )
+                            for message in messages
                             if message["role"] == USER_ROLE
                         ),
                         question,

@@ -153,6 +153,60 @@ class TestProjectBehavior(ProjectBehaviorFixture):
             self.assertEqual((self.first / PROJECT_BEHAVIOR_FILE).read_bytes(),
                              before)
 
+    def test_grounded_writing_citation_overrides_are_editable(self):
+        workspace = self.root / "writing_citations"
+        kilin.initialize_project(workspace, "writing")
+        payload = project_behavior_settings(workspace)
+        values = deepcopy(payload["global"]["values"])
+        values["conditional_prompts"]["evidence_available"] = (
+            "Project citation style."
+        )
+        payload = save_project_behavior(
+            workspace, "global", values,
+            expected_revision=payload["revision"],
+        )
+        name = "grounded_writing"
+        record = next(i for i in payload["intents"] if i["id"] == name)
+        packaged = record["defaults"]["conditional_prompts"]
+        self.assertIn("In the Evidence notes",
+                      packaged["evidence_available"])
+        self.assertIn("In the Evidence notes", packaged["multiple_sources"])
+        config = effective_project_type(workspace)
+        self.assertEqual(dict(config.intents[name].conditional_prompts),
+                         packaged)
+        for override in (
+            {"evidence_available": False},
+            {"evidence_available": "Custom drafting citations."},
+            {},
+        ):
+            with self.subTest(override=override):
+                values = deepcopy(record["values"])
+                values["conditional_prompts"] = override
+                payload = save_project_behavior(
+                    workspace, "intent", values, intent_id=name,
+                    expected_revision=payload["revision"],
+                )
+                config = effective_project_type(workspace)
+                self.assertEqual(
+                    dict(config.intents[name].conditional_prompts),
+                    override,
+                )
+                effective = dict(config.conditional_prompts)
+                effective.update(override)
+                self.assertEqual(
+                    effective["evidence_available"],
+                    override.get("evidence_available",
+                                 "Project citation style."),
+                )
+        record = next(i for i in payload["intents"] if i["id"] == name)
+        save_project_behavior(
+            workspace, "intent", record["defaults"], intent_id=name,
+            expected_revision=payload["revision"],
+        )
+        config = effective_project_type(workspace)
+        self.assertEqual(dict(config.intents[name].conditional_prompts),
+                         packaged)
+
     def test_writing_default_inherits_unless_project_overrides(self):
         """Keep an explicit project-local writing preference authoritative.
 

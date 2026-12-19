@@ -145,7 +145,6 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         in the evidence prompt. No-evidence turns request no citation IDs.
         """
 
-        order = CONDITIONAL_PROMPTS["evidence_available"]
         for type_id in BUNDLED_TYPES:
             config = project_type(type_id)
             searching = [
@@ -177,7 +176,21 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                     system = history.call_args_list[0].args[0][0]["content"]
                     prompt = session.chat_session.reply.call_args.args[0]
                     self.assertIsNone(re.search(r"\[\d+\]", system))
+                    configured = dict(config.conditional_prompts)
+                    configured.update(
+                        config.intents[intent_id].conditional_prompts
+                    )
+                    setting = configured["evidence_available"]
+                    order = (CONDITIONAL_PROMPTS["evidence_available"]
+                             if setting is True else setting)
+                    self.assertIsInstance(order, str)
                     self.assertEqual(order in system, bool(evidence))
+                    if (type_id, intent_id) != (
+                        "writing", "grounded_writing",
+                    ):
+                        self.assertEqual(
+                            order, CONDITIONAL_PROMPTS["evidence_available"]
+                        )
                     self.assertEqual(
                         "Cite only the evidence numbers" in prompt,
                         bool(evidence),
@@ -262,6 +275,64 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 self.assertEqual("[1]" in prompt, mode == RETRIEVAL_MODE_REUSE)
                 self.assertNotIn("[8]", prompt)
                 mocks.retrieve.assert_not_called()
+
+    def test_history_guard_depends_on_actual_messages_and_evidence(self):
+        for history, evidence in itertools.product(
+            ("none", "complete", "incomplete"), ((), (_evidence(),)),
+        ):
+            with self.subTest(history=history, evidence=len(evidence)):
+                session = _session()
+                session.trace = MagicMock()
+                if history != "none":
+                    session.turns = [_turn(
+                        answer="Earlier hypothesis [8].",
+                        evidence=(_evidence(8),),
+                        parameters=(
+                            {"completion": {"status": "incomplete"}}
+                            if history == "incomplete" else {}
+                        ),
+                    )]
+                intent = replace(_intent(), conditional_prompts=(
+                    ("evidence_available", True),
+                    ("evidence_unavailable", True),
+                ))
+                with _answer_patches(session, intent) as mocks:
+                    mocks.retrieve.return_value = evidence
+                    session.ask("Explain the result", use_router=False)
+                messages = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )
+                system = messages[0]["content"]
+                has_history = history == "complete"
+                self.assertEqual(len(messages), 3 if has_history else 1)
+                guard = (
+                    "Use earlier conversation messages for continuity. "
+                    "Earlier assistant statements are not independently "
+                    "verified facts or documentary evidence. Do not treat "
+                    "previously proposed hypotheses as established findings."
+                )
+                self.assertEqual(guard in system, has_history)
+                self.assertEqual(
+                    "Cite only documentary evidence supplied for the "
+                    "current answer." in system,
+                    has_history and bool(evidence),
+                )
+                self.assertNotIn("[8]", str(messages))
+                if has_history:
+                    self.assertEqual(
+                        messages[2]["content"], "Earlier hypothesis."
+                    )
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertEqual("[1]" in prompt, bool(evidence))
+                self.assertNotIn("[8]", prompt)
+                event, = [c.kwargs["data"] for c in
+                          session.trace.emit.call_args_list
+                          if c.args[0] == "generation.input.prepared"]
+                self.assertEqual(event["history_message_count"],
+                                 len(messages) - 1)
+                self.assertEqual(event["conditional_source_count"],
+                                 len(evidence))
+                session.chat_session.reply.assert_called_once()
 
     def test_bundled_instructions_print_no_citation_numbers(self) -> None:
         """No type or answering-intent instruction shows "[1]" (#190)."""
@@ -510,7 +581,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual([message["role"] for message in history],
                          ["system", "user", "assistant"])
         self.assertEqual(history[-1]["content"], "Prior answer")
-        self.assertIn("not documentary evidence", history[0]["content"])
+        self.assertIn(
+            "not independently verified facts or documentary evidence",
+            history[0]["content"],
+        )
         self.assertEqual(session.turns[0].answer, "Prior answer [1]")
         self.assertEqual(mocks.retrieve.call_count, 1)
 

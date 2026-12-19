@@ -491,6 +491,13 @@ after the project and intent text, before any local task instructions.
 Intent values override project values by name. See the
 [project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
 
+Project system prompts define enduring roles and epistemic boundaries;
+intent system prompts specialize the task. Evidence-dependent citation
+and attribution guidance belongs in the named conditions. Answer guidance
+primarily controls presentation; it is resolved once, with intent guidance
+taking precedence over an explicit caller value, then the project default.
+An empty explicit value suppresses fallback at that level.
+
 For a direct reply, the core counts distinct physical sources in the
 final citable evidence tuple, after filtering, budgeting, authorization
 and renumbering. Conversation memory, previous answers and stale
@@ -501,6 +508,16 @@ reading and evidence reuse work from indexed material, so
 `incomplete_coverage` conservatively applies to these operations,
 even when indexed coverage is exhaustive. Source-free direct answers
 do not assert incomplete documentary coverage.
+
+When actual earlier user/assistant messages are restored for a direct
+reply, a separate system instruction says to use them for continuity but
+not treat earlier assistant statements as verified facts, documentary
+evidence or established hypotheses. Its current-evidence-only citation
+sentence is appended only when numbered documentary evidence is present.
+Incomplete or excluded history that supplies no messages does not trigger
+this instruction. Earlier evidence can still be explicitly reused and
+renumbered by the existing authorized evidence path. Conversation-memory
+policies remain separate and unchanged.
 
 The final synthesis in batch review, fact finding and paper overview
 also supplies actual citable-source counts and conservative coverage
@@ -513,7 +530,8 @@ unconfigured names retain the earlier wording for custom-type
 compatibility.
 
 The existing formatted-message token accounting includes the composed
-system prompt, including conditional text. With Auto output tokens,
+system prompt, including conditional text and the history instruction.
+With Auto output tokens,
 runtime context checks account for it; explicit numeric output caps
 retain their existing backend behavior. No new model requests, schema
 generation, model selection, or conversation persistence are introduced.

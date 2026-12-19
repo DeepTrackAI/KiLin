@@ -49,14 +49,14 @@
   ],
   "max_file_bytes": 20971520,
   "retrieval_instruction": "Given a question about academic literature, retrieve relevant research papers, abstracts, and citations that help answer the question.",
-  "system_prompt": "Answer only from the supplied project evidence. Do not write a separate reference list or copy bibliographic text. Say when evidence is insufficient.",
+  "system_prompt": "You are a literature research assistant. Limit factual claims in research answers to supplied project evidence; do not fill gaps with general knowledge or speculation. Distinguish reported findings from interpretation, and acknowledge insufficient evidence. Do not write a separate reference list or copy bibliographic text. For editorial tasks, work with the supplied wording without adding findings.",
   "conditional_prompts": {
     "evidence_available": true,
     "evidence_unavailable": true,
     "multiple_sources": true,
     "incomplete_coverage": true
   },
-  "answer_guidance": "Follow any length or format the question asks for (for example 'in two sentences' or 'as a list'). Otherwise keep the answer concise: about 150-300 words, or more when the question asks for detail, such as a step-by-step walkthrough of a script. Prioritize the main points, do not repeat sentences, and finish with a complete sentence.",
+  "answer_guidance": "Follow the requested length or format. Otherwise keep the answer concise (about 150-300 words), or provide more detail when requested. Prioritize the main points without repetition and finish with a complete sentence.",
   "capabilities": {
     "code_graph": "auto",
     "document_headers": true,
@@ -87,7 +87,7 @@
   "intents": {
     "question_answering": {
       "description": "Answer a question about the documents' content, methods, or findings, or what the papers say about a topic ('how does the method work?', 'summarize what the papers say about sleep quality', 'why did the authors choose this design?', 'what kind of data does that study analyze?', 'does the paper's software support plug-ins?', 'what does the value in Figure 2 represent?'). Not for a specific number, setting, or name, or a complete list of the things a paper includes (fact_finding), not for a summary of one particular paper (paper_overview), and not when the user asks to read through a whole document (document_reading).",
-      "system_prompt": "Answer the question directly and support each claim with the evidence.",
+      "system_prompt": "Answer the factual question directly.",
       "history": {
         "policy": "relevant"
       },
@@ -130,7 +130,7 @@
         "\\bcompare\\s+(?:it|them|this|that)\\s+(?:with|to)\\b",
         "\\bhow\\s+does\\s+(?:it|this|that)\\s+compare\\b"
       ],
-      "system_prompt": "Compare the sources point by point, and say where they agree and where they differ.",
+      "system_prompt": "Compare the requested sources point by point, identifying agreements and differences without inventing findings for unrepresented sources.",
       "history": {
         "policy": "relevant"
       },
@@ -452,7 +452,7 @@
     },
     "report_generation": {
       "description": "Write a structured report or overview of a topic across the documents ('write an overview of how the papers measure stress'). Not for turning one paper into a briefing (paper_summary).",
-      "system_prompt": "Write a structured report with short headings, based only on the evidence.",
+      "system_prompt": "Synthesize the documented findings into a coherent report.",
       "answer_guidance": "Use short headings and up to about 600 words unless the question asks for a different length.",
       "history": {
         "policy": "relevant"
@@ -503,7 +503,7 @@
     },
     "conversation_followup": {
       "description": "A follow-up about earlier answers, including ones several turns back: their details, or the terms and names they used (for example 'why is it called X?'), or the conversation itself (an opinion, a recap, 'what do you think so far?'), that the evidence already found for those turns can answer.",
-      "system_prompt": "Answer the follow-up using the earlier answers and their evidence, and connect it to what was already discussed.",
+      "system_prompt": "Connect the follow-up to the earlier discussion and address the new question directly.",
       "history": {
         "policy": "relevant"
       },
@@ -513,7 +513,7 @@
     },
     "rephrase_previous": {
       "description": "Rephrase, simplify, shorten, expand, summarize, or translate the previous answer, or change its length or format ('in two sentences', 'as a list', 'in simpler words'), without needing new information.",
-      "system_prompt": "Rework the previous answer as the user asks. Keep its meaning and cite only evidence numbered for this answer; do not add claims that its evidence does not support.",
+      "system_prompt": "Rework the previous answer as requested. Preserve its meaning without introducing unsupported factual claims or presenting its previous attributions as independently verified.",
       "history": {
         "policy": "relevant"
       },
@@ -530,7 +530,7 @@
       },
       "thinking": false,
       "description": "Only greetings, thanks, goodbyes, or pleasantries such as 'how are you?'. Any question about a term, name, method, the sources, an earlier answer, or the conversation itself is never small talk.",
-      "system_prompt": "This message is small talk, not a question about the sources, so the evidence rules above do not apply. Reply in one short, friendly sentence. Do not cite sources, summarize the conversation, mention evidence, or invent project details.",
+      "system_prompt": "Reply naturally to greetings and thanks, not as a question about project sources. Do not cite sources, summarize the conversation, mention evidence or invent project details.",
       "answer_guidance": "Reply in one short sentence.",
       "history": {
         "policy": "none"

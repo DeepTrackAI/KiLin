@@ -163,6 +163,13 @@ Every intent requires a nonblank `description` for the router. An ordinary
 (non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
 own answer, so that prompt may be omitted for tool-backed intents.
 
+Use the project system prompt for the enduring role and boundaries; use
+the intent system prompt for the task objective and method. Neither should
+assume that evidence is supplied. Answer guidance should primarily describe
+presentation, organization and length; it need not repeat behavioral rules.
+Intent guidance (including empty text) takes precedence over caller guidance,
+which in turn takes precedence over the project default if supplied.
+
 KíLín assigns citation numbers to the citable evidence of each answer.
 Use conditional instructions for citation behavior instead of asking for
 citations or showing "[1]"-style examples in an unconditional
@@ -222,14 +229,42 @@ For example, this fragment belongs at the root of a complete type:
 }
 ```
 
+The framework default text in `kilin/_instructions.py` has the following
+purposes:
+
+- `evidence_available`: cite project-supported claims immediately after
+  the statements they support, using current evidence numbers only;
+  distinguish documented findings from reasoning.
+- `evidence_unavailable`: explicitly state the lack of citable project
+  evidence to the model, prohibit fabricated citations and project
+  attribution, and allow identified general knowledge, reasoning or
+  speculation only within the project and intent's role.
+- `multiple_sources`: attribute source-specific claims to their respective
+  sources and cite each side of a comparison separately.
+- `incomplete_coverage`: distinguish information not found in examined
+  material from absence in original documents; indexed text may be incomplete.
+
 A source-free intent can set these four names to `false`; it can also
 override only one name without affecting the others. All six bundled
 types enable the four conditions, except for explicit opt-outs in
-small talk and dedicated source-free editing intents. Older custom type
-definitions without the field retain their previous behavior; schema
-version 2 is unchanged. The conditions add no model requests, and
-operate only for direct answers and tools that supply call-local
-evidence facts (see [answering pipeline](answering_pipeline.md#effective-behavioral-instructions)).
+small talk and dedicated source-free editing intents. Writing's
+`grounded_writing` intent replaces the citation-placement and
+multi-source text so that citations appear in separate evidence notes,
+not in the copyable manuscript draft. These are ordinary editable intent
+overrides; all other conditions inherit the project settings.
+
+Grounded brainstorming may use identified general scientific knowledge
+and provisional scientific reasoning even when no relevant project
+evidence reaches the answer. Creative brainstorming can explore even
+more freely. Their factual research and verification intents still
+require documentary support. The no-evidence condition does not grant
+permission to invent facts or override role-specific restrictions in
+Literature, Reviewing, Code or Writing.
+
+Older custom type definitions without the field retain their previous
+conditional behavior; schema version 2 is unchanged. The conditions add
+no model requests, and operate only for direct answers and tools that
+supply call-local evidence facts (see [answering pipeline](answering_pipeline.md#effective-behavioral-instructions)).
 
 ### Retrieval object
 

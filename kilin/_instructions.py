@@ -59,26 +59,28 @@ __all__ = [
 # Only named facts supplied by the actual answering operation can activate it.
 CONDITIONAL_PROMPTS = MappingProxyType({
     "evidence_available": (
-        "Support claims derived from project evidence with the corresponding "
-        "source numbers. Place citations directly after the claims they "
-        "support. Use only source numbers supplied for this answer."
+        "Cite project-supported claims immediately after the statements "
+        "they support. Use only evidence numbers supplied for the current "
+        "answer. Distinguish what the sources establish from your own "
+        "reasoning."
     ),
     "evidence_unavailable": (
-        "No citable project evidence is available for this answer. Do not "
-        "invent source numbers or present claims as established by project "
-        "sources. Distinguish general knowledge, inference and speculation "
-        "from project evidence, as permitted by the project and intent."
+        "No citable project evidence has been supplied for this answer. "
+        "Do not claim that project sources support your statements. "
+        "Do not invent citations. Use general knowledge, reasoning or "
+        "speculation only as permitted by the project and intent, and "
+        "identify them accordingly."
     ),
     "multiple_sources": (
-        "Attribute claims about individual sources to the corresponding "
-        "physical sources. When comparing sources, cite the evidence "
-        "supporting each side of the comparison."
+        "Attribute each source-specific claim to the evidence from that "
+        "source. When comparing sources, cite each side separately. "
+        "Clearly identify which source reports each finding."
     ),
     "incomplete_coverage": (
-        "Distinguish information not found in the examined material from "
-        "information established to be absent. Do not infer absence from "
-        "incomplete coverage. Even reading all indexed text does not "
-        "establish that the original documents were fully extracted."
+        "Report what the supplied evidence establishes. If information is "
+        "not found, say that it was not found in the examined material. "
+        "Do not conclude that it is absent from the original sources. "
+        "Indexed text may not represent the complete original documents."
     ),
 })
 

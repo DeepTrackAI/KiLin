@@ -132,6 +132,14 @@ for the values and exact activation rules. A disabled conditional
 instruction does not change core evidence authorization or citation
 validation, or remove a tool's required technical output format.
 
+The bundled Grounded Writing intent has custom `evidence_available` and
+`multiple_sources` values so that documentary citations appear in the
+evidence notes rather than manuscript prose. Change these in the intent
+editor if a different presentation is wanted; a project-level change
+alone does not replace an explicit intent value. Existing project-local
+prompt and conditional overrides continue to take precedence over updated
+packaged defaults.
+
 ### Source-organization declarations and intent policies
 
 A project type may declare its role vocabulary, default role, relation types
@@ -179,6 +187,8 @@ can remain source-free. Report routing distinguishes ordinary source
 filenames containing "template" from report-format requests.
 Brainstorming (Grounded) searches
 the indexed project sources for every substantive ideation intent.
+When no relevant evidence is supplied, it can still develop provisional
+ideas from clearly identified general scientific knowledge and reasoning.
 Code Repository uses hybrid search and the saved project-profile
 `retrieval_count` instead of these source-first limits. Larger evidence
 budgets may improve coverage but consume more model context and increase

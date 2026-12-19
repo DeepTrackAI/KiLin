@@ -80,6 +80,53 @@ class TestInstructionComposition(unittest.TestCase):
         ))
         self.assertEqual(disabled.compose(source_count=1), "")
 
+    def test_refined_defaults_and_activation(self):
+        expected = {
+            "evidence_available": (
+                "Cite project-supported claims immediately after the "
+                "statements they support. Use only evidence numbers "
+                "supplied for the current answer. Distinguish what the "
+                "sources establish from your own reasoning."
+            ),
+            "evidence_unavailable": (
+                "No citable project evidence has been supplied for this "
+                "answer. Do not claim that project sources support your "
+                "statements. Do not invent citations. Use general "
+                "knowledge, reasoning or speculation only as permitted by "
+                "the project and intent, and identify them accordingly."
+            ),
+            "multiple_sources": (
+                "Attribute each source-specific claim to the evidence from "
+                "that source. When comparing sources, cite each side "
+                "separately. Clearly identify which source reports each "
+                "finding."
+            ),
+            "incomplete_coverage": (
+                "Report what the supplied evidence establishes. If "
+                "information is not found, say that it was not found in "
+                "the examined material. Do not conclude that it is absent "
+                "from the original sources. Indexed text may not represent "
+                "the complete original documents."
+            ),
+        }
+        self.assertEqual(dict(CONDITIONAL_PROMPTS), expected)
+        context = InstructionContext(conditional=tuple(
+            (name, True) for name in expected
+        ))
+        for count, names in (
+            (None, ()),
+            (0, ("evidence_unavailable", "incomplete_coverage")),
+            (1, ("evidence_available", "incomplete_coverage")),
+            (2, ("evidence_available", "multiple_sources",
+                 "incomplete_coverage")),
+        ):
+            with self.subTest(count=count):
+                self.assertEqual(
+                    context.active(source_count=count,
+                                   incomplete_coverage=True),
+                    tuple((name, expected[name]) for name in names),
+                )
+
     def test_reject_invalid_conditional_settings(self):
         for value in (None, [], True, {"unknown": True},
                       {"evidence_available": None},
