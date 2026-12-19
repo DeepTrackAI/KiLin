@@ -1305,6 +1305,42 @@ class TestReferenceCheckRun(unittest.TestCase):
         self.assertEqual(context.confirm.call_count, 1)
         self.assertIn("declined", result.summary["lookup_note"])
 
+    def test_unheaded_parenthesis_list_keeps_matching_and_citations(self):
+        """Match references without counting the bibliography as citations."""
+
+        body, refs = PAPER.split("References\n")
+        for number in range(1, 6):
+            refs = refs.replace(f"{number}. ", f"{number}) ", 1)
+        self.chunks[0] = chunk("p1", body + refs, path="paper.md")
+        result, context = self._run(
+            (Path("paper.md"), "named", False), verify=False,
+        )
+        self.assertEqual(result.summary["references"], 5)
+        self.assertEqual(result.summary["numbers_printed"], 5)
+        self.assertEqual(result.summary["found"], 1)
+        self.assertEqual(result.summary["probable"], 1)
+        self.assertEqual(result.summary["citations"], 4)
+        self.assertEqual(result.summary["uncited"], [5])
+        context.ask_model.assert_not_called()
+
+    def test_protocol_with_identifiers_is_not_a_reference_list(self):
+        """Report uncertain detection without interpreting instructions."""
+
+        protocol = "".join(
+            f"{n}) Follow the measurement procedure described in "
+            f"https://doi.org/10.1000/example{n}.\n"
+            for n in range(1, 7)
+        )
+        self.chunks[0] = chunk("p1", protocol, path="paper.md")
+        result, context = self._run(
+            (Path("paper.md"), "named", False), verify=False,
+        )
+        self.assertIn("no reference list", result.answer)
+        self.assertIn("reliably", result.answer)
+        self.assertIsNone(result.summary["report"])
+        self.assertFalse((self.root / "outputs").exists())
+        context.ask_model.assert_not_called()
+
     def test_paper_without_reference_list(self) -> None:
         self.chunks[0] = chunk("p1", "Just text [1] here.\n", path="paper.md")
         result, _ = self._run((Path("paper.md"), "named", True))

@@ -16,8 +16,11 @@ entry is the paper's own text; an unusual layout can still split or join
 entries wrongly. A paper whose list has no heading at all (Physical Review
 Letters prints it right after the acknowledgments) has it found by its
 shape instead: a run of entries numbered 1, 2, 3, ... at line starts that
-read like references (not merely contain dates). Explicit headings take
-precedence over a run in their own list. Index-derived list bounds isolate
+read like references (not merely contain dates). Numbering may use
+brackets, a full stop or a closing parenthesis. Compact interior notes
+can be bounded by successive numbers but do not provide evidence by
+themselves. Explicit headings take precedence over a run in their
+own list. Index-derived list bounds isolate
 the corresponding citing passages. Alternate PDF representations must
 contain the same identifiable lists, and recorded native or OCR page
 provenance restricts the allowed replacement text. Uncertain unheaded
@@ -68,7 +71,7 @@ Module Structure
 
 - ``reference_list``
 
-    Return one of the paper's reference lists, found by its heading.
+    Return one of the paper's headed or inferred reference lists.
 
 - ``reference_entries`` and ``numbered_reference_entries``
 
@@ -138,9 +141,10 @@ _REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
     r"|bibliography|literature cited|works cited)\s*:?\s*$",
     flags=re.I | re.M,
 )
-# A numbered reference entry: "12. Smith, J. ...", "[12] Smith ...".
+# Shared printed numbering grammar for discovery and splitting.
+_NUMBER_MARKER: Final[str] = r"(?:\[(\d{1,3})\]|(\d{1,3})[.)])"
 _ENTRY_START: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:\[(\d{1,3})\]|(\d{1,3})[.)])\s+(\S.*)$"
+    rf"^\s*{_NUMBER_MARKER}\s+(\S.*)$"
 )
 # The end of an entry: "(2019).", "2019.", "2023;24(9):557–74.", a year
 # followed by pages ("1995; 289–300.", "2016, 160422."), a PMID, or a DOI.
@@ -156,7 +160,7 @@ _ENTRY_END: Final[re.Pattern[str]] = re.compile(
 )
 # A number printed alone ("2.", "[2]") in a column of its own.
 _LONE_NUMBER: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:\[(\d{1,3})\]|(\d{1,3})\.)\s*$"
+    rf"^\s*{_NUMBER_MARKER}\s*$"
 )
 # Share of a page's text lines starting in its right half that makes it a
 # two-column page.
@@ -256,12 +260,11 @@ _CONTINUATION: Final[re.Pattern[str]] = re.compile(
 _PAGE_LINE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:page\s*)?\d{1,4}\s*$", flags=re.I
 )
-# A paper without a reference heading: an entry number at a line start
-# ("[12] D. J. Evans, ...", "12. Evans DJ, ...", or "[12]" printed alone;
-# a page of extracted PDF text can start after a form feed). In-text
+# A printed entry number at a line start, with or without a heading.
+# A page of extracted PDF text can start after a form feed. In-text
 # citations at a line start ("[35,38] and its saturation") form no run.
-_UNTITLED_ENTRY: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|(?<=\f))[ \t]*(?:\[(\d{1,3})\]|(\d{1,3})\.)"
+_NUMBERED_MARKER: Final[re.Pattern[str]] = re.compile(
+    rf"(?:^|(?<=\f))[ \t]*{_NUMBER_MARKER}"
     r"(?=[ \t]+\S|[ \t]*$)",
     re.M,
 )
@@ -275,11 +278,6 @@ _UNTITLED_ENTRY_CHARACTERS: Final[int] = 600
 _REFERENCE_MARK: Final[re.Pattern[str]] = re.compile(
     r"\((?:19|20)\d\d[a-z]?\)|\barXiv:|\bdoi\b|doi\.org/", re.I
 )
-# Headed lists also allow "5)" and detached numbers.
-_HEADED_NUMBER: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|(?<=\f))[ \t]*(?:\[(\d{1,3})\]|(\d{1,3})[.)])"
-    r"(?=[ \t]+\S|[ \t]*$)", re.M,
-)
 _INLINE_TEXT: Final[re.Pattern[str]] = re.compile(r"[ \t]+\S")
 _REFERENCE_AUTHOR: Final[re.Pattern[str]] = re.compile(
     rf"^(?:{_APA_AUTHOR}|{_APA_INITIALS}\s+{_SURNAME}\b"
@@ -288,6 +286,14 @@ _REFERENCE_AUTHOR: Final[re.Pattern[str]] = re.compile(
 _REFERENCE_IDENTIFIER: Final[re.Pattern[str]] = re.compile(
     r"\b10\.\d{4,9}/\S+|\bPMID:\s*\d{4,}|\bPMCID:\s*PMC\d+|"
     r"\barXiv:\s*(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})", re.I,
+)
+# Identifier-only entries may include a DOI label or resolver URL.
+_LOCATOR_PREFIX: Final[re.Pattern[str]] = re.compile(
+    r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", re.I,
+)
+# Article-number footers are meaningful only with matching PDF pages.
+_ARTICLE_PAGE: Final[re.Pattern[str]] = re.compile(
+    r"([0-9]{6})-([1-9][0-9]{0,2})"
 )
 _UNTITLED_LISTS_MAX: Final[int] = 3
 
@@ -416,7 +422,7 @@ def _headed_stop(
             limit = position
             break
         position += len(line)
-    numbers = list(_HEADED_NUMBER.finditer(text, start, limit))
+    numbers = list(_NUMBERED_MARKER.finditer(text, start, limit))
     last, last_offset = 0, None
     for match in numbers:
         number = int(match.group(1) or match.group(2))
@@ -467,7 +473,7 @@ def _numbered_runs(text: str) -> list[list[re.Match[str]]]:
 
     runs: list[list[re.Match[str]]] = []
     last = 0
-    for match in _UNTITLED_ENTRY.finditer(text):
+    for match in _NUMBERED_MARKER.finditer(text):
         number = int(match.group(1) or match.group(2))
         if number == 1:
             runs.append([match])
@@ -511,6 +517,13 @@ def _untitled_runs(text: str) -> list[tuple[int, int]]:
         continuous = True
         for index, (begin, end) in enumerate(zip(offsets, ends)):
             stop = _entry_stop(text, begin, end)
+            # A compact interior note can be bounded by its next printed
+            # number even without a conventional bibliographic ending.
+            # Do not extend an already completed strong entry into prose.
+            if 0 < index < len(offsets) - 1 and (
+                stop is None or not _reads_like_entry(text[begin:stop])
+            ):
+                stop = _bounded_item_stop(text, begin, end) or stop
             if stop is None:
                 continuous = False
                 break
@@ -544,17 +557,20 @@ def _reads_like_entry(text: str) -> bool:
     -------
     bool
         A bounded item with a recognizable author and bibliographic date
-        or locator, or a strong publication identifier. Years alone do
-        not distinguish a timeline, milestones or numbered steps.
+        or locator, or a standalone strong publication identifier.
+        Years and identifiers embedded in instructions alone do not
+        distinguish ordinary numbered steps from bibliographies.
 
     """
 
     if len(text) > _UNTITLED_ENTRY_CHARACTERS:
         return False
-    item = _UNTITLED_ENTRY.sub("", text, count=1).strip()
-    return bool(_REFERENCE_IDENTIFIER.search(item) or (
+    item = _NUMBERED_MARKER.sub("", text, count=1).strip()
+    locator = _LOCATOR_PREFIX.sub("", item, count=1).rstrip(".")
+    return bool(_REFERENCE_IDENTIFIER.fullmatch(locator) or (
         _REFERENCE_AUTHOR.match(item) and (
-            _REFERENCE_MARK.search(item)
+            _REFERENCE_IDENTIFIER.search(item)
+            or _REFERENCE_MARK.search(item)
             or any(_ENTRY_END.search(line.strip())
                    for line in item.splitlines())
         )
@@ -614,17 +630,63 @@ def _entry_stop(text: str, offset: int, limit: int) -> int | None:
         content = (content + " " + stripped).strip()
         previous = previous + stripped if broken else stripped
         # An author followed by a date is a head, not an entry end.
-        item = _UNTITLED_ENTRY.sub("", content, count=1).strip()
+        item = _NUMBERED_MARKER.sub("", content, count=1).strip()
         head = _AUTHOR_YEAR_HEAD.match(item)
         date_only = bool(head and not item[head.end():].strip(" ."))
-        complete = (not date_only and bool(
-            _ENTRY_END.search(previous)
-            or _REFERENCE_IDENTIFIER.search(previous)
-        ))
+        terminal = previous.rstrip(".")
+        identifier_end = any(
+            match.end() == len(terminal)
+            for match in _REFERENCE_IDENTIFIER.finditer(terminal)
+        )
+        complete = not date_only and bool(
+            _ENTRY_END.search(previous) or identifier_end
+        )
         if complete and not _OPEN_RANGE.search(previous):
             stop = position
         elif continuation:
             stop = None
+    return stop
+
+
+def _bounded_item_stop(text: str, offset: int, limit: int) -> int | None:
+    """Bound a compact interior numbered item without a printed locator.
+
+    Parameters
+    ----------
+    text: str
+        The paper's text.
+    offset: int
+        Beginning of an interior numbered item.
+    limit: int
+        Beginning of the next numbered item.
+
+    Returns
+    -------
+    int | None
+        Exclusive end of a single compact paragraph ending in a full
+        stop, with no intervening heading. A note or supplementary link
+        may lack a conventional reference ending. This is a boundary
+        alone, not additional evidence that the item is bibliographic.
+
+    """
+
+    stop = None
+    gap = False
+    position = offset
+    for line in text[offset:limit].splitlines(keepends=True):
+        position += len(line)
+        if _ends_list(line):
+            return None
+        if _PAGE_LINE.match(line) or _FURNITURE.search(line):
+            continue
+        if not line.strip():
+            gap = stop is not None
+            continue
+        if gap or position - offset > _UNTITLED_ENTRY_CHARACTERS:
+            return None
+        stop = position
+    if stop is None or not text[offset:stop].strip().endswith("."):
+        return None
     return stop
 
 
@@ -734,11 +796,12 @@ class ReferenceLayout:
     Attributes
     ----------
     max_characters: int
-        Most characters read after the references heading; longer lists
-        are cut.
+        Most characters read from the beginning of the reference
+        entries; longer lists are cut.
     numbered_entries_min: int
-        Fewest numbered lines ("12. ...", "[12] ...") for entries to be
-        split at their numbers.
+        Fewest numbered lines ("12. ...", "[12] ...", "12) ...") for
+        a headed list to be split at the numbers. An inferred list
+        already has its printed boundaries established by discovery.
     running_line_repeats: int
         Repetitions in the paper that make a short line a running head or
         footer ("J. Smith et al.", "Journal Name 35 (2026) 102791").
@@ -779,14 +842,14 @@ class ReferenceEntry:
 
 @dataclass(frozen=True, slots=True)
 class ReferenceList:
-    """One reference list of a paper, as found by its heading.
+    """One headed or inferred reference list of a paper.
 
     Attributes
     ----------
     index: int
         Its position among the paper's lists, from zero.
     heading: str
-        The heading as printed ("References", "Supplementary References").
+        Printed heading or a deterministic label for an inferred list.
     entries: tuple[ReferenceEntry, ...]
         Its entries (``numbered_reference_entries``).
 
@@ -853,7 +916,7 @@ def reference_body(
 
     """
 
-    parts = _joined_parts(passages)
+    parts, _ = _reference_parts(passages)
     spans = _list_spans("\n".join(kept for _, kept in parts))
     if not spans:
         return tuple(passages)
@@ -892,7 +955,7 @@ def reference_list(
     *,
     cached_pdf: SourceFile | None = None,
 ) -> str:
-    """Return one of the paper's reference lists, found by its heading.
+    """Return one of the paper's headed or inferred reference lists.
 
     Parameters
     ----------
@@ -975,7 +1038,7 @@ def reference_lists(
 
     """
 
-    parts = _joined_parts(passages)
+    parts, _ = _reference_parts(passages)
     indexed = "\n".join(kept for _, kept in parts)
     indexed_spans = _list_spans(indexed)
     text = _source_text(passages, file, cached_pdf=cached_pdf)
@@ -1058,8 +1121,10 @@ def numbered_reference_entries(
     -------
     list[ReferenceEntry]
         One entry per reference, without the paper's own number, with
-        lines joined (and words hyphenated across lines rejoined). When at
-        least ``layout.numbered_entries_min`` lines start with a number
+        lines joined (and words hyphenated across lines rejoined).
+        Inferred lists are split at the discovered printed markers,
+        including detached numbers. For headed lists, when at least
+        ``layout.numbered_entries_min`` lines start with a number
         ("12. ...", "[12] ...") and no number stands alone, a new entry
         starts at each number; otherwise (as two-column PDFs print them)
         also after a line that ends an entry (a year, volume and pages, a
@@ -1069,10 +1134,9 @@ def numbered_reference_entries(
         (2020)", "Smith JA, Lee B, ...", "Hunter JD. 2007.") once the entry
         before has its year. In an unnumbered author-year list, a single
         recognizable entry head is enough to keep following title lines
-        with that entry; ``numbered_entries_min`` applies only to numbered
-        lists. Numbers broken off a PMID, DOI or page range are joined
-        back, and accents
-        printed apart from their letters ("Fu¨ rth") are joined. A number
+        with that entry. Numbers broken off a PMID, DOI or page range
+        are joined back, and accents printed apart from their letters
+        ("Fu¨ rth") are joined. A number
         that does not follow the previous entry's (more than
         ``_NUMBER_STEP_MAX`` ahead, or back) starts no entry: it is part
         of the entry ("…919–\\n927. https://doi…"); a list that starts
@@ -1087,7 +1151,8 @@ def numbered_reference_entries(
         heading. An entry without a printed number takes the number after
         the previous entry's (``printed`` is then False); when fewer than
         half the entries print one, the list is numbered in order and none
-        counts as printed. Empty when the paper has no reference list.
+        counts as printed. Empty when no reference list can be reliably
+        identified.
 
     """
 
@@ -1098,6 +1163,57 @@ def numbered_reference_entries(
     except IndexError:
         return []
     return _parse_entries(text, span, layout, accept_short)
+
+
+def _inferred_lines(
+    text: str, repeats: Counter[str], layout: ReferenceLayout,
+) -> list[str]:
+    """Put each bounded inferred item on one numbered line.
+
+    Parameters
+    ----------
+    text: str
+        Text within one inferred bibliography, possibly length-limited.
+    repeats: collections.Counter[str]
+        Repetition counts from the selected document representation.
+    layout: ReferenceLayout
+        The caller's cleanup thresholds.
+
+    Returns
+    -------
+    list[str]
+        One line per nonempty numbered item. Inferred lists already
+        established a coherent run of printed markers, so even detached
+        numbers delimit the items directly rather than being reassigned
+        by the general headed-list column-splitting heuristic.
+
+    """
+
+    runs = _numbered_runs(text)
+    if not runs:
+        return []
+    run = runs[0]
+    limits = [marker.start() for marker in run[1:]] + [len(text)]
+    result = []
+    for marker, limit in zip(run, limits):
+        lines = text[marker.end():limit].splitlines()
+        # An inline first line was not a standalone repeated line in
+        # the source: its printed number is part of the evidence.
+        lines = _joined_numbers([
+            _accents_joined(line) for index, line in enumerate(lines)
+            if index == 0 or (
+                repeats[" ".join(line.split())] < layout.running_line_repeats
+            )
+        ])
+        content = _lines_joined([
+            line for index, line in enumerate(lines) if line.strip()
+            and (index == 0 or (
+                not _PAGE_LINE.match(line) and not _FURNITURE.search(line)
+            ))
+        ])
+        if content:
+            result.append(f"{marker.group().strip()} {content}")
+    return result
 
 
 def _parse_entries(
@@ -1125,22 +1241,27 @@ def _parse_entries(
     """
 
     end = min(span.stop, span.end + layout.max_characters)
-    lines = text[span.end:end].strip().splitlines()
+    raw = text[span.end:end].strip()
     # Running heads and footers repeat across pages; count them in the
     # exact representation from which the selected list was read.
     repeats = Counter(
         " ".join(line.split()) for line in text.splitlines()
         if 0 < len(line.split()) <= layout.running_line_words
     )
-    lines = [
-        line for line in lines
-        if repeats[" ".join(line.split())] < layout.running_line_repeats
-    ]
-    lines = _joined_numbers([_accents_joined(line) for line in lines])
+    if span.untitled:
+        lines = _inferred_lines(raw, repeats, layout)
+    else:
+        lines = [
+            line for line in raw.splitlines()
+            if repeats[" ".join(line.split())] < layout.running_line_repeats
+        ]
+        lines = _joined_numbers([_accents_joined(line) for line in lines])
 
     numbered = sum(bool(_ENTRY_START.match(line)) for line in lines)
     lone_numbers = any(_LONE_NUMBER.match(line) for line in lines)
-    by_number = numbered >= layout.numbered_entries_min and not lone_numbers
+    by_number = span.untitled or (
+        numbered >= layout.numbered_entries_min and not lone_numbers
+    )
     # Author-year lists need head-based splitting even when short. A
     # wrapped author line without its year also signals a possible head.
     # Keep the numeric threshold for numbered lists only.
@@ -1377,7 +1498,8 @@ def _source_text(
 
     """
 
-    joined = joined_text(passages)
+    parts, furniture = _reference_parts(passages)
+    joined = "\n".join(kept for _, kept in parts)
     if passages and not joined.strip():
         return joined
     text = pdf_text(file) if file is not None else ""
@@ -1412,7 +1534,10 @@ def _source_text(
                 matches = " ".join(preferred.split()) == " ".join(
                     page_text.split()
                 )
-            pages.append(preferred if matches else page_text)
+            page = preferred if matches else page_text
+            pages.append(_mask_page_lines(
+                page, furniture.get(number, set()),
+            ))
         return _with_list("\n\f\n".join(pages), joined, joined)
     if cached_pdf is not None and cached_pdf.pdf_pages:
         if passages:
@@ -1587,6 +1712,115 @@ def _joined_parts(passages: Sequence[Chunk]) -> list[tuple[int, str]]:
         parts.append((dropped, text))
         previous = chunk
     return parts
+
+
+def _reference_parts(
+    passages: Sequence[Chunk],
+) -> tuple[list[tuple[int, str]], dict[int, set[str]]]:
+    """Mask corroborated article-page furniture without changing offsets.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        Indexed passages of one paper, in document order.
+
+    Returns
+    -------
+    tuple[list[tuple[int, str]], dict[int, set[str]]]
+        Overlap-free parts with the same offsets as the original parts,
+        and the exact masked lines by physical page. A standalone
+        article-number footer qualifies only on at least two indexed
+        pages whose suffixes match their physical page numbers.
+        A repeated first line containing that same article number is
+        also page furniture. Other numeric strings remain untouched.
+
+    """
+
+    parts = _joined_parts(passages)
+    pages: dict[int, list[str]] = {}
+    if not passages or any(
+        c.path != passages[0].path or c.pdf_extraction is None
+        for c in passages
+    ):
+        return parts, {}
+    previous = None
+    for chunk, (_, kept) in zip(passages, parts):
+        record = chunk.pdf_extraction
+        if previous is None or record.page != previous.pdf_extraction.page:
+            if (chunk.start_line != 1 or record.page in pages
+                    or (previous is not None
+                        and record.page < previous.pdf_extraction.page)):
+                return parts, {}
+        elif (record != previous.pdf_extraction
+              or chunk.start_line > previous.end_line + 1):
+            # A fragment or inconsistent page is not proof of its edges.
+            return parts, {}
+        pages.setdefault(record.page, []).append(kept)
+        previous = chunk
+
+    # A unique line at the physical page edge, not any occurrence of
+    # the number in a reference, is evidence of a printed footer.
+    candidates: dict[int, tuple[str, str, str]] = {}
+    for number, fragments in pages.items():
+        lines = [line.strip() for line in "\n".join(fragments).splitlines()
+                 if line.strip()]
+        if not lines:
+            continue
+        footer = _ARTICLE_PAGE.fullmatch(lines[-1])
+        if (footer and int(footer[2]) == number
+                and lines.count(lines[-1]) == 1):
+            candidates[number] = (footer[1], lines[-1], lines[0])
+    prefixes = Counter(prefix for prefix, _, _ in candidates.values())
+    heads = Counter(
+        (prefix, head) for prefix, _, head in candidates.values()
+        if re.search(rf"\b{prefix}\b", head)
+    )
+    furniture: dict[int, set[str]] = {}
+    for number, (prefix, footer, head) in candidates.items():
+        if prefixes[prefix] < 2:
+            continue
+        lines = {footer}
+        if (heads[prefix, head] >= 2
+                and sum(line.strip() == head for line in
+                        "\n".join(pages[number]).splitlines()) == 1):
+            lines.add(head)
+        furniture[number] = lines
+
+    return [
+        (dropped, _mask_page_lines(
+            kept, furniture.get(chunk.pdf_extraction.page, set()),
+        ))
+        for chunk, (dropped, kept) in zip(passages, parts)
+    ], furniture
+
+
+def _mask_page_lines(text: str, furniture: set[str]) -> str:
+    """Blank exact corroborated furniture lines, retaining coordinates.
+
+    Parameters
+    ----------
+    text: str
+        Indexed page fragment or a corresponding PDF page extraction.
+    furniture: set[str]
+        Standalone lines identified on this physical indexed page.
+
+    Returns
+    -------
+    str
+        Text with only the identified lines blanked. Character offsets,
+        line breaks and all other original words remain unchanged.
+
+    """
+
+    if not furniture:
+        return text
+    lines = []
+    for line in text.splitlines(keepends=True):
+        if line.strip() in furniture:
+            length = len(line.rstrip("\r\n\f"))
+            line = " " * length + line[length:]
+        lines.append(line)
+    return "".join(lines)
 
 
 def pdf_text(file: Path | bytes) -> str:

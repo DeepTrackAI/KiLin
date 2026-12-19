@@ -552,7 +552,14 @@ with a PDF if the writer is available. Approvable warnings are template
 length violations and explicitly marked unavailable reference sections,
 provided at least one notes-based section survives when references are
 unavailable. The omission is not a completed section, a bibliographic
-entry or evidence of absence. The report itself records the warnings and
+entry or evidence of absence. Both the paper-summary and reference-check
+tools use the shared deterministic bibliography extractor. Printed headings
+take precedence within their own list; unheaded numbered lists require
+independent bibliographic evidence and reliable bounds. Citation analysis
+uses the corresponding indexed body, not the bibliography itself. See
+the [reference-check documentation](../kilin/tools/reference_check/README.md)
+for numbering, PDF provenance and ambiguity handling. The report itself
+records the warnings and
 its summary retains `status="partial"`, `valid=false` and
 `validation_override=true`. Without approval or with structural or model
 completion failures, invalid citations or incomplete reading, this separate
