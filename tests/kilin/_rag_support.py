@@ -295,7 +295,8 @@ def _answer_patches(
     with patch.object(
         rag, "project_type", return_value=_type_config(intent)
     ), \
-        patch.object(rag, "document_scope", return_value=((), "none")), \
+        patch.object(rag, "resolve_documents",
+                     return_value=rag.DocumentResolution("project")), \
         patch.object(session, "_route", return_value=decision) as route, \
         patch.object(
             session, "_retrieve", return_value=(_evidence(),)

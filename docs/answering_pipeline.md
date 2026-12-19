@@ -353,10 +353,20 @@ or a full-document token budget; its semantics cannot be emulated reliably
 by global top-k alone. The session resolves one immutable operation from the
 accepted manifest and loaded index. Ordinary intent relation policies govern
 which one-hop evidence and lookup members may participate. Every search
-channel, card score and context-expansion step uses that membership. Named
-comparison operands may be preferred rather than restricted; an empty
-restriction does not become project-wide. Complete-document selection reads
-one eligible original target/candidate. The `reuse` path and
+channel, card score and context-expansion step uses that membership.
+The shared documentary resolver uses the original question, not rewritten
+retrieval text. Explicit comparison operands restrict the view unless the
+question explicitly requests additional eligible sources. Ambiguous,
+unresolved or unavailable operands require clarification before ranking,
+evidence reuse or answer generation; an empty restriction does not become
+project-wide. Clear documentary requests need no additional router call.
+The optional turn-level `source_resolution` record identifies requested
+operands independently of retrieved passages. Follow-ups resolve against
+linked earlier turns where available, and revalidate the resulting paths
+against current selection and eligibility. Historical identities do not grant
+permission to read. Output-only revisions can use the earlier answer
+without treating an output name as an input document.
+Complete-document selection reads one eligible original target/candidate. The `reuse` path and
 `include_related_evidence` retain only current eligible passages whose
 saved source identity, indexed text/coordinates and on-disk content agree.
 Ordinary turns save their evidence-source hashes for this purpose;

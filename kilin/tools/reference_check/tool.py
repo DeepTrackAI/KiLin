@@ -140,6 +140,7 @@ from kilin.tools import (
     reject_unknown,
 )
 from kilin.tools._shared.choose_document import choose_document
+from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared._rating import (
     citation_suitability,
     quote_check,
@@ -1140,7 +1141,6 @@ def run(
     """
 
     citing_policy, support_policy = source_policies(settings)
-    citing = require_source_services(context, citing_policy)
     context.progress("Finding the paper")
     chosen = choose_document(
         request,
@@ -1149,28 +1149,28 @@ def run(
         example="check the references of smith2020.pdf or paper.tex",
         prefer=(".pdf", ".tex"),
         paper_only=True,
-        services=citing,
+        policy=citing_policy,
     )
     summary: dict[str, object] = {"name": "reference_check"}
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
     path, reason, guessed = chosen
-    selected = citing.view.operation.inventory.selected
-    summary.update(
-        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
-    )
-    if path.as_posix() not in {p.as_posix() for p in citing.view.targets}:
+    view, _, _ = discover_documents(context, citing_policy)
+    if path.as_posix() not in {p.as_posix() for p in view.targets}:
         context.done("Paper not eligible", evidence_count=0)
         summary["status"] = "incomplete"
         return ToolResult(
-            "That paper is no longer an eligible selected source. "
-            "Check its selection and role before checking references.",
-            (), summary,
+            "That paper is no longer an eligible selected source.", (),
+            summary,
         )
+    summary.update(
+        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
+    )
     citing = require_source_services(
         context, citing_policy, SourceScope("restricted", (path,)),
     )
+    selected = citing.view.operation.inventory.selected
     passages = [chunk for chunk in citing.chunks if chunk.path == path]
     original = (optional_source_bytes(citing, path)
                 if path.suffix.lower() in (".tex", ".pdf") else None)

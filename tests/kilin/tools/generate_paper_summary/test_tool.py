@@ -454,6 +454,17 @@ class TestChoosePaper(unittest.TestCase):
         self.assertEqual((reason, guessed), ("named in the question", False))
         self.choose_document.assert_not_called()
 
+    def test_output_does_not_discard_a_second_explicit_operand(self):
+        """A saved report cannot replace another requested document."""
+        for other in ("smith20.pdf", "missing.pdf"):
+            with self.subTest(other=other):
+                answer = self._choose(
+                    "Compare smith20_reference_check.md and " + other
+                )
+                self.assertIsInstance(answer, str)
+                self.assertIn("one saved output", answer)
+                self.choose_document.assert_not_called()
+
     def test_my_paper_uses_the_only_output_but_this_paper_does_not(
         self,
     ) -> None:
@@ -488,10 +499,9 @@ class TestChoosePaper(unittest.TestCase):
             with self.subTest(name=name):
                 self.choose_document.reset_mock()
                 reading = self._choose(f"Summarize {name}.")
-                self.assertNotIsInstance(reading, str)
-                path = reading.anchor
-                self.assertEqual(path, Path("smith20.pdf"))
-                self.choose_document.assert_called_once()
+                self.assertIsInstance(reading, str)
+                self.assertIn("could not be identified", reading)
+                self.choose_document.assert_not_called()
 
     def test_my_paper_does_not_bypass_exact_name_matching(self) -> None:
         """Do not turn a mistaken output filename into a sole-file match.
@@ -508,10 +518,9 @@ class TestChoosePaper(unittest.TestCase):
                 reading = self._choose(
                     f"Summarize my paper {name}."
                 )
-                self.assertNotIsInstance(reading, str)
-                path = reading.anchor
-                self.assertEqual(path, Path("smith20.pdf"))
-                self.choose_document.assert_called_once()
+                self.assertIsInstance(reading, str)
+                self.assertIn("could not be identified", reading)
+                self.choose_document.assert_not_called()
 
     def test_my_paper_does_not_use_loose_stems_with_many_outputs(
         self,

@@ -104,7 +104,7 @@ class TestRemainingSourceConsumers(unittest.TestCase):
             self._request('List mentions of "marker" in paper appendix.md'),
             self.context,
         )
-        self.assertIn("no eligible sources", result.answer)
+        self.assertIn("not eligible", result.answer)
         self.assertEqual(result.evidence, ())
         self.context.ask_router.assert_not_called()
 

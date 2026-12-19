@@ -442,8 +442,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         ]
         with _answer_patches(session, _intent()) as mocks:
             with patch.object(
-                rag, "document_scope", return_value=(
-                    (Path("one.py"),), "explicit"
+                rag, "resolve_documents", return_value=rag.DocumentResolution(
+                    "restricted", (Path("one.py"),), "explicit",
                 ),
             ) as scope:
                 session.ask("Question", use_router=False)

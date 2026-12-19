@@ -164,9 +164,15 @@ bound views within the operation. Candidate selection does not establish
 scientific support. `FILES`, `PASSAGES`, and `PASSAGE_TOKENS` determine how
 many papers are judged and how much content is selected for each judgment.
 
-Other tools, especially exhaustive scanners and full-document readers,
-retain their existing retrieval behavior. A selected source does not imply
-that every passage was read or that the source supports the claim.
+Documentary tools share the same operand resolution as ordinary RAG:
+identification of explicit paths, descriptions and earlier documentary
+references precedes retrieval. Ambiguity or unavailable explicit inputs
+produces a clarification rather than an unrestricted search. Tools retain
+their operation-specific role policies, selection budgets and reading
+strategies, including single-document versus multi-document operations.
+Output filenames remain separate from documentary input operands.
+A selected source does not imply that every passage was read or that the
+source supports the claim.
 
 ## Creating a tool
 

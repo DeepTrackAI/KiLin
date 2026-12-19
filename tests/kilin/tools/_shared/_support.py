@@ -139,4 +139,9 @@ def bind_sources(context, *, selected=None, links=(), roles=None):
                                   card or (lambda path: None), read,
                                   lambda: None)
 
+    if not hasattr(context, "ask_router"):
+        context.ask_router = lambda *args: "ALL"
     context.source_view = bind
+    context.source_discovery = lambda policy: (
+        resolve_source_view(inspection, inventory, policy), paths, {},
+    )

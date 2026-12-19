@@ -32,12 +32,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kilin.chunking import Chunk
-from kilin.retrievals.document_reading import named_paths
 from kilin.source_eligibility import document_candidate
 from kilin.source_views import SourcePolicy, SourceScope, UnavailableMember
 from kilin.tools import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
+from kilin._document_resolution import DocumentResolution, resolve_documents
+from .search_sources import discover_documents, record_resolution
 from .choose_document import choose_document
 from .document_notes import plan_parts
 
@@ -272,24 +273,38 @@ def choose_group(
 
     """
     discovery = SourcePolicy(target_roles=policy.target_roles)
-    if targets is None:
-        targets = require_source_services(context, discovery)
-    selected = targets.view.operation.inventory.selected
-    named = named_paths(request.question, selected)
-    if len(named) == 1:
-        path = named[0]
-        eligible = {p.as_posix() for p in targets.view.targets}
-        if path.as_posix() not in eligible:
+    # Discover names and roles without opening all candidate passages.
+    view, known, cards = discover_documents(context, discovery, targets)
+    selected = view.operation.inventory.selected
+    decision = resolve_documents(
+        request, context.ask_router, known, selected=selected,
+        cards=cards, allow_revision=False,
+    )
+    if not decision.resolved and decision.status != "ambiguous":
+        record_resolution(context, decision)
+        return decision.message()
+    if decision.status == "restricted" and len(decision.paths) == 1:
+        path = decision.paths[0]
+        if path not in view.targets:
             if paper_only and not document_candidate(path):
+                record_resolution(context, DocumentResolution(
+                    "unavailable", (path,), "Not an independent paper.",
+                ))
                 return "A bibliography is not an independent paper."
             if policy.target_roles is not None:
+                record_resolution(context, DocumentResolution(
+                    "unavailable", (path,), "Not an eligible document.",
+                ))
                 return "The named file is not an eligible document."
+            record_resolution(context, decision)
             return bind_group(context, SourcePolicy(purpose="lookup"),
                               path, "named physical file", False)
+        record_resolution(context, decision)
+        return bind_group(context, policy, path, decision.reason, False)
     chosen = choose_document(
         request, context, question=question, example=example,
         prefer=prefer, paper_only=paper_only, services=targets,
-        allow_unindexed=True,
+        policy=discovery, allow_unindexed=True, decision=decision,
     )
     if isinstance(chosen, str):
         return chosen

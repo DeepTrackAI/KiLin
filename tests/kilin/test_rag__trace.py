@@ -242,7 +242,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         payload = self._payload()
         timeline = self.session.turns[-1].timeline
         self.assertEqual(
-            payload["event_count"], 13 + len(timeline.steps)
+            payload["event_count"], 14 + len(timeline.steps)
         )
         session = self._conversation()
         self.assertEqual(len(session["turns"]), 1)
@@ -250,7 +250,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         self.assertEqual(turn["title"], "Turn 1: Sensitive question")
         self.assertEqual(
             turn["stages"]["03_retrieval"]["operations"][
-                "02_retrieval_result"
+                "03_retrieval_result"
             ]["details"]["evidence_count"],
             1,
         )

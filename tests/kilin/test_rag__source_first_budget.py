@@ -65,10 +65,10 @@ class TestSourceFirstBudget(unittest.TestCase):
                               "year": "2026"},
         }
         intent = replace(_intent(), retrieval_strategy="source_first")
-        real_scope = rag.document_scope
+        real_scope = rag.resolve_documents
         with _answer_patches(session, intent) as mocks:
             with (
-                patch.object(rag, "document_scope", side_effect=real_scope),
+                patch.object(rag, "resolve_documents", side_effect=real_scope),
                 patch.object(session, "_card_metadata", return_value=cards),
             ):
                 session.ask(
@@ -77,7 +77,7 @@ class TestSourceFirstBudget(unittest.TestCase):
                 )
         self.assertEqual(
             mocks.retrieve.call_args.kwargs["scope"],
-            [Path("new.pdf"), Path("old.pdf")],
+            (Path("new.pdf"), Path("old.pdf")),
         )
         self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
                          "restricted")
@@ -154,8 +154,8 @@ class TestSourceFirstBudget(unittest.TestCase):
         with _answer_patches(session, intent) as mocks:
             mocks.retrieve.return_value = (_evidence(1, path="a.pdf"),)
             with patch.object(
-                rag, "document_scope",
-                return_value=((Path("a.pdf"),), "named"),
+                rag, "resolve_documents",
+                return_value=rag.DocumentResolution("project"),
             ):
                 answer = session.ask(
                     "Summarize all papers", use_router=False

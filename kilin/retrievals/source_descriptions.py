@@ -122,37 +122,58 @@ def described_sources(
 
     """
 
-    cards = {path: card for path, card in cards.items()
-             if document_candidate(path)}
-    matches: list[tuple[int, Path]] = []
-    for match in _DESCRIPTION.finditer(question):
-        path = _resolve(_tokens(match.group("words")), cards)
-        if path is not None:
-            matches.append((match.start(), path))
-    for match in _YEAR_AFTER.finditer(question):
-        path = _resolve([match.group("year")], cards)
-        if path is not None:
-            matches.append((match.start(), path))
-    for match in _VERSION_NAME.finditer(question):
-        name = match.group("name").strip("-_").casefold()
-        version = match.group("version")
-        candidates = [
-            path for path, card in cards.items()
-            if _version_prefix(card.get("title", ""), name, version)
-        ]
-        if len(candidates) == 1:
-            matches.append((match.start(), candidates[0]))
     found: list[Path] = []
-    for _, path in sorted(matches, key=lambda item: item[0]):
-        if path not in found:
-            found.append(path)
+    for _, _, candidates in _description_mentions(question, cards):
+        if len(candidates) == 1 and candidates[0] not in found:
+            found.append(candidates[0])
     return found
 
 
-def _resolve(
+def _description_mentions(
+    question: str, cards: Mapping[Path, Mapping[str, str]],
+) -> list[tuple[int, int, tuple[Path, ...]]]:
+    """Retain informative descriptions, even with zero or many matches.
+
+    Parameters
+    ----------
+    question: str
+        User wording.
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
+        Accepted document-description metadata.
+
+    Returns
+    -------
+    list of tuple
+        Text spans and all fitting candidates. Uninformative demonstratives
+        are left to the antecedent resolver.
+
+    """
+    cards = {path: card for path, card in cards.items()
+             if document_candidate(path)}
+    matches = []
+    for pattern in (_DESCRIPTION, _YEAR_AFTER):
+        for match in pattern.finditer(question):
+            words = (_tokens(match.group("words"))
+                     if pattern is _DESCRIPTION else [match.group("year")])
+            candidates = _resolve_candidates(words, cards)
+            if candidates is not None:
+                matches.append((*match.span(), tuple(candidates)))
+    for match in _VERSION_NAME.finditer(question):
+        name = match.group("name").strip("-_").casefold()
+        version = match.group("version")
+        candidates = tuple(
+            path for path, card in cards.items()
+            if _version_prefix(card.get("title", ""), name, version)
+        )
+        if candidates:
+            matches.append((*match.span(), candidates))
+    return sorted(matches, key=lambda item: item[:2])
+
+
+def _resolve_candidates(
     words: list[str], cards: Mapping[Path, Mapping[str, str]]
-) -> Path | None:
-    """Return the one source a description fits, if any.
+) -> list[Path] | None:
+    """Return fitting sources, or None for an uninformative description.
 
     Parameters
     ----------
@@ -163,8 +184,8 @@ def _resolve(
 
     Returns
     -------
-    pathlib.Path | None
-        The single fitting source, or None.
+    list[pathlib.Path] | None
+        Candidate alternatives; None when no identifying words occur.
 
     """
 
@@ -198,7 +219,7 @@ def _resolve(
             pick = dated[0] if order == "oldest" else dated[-1]
             same = [item for item in dated if item[0] == pick[0]]
             fitting = [pick[1]] if len(same) == 1 else fitting
-    return fitting[0] if len(fitting) == 1 else None
+    return fitting
 
 
 def _version_prefix(title: str, name: str, version: str) -> bool:
