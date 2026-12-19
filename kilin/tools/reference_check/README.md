@@ -24,7 +24,23 @@ For "check the references of the Smith paper", the tool:
    numbered from 1) has one list checked: the one the question names
    ("the supplementary references"), otherwise the user chooses; without
    anyone to ask, the first list is checked and the answer says so. The
-   in-text citations are looked for in the text that cites that list.
+   in-text citations are looked for in the text that cites that exact
+   selected list. The same bounded representation supplies the entries
+   and the indexed citing passages. Unheaded lists need at least five
+   ordered numbered entries, bibliographic author/date or locator
+   structure (or strong publication identifiers), and a recognizable
+   end; a list of dated milestones is not enough. Mixed headed and
+   unheaded lists can be selected independently. A completed entry
+   includes its DOI/PMID continuations but not following ordinary prose
+   or captions. If an earlier plausible bibliography cannot be
+   securely separated, citing passages are withheld and citation/claim
+   assessment is explicitly reported as unavailable. PDF column order
+   is used only when the alternate bibliography content corresponds
+   to the indexed lists in order; native page replacements must also
+   match the indexed physical page's content. OCR pages retain the
+   accepted indexed order, and unindexed pages do not supply lists.
+   Where correspondence cannot be established, the indexed text wins;
+   no missing list is guessed. No additional model calls are needed.
 3. Matches each entry to a project file (`_matching.py`): by the file's
    DOI, by its PDF metadata title and the entry's first author, or by the
    file's first page. Each entry is **found**, **probable** (for example

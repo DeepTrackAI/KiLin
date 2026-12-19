@@ -808,6 +808,208 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertEqual(reference_lists(passages, LAYOUT), [])
         self.assertEqual(reference_body(passages), tuple(passages))
 
+    def test_exact_bounds_exclude_inter_list_prose_and_captions(self) -> None:
+        extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        between = "Supplemental prose cites [1] and [2]."
+        caption = "Fig. 2 | Additional data and body text."
+        passages = [chunk(
+            "a", UNTITLED_BODY + UNTITLED_ENTRIES
+            + "\n" + between + "\n\n" + extra + "\n" + caption,
+        )]
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual(len(lists), 2)
+        for found in lists:
+            for entry in found.entries:
+                self.assertNotIn(between, entry.text)
+                self.assertNotIn(caption, entry.text)
+            self.assertEqual(found.body, reference_body(passages, found.index))
+        self.assertEqual(joined_text(lists[1].body).strip(), between)
+        self.assertEqual(
+            lists[0].entries[-1].text, lists[1].entries[-1].text,
+        )
+
+    def test_year_only_milestones_are_not_references(self) -> None:
+        for prefix in ("Milestone reached", "Project A completed"):
+            with self.subTest(prefix=prefix):
+                text = "".join(
+                    f"{n}. {prefix} ({2000+n}).\n" for n in range(1, 7)
+                )
+                passages = [chunk("a", text)]
+                self.assertEqual(reference_lists(passages, LAYOUT), [])
+                self.assertEqual(reference_body(passages), tuple(passages))
+
+    def test_mixed_headed_and_unheaded_lists_in_both_orders(self) -> None:
+        extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        between = "The supplement cites [1]."
+        for main_heading, extra_heading in (
+            ("References\n", ""), ("", "Supplementary References\n"),
+        ):
+            with self.subTest(main_heading=main_heading):
+                passages = [chunk(
+                    "a", UNTITLED_BODY + main_heading + UNTITLED_ENTRIES
+                    + "\n" + between + "\n\n" + extra_heading + extra,
+                )]
+                lists = reference_lists(passages, LAYOUT)
+                self.assertEqual(len(lists), 2)
+                self.assertEqual([len(x.entries) for x in lists], [6, 6])
+                self.assertEqual(joined_text(lists[1].body).strip(), between)
+                self.assertNotIn(between, lists[0].entries[-1].text)
+                self.assertNotIn("Kurchan", joined_text(lists[1].body))
+
+    def test_short_headed_main_and_unheaded_supplement(self) -> None:
+        first = UNTITLED_ENTRIES.split("[3]")[0]
+        extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
+        passages = [chunk(
+            "a", "Main cites [1].\nReferences\n" + first
+            + "\nSupplement cites [2].\n\n" + extra,
+        )]
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual([len(x.entries) for x in lists], [2, 6])
+        self.assertEqual(joined_text(lists[1].body).strip(),
+                         "Supplement cites [2].")
+
+    def test_last_entry_keeps_wrapped_ids_and_skipped_numbers(self) -> None:
+        text = UNTITLED_ENTRIES.replace("[5]", "[6]").replace(
+            "[6] J. Kurchan", "[8] J. Kurchan",
+        )
+        text += "https://doi.org/10.1000/article.\n1234\nPMID: 1772\n8438\n"
+        passages = [chunk("a", UNTITLED_BODY + text
+                          + "\nFollowing text cites [2].\n")]
+        entries = numbered_reference_entries(passages, LAYOUT)
+        self.assertEqual([e.number for e in entries], [1, 2, 3, 4, 6, 8])
+        self.assertIn("article.1234", entries[-1].text)
+        self.assertIn("PMID: 17728438", entries[-1].text)
+        self.assertNotIn("Following text", entries[-1].text)
+
+    def test_bare_doi_and_pmcid_remain_with_the_last_entry(self) -> None:
+        text = (UNTITLED_BODY + UNTITLED_ENTRIES
+                + "10.1000/standalone.doi\nPMCID: PMC123456\n"
+                "Afterwards the supplement cites [1].\n")
+        entries = numbered_reference_entries([chunk("a", text)], LAYOUT)
+        self.assertEqual(len(entries), 6)
+        self.assertIn("10.1000/standalone.doi", entries[-1].text)
+        self.assertIn("PMCID: PMC123456", entries[-1].text)
+        self.assertNotIn("Afterwards", entries[-1].text)
+
+    def test_ambiguous_inter_entry_prose_does_not_make_a_list(self) -> None:
+        passages = [chunk(
+            "a", UNTITLED_BODY + UNTITLED_ENTRIES.replace(
+                "[4]", "Another body paragraph cites [1].\n\n[4]",
+            ),
+        )]
+        self.assertEqual(reference_lists(passages, LAYOUT), [])
+
+    def test_short_earlier_run_is_not_later_citing_text(self) -> None:
+        short = UNTITLED_ENTRIES.split("[4]")[0]
+        passages = [chunk(
+            "a", UNTITLED_BODY + short + "\nLater study cites [1].\n"
+            "References\n" + UNTITLED_ENTRIES,
+        )]
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual(len(lists), 1)
+        self.assertEqual(len(lists[0].entries), 6)
+        self.assertEqual(lists[0].body, ())
+        self.assertEqual(reference_body(passages), ())
+
+    def test_empty_index_chunks_do_not_authorize_pdf_fallback(self) -> None:
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text",
+            return_value="References\n" + UNTITLED_ENTRIES,
+        ):
+            self.assertEqual(reference_lists(
+                [chunk("a", "", path="paper.pdf")], LAYOUT, b"%PDF-1.7",
+            ), [])
+
+    def test_file_only_heading_does_not_allow_unheaded_list(self) -> None:
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text",
+            return_value=("References\n" + UNTITLED_ENTRIES
+                          + "\nOther work cites [1].\n"
+                          + UNTITLED_ENTRIES.replace("Evans", "Ritort")),
+        ):
+            found = reference_lists((), LAYOUT, b"%PDF-1.7")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Evans", found[0].entries[0].text)
+        self.assertEqual(found[0].body, ())
+
+    def test_out_of_range_does_not_silently_select_another_list(self) -> None:
+        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)]
+        self.assertEqual(reference_list(passages, LAYOUT, which=7), "")
+        self.assertEqual(numbered_reference_entries(
+            passages, LAYOUT, which=7), [])
+        self.assertEqual(reference_body(passages, which=7), ())
+
+    def test_same_count_different_extraction_keeps_indexed(self) -> None:
+        indexed = UNTITLED_BODY + UNTITLED_ENTRIES
+        preferred = indexed.replace("Evans", "Ritort")
+        passages = [chunk("a", indexed, path="paper.pdf")]
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text", return_value=preferred
+        ):
+            found = reference_lists(passages, LAYOUT, b"%PDF-1.7")
+        self.assertEqual(len(found), 1)
+        self.assertIn("Evans", found[0].entries[0].text)
+        self.assertNotIn("Ritort", found[0].entries[0].text)
+        self.assertEqual(found[0].body, reference_body(passages))
+
+    def test_cached_unindexed_lists_are_not_recovered(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+
+        source = kilin.SourceFile(
+            Path("paper.pdf"),
+            "Indexed body.\f" + UNTITLED_ENTRIES,
+            (PdfPageExtraction(1, "native"), PdfPageExtraction(2, "ocr",
+              engine_version="test", model_id="test", render_dpi=144.0)),
+        )
+        passages = [chunk("a", "Indexed body.", path="paper.pdf")]
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text", return_value=""
+        ):
+            self.assertEqual(reference_lists(
+                passages, LAYOUT, b"%PDF-1.7", cached_pdf=source,
+            ), [])
+
+    def test_mixed_pdf_page_bounds_and_provenance(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+        from tests.kilin.tools._shared._pdf_support import pdf_chunk
+
+        native = PdfPageExtraction(1, "native")
+        ocr = PdfPageExtraction(2, "ocr", engine_version="test",
+                                model_id="test", render_dpi=144.0)
+        first, rest = UNTITLED_ENTRIES.split("[4]")
+        page1 = "Main cites [1].\n" + first
+        page2 = ("[4]" + rest + "\nThe supplement cites [2].\n"
+                 + UNTITLED_ENTRIES.replace("Evans", "Ritort"))
+        passages = [
+            replace(pdf_chunk("first", page1, page=1), pdf_extraction=native),
+            replace(pdf_chunk("next", page2, page=2), pdf_extraction=ocr),
+        ]
+        # The alternate text contains a different OCR list. It must not
+        # replace text accepted into the index, even on the same page.
+        cached = kilin.SourceFile(
+            Path("paper.pdf"), page1 + "\f" + page2.replace("Ritort", "Other"),
+            (native, ocr),
+        )
+        with mock.patch(
+            "kilin.tools._shared.references.pdf_text",
+            return_value=page1 + "\fDifferent native OCR substitute.",
+        ):
+            lists = reference_lists(
+                passages, LAYOUT, b"%PDF-1.7", cached_pdf=cached,
+            )
+        self.assertEqual(len(lists), 2)
+        self.assertEqual(lists[0].body[0].pdf_extraction, native)
+        self.assertEqual(lists[1].body[0].pdf_extraction, ocr)
+        self.assertEqual(lists[1].body[0].identifier, "next")
+        self.assertIn("Ritort", lists[1].entries[0].text)
+        self.assertEqual(joined_text(lists[1].body).strip(),
+                         "The supplement cites [2].")
+        self.assertEqual(
+            lists[1].body[0].start_line + lists[1].body[0].text[
+                :lists[1].body[0].text.index("The supplement")
+            ].count("\n"),
+            page2[:page2.index("The supplement")].count("\n") + 1,
+        )
 
 class TestPdfText(unittest.TestCase):
     """Read PDF pages in column order."""
@@ -822,6 +1024,32 @@ class TestPdfText(unittest.TestCase):
         self.assertEqual([e.number for e in entries], list(range(1, 97)))
         self.assertTrue(all(e.printed for e in entries))
         self.assertTrue(entries[26].text.startswith("LeCun, Y."))
+
+    def test_column_order_matches_indexed_native_page_content(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+        from kilin.sources.extensions.sources_pdf import read_source_file
+
+        file = PAPER_FIXTURES / "mijalkov25computational.pdf"
+        source = read_source_file(file, Path(file.name))
+        source = replace(source, pdf_pages=tuple(
+            PdfPageExtraction(page, "native")
+            for page in range(1, len(source.text.split("\f")) + 1)
+        ))
+        passages = kilin.chunk_source_units(
+            kilin.extract_source_units([source]),
+            count_tokens=lambda text: len(text.split()),
+            target_tokens=250, max_tokens=350, overlap_tokens=40,
+        )
+        found = reference_lists(
+            passages, LAYOUT, file, cached_pdf=source,
+        )
+        self.assertEqual(len(found), 1)
+        self.assertEqual([e.number for e in found[0].entries],
+                         list(range(1, 97)))
+        self.assertTrue(found[0].entries[26].text.startswith("LeCun, Y."))
+        self.assertTrue(all(c.pdf_extraction is not None
+                            for c in found[0].body))
+        self.assertNotIn("References\n", joined_text(found[0].body))
 
     def test_other_committed_pdf_reference_lists(self) -> None:
         papers = (

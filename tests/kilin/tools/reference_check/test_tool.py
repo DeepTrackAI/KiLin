@@ -914,6 +914,58 @@ class TestReferenceCheckRun(unittest.TestCase):
         self.assertIn("No reference list was chosen", result.answer)
         self.assertNotIn("references", result.summary)
 
+    def test_untitled_supplement_verifies_its_citing_claim(self) -> None:
+        main_body, entries = PAPER.split("References\n")
+        first, rest = entries.split("2. Mijalkov", 1)
+        second, rest = ("2. Mijalkov" + rest).split("3. Chang", 1)
+        supplement = (
+            second.replace("2. Mijalkov", "1. Mijalkov", 1)
+            + first.replace("1. Sporns", "2. Sporns", 1)
+            + "3. Chang" + rest
+        )
+        self.chunks[0] = chunk(
+            "p1", main_body + entries
+            + "\nThe supplement uses the graph software [1].\n\n"
+            + supplement, path="paper.md",
+        )
+
+        def ask_model(system: str, prompt: str, tokens: int) -> str:
+            """Check the selected claim and return a supported quotation."""
+            self.assertIn("The supplement uses the graph software", prompt)
+            self.assertNotIn("We followed the protocol", prompt)
+            return (
+                "VERDICT: supported\n"
+                "QUOTE: BRAPH: A graph theory software for the analysis "
+                "of brain connectivity\nCOMMENT: Correct work."
+            )
+
+        result, context = self._run(
+            (Path("paper.md"), "named", False), choose=Mock(return_value=1),
+            ask=ask_model, verify=True, retry_passages=False,
+        )
+        self.assertEqual(result.summary["references"], 5)
+        self.assertEqual(result.summary["claims_checked"], 1)
+        self.assertEqual(result.summary["citations"], 1)
+        self.assertEqual(result.summary["uncited"], [2, 3, 4, 5])
+        context.ask_model.assert_called_once()
+        report = (self.root / result.summary["report"]).read_text()
+        self.assertIn("The supplement uses the graph software", report)
+        self.assertNotIn("We followed the protocol", report)
+
+    def test_adjacent_lists_without_body_are_not_assessed(self) -> None:
+        body, entries = PAPER.split("References\n")
+        self.chunks[0] = chunk(
+            "p1", body + entries + "\n" + entries, path="paper.md",
+        )
+        result, context = self._run_with_choice(
+            Mock(return_value=1), "check paper.md", verify=True,
+        )
+        self.assertEqual(result.summary["references"], 5)
+        self.assertEqual(result.summary["claims_checked"], 0)
+        self.assertEqual(result.summary["uncited"], [])
+        self.assertIn("citations and claims were not assessed", result.answer)
+        context.ask_model.assert_not_called()
+
     def _run_with_choice(
         self, choose: object, question: str, **settings: object
     ) -> tuple[object, SimpleNamespace]:
