@@ -1019,7 +1019,9 @@ class TestReferenceCheckRun(unittest.TestCase):
         self.assertEqual(result.summary["citations"], 1)
         self.assertEqual(result.summary["uncited"], [2, 3, 4, 5])
         context.ask_model.assert_called_once()
-        report = (self.root / result.summary["report"]).read_text()
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8"
+        )
         self.assertIn("The supplement uses the graph software", report)
         self.assertNotIn("We followed the protocol", report)
 
