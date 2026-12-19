@@ -55,6 +55,8 @@ from kilin.tools.project_summary._reduce import (
     numeric_support_problem,
     per_document_markdown,
 )
+from kilin._instructions import InstructionContext
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.report_templates import TemplateSection
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
@@ -160,8 +162,9 @@ class _Project(unittest.TestCase):
 
     def _run(self, question="write a lab overview of the project",
              model=_model, confirm=None, choose=None, links=(),
-             roles=None, selected=None, **settings):
+             roles=None, selected=None, instructions=None, **settings):
         context = SimpleNamespace(
+            instruct=(instructions or InstructionContext()).compose,
             project_root=self.root, chunks=self.chunks, progress=Mock(),
             done=Mock(), trace=SimpleNamespace(emit=Mock()),
             trace_turn_id=None, ask_model=Mock(side_effect=model),
@@ -252,6 +255,27 @@ class TestRun(_Project):
         self.assertEqual(result.summary["coverage"]["read"], 0)
         self.assertEqual(result.summary["status"], "partial")
         self.assertEqual(result.evidence, ())
+
+    def test_report_propagation_and_prompt_work(self):
+        """Include analytical prompts but not key-document selection."""
+
+        instructions = InstructionContext("Project marker", "Intent marker")
+        result, context = self._run(instructions=instructions)
+        calls = context.ask_model.call_args_list
+        self.assertGreater(len(calls), 1)
+        self.assertTrue(any("NUMBERS" in c.args[1] for c in calls))
+        for call in calls:
+            system, prompt, _ = call.args
+            if "NUMBERS" in prompt:
+                self.assertNotIn("Project marker", system)
+            else:
+                self.assertIn("Project marker", system)
+                self.assertIn("Intent marker", system)
+        self.assertEqual(result.summary["work"]["model_calls"], len(calls))
+        self.assertEqual(
+            result.summary["work"]["prompt_tokens"],
+            sum(estimate_tokens(c.args[0] + "\n" + c.args[1]) for c in calls),
+        )
 
     def test_report(self) -> None:
         result, context = self._run()

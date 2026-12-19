@@ -2090,8 +2090,9 @@ def _write_headline(
 
     system, prompt = headline_prompt(template, name, notes)
     return generate_headline(
-        system, prompt, template.headline_characters, repair_attempts,
-        context.ask_model, context.progress, max_tokens=_HEADLINE_TOKENS,
+        context.instruct(system), prompt, template.headline_characters,
+        repair_attempts, context.ask_model, context.progress,
+        max_tokens=_HEADLINE_TOKENS,
     )
 
 
@@ -2147,7 +2148,9 @@ def _write_section(
         if incomplete_reading else ""
     )
     content = _content(
-        context.ask_model(system, prompt + coverage, None), section
+        context.ask_model(
+            context.instruct(system), prompt + coverage, None
+        ), section
     )
     problem = section_problem(section, content)
 
@@ -2165,7 +2168,9 @@ def _write_section(
             section, content, problem, notes if short else None
         )
         content = _content(
-            context.ask_model(system, prompt + coverage, None), section
+            context.ask_model(
+                context.instruct(system), prompt + coverage, None
+            ), section
         )
         problem = section_problem(section, content)
 

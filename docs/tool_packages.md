@@ -183,6 +183,47 @@ A tool needing workspace files declares resources; it does not copy them
 from a GUI handler. Tool-specific parameters, outputs and confirmation cost
 belong in its own README rather than in a second global tool manual.
 
+## Behavioral instructions for tools
+
+The coordinator resolves the effective project and selected intent system
+prompts once per request, including saved overrides. Direct answering uses
+the same composition as before. In a tool, opt in explicitly at each
+substantive model-call site:
+
+~~~python
+notes = context.ask_model(context.instruct(system), prompt, None)
+answer = context.write(context.instruct(system), prompt, None)
+~~~
+
+The helper preserves the original task system prompt and places it after
+the project and intent text, with an explicit instruction to retain required
+technical output formats. It does not change the user prompt, inherited
+answer guidance, generation settings, parsers, or evidence checks. Compose
+only once per system prompt, before any operation-owned prompt-size check or
+actual prompt-work accounting. No additional inference is required.
+
+Use this for analytical reading and notes, synthesis, report prose (including
+headlines and repairs), source explanations, and writing suggestions.
+Leave routing, term/document selection, evidence sufficiency, literal
+extraction, reference verification, numeric item selection, and other
+operational classifications on their original isolated prompts. A tool may
+do both kinds of work. For instance, a generated report's bibliography
+selection and generic writing-check document brief stay isolated.
+
+In a standalone context without request instructions, the helper returns the
+local prompt unchanged. Do not fetch project configuration from a tool or
+insert untrusted source material in the system prompt. Local output
+contracts remain enforced by the existing deterministic parsers and
+validators; prompt composition alone cannot guarantee model adherence.
+
+The full composed system prompt is tokenized with the other model messages.
+Auto generation allowances therefore include the added tokens. Explicit
+numeric output allowances retain their existing policy (not clamped to
+context metadata). Passage and batch limits are still evidence/content
+limits, not whole-model-context guarantees. Writing check's hard
+combined-character limit and project summary's actual prompt-work counter
+include composed instructions.
+
 ## Generation settings for tools
 
 The implementation owners are `tools/_model_calls.py`,

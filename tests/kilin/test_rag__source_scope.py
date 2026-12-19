@@ -219,6 +219,7 @@ class TestLiveSourceScope(unittest.TestCase):
 
         host = ToolSourceHost(self.session, None)
         return SimpleNamespace(
+            instruct=lambda system: system,
             source_view=host.bind, project_root=self.project.root,
             graph=self.session.indexes.code_graph, retrieval_count=4,
             progress=Mock(), done=Mock(), trace=Mock(), trace_turn_id=None,
@@ -345,6 +346,94 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(result.summary["plan"]["batches_to_run"], 1)
         self.assertFalse(result.summary["reading_complete"])
         self.assertIn("supplement.md (related source): 0/1", result.answer)
+
+    def test_reviewing_instructions_reach_notes_and_synthesis(self):
+        """Use actual saved project and intent text on every review stage.
+
+        """
+
+        from kilin.project_behavior import (
+            project_behavior_settings, save_project_behavior,
+        )
+
+        from kilin.tool_settings import save_tool_settings
+
+        save_tool_settings(
+            self.project.root, "batch_review",
+            {"related_evidence": ["supplement_to"]},
+        )
+        session = self.session
+        intent_id = "document_reading"
+        config = session._behavior_config()
+        self.assertIn("ROLE BOUNDARY", config.system_prompt)
+        base_project = config.system_prompt
+        base_intent = config.intents[intent_id].system_prompt
+
+        for marker in ("FIRST", "SECOND"):
+            with self.subTest(marker=marker):
+                payload = project_behavior_settings(self.project.root)
+                values = dict(payload["global"]["values"])
+                values["system_prompt"] = base_project + " " + marker
+                save_project_behavior(
+                    self.project.root, "global", values,
+                    expected_revision=payload["revision"],
+                )
+                payload = project_behavior_settings(self.project.root)
+                selected = next(i for i in payload["intents"]
+                                if i["id"] == intent_id)
+                values = dict(selected["values"])
+                values["system_prompt"] = base_intent + " " + marker
+                save_project_behavior(
+                    self.project.root, "intent", values,
+                    intent_id=intent_id,
+                    expected_revision=payload["revision"],
+                )
+                chat = session.chat_session
+                chat.generate.reset_mock()
+                chat.generate.side_effect = [
+                    SimpleNamespace(
+                        text="- Experiment description [1]",
+                        finish_reason=None, prompt_opens_thinking=False,
+                    ),
+                    SimpleNamespace(
+                        text="- Robust response [2]", finish_reason=None,
+                        prompt_opens_thinking=False,
+                    ),
+                    SimpleNamespace(
+                        text="The documents describe measurements [1, 2].",
+                        finish_reason=None, prompt_opens_thinking=False,
+                    ),
+                ]
+                with (
+                    patch.object(session, "_route",
+                                 return_value=RouteDecision(intent_id, True)),
+                    patch.object(session, "_ask_router",
+                                 return_value='{"terms": []}'),
+                    patch.object(session, "_save_conversation",
+                                 side_effect=lambda pending_turn, **kw:
+                                 session.turns.append(pending_turn)),
+                ):
+                    answer = session.ask(
+                        "Read the whole manuscript.md", use_router=False,
+                    )
+                self.assertIn("describe measurements", answer)
+                self.assertEqual(chat.generate.call_count, 3)
+                for call in chat.generate.call_args_list:
+                    system = call.args[0][0]["content"]
+                    self.assertIn(base_project + " " + marker, system)
+                    self.assertIn(base_intent + " " + marker, system)
+                    self.assertEqual(system.count("ROLE BOUNDARY"), 1)
+                    if marker == "SECOND":
+                        self.assertNotIn("FIRST", system)
+                systems = [c.args[0][0]["content"]
+                           for c in chat.generate.call_args_list]
+                self.assertIn("take notes", systems[0])
+                self.assertIn("take notes", systems[1])
+                self.assertIn("cite passage numbers", systems[2])
+                self.assertEqual(
+                    [item.path for item in session.turns[-1].evidence],
+                    [self.a, self.si],
+                )
 
     def test_group_batch_review_cancel_and_explicit_physical_lookup(self):
         from kilin.tools.batch_review import tool

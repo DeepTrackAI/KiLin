@@ -52,6 +52,7 @@ class TestOcrToolBoundary(unittest.TestCase):
             retrieval_count=5, rank=Mock(return_value=[]),
             ask_router=Mock(return_value="NONE"),
             ask_model=Mock(return_value="Observation [1] and [2]."),
+            instruct=lambda system: system,
             write=Mock(return_value="Observations [1] and [2]."),
             choose=None, confirm=None, model_id="fake",
             progress=Mock(), done=Mock(),

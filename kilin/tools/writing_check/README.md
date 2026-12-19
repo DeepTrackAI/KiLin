@@ -294,3 +294,10 @@ that failed model checks completed. Unreviewed work is not silently
 counted as checked; deterministic findings remain available.
 
 A check with no findings, dropped suggestions or failed model calls does not create an empty report in `outputs/`.
+
+## Behavioral instructions
+
+Paragraph-level model checks and rewrite suggestions opt into project and
+intent instructions. Generic document briefs remain isolated. The combined-
+character prompt limit includes the composed instructions before a call is
+made.

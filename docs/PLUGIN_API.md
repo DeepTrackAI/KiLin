@@ -194,6 +194,7 @@ Treat indexed data and host-owned records as read-only.
 | `card(path)` | Optional indexed metadata/statements mapping or `None`, without a new model call. |
 | `ask_router(system, prompt, max_new_tokens)` | Controlled router call, greedy and without thinking. |
 | `ask_model(system, prompt, max_new_tokens)` | Internal answering-model call under the tool's model policy. `None` for the budget inherits the session limit. |
+| `instruct(system)` | Explicitly compose the effective project and selected intent prompts with a substantive local system prompt. Call before prompt-size checks; no inference. With no request instructions, returns the local prompt unchanged. |
 | `ask_check(system, prompt, max_new_tokens)` | Optional short answering-model check, without thinking; otherwise use `ask_router`. |
 | `write(system, prompt, max_new_tokens)` | Stream the final answer using session policy; return that reply and set `ToolResult.streamed=True`. |
 | `model_id`, `model_attempt_count()` | Model identifier and optional cumulative internal-generation attempt count. |

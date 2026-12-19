@@ -380,7 +380,9 @@ def run(
         )
     failures: list[dict[str, object]] = []
     try:
-        explanation = context.ask_model(system, prompt, None)
+        explanation = context.ask_model(
+            context.instruct(system), prompt, None
+        )
     except IncompleteModelResponse as error:
         explanation = ""
         failures.append({"item": "Source explanation", **error.to_dict()})

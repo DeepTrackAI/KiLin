@@ -507,7 +507,7 @@ def run(
             "notes; do not infer absence from missing notes."
         )
     reading.validate()
-    answer = context.write(system, prompt, None)
+    answer = context.write(context.instruct(system), prompt, None)
     reading.validate()
     citation_report = inspect_citations(answer, len(passages))
     invalid = sorted(set(citation_report.invalid_numbers) | (

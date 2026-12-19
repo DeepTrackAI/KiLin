@@ -387,7 +387,9 @@ def take_notes(
               if passages is not None else texts[index]) for index in part],
         )
         try:
-            reply = context.ask_model(system, prompt, None)
+            reply = context.ask_model(
+                context.instruct(system), prompt, None
+            )
             lines = clean_notes(reply, [index + 1 for index in part])
             if not lines and reply.strip() != NOTHING:
                 raise IncompleteModelResponse(

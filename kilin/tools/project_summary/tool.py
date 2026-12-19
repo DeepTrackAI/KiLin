@@ -1012,6 +1012,27 @@ def run(
         work["prompt_tokens"] += estimate_tokens(system + "\n" + prompt)
         return context.ask_model(system, prompt, limit)
 
+    def ask_analysis(system: str, prompt: str, limit: int | None) -> str:
+        """Compose behavioral instructions before recording prompt work.
+
+        Parameters
+        ----------
+        system: str
+            Local analytical instructions.
+        prompt: str
+            Model input for the operation.
+        limit: int | None
+            Optional reply limit.
+
+        Returns
+        -------
+        str
+            Completed model reply.
+
+        """
+
+        return ask(context.instruct(system), prompt, limit)
+
     for document in documents:
         context.progress(
             f"Reading document {document.number} of {len(documents)}"
@@ -1026,7 +1047,9 @@ def run(
                          _member_coverage(document, excerpt, False))
         try:
             work["map_calls"] += 1
-            reply = ask(*map_prompt(template, document, excerpt.text), None)
+            reply = ask_analysis(
+                *map_prompt(template, document, excerpt.text), None
+            )
             if not strip_thinking(reply).strip():
                 raise ValueError("Empty map response")
             notes[document.number] = parse_notes(
@@ -1099,7 +1122,7 @@ def run(
                     continue
                 written[section.name] = _write_section(
                     template, section, notes, documents, source_texts,
-                    settings, ask, failures, logical=logical,
+                    settings, ask_analysis, failures, logical=logical,
                     memberships=declared_memberships,
                     read_memberships=memberships,
                 )
@@ -1141,7 +1164,7 @@ def run(
             )
             line, _ = generate_headline(
                 system, prompt, template.headline_characters,
-                settings.repair_attempts, ask, context.progress,
+                settings.repair_attempts, ask_analysis, context.progress,
             )
             headline = fitted_headline(line, template.headline_characters)
         except Exception as error:  # The title stands in.

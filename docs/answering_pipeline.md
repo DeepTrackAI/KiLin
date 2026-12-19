@@ -477,6 +477,22 @@ content according to the configured trace policy.
 settings without mutating the conversation or its configured preferences.
 Tools never receive truncated text as parser input.
 
+### Effective behavioral instructions
+
+After final intent selection, the coordinator captures the resolved project
+and intent system prompts in a small immutable `InstructionContext`.
+Both ordinary answering and substantive tool calls use its composition.
+Tools opt in explicitly with `context.instruct(system)`; isolated
+operational model calls keep their own system prompts. Project-wide
+behavioral constraints and intent-specific specialization are additive.
+Technical local output requirements and existing answer guidance remain
+separate. No configuration format, model selection, call schedule, or
+conversation persistence is changed.
+
+The exact composed messages and token counts use the existing LLM input
+trace. For tool integration and prompt-budget boundaries, see
+[Behavioral instructions for tools](tool_packages.md#behavioral-instructions-for-tools).
+
 ### One recovery attempt for internal thinking
 
 The shared `context.ask_model` adapter retries exactly once when the effective

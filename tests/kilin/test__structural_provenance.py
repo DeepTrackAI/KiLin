@@ -223,6 +223,7 @@ class TestStructuralTools(unittest.TestCase):
         original = _chunk()
         model = Mock(return_value="- Reproducible result [1]")
         ctx = SimpleNamespace(ask_model=model, progress=Mock(), trace=Mock(),
+                              instruct=lambda system: system,
                               trace_turn_id=None)
         notes = take_notes("What happened?", "notes.md", [original.text],
                            [[0]], ctx, passages=[original])

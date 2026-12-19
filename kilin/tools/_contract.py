@@ -120,6 +120,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, TypeAlias
 
+from kilin._instructions import InstructionContext
 from kilin.tools._defaults import load_tool_defaults
 from kilin.tools._model_calls import (
     ModelCallSettings,
@@ -437,6 +438,11 @@ class ToolContext:
         a tool using it returns ``streamed=True``. Completion is validated
         before the reply can become a successful tool result. ``None``
         inherits the user limit; a smaller cap applies only without thinking.
+    instructions: InstructionContext, optional
+        Request-local resolved project and intent prompts. Empty for hosts
+        without behavioral configuration. Use ``instruct(system)`` for
+        substantive model calls; the model callbacks themselves do not
+        inject behavioral instructions.
     model_id: str
         The answering model's ID, for plans and summaries.
     progress: Callable[..., None]
@@ -549,6 +555,47 @@ class ToolContext:
     record_source_resolution: Callable[[DocumentResolution], None] | None = (
         None
     )
+    instructions: InstructionContext = InstructionContext()
+
+    def instruct(self, system: str) -> str:
+        """Opt a substantive model call into behavioral instructions.
+
+        Compose before any operation-owned prompt-size checks. Use the
+        result as the system prompt of ``ask_model`` or ``write``. Do not
+        use this helper for router or mechanical extraction requests.
+
+        Parameters
+        ----------
+        system: str
+            Nonempty operation-specific system prompt.
+
+        Returns
+        -------
+        str
+            The composed system prompt, unchanged in a context without
+            behavioral instructions.
+
+        Raises
+        ------
+        ValueError
+            If the operation-specific system prompt is empty.
+
+        """
+
+        if not isinstance(system, str) or not system.strip():
+            raise ValueError("Tool system prompt must be nonempty.")
+        composed = self.instructions.compose(system)
+        self.trace.emit(
+            "tool.instructions.prepared",
+            component="tool",
+            data={
+                "project": bool(self.instructions.project.strip()),
+                "intent": bool(self.instructions.intent.strip()),
+                "added_characters": len(composed) - len(system),
+            },
+            turn_id=self.trace_turn_id,
+        )
+        return composed
 
 
 def require_source_services(

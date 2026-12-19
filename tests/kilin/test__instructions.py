@@ -1,0 +1,175 @@
+"""Verify instruction composition at actual answering-model boundaries.
+
+Use the same RAG and ChatSession services as production, replacing only
+model inference, routing, and unrelated source work. Saved settings and
+multi-stage document reading are separately exercised by source-scope tests.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from dataclasses import FrozenInstanceError, replace
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+from kilin import rag
+from kilin._instructions import InstructionContext
+from kilin.answering import RouteDecision
+from kilin.llm._backends import BackendResult
+from kilin.project_type import RETRIEVAL_MODE_NONE
+from kilin.tools import ToolResult, ToolUse
+from tests.kilin._llm_fakes import fake_chat
+from tests.kilin._rag_support import _answer_patches, _intent, _session
+
+
+class TestInstructionComposition(unittest.TestCase):
+
+    def test_layers_and_empty_text(self):
+        instructions = InstructionContext("Project", "Intent")
+        self.assertEqual(instructions.compose(), "Project\n\nIntent")
+        system = instructions.compose("Return JSON only.")
+        self.assertTrue(system.startswith("Project\n\nIntent\n\n"))
+        self.assertTrue(system.endswith("Return JSON only."))
+        self.assertEqual(system.count("Project"), 1)
+        self.assertEqual(system.count("Intent"), 1)
+        self.assertEqual(InstructionContext("Project").compose(), "Project")
+        self.assertEqual(InstructionContext("", "Intent").compose(), "Intent")
+        self.assertEqual(InstructionContext(" ", "\n").compose("Local"),
+                         "Local")
+        self.assertEqual(InstructionContext().compose(), "")
+        with self.assertRaises(FrozenInstanceError):
+            instructions.project = "Other"
+
+    def test_direct_answer_keeps_existing_system_prompt(self):
+        session = _session()
+        intent = _intent(RETRIEVAL_MODE_NONE)
+
+        with _answer_patches(session, intent):
+            session.ask("Question", use_router=False)
+        history = session.chat_session.restore_history.call_args.args[0]
+        self.assertEqual(history[0]["content"],
+                         "Project instruction\n\nIntent instruction")
+
+    def test_selected_model_calls_and_isolation(self):
+        session = _session()
+        session.trace = MagicMock()
+        use = ToolUse("batch_review", object())
+        intent = _intent(RETRIEVAL_MODE_NONE, tool=use)
+
+        def run(_use, _request, context):
+            """Make one operational and two substantive requests."""
+
+            context.ask_model("JSON only.", "Select", 5)
+            context.ask_model(context.instruct("Cited notes."), "Read", None)
+            answer = context.write(context.instruct("Synthesize."),
+                                   "Answer", None)
+            return ToolResult(answer, (), {"name": _use.name})
+
+        for marker in ("Alpha", "Beta"):
+            with self.subTest(marker=marker):
+                session.chat_session.generate.reset_mock()
+                session.trace.emit.reset_mock()
+                changed = replace(intent, system_prompt=marker)
+                with (
+                    _answer_patches(session, changed) as mocks,
+                    patch.object(rag, "run_tool", side_effect=run),
+                ):
+                    mocks.run.side_effect = lambda *a, **kw: (
+                        rag.RAGSession._run_tool(session, *a, **kw)
+                    )
+                    session.ask("Question", use_router=False)
+                calls = session.chat_session.generate.call_args_list
+                self.assertEqual(len(calls), 3)
+                systems = [c.args[0][0]["content"] for c in calls]
+                self.assertEqual(systems[0], "JSON only.")
+                for system in systems[1:]:
+                    self.assertTrue(system.startswith(
+                        f"Project instruction\n\n{marker}\n\n"
+                    ))
+                    self.assertNotIn(
+                        "Alpha" if marker == "Beta" else "Beta", system
+                    )
+                self.assertTrue(systems[1].endswith("Cited notes."))
+                self.assertTrue(systems[2].endswith("Synthesize."))
+                self.assertEqual(
+                    [c.kwargs["max_new_tokens"] for c in calls],
+                    [5, 128, 128],
+                )
+                prepared = [
+                    c.kwargs["data"] for c in
+                    session.trace.emit.call_args_list
+                    if c.args[0] == "tool.instructions.prepared"
+                ]
+                self.assertEqual(len(prepared), 2)
+                for data in prepared:
+                    self.assertTrue(data["project"])
+                    self.assertTrue(data["intent"])
+                    self.assertGreater(data["added_characters"], 0)
+                    self.assertNotIn(marker, repr(data))
+
+    def test_auto_budget_accounts_for_composed_system(self):
+        session = _session()
+        chat = fake_chat(
+            backend="torch", thinking=False, max_new_tokens=None,
+            block_unrequested_cjk=False,
+        )
+        self.addCleanup(chat.close)
+        session.chat_session = chat
+        runtime = chat.llm._runtime
+        runtime.model = SimpleNamespace(
+            config=SimpleNamespace(max_position_embeddings=100),
+        )
+
+        def format_messages(messages, *, tokenize, **kwargs):
+            """Count words as tokens for this model-free budget check."""
+
+            text = " ".join(message["content"] for message in messages)
+            return list(range(len(text.split()))) if tokenize else text
+
+        runtime.tokenizer.apply_chat_template.side_effect = format_messages
+
+        def run(use, request, context):
+            """Exercise the actual side-call and tokenizer path."""
+
+            context.ask_model("Local task", "Input", None)
+            answer = context.write(context.instruct("Local task"),
+                                   "Input", None)
+            return ToolResult(answer, (), {"name": use.name})
+
+        def invoke(instructions):
+            """Execute one tool run with a request-local context."""
+
+            return session._run_tool(
+                ToolUse("paper_overview", object()), "Question",
+                RouteDecision("overview", True), trace_turn_id=None,
+                report_phase=Mock(), instructions=instructions,
+            )
+
+        with (
+            patch.object(rag, "run_tool", side_effect=run),
+            patch.object(runtime, "generate",
+                         return_value=BackendResult("Answer")) as generate,
+        ):
+            instructions = InstructionContext("Use neutral words.", "Facts.")
+            invoke(instructions)
+            composed = instructions.compose("Local task")
+            expected = 100 - len((composed + " Input").split())
+            self.assertEqual(
+                [c.args[1].max_new_tokens for c in generate.call_args_list],
+                [97, expected],
+            )
+            generate.reset_mock()
+            with self.assertRaisesRegex(
+                ValueError, "filled the model context"
+            ):
+                invoke(InstructionContext("word " * 120))
+            # The mechanical call fits; generation of the oversized
+            # substantive call is rejected without dropping instructions.
+            generate.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

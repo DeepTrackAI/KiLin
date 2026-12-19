@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from kilin._instructions import InstructionContext
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.tools import ToolRequest
 from kilin.tools import find_fact as tool
@@ -37,6 +38,7 @@ def _quick_context(passages, terms):
 
     reply = json.dumps({"terms": list(terms)})
     context = SimpleNamespace(
+        instruct=lambda system: system,
         chunks=passages,
         ask_router=Mock(return_value=reply),
         ask_check=None,
@@ -155,12 +157,16 @@ class TestFindFact(unittest.TestCase):
         ]
         question = "Which languages does metadata table C6 list?"
         context = _quick_context(passages, ["metadata table C6"])
+        context.instruct = InstructionContext("Project", "Intent").compose
 
         result = tool.run(
             tool.FactSettings(), ToolRequest(question, question), context
         )
 
         context.write.assert_called_once()
+        self.assertTrue(context.write.call_args.args[0].startswith(
+            "Project\n\nIntent\n\n"
+        ))
         prompt = context.write.call_args.args[1]
         self.assertIn("Passages by document", prompt)
         # Ranked passages are numbered 1, 2... in reading order.

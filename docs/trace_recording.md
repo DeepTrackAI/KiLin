@@ -237,6 +237,17 @@ whether it completed or failed. Saving tool
 settings records `project.tool_settings.saved` with the tool and its changed
 values.
 
+Tools that explicitly compose behavioral instructions record
+`tool.instructions.prepared`, with boolean `project` and `intent`
+inclusion flags and `added_characters` (the extra system-prompt length,
+including separators and the task boundary). The event describes prompt
+preparation, not necessarily a completed call: a tool-owned size limit can
+reject the prompt afterwards, or an existing retry can reuse it. Operational
+calls do not emit this event. It contains no instruction text. The existing
+LLM input events retain actual token counts and, only in content-enabled
+traces, the complete composed messages. No transcript or checkpoint format
+changes are required.
+
 ### Project-type metadata
 
 The [identifier schema](configuration.md#canonical-identifiers-and-schemas)

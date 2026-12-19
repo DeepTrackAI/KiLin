@@ -168,6 +168,7 @@ from time import perf_counter
 from typing import Final, Literal, TypeAlias
 
 from kilin._citation_text import count_citation_placeholders
+from kilin._instructions import InstructionContext
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -2305,6 +2306,9 @@ class RAGSession:
                     )
                     decision = replace(decision, intent=fallback.intent_id)
                     intent = fallback
+            instructions = InstructionContext(
+                config.system_prompt, intent.system_prompt
+            )
             # Retain this turn's historical intent semantics across edits.
             effective["intent_history_policy"] = intent.history_policy
             effective["intent_retrieval_mode"] = intent.retrieval_mode
@@ -3206,6 +3210,7 @@ class RAGSession:
                         stream_token if token_callback is not None else None
                     ),
                     answer_guidance=resolved_guidance,
+                    instructions=instructions,
                     incomplete_thoughts=incomplete_thoughts,
                     incomplete_answers=incomplete_answers,
                 )
@@ -3242,9 +3247,7 @@ class RAGSession:
                 if token_callback is not None and not result.streamed:
                     stream_token(answer)
             else:
-                system_prompt = (
-                    f"{config.system_prompt}\n\n{intent.system_prompt}"
-                )
+                system_prompt = instructions.compose()
                 if history_ids and evidence:
                     system_prompt += (
                         "\n\nEarlier assistant messages are conversational "
@@ -7088,6 +7091,7 @@ class RAGSession:
         ) = None,
         token_callback: Callable[[str], None] | None = None,
         answer_guidance: str | None = None,
+        instructions: InstructionContext = InstructionContext(),
         excluded_turn_ids: frozenset[int] = frozenset(),
         incomplete_thoughts: list[str] | None = None,
         incomplete_answers: list[str] | None = None,
@@ -7121,6 +7125,9 @@ class RAGSession:
             generated. Defaults to ``None``.
         answer_guidance: str | None, optional
             Answer guidance for model-written answers. Defaults to ``None``.
+        instructions: InstructionContext, optional
+            Resolved project and intent prompts for this request. Direct
+            callers without a resolved intent use empty instructions.
         excluded_turn_ids: frozenset[int], optional
             Rejected turns never supplied to this tool's context.
         incomplete_thoughts: list[str] | None, optional
@@ -7357,6 +7364,7 @@ class RAGSession:
             source_files=self._source_files,
             ask_router=self._ask_router,
             ask_model=ask_model,
+            instructions=instructions,
             ask_check=self._ask_check,
             model_attempt_count=lambda: len(model_calls),
             write=write,

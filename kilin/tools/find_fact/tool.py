@@ -560,7 +560,7 @@ def run(
     if unavailable:
         prompt += ("\n\nSome selected files have no indexed text. "
                    "Do not infer facts or absence from those files.")
-    answer = context.write(system, prompt, None)
+    answer = context.write(context.instruct(system), prompt, None)
     sources.validate()
     number_of = {index: number for number, index in numbering.items()}
     answer, quotes = quote_citations(
