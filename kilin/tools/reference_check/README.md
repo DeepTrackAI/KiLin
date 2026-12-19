@@ -220,7 +220,21 @@ verdict shows Python's quote check: quote found (`exact`), quote close
 (`approximate`), quote not found (`rejected`), quote too short (`short`, not
 looked for) or no quote (`missing`); traces keep these statuses and error
 states, so an unquoted model verdict is not presented as verified source
-evidence. Quote validation rejects altered numbers, negations and
+evidence. Structured tool summaries (including saved conversation and
+trace diagnostics) preserve `verdicts` as accepted, quote-checked model
+verdict counts before the display recategorization. Use
+`display_verdicts` for the same counts shown in chat and the saved report:
+unconfirmed positive or partial support is counted under `to check`,
+not under supported or partly supported. `evidence_status_counts` retains
+exact, approximate, missing and other quotation-check states separately.
+Each suitability row and claim trace also records `display_verdict`
+alongside `verdict` and `evidence_status`. Background without a found
+quotation remains background but unrated. A quote found or close match
+is a text-location check, not independent scientific verification.
+Older summaries lacking these fields retain their original semantics;
+do not infer confirmed support from the raw verdict counts.
+
+Quote validation rejects altered numbers, negations and
 common changes of direction, while accepting harmless PDF extraction
 artifacts. When the quote occurs verbatim, the reported source location is
 narrowed from the chunk to the matching line(s). Repeated claim queries use

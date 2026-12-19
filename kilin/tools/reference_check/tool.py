@@ -1311,6 +1311,7 @@ def run(
                     "reference": verdict.claim.number,
                     "line": verdict.claim.sentence.line,
                     "verdict": verdict.verdict,
+                    "display_verdict": _display_verdict(verdict),
                     "evidence_status": verdict.evidence_status,
                     "unconfirmed": unconfirmed(verdict),
                     "match_status": verdict.claim.match_status,
@@ -1320,8 +1321,13 @@ def run(
                 for verdict in report.verdicts
                 for rating in (citation_suitability(verdict),)
             ],
+            # Preserve accepted verdicts for existing trace readers.
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
-            # Of these model verdicts, the support no found quote confirms.
+            "display_verdicts": _display_verdict_counts(report.verdicts),
+            "evidence_status_counts": dict(Counter(
+                verdict.evidence_status for verdict in report.verdicts
+            )),
+            # Support for which no quotation was found.
             "unconfirmed": sum(map(unconfirmed, report.verdicts)),
             "verification": report.verification,
             "links": {
@@ -1850,6 +1856,7 @@ def _verify(
                 "cited": claim.cited.as_posix(),
                 "line": claim.sentence.line,
                 "verdict": verdict.verdict,
+                "display_verdict": _display_verdict(verdict),
                 "quote_found": verdict.quote_chunk is not None,
                 "evidence_status": verdict.evidence_status,
                 "unconfirmed": unconfirmed(verdict),
@@ -2230,6 +2237,47 @@ def _problems(report: ReferenceReport) -> list[str]:
     return problems
 
 
+def _display_verdict(verdict: Verdict) -> str:
+    """Return the report category without replacing the accepted verdict.
+
+    Parameters
+    ----------
+    verdict: Verdict
+        Accepted claim verdict, including its quotation check.
+
+    Returns
+    -------
+    str
+        To check for positive support without a located quote, otherwise
+        the accepted verdict. An approximate match remains distinguishable
+        through its evidence status; neither match verifies scientific
+        correctness.
+
+    """
+
+    return _TO_CHECK if unconfirmed(verdict) else verdict.verdict
+
+
+def _display_verdict_counts(verdicts: Sequence[Verdict]) -> dict[str, int]:
+    """Count the same categories in the report and structured summary.
+
+    Parameters
+    ----------
+    verdicts: Sequence[Verdict]
+        Each checked claim, exactly once.
+
+    Returns
+    -------
+    dict[str, int]
+        Nonzero display counts in report order, separate from the
+        accepted verdict counts and quotation validation statuses.
+
+    """
+
+    counts = Counter(map(_display_verdict, verdicts))
+    return {name: counts[name] for name in _COUNTED if counts[name]}
+
+
 def _verdict_table(report: ReferenceReport) -> list[str]:
     """Return the verdict counts as one line.
 
@@ -2246,19 +2294,14 @@ def _verdict_table(report: ReferenceReport) -> list[str]:
 
     """
 
-    # Support without a found quotation is counted as to check, not as
-    # the model's verdict, so that it never inflates confirmed support.
-    counts = Counter(
-        _TO_CHECK if unconfirmed(verdict) else verdict.verdict
-        for verdict in report.verdicts
-    )
+    counts = _display_verdict_counts(report.verdicts)
     lines = []
     if report.verdicts:
         listed = " · ".join(
             f"{counts[verdict]} "
             + (verdict if verdict == _TO_CHECK else verdict_label(verdict))
             for verdict in _COUNTED
-            if counts[verdict]
+            if verdict in counts
         )
         claims = "claim" if len(report.verdicts) == 1 else "claims"
         lines.append(f"**{len(report.verdicts)} {claims} checked:** {listed}")
@@ -2271,7 +2314,7 @@ def _verdict_table(report: ReferenceReport) -> list[str]:
             "suitability rating; they do not prove that the cited paper "
             "offers no support.*",
         ]
-        if counts[_TO_CHECK]:
+        if counts.get(_TO_CHECK):
             lines += [
                 "",
                 "*To check: judged supported or partly supported, but no "
