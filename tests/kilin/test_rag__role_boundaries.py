@@ -12,14 +12,23 @@ These tests verify prompt propagation, not a local model's compliance.
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from kilin.answering import RouteDecision
 from kilin.project_type import project_type
+from kilin.rag import RAGSession
 from tests.kilin._rag_support import _answer_patches, _session
 
 
 class TestIntentRoleBoundaries(unittest.TestCase):
+
+    def _isolated_session(self) -> RAGSession:
+        """Create a session with a private root for memory persistence."""
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return _session(Path(directory.name).resolve())
 
     def test_reviewing_keeps_researcher_only_judgment(self):
         config = project_type("reviewing")
@@ -30,7 +39,7 @@ class TestIntentRoleBoundaries(unittest.TestCase):
         ):
             with self.subTest(intent=intent_id):
                 intent = config.intents[intent_id]
-                session = _session()
+                session = self._isolated_session()
                 session.project.profile.type_id = config.id
                 with (
                     patch.object(session, "_behavior_config",
@@ -58,7 +67,7 @@ class TestIntentRoleBoundaries(unittest.TestCase):
     def test_literature_report_is_a_distinct_evidence_based_intent(self):
         config = project_type("literature")
         intent = config.intents["report_generation"]
-        session = _session()
+        session = self._isolated_session()
         session.project.profile.type_id = config.id
         with (
             patch.object(session, "_behavior_config", return_value=config),
