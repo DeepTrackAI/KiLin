@@ -149,7 +149,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import json
 from pathlib import PureWindowsPath
@@ -1930,6 +1930,68 @@ def select_history(
     })
 
 
+def _history_answer(turn: object) -> str | None:
+    """Return the usable visible answer of a saved conversation turn.
+
+    Parameters
+    ----------
+    turn: object
+        Conversation turn with an answer and saved completion metadata.
+
+    Returns
+    -------
+    str | None
+        Answer without thinking or historical prose citations, or None
+        when the answer is empty or the generation was incomplete.
+
+    Notes
+    -----
+    Both exact restored history and compact excerpts require a usable
+    original answer. A stored representation cannot override this rule.
+
+    """
+
+    answer = remove_history_citations(strip_thinking(turn.answer)).strip()
+    completion = getattr(turn, "parameters", {}).get("completion", {})
+    if not answer or completion.get("status") == "incomplete":
+        return None
+    return answer
+
+
+def _history_pairs(
+    turns: Sequence[object],
+    numbers: Sequence[int],
+    *,
+    excluded_turn_ids: frozenset[int] = frozenset(),
+) -> Iterator[tuple[int, str, str]]:
+    """Yield the actual restored pairs with their original positions.
+
+    Parameters
+    ----------
+    turns: Sequence[object]
+        Saved conversation turns with questions, answers and parameters.
+    numbers: Sequence[int]
+        Selected one-based positions in the order to restore them.
+    excluded_turn_ids: frozenset[int], optional
+        Saved turns to omit without renumbering. Defaults to empty.
+
+    Yields
+    ------
+    tuple[int, str, str]
+        Original position, question and sanitized, complete answer.
+        A selected but unusable turn yields nothing.
+
+    """
+
+    for number in numbers:
+        if number in excluded_turn_ids:
+            continue
+        turn = turns[number - 1]
+        answer = _history_answer(turn)
+        if answer is not None:
+            yield number, str(turn.question), answer
+
+
 def history_messages(
     turns: list[object],
     numbers: list[int],
@@ -1960,18 +2022,10 @@ def history_messages(
     """
 
     messages: list[dict[str, str]] = []
-    for number in numbers:
-        if number in excluded_turn_ids:
-            continue
-        turn = turns[number - 1]
-        answer = remove_history_citations(strip_thinking(turn.answer))
-        answer = answer.strip()
-        completion = getattr(turn, "parameters", {}).get("completion", {})
-        if not answer or completion.get("status") == "incomplete":
-            # Keep the saved turn for inspection, but never restore an
-            # empty assistant message or use a failed result as history.
-            continue
-        messages.append({"role": USER_ROLE, "content": str(turn.question)})
+    for _, question, answer in _history_pairs(
+        turns, numbers, excluded_turn_ids=excluded_turn_ids
+    ):
+        messages.append({"role": USER_ROLE, "content": question})
         messages.append({"role": ASSISTANT_ROLE, "content": answer})
 
     return messages

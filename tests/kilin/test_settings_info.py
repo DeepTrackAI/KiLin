@@ -93,7 +93,9 @@ class TestSettingsInfo(unittest.TestCase):
             "project_behavior.global." + key
             for key in _GLOBAL_FIELDS - {"history"}
         } | {
-            "project_behavior.global.history.recent_turns"
+            "project_behavior.global.history.recent_turns",
+            "project_behavior.global.history.compact_context.enabled",
+            "project_behavior.global.history.compact_context.max_tokens",
         } | {
             "project_behavior.intents." + key
             for key in _INTENT_FIELDS - {"history", "retrieval"}

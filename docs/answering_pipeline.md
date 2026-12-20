@@ -55,7 +55,9 @@ ask(question, options)
    +-- retrieve conversation memory when permitted for a direct answer
    +-- choose exactly one answer producer
    |     +-- registered tool (owns its retrieval and generation) -> ToolResult
-   |     `-- ChatSession.reply() with history, evidence and permitted memory
+   |     `-- compose optional compact context for direct answers
+   |         -> preflight actual template and output allowance
+   |         -> ChatSession.reply() with accepted context, history and evidence
    +-- validate completion or retain an explicitly incomplete result
    +-- normalize citations and check citation IDs
    +-- prepare optional router-generated summary; collect token usage
@@ -324,8 +326,8 @@ execution timestamps. The trace operation
 retains the complete router-generated answer summary independently of the
 bounded, saved routing representation. Neither memory notes nor generated
 summaries are independent source `Evidence`.
-When no memory hits are supplied, the original answer prompt is
-unchanged **for ordinary requests**. For explicit conversation-history
+When no memory hits or compact excerpts are supplied, the ordinary
+answer prompt is unchanged. For explicit conversation-history
 questions (such as *"Did we discuss optical tweezers?"*), the core selects a
 non-tool, memory-reading default intent when the routed intent cannot read
 memory, and skips documentary retrieval. It checks eligible indexed saved
@@ -339,6 +341,58 @@ memory hit and text budgets, so matching questions cannot fill the result
 list while crowding out all corresponding saved replies. Tool-owned answer
 generation does not receive blended
 memory or source passages. See [Conversation memory](conversation_memory.md).
+
+## Compact context (direct answering)
+
+An optional `EARLIER CHAT CONTEXT` section supplements, but never replaces,
+the full recent/relevant history. It is assembled only from already
+committed turns in the active conversation branch. The goal is to preserve
+continuity when an older decision is outside the actual restored history,
+even if the current question is self-contained. No semantic lookup,
+summarization call, new index, embedding, or stored summary is introduced.
+Future semantic conversation summaries are a separate feature.
+
+- Reuse the saved bounded question and answer representation, including an
+  existing router-generated answer summary when usable. Otherwise derive
+  the existing deterministic representation from the saved turn. Remove
+  assistant thinking and historical citation markers; do not modify the
+  original saved messages.
+- Use only eligible complete question/answer pairs. Respect historical
+  intent exclusions and the existing disliked-answer history policy.
+  `none` disables the channel; `recent` stays in the configured recent
+  window; `relevant` may consider older committed turns.
+- Exclude turns actually restored as full history by position, and turns
+  already supplied as exact conversation-memory hits by durable UUID.
+  This never suppresses a valid memory hit, changes the memory search, or
+  relies on approximate text similarity. Memory-only exclusion does not
+  change ordinary same-chat history eligibility.
+- Prefer the newest complete pairs that fit, then render in chronological
+  order using original one-based turn positions. The estimate includes
+  framing, provenance and other incremental composition overhead. Compact
+  excerpts remain explicitly labeled historical data, not project-owned
+  behavioral instructions, citable evidence or verified facts.
+- Do not use excerpts for exact/output-only revisions, explicit historical
+  verification, tool-owned answers, routing, query reformulation, or
+  existing summary calls. The current request is placed last when the
+  optional section is present, after final conditional guidance.
+
+Global History settings enable compact context by default with a 512-token
+ceiling (0–4096). Before admitting a section, the core compares the
+baseline and candidate using the loaded tokenizer's actual chat template
+and effective thinking settings. The added input must fit the ceiling and
+leave the existing output allowance intact. When context metadata or
+tokenization is unavailable, the baseline already lacks room, or the
+candidate is unsafe, the entire optional section is omitted. Existing
+evidence and exact history, model settings and output limits are never
+reduced. In particular, Auto currently uses all baseline remaining context
+for output, so positive additional input is omitted in Auto; choose a
+compatible explicit numeric output allowance to observe extra excerpts.
+The preflight is CPU-side tokenization, not inference. It adds no new LLM
+calls, retrieval or persistence operations.
+
+See [Configuration](configuration.md#project-behavior-overrides) for
+headless controls and [Trace recording](trace_recording.md#compact-context)
+for actual selection and token accounting.
 
 ## Retrieval options and evidence
 
@@ -509,13 +563,14 @@ reading and evidence reuse work from indexed material, so
 even when indexed coverage is exhaustive. Source-free direct answers
 do not assert incomplete documentary coverage.
 
-When actual earlier user/assistant messages are restored for a direct
-reply, a separate system instruction says to use them for continuity but
+When actual earlier user/assistant messages are restored or compact
+excerpts are accepted for a direct reply, a separate system instruction
+says to use those channels for continuity but
 not treat earlier assistant statements as verified facts, documentary
 evidence or established hypotheses. Its current-evidence-only citation
 sentence is appended only when numbered documentary evidence is present.
-Incomplete or excluded history that supplies no messages does not trigger
-this instruction. Earlier evidence can still be explicitly reused and
+When neither full history nor compact excerpts are supplied, this
+instruction is absent. Earlier evidence can still be explicitly reused and
 renumbered by the existing authorized evidence path. Conversation-memory
 policies remain separate and unchanged.
 

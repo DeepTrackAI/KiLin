@@ -43,6 +43,7 @@ from typing import Final, Literal, TypeAlias
 
 from kilin._model_completion import require_complete_reply
 from kilin.llm import GenerationResult, GenerationSettings, LLM
+from kilin.llm._core import _CompactContextPreflight
 from kilin.llm._preferences import read_llm_overrides, resolve_overrides
 from kilin.llm._sampling import normalize
 from kilin.runtime import SelectedBackend
@@ -395,6 +396,65 @@ class ChatSession:
                 data={"sources": source_map, "changed": sorted(changes)},
                 turn_id=trace_turn_id,
             )
+
+    def _preflight_compact_context(
+        self,
+        baseline: list[dict[str, str]],
+        candidate: list[dict[str, str]],
+        *,
+        thinking: bool | None,
+        max_tokens: int,
+    ) -> _CompactContextPreflight:
+        """Check a direct answer's optional input using this session.
+
+        Parameters
+        ----------
+        baseline: list[dict[str, str]]
+            Complete baseline messages including the pending request.
+        candidate: list[dict[str, str]]
+            Complete candidate messages including the pending request.
+        thinking: bool | None
+            The same intent override as the subsequent reply.
+        max_tokens: int
+            Maximum additional input tokens.
+
+        Returns
+        -------
+        _CompactContextPreflight
+            Template and context-window comparison without mutating history.
+
+        """
+
+        settings = self.settings
+        if thinking is not None:
+            settings = settings.updated({"thinking": thinking})
+
+        # Match restore_history and reply's stripping of actual messages.
+        def stripped(
+            messages: list[dict[str, str]],
+        ) -> list[dict[str, str]]:
+            """Normalize a copy without mutating the session.
+
+            Parameters
+            ----------
+            messages: list[dict[str, str]]
+                Complete messages to normalize.
+
+            Returns
+            -------
+            list[dict[str, str]]
+                Independent messages with stripped content.
+
+            """
+
+            return [
+                {"role": item["role"], "content": item["content"].strip()}
+                for item in messages
+            ]
+
+        return self.llm._preflight_compact_context(
+            stripped(baseline), stripped(candidate), settings, max_tokens
+        )
 
     def reply(
         self,

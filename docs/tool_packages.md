@@ -245,6 +245,39 @@ limits, not whole-model-context guarantees. Writing check's hard
 combined-character limit and project summary's actual prompt-work counter
 include composed instructions.
 
+### Compact chat context: direct answers only
+
+The project-wide compact chat context setting applies exclusively to direct
+answers composed by RAG after history selection and memory retrieval.
+It does not change `ToolRequest.text`, `ToolRequest.earlier`, the existing
+instruction helper, a model callback's messages, or any tool-owned size
+check. Substantive tool synthesis and writing are also excluded: introducing
+excerpts there would require a separate tool-specific placement and budget
+contract. The existing conditional final-answer guidance is likewise not
+propagated into tool-owned prompts by this feature.
+
+The callback audit covers the following model consumers. In every case
+the existing call and prompt are retained:
+
+| Consumers | Existing purpose | Why no compact excerpts |
+| --- | --- | --- |
+| `batch_review`, `find_fact`, `paper_overview`; shared `document_notes` | Intermediate document reading and final synthesis | Preserve document-local reasoning, citations and tool-owned size checks. |
+| `project_summary`, `generate_paper_summary`; shared `report_headlines` | Document notes, key-document selection, report synthesis, headlines and repairs; reference selection | Protect report structure, exact selection and repeated document-call costs. |
+| `writing_check`, including `_review` | Document brief, review, writing suggestions and repair | Keep technical output contracts and current-document scope. |
+| `show_source` | Source-specific explanation | Preserve source identity and scope. |
+| `batch_classify`, `filter_results`, `find_passages`, `scan_and_list` | Classification, ordered filtering, topic/passage extraction and optional router term selection | Preserve structured/operational contracts. |
+| `reference_check`, `suggest_reference`; shared `claims` | Claim focus, literal extraction, matching and evidence verification | Excerpts are not documentary evidence. |
+| Shared `choose_document`, `group_reading`, `search_sources`, `mentions`, `term_filter`, `enough_evidence` | Source selection/reformulation, term selection and evidence sufficiency | Preserve source authorization and isolated router/check calls. |
+| `assistant_guide`, `project_inventory` | Existing deterministic operations | No new model work is introduced. |
+
+The coordinator's `ask_model`, `write`, `ask_router` and `ask_check`
+adapters retain their existing settings, language inputs, cancellation and
+completion handling. Custom tools receive exactly the same host contract.
+Routing and the existing per-answer router summary also remain independent
+of compact context. These boundaries prevent optional continuity data from
+being injected implicitly into machine-readable inputs or multiplied by
+per-document and per-chunk calls.
+
 ## Generation settings for tools
 
 The implementation owners are `tools/_model_calls.py`,

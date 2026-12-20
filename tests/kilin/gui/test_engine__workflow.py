@@ -323,6 +323,54 @@ class TestEngineWorkflow(unittest.TestCase):
             saved_bytes,
         )
 
+    def test_compact_context_editor_saves_reopens_and_restores(self):
+        """Use the ordinary behavior bridge without model or index work."""
+
+        events = []
+        engine = ChatEngine(self.root, events.append)
+        session = self.model_session()
+        engine.session = session
+        root = str(session.project.root)
+        engine.behavior_settings()
+        initial = events[-1]["behavior"]
+        values = dict(initial["global"]["values"])
+        values["history"] = {
+            **values["history"],
+            "compact_context": {"enabled": False, "max_tokens": 0},
+        }
+        engine.save_behavior_settings(
+            root,
+            "global",
+            None,
+            values,
+            initial["revision"],
+            41,
+        )
+        self.assertTrue(events[-1]["saved"])
+        engine.behavior_settings()
+        reopened = events[-1]["behavior"]
+        self.assertEqual(
+            reopened["global"]["values"]["history"]["compact_context"],
+            {"enabled": False, "max_tokens": 0},
+        )
+        engine.save_behavior_settings(
+            root,
+            "global",
+            None,
+            initial["global"]["defaults"],
+            reopened["revision"],
+            42,
+        )
+        self.assertTrue(events[-1]["saved"])
+        self.assertEqual(
+            events[-1]["behavior"]["global"]["values"]["history"][
+                "compact_context"
+            ],
+            {"enabled": True, "max_tokens": 512},
+        )
+        session.refresh_sources.assert_not_called()
+        session.ask.assert_not_called()
+
     def test_indexing_capabilities_rebuild_and_rollback(self):
         """Commit capability settings only after index preparation succeeds."""
 

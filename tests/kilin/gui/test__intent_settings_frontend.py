@@ -140,6 +140,40 @@ console.log("intent editor passed");
         self.assertIn("intent editor passed", result.stdout)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_compact_context_global_editor_serialization(self):
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn(
+            'behaviorField("history.compact_context.enabled"', source
+        )
+        self.assertIn(
+            'behaviorField("history.compact_context.max_tokens"', source
+        )
+        script = r"""
+const assert = require("node:assert/strict");
+const controls = [
+  {dataset: {behaviorPath: "history.compact_context.enabled",
+    behaviorKind: "checkbox"}, checked: false},
+  {dataset: {behaviorPath: "history.compact_context.max_tokens",
+    behaviorKind: "number"}, value: "0", checkValidity: () => true},
+];
+const editor = {dataset: {behaviorScope: "global", initial: JSON.stringify({
+  history: {recent_turns: 2,
+    compact_context: {enabled: true, max_tokens: 512}},
+})}, querySelectorAll: () => controls};
+function settingLabel(key) { return key; }
+"""
+        script += extract_function(source, "behaviorValues")
+        script += r"""
+assert.deepEqual(behaviorValues(editor), {
+  history: {recent_turns: 2, compact_context: {enabled: false, max_tokens: 0}},
+});
+controls[1].value = "1.5";
+assert.throws(() => behaviorValues(editor), /valid whole number/);
+"""
+        result = run_node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_conditional_editor_serializes_all_four_modes(self):
         source = (_WEB / "app.js").read_text(encoding="utf-8")
         script = r"""

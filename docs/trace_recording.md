@@ -251,13 +251,51 @@ sources, or null for a tool call without conditional opt-in), and
 text or source content.
 `generation.input.prepared.history_message_count` counts the actual
 restored user and assistant messages, excluding the system prompt and
-skipped incomplete turns. Its history instruction is present only when
-these messages are restored. Existing LLM input events retain actual token
-counts and, only in content-enabled traces, the complete composed messages. No transcript or checkpoint format
-changes are required. Direct generation also records
+skipped incomplete turns. Its history instruction is present when
+full history or compact excerpts are supplied. Existing enabled LLM input
+tracing retains actual token counts and the complete composed messages.
+No transcript or checkpoint format changes are required. Direct generation also records
 `conditional_answer_guidance` (active names only, in registry order).
 The editable wording is available from the project-type configuration and
 is not duplicated in this event.
+
+### Compact context
+
+The existing direct-answer `generation.input.prepared` event contains an
+additional `compact_context` object. It describes the final prepared
+input, not an earlier candidate or proof that generation completed:
+
+| Field | Meaning |
+| --- | --- |
+| `enabled`, `max_tokens` | Effective configured flag and additional-token ceiling. |
+| `effective`, `turn_ids` | Whether the section was admitted and its original one-based turn positions (empty when absent). |
+| `reason` | Admission or omission reason. |
+| `estimated_tokens` | Estimate including incremental framing, zero when absent. |
+| `omitted_count` | Considered positions not rendered, including exclusions, duplicates and over-budget pairs; zero if selection was bypassed. |
+| `baseline_template_tokens`, `candidate_template_tokens` | Measured complete-template counts, or null when unavailable/not attempted. |
+| `actual_added_tokens` | Measured candidate minus baseline when admitted; zero when omitted. |
+
+The reasons are `accepted`, `disabled`, `zero_budget`, `history_none`,
+`output_only`, `historical_lookup`, `no_candidates`, `no_eligible_turns`,
+`budget_exhausted`, `preflight_unavailable`, `actual_budget_exceeded`,
+`baseline_output_no_room`, `context_no_room`, and
+`auto_output_allowance`. The latter means extra input would reduce the
+existing Auto output allowance. For example, with `enabled: true`,
+`max_tokens: 512`, baseline 900 and candidate 1040 template tokens,
+`accepted` records 140 actual added tokens and the selected turn positions.
+If Auto instead rejects the candidate, the measured counts may be the same,
+but `effective` is false, `turn_ids` empty and `actual_added_tokens` zero.
+
+Compare the prepared event with the corresponding direct answer's
+`llm.call.input` event: inspect `details.input_token_count` and the
+structured messages in `exact_content`. An accepted candidate's token
+count should match this input; an omitted candidate submits the baseline
+instead. Full-history IDs/counts and the PR2c conditional names and source
+facts retain their meanings. No tool or operational call receives this
+compact-context metadata. The metadata itself contains no excerpt text,
+UUIDs or summary provenance. As before, an enabled trace records exact
+model input (including excerpts); it is private project data and must not
+be shared without review. Disabled tracing creates no new trace records.
 
 ### Project-type metadata
 

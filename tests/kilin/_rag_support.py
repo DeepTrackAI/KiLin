@@ -23,6 +23,7 @@ from kilin.project import (
     QAProject, ProjectProfile, _creation_provenance, default_project_profile,
 )
 from kilin.project_type import (
+    CompactContextSettings,
     HISTORY_POLICY_RECENT,
     Intent,
     ConversationMemorySettings,
@@ -248,10 +249,14 @@ def _type_config(
         default_intent=intent.intent_id,
         intents={intent.intent_id: intent},
         recent_turns=2,
+        compact_context=CompactContextSettings(),
         exclude_disliked_answers=True,
         conversation_memory=ConversationMemorySettings(
-            enabled=False, questions="all", answers="selected",
-            max_hits=4, max_tokens=2000,
+            enabled=False,
+            questions="all",
+            answers="selected",
+            max_hits=4,
+            max_tokens=2000,
         ),
         system_prompt="Project instruction",
         conditional_prompts=(),

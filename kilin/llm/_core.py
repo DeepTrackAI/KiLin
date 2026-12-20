@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from threading import Lock
 from time import perf_counter
 from typing import ClassVar
@@ -77,6 +77,26 @@ from ._types import (
 )
 
 __all__ = ["LLM", "GenericLLM"]
+
+
+@dataclass(frozen=True, slots=True)
+class _CompactContextPreflight:
+    """Actual template comparison without generation or usage accounting.
+
+    Attributes
+    ----------
+    reason: str
+        Admission result; only accepted permits the optional input.
+    baseline_tokens: int | None
+        Full baseline template token count, if available.
+    candidate_tokens: int | None
+        Full candidate template token count, if available.
+
+    """
+
+    reason: str
+    baseline_tokens: int | None = None
+    candidate_tokens: int | None = None
 
 
 class LLM:
@@ -722,6 +742,119 @@ class LLM:
             "enable_thinking": settings.thinking,
         }
 
+    def _checked_template_arguments(
+        self,
+        settings: GenerationSettings,
+    ) -> dict[str, object]:
+        """Validate template controls for generation and optional preflight.
+
+        Parameters
+        ----------
+        settings: GenerationSettings
+            The immutable settings for the intended invocation.
+
+        Returns
+        -------
+        dict[str, object]
+            Independent template arguments excluding transport flags.
+
+        """
+
+        arguments = self.template_arguments(settings)
+        if not isinstance(arguments, Mapping):
+            raise ValueError("Template arguments must be a mapping.")
+        if arguments.keys() & {"tokenize", "return_dict"}:
+            raise ValueError("Template transport flags are managed by LLM.")
+        return deepcopy(dict(arguments))
+
+    def _preflight_compact_context(
+        self,
+        baseline: Sequence[Mapping[str, str]],
+        candidate: Sequence[Mapping[str, str]],
+        settings: GenerationSettings,
+        max_tokens: int,
+    ) -> _CompactContextPreflight:
+        """Check optional prompt growth against actual template and window.
+
+        Parameters
+        ----------
+        baseline: Sequence[Mapping[str, str]]
+            Complete messages without the compact section.
+        candidate: Sequence[Mapping[str, str]]
+            Complete messages including optional context and provenance.
+        settings: GenerationSettings
+            Intended call settings, including the effective thinking flag.
+        max_tokens: int
+            Maximum additional formatted input tokens.
+
+        Returns
+        -------
+        _CompactContextPreflight
+            Actual counts and admission reason. Failure discards only the
+            optional context; ordinary generation keeps its own validation.
+
+        Notes
+        -----
+        Auto reserves all remaining baseline context for output. No new
+        reserve or explicit-limit clamp is introduced. This method neither
+        loads a model nor calls generation, even when preflight fails.
+
+        """
+
+        base_count = candidate_count = None
+        if not self._generation_lock.acquire(blocking=False):
+            return _CompactContextPreflight("preflight_unavailable")
+        try:
+            if self.closed:
+                return _CompactContextPreflight("preflight_unavailable")
+            arguments = self._checked_template_arguments(settings)
+            tokenizer = self._runtime.tokenizer
+            base_count = len(
+                tokenizer.apply_chat_template(
+                    _checked_messages(baseline),
+                    tokenize=True,
+                    return_dict=False,
+                    **deepcopy(arguments),
+                )
+            )
+            candidate_count = len(
+                tokenizer.apply_chat_template(
+                    _checked_messages(candidate),
+                    tokenize=True,
+                    return_dict=False,
+                    **deepcopy(arguments),
+                )
+            )
+            if min(base_count, candidate_count) < 1:
+                reason = "preflight_unavailable"
+            elif candidate_count - base_count > max_tokens:
+                reason = "actual_budget_exceeded"
+            else:
+                remaining = self._runtime.remaining_context(base_count)
+                reserve = settings.max_new_tokens
+                if reserve is None:
+                    reserve = remaining
+                if remaining < reserve:
+                    reason = "baseline_output_no_room"
+                elif (
+                    settings.max_new_tokens is None
+                    and candidate_count > base_count
+                ):
+                    reason = "auto_output_allowance"
+                elif remaining - (candidate_count - base_count) < reserve:
+                    reason = "context_no_room"
+                else:
+                    reason = "accepted"
+        except GenerationCancelled:
+            raise
+        except Exception:
+            # Optional preflight is advisory, never an alternative to the
+            # authoritative validation and error handling of generation.
+            reason = "preflight_unavailable"
+        finally:
+            self._generation_lock.release()
+        return _CompactContextPreflight(reason, base_count, candidate_count)
+
     def configure_generation(
         self,
         settings: Mapping[str, object],
@@ -938,14 +1071,8 @@ class LLM:
         trace = options["trace"]
         sink = trace if trace is not None else NullTraceLogger()
         trace_turn_id = options["trace_turn_id"]
-        arguments = self.template_arguments(requested)
-        if not isinstance(arguments, Mapping):
-            raise ValueError("Template arguments must be a mapping.")
-        arguments = dict(arguments)
-        if arguments.keys() & {"tokenize", "return_dict"}:
-            raise ValueError("Template transport flags are managed by LLM.")
+        arguments = self._checked_template_arguments(requested)
         frozen_arguments = _freeze_mapping(arguments)
-        arguments = deepcopy(arguments)
         tokenizer = self._runtime.tokenizer
         rendered_prompt = None
         detect_thinking = native["detect_repetition_thinking"]

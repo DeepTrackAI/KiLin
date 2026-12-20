@@ -136,6 +136,16 @@
       "summary": "Sets the maximum number of recent conversation turns considered.",
       "description": "Controls how much prior conversation is available to eligible intents. History policies can exclude or further select those turns."
     },
+    "project_behavior.global.history.compact_context.enabled": {
+      "title": "Compact chat context",
+      "summary": "Include bounded excerpts from earlier turns in this chat.",
+      "description": "Applies to eligible direct answers, not cross-chat memory or new model-generated summaries. History policies, feedback and available model context still apply."
+    },
+    "project_behavior.global.history.compact_context.max_tokens": {
+      "title": "Compact context token budget",
+      "summary": "Limits additional prompt tokens, including context labels and instructions.",
+      "description": "Defaults to 512; zero disables compact excerpts. The existing output allowance and evidence are preserved."
+    },
     "project_behavior.memory.enabled": {
       "title": "Conversation memory",
       "summary": "Enables project-local indexing and retrieval of prior conversations.",

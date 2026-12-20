@@ -229,12 +229,13 @@ message inspector and summary reader apply the same complete validation.
 the current intent permits `memory.read`, and the normal answering model is
 producing the answer. Tool-owned generation retains its existing tool-context
 contract; no memory is inserted into its source evidence. Recent/relevant
-same-conversation history is a third, separately selected channel. For
+same-conversation history is a third, separately selected channel; compact
+chat excerpts are an optional fourth channel. For
 ordinary retrieval, turns already shown in current chat history are excluded
 from long-term memory hits; explicit historical verification includes them
 to avoid a false absence claim.
 
-The answering prompt uses **independent memory and source sections**:
+The answering prompt keeps **four distinct context channels**:
 
 - **Project source evidence:** Numbered source-file excerpts, unchanged
   citation identifiers and evidence-token budget.
@@ -248,6 +249,12 @@ The answering prompt uses **independent memory and source sections**:
 - **Current chat history:** Recent/relevant saved turns, filtered according
   to the project's disliked-answer context policy. Historical assistant
   citations are removed without inserting replacement placeholders.
+- **Compact chat context:** Bounded saved question/answer excerpts from the
+  current branch, including eligible older turns under the relevant
+  policy. Exact restored turns and exact remembered UUIDs are excluded.
+  This optional direct-answer section uses the existing history policy,
+  not the separate long-term memory-index eligibility policy. It is not
+  a cross-chat search or a newly generated semantic summary.
 
 An additional system-level provenance instruction forbids treating memory as
 independently validated research evidence, reusing historical citations as
@@ -256,7 +263,10 @@ Reviewing's researcher-only judgment boundary remains in force. The memory
 budget (`max_hits` distinct turns and estimated `max_tokens`) never reduces
 the source passage budget or renumbers citations. Each selected turn may
 supply up to two eligible messages. When no memory is returned, the
-source-only prompt remains byte-identical to the path without memory.
+prompt remains byte-identical to the path without memory when all other
+context inputs are held fixed. Compact context has its own admission
+budget and cannot suppress a valid memory hit; explicit historical
+verification bypasses compact excerpts. See the [answering pipeline](answering_pipeline.md#compact-context-direct-answering).
 
 Ordinary memory retrieval combines semantic cosine similarity (75%) and
 weighted lexical overlap (25%). It requires semantic similarity of at least

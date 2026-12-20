@@ -168,7 +168,8 @@ from time import perf_counter
 from typing import Final, Literal, TypeAlias
 
 from kilin._citation_text import count_citation_placeholders
-from kilin._instructions import InstructionContext
+from kilin._chat_context import CompactChatContext, build_chat_context
+from kilin._instructions import InstructionContext, history_provenance
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -209,6 +210,7 @@ from kilin.answering import (
     another_way_guidance,
     extract_thinking,
     history_messages,
+    _history_pairs,
     route_question,
     search_text as answering_search_text,
     select_history,
@@ -246,6 +248,7 @@ from kilin.project_behavior import (
 )
 from kilin.model_settings import read_router_model, validate_model_id
 from kilin.llm import GenerationResult, LLM, create_llm, read_llm_settings
+from kilin.llm._core import _CompactContextPreflight
 from kilin.project_layout import (
     source_scan_exclusions, validate_project_sources,
 )
@@ -3268,44 +3271,41 @@ class RAGSession:
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
                 )
-                system_prompt = instructions.compose(
+                base_system = instructions.compose(
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
                 )
-                # Conversation history provides continuity, not evidence.
-                # Apply the guard only to messages actually restored.
-                messages = history_messages(
-                    self.turns, history_ids,
-                    excluded_turn_ids=excluded_turn_ids,
-                )
-                if messages:
-                    history_policy = (
-                        "Use earlier conversation messages for continuity. "
-                        "Earlier assistant statements are not independently "
-                        "verified facts or documentary evidence. Do not treat "
-                        "previously proposed hypotheses as established "
-                        "findings."
+                pairs = tuple(
+                    _history_pairs(
+                        self.turns,
+                        history_ids,
+                        excluded_turn_ids=excluded_turn_ids,
                     )
-                    if evidence:
-                        history_policy += (
-                            " Cite only documentary evidence supplied for "
-                            "the current answer."
-                        )
-                    system_prompt = "\n\n".join(filter(None, (
-                        system_prompt, history_policy,
-                    )))
-                if memory_hits or memory_recall_checked:
-                    system_prompt += "\n\n" + _MEMORY_SYSTEM_POLICY
-                self._validate_frozen_sources()
-                self.chat_session.restore_history(
-                    [
-                        {"role": SYSTEM_ROLE, "content": system_prompt},
-                        *messages,
-                    ]
                 )
-                if operation_view is not None:
-                    self._check_index_generation(operation_view)
-                prompt = _answer_prompt(
+                messages = [
+                    {"role": role, "content": content}
+                    for _, user, assistant in pairs
+                    for role, content in (
+                        (USER_ROLE, user),
+                        (ASSISTANT_ROLE, assistant),
+                    )
+                ]
+                memory_policy = (
+                    "\n\n" + _MEMORY_SYSTEM_POLICY
+                    if memory_hits or memory_recall_checked
+                    else ""
+                )
+                system_prompt = (
+                    history_provenance(
+                        base_system,
+                        full_history=bool(messages),
+                        compact=False,
+                        evidence=bool(evidence),
+                    )
+                    + memory_policy
+                )
+                prepare_prompt = partial(
+                    _answer_prompt,
                     question,
                     evidence,
                     resolved_guidance,
@@ -3315,11 +3315,142 @@ class RAGSession:
                     conditional_guidance=frozenset(
                         name for name, _ in instructions.conditional
                     ),
-                    final_guidance=tuple(
-                        text for _, text in active_guidance
-                    ),
+                    final_guidance=tuple(text for _, text in active_guidance),
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
+                prompt = prepare_prompt()
+                compact = CompactChatContext()
+                preflight = _CompactContextPreflight("not_attempted")
+                settings = config.compact_context
+                # Relevant can reach older committed turns. Recent never
+                # extends the exact window; revision and explicit historical
+                # lookup need original wording rather than excerpts.
+                if not settings.enabled:
+                    compact_reason = "disabled"
+                elif settings.max_tokens == 0:
+                    compact_reason = "zero_budget"
+                elif intent.history_policy == HISTORY_POLICY_NONE:
+                    compact_reason = "history_none"
+                elif (
+                    revision_only
+                    or effective.get("source_resolution", {}).get("status")
+                    == "output_only"
+                ):
+                    compact_reason = "output_only"
+                elif historical_topic is not None:
+                    compact_reason = "historical_lookup"
+                elif not self.turns:
+                    compact_reason = "no_candidates"
+                elif len(pairs) == len(self.turns) or (
+                    intent.history_policy == HISTORY_POLICY_RECENT
+                    and recent_ids
+                    and set(recent_ids).issubset(n for n, _, _ in pairs)
+                ):
+                    compact_reason = "no_eligible_turns"
+                    compact = CompactChatContext(
+                        omitted_count=(
+                            len(recent_ids)
+                            if intent.history_policy == HISTORY_POLICY_RECENT
+                            else len(self.turns)
+                        ),
+                        reason="no_eligible_turns",
+                    )
+                else:
+                    candidate_system = (
+                        history_provenance(
+                            base_system,
+                            full_history=bool(messages),
+                            compact=True,
+                            evidence=bool(evidence),
+                        )
+                        + memory_policy
+                    )
+                    # Count even the guard, separators and repeated current
+                    # request. Use a one-character stand-in for the section
+                    # to derive the composer-specific character overhead.
+                    overhead = (
+                        len(candidate_system)
+                        - len(system_prompt)
+                        + len(prepare_prompt(compact_context="x"))
+                        - len(prompt)
+                        - 1
+                    )
+                    compact = build_chat_context(
+                        self.turns,
+                        config,
+                        history_policy=intent.history_policy,
+                        enabled=settings.enabled,
+                        max_tokens=settings.max_tokens,
+                        recent_turn_ids=recent_ids,
+                        restored_turn_ids=tuple(n for n, _, _ in pairs),
+                        excluded_turn_ids=excluded_turn_ids,
+                        memory_turn_uuids=frozenset(
+                            hit.record.turn_uuid for hit in memory_hits
+                        ),
+                        overhead_text=" " * max(0, overhead),
+                    )
+                    compact_reason = compact.reason
+                    if compact.text:
+                        candidate_prompt = prepare_prompt(
+                            compact_context=compact.text
+                        )
+                        check_compact = getattr(
+                            self.chat_session,
+                            "_preflight_compact_context",
+                            None,
+                        )
+                        preflight = _CompactContextPreflight(
+                            "preflight_unavailable"
+                        )
+                        if callable(check_compact):
+                            try:
+                                preflight = check_compact(
+                                    [
+                                        {
+                                            "role": SYSTEM_ROLE,
+                                            "content": system_prompt,
+                                        },
+                                        *messages,
+                                        {"role": USER_ROLE, "content": prompt},
+                                    ],
+                                    [
+                                        {
+                                            "role": SYSTEM_ROLE,
+                                            "content": candidate_system,
+                                        },
+                                        *messages,
+                                        {
+                                            "role": USER_ROLE,
+                                            "content": candidate_prompt,
+                                        },
+                                    ],
+                                    thinking=intent.thinking,
+                                    max_tokens=settings.max_tokens,
+                                )
+                            except GenerationCancelled:
+                                raise
+                            except Exception:
+                                # Optional accounting failure must not
+                                # replace the ordinary generation path.
+                                pass
+                        if not isinstance(preflight, _CompactContextPreflight):
+                            preflight = _CompactContextPreflight(
+                                "preflight_unavailable"
+                            )
+                        compact_reason = preflight.reason
+                        if preflight.reason == "accepted":
+                            system_prompt = candidate_system
+                            prompt = candidate_prompt
+                compact_used = preflight.reason == "accepted"
+                self._validate_frozen_sources()
+                self.chat_session.restore_history(
+                    [
+                        {"role": SYSTEM_ROLE, "content": system_prompt},
+                        *messages,
+                    ]
+                )
+                if operation_view is not None:
+                    self._check_index_generation(operation_view)
                 trace.emit(
                     "generation.input.prepared",
                     component="rag",
@@ -3329,6 +3460,38 @@ class RAGSession:
                         "intent": intent.intent_id,
                         "history_turn_ids": history_ids,
                         "history_message_count": len(messages),
+                        "compact_context": {
+                            "enabled": settings.enabled,
+                            "max_tokens": settings.max_tokens,
+                            "reason": compact_reason,
+                            "effective": compact_used,
+                            "turn_ids": (
+                                list(compact.turn_ids) if compact_used else []
+                            ),
+                            "estimated_tokens": (
+                                compact.estimated_tokens if compact_used else 0
+                            ),
+                            "omitted_count": (
+                                compact.omitted_count
+                                + (
+                                    0
+                                    if compact_used
+                                    else len(compact.turn_ids)
+                                )
+                            ),
+                            "baseline_template_tokens": (
+                                preflight.baseline_tokens
+                            ),
+                            "candidate_template_tokens": (
+                                preflight.candidate_tokens
+                            ),
+                            "actual_added_tokens": (
+                                preflight.candidate_tokens
+                                - preflight.baseline_tokens
+                                if compact_used
+                                else 0
+                            ),
+                        },
                         "retrieval_mode": mode,
                         "retrieval_strategy": intent.retrieval_strategy,
                         "evidence_count": len(evidence),
@@ -9691,6 +9854,7 @@ def _answer_prompt(
     allow_implicit_documents: bool = True,
     conditional_guidance: frozenset[str] = frozenset(),
     final_guidance: tuple[str, ...] = (),
+    compact_context: str = "",
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -9722,6 +9886,9 @@ def _answer_prompt(
         the named configurable behaviors, retaining the technical rules.
     final_guidance: tuple[str, ...], optional
         Resolved project-owned guidance to place near the final request.
+    compact_context: str, optional
+        Optional bounded prior-chat data, distinct from source evidence
+        and memory. Empty preserves the existing prompt exactly.
 
     Returns
     -------
@@ -9773,6 +9940,8 @@ def _answer_prompt(
             sections.append(_MEMORY_RECALL_RULES)
         if isinstance(guidance, str) and guidance.strip():
             sections.append(guidance.strip())
+        if compact_context:
+            sections.append(compact_context)
         sections.extend(final_guidance)
         sections.append(f"CURRENT REQUEST:\n{question}")
         return "\n\n".join(sections)
@@ -9780,11 +9949,18 @@ def _answer_prompt(
     if not evidence:
         # Without evidence (for example small talk) the message is sent as
         # written; an instruction here was echoed back by the model.
-        return "\n\n".join(filter(None, (
-            question,
-            guidance.strip() if isinstance(guidance, str) else "",
-            *final_guidance,
-        )))
+        return "\n\n".join(
+            filter(
+                None,
+                (
+                    question,
+                    guidance.strip() if isinstance(guidance, str) else "",
+                    compact_context,
+                    *final_guidance,
+                    f"CURRENT REQUEST:\n{question}" if compact_context else "",
+                ),
+            )
+        )
     evidence_label = (
         "PROJECT SOURCE EVIDENCE " "(numbered documentary citations only):"
         if memory_hits
@@ -9849,6 +10025,8 @@ def _answer_prompt(
                 "were found in this project."
             )
         sections.append(_MEMORY_RECALL_RULES)
+    if compact_context:
+        sections.append(compact_context)
     sections.extend(final_guidance)
     # The question again, last, so its own length or format wins.
     sections.append(

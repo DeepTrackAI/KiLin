@@ -2325,6 +2325,10 @@ function createBehaviorEditor(scope, record, id = "") {
         values.retrieval_instruction, "multiline", { rows: 3 }),
       behaviorField("history.recent_turns", "Recent conversation turns",
         values.history.recent_turns, "number", { min: 0, max: 100 }),
+      behaviorField("history.compact_context.enabled", "Compact chat context",
+        values.history.compact_context.enabled, "checkbox"),
+      behaviorField("history.compact_context.max_tokens", "Compact context token budget",
+        values.history.compact_context.max_tokens, "number", { min: 0, max: 4096 }),
       behaviorField("default_intent", "Default intent", values.default_intent,
         "select", { choices: projectBehaviorData.intents.map((item) =>
           [item.id, settingLabel(item.id)]) }),
