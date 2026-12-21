@@ -154,8 +154,9 @@ class Experiment:
         progress: ProgressCallback or None, optional
             Progress callback for a new replay.
         interaction_policy: str, optional
-            Strict (default), or diagnostic local-model plan continuation.
-            Diagnostic runs are not strict regression passes.
+            Strict (default), or diagnostic local-model plan continuation
+            and renamed-option matching. Diagnostic runs are not strict
+            regression passes.
 
         Returns
         -------

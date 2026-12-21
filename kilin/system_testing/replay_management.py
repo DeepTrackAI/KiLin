@@ -324,8 +324,9 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
     progress: ProgressCallback or None, optional
         Forwarded to ordinary replay when a fresh execution is requested.
     interaction_policy: str, optional
-        Strict (default) or diagnostic local-model plan continuation.
-        The mode and every intervention are recorded in the receipt.
+        Strict (default) or diagnostic local-model plan continuation and
+        renamed-option matching. The mode and every intervention are
+        recorded in the receipt.
 
     Returns
     -------

@@ -227,13 +227,25 @@ The default interaction policy remains `"strict"`. Diagnostic mode explicitly
 authorizes Continue for unmatched model plans and records unconsumed
 historical responses. An intervention abandons the remaining recorded
 responses for that question; these are never reused for another prompt.
-Unexpected network plans, unmatched option questions, protocol errors,
+
+Diagnostic mode also selects a recorded option whose label changed only in
+its trailing parenthesized annotation, such as a document's reason:
+`tiunn26braph2.pdf (best match for the question)` is selected as
+`tiunn26braph2.pdf (in this project)` when that is the one live option with
+the name `tiunn26braph2.pdf`. Only the last trailing group is dropped, so
+`Smith (2020).pdf` and `Smith (2021).pdf` remain different names. The
+selection is recorded as an intervention with both labels. The user's
+decision is unchanged, so the question's remaining recorded responses are
+kept. Strict replay still requires the exact label.
+
+Unexpected network plans, other unmatched option questions, protocol errors,
 source/state mismatches and invalid recordings still stop execution.
 No turn is skipped or fabricated; all existing turn-identity and lifecycle
 checks remain mandatory. A failed replay is retained as before.
 
 A managed replay receipt records the mode, original sequence, abandoned
-proposals and decisions, live prompt, synthetic response and reason for
+proposals and decisions (for a renamed option, the consumed proposal and
+decision), live prompt, synthetic response and reason for
 each intervention. Comparison relaxes semantic-response matching only at
 those question sequences and only when both recording prefixes exactly
 match the verified diagnostic receipt. A fully aligned diagnostic
@@ -342,13 +354,16 @@ the reference.
 Only responses actually requested from the original user are replayed.
 Option responses require the same question and a unique matching label in
 the live choices; the original numeric position is not reused. An option
-reordering or other option-list difference is recorded. Confirmation plans
-must retain their tool, action, scope, and semantic details, including the
-meaning of quick mode when selected. Ordinary model-work counts may differ
-and are reported. Network approvals additionally require matching work
-counts. Timing estimates are not replay inputs. An unexpected, missing,
-cancelled, or ambiguous interaction stops the run; there is no fallback
-choice, retry, or new approval inferred from a changed model response.
+reordering or other option-list difference is recorded. Diagnostic replay
+can also select an option whose annotation alone changed (see
+[Diagnostic interaction replay](#diagnostic-interaction-replay)).
+Confirmation plans must retain their tool, action, scope, and semantic
+details, including the meaning of quick mode when selected. Ordinary
+model-work counts may differ and are reported. Network approvals additionally
+require matching work counts. Timing estimates are not replay inputs. An
+unexpected, missing, cancelled, or ambiguous interaction stops the run; there
+is no fallback choice, retry, or new approval inferred from a changed model
+response.
 
 `ReplayResult` contains the closed replay workspace path, completed operation
 count, original-to-replay conversation IDs and turn UUIDs, observed
