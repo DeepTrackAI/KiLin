@@ -645,5 +645,107 @@ class TestUnmatchedMentions(_SystemTestCase):
                 )
 
 
+# KiLinSystemTests 200, chat 1: a comparison, then a report on one study.
+_T200_1 = EarlierTurn(
+    1, "Compare the methods and reported results in study_a.txt and "
+    "study_b.txt. Identify both as synthetic and keep their measurements "
+    "separate.", _paths("study_a.txt", "study_b.txt"),
+    source_resolution=_saved("restricted", "study_a.txt", "study_b.txt"),
+)
+_T200_2 = EarlierTurn(
+    2, "Write a research_briefing report of study_a.txt using that "
+    "template. Preserve its synthetic-data label.", _paths("study_a.txt"),
+    source_resolution=_saved("restricted", "study_a.txt"),
+)
+_Q200_9 = ("Revisit our first comparison using study_c.txt too. Identify the "
+           "added evidence and retain each study's limits.")
+
+
+class TestComparisonFollowUps(_SystemTestCase):
+    """Follow-ups to an earlier comparison and to a set of studies."""
+
+    def test_earlier_comparison_extended_by_a_named_file(self):
+        """200 Q9: the router related both earlier turns of the chat."""
+        unlinked = EarlierTurn(
+            2, _T200_2.question, _T200_2.paths, linked=False,
+            source_resolution=_T200_2.source_resolution,
+        )
+        for earlier in ((_T200_2, _T200_1), (unlinked, _T200_1)):
+            with self.subTest(linked=earlier[0].linked):
+                decision, router = self.decide(_Q200_9, _F200, earlier)
+                self.assertEqual(
+                    (decision.status, decision.paths, decision.antecedents),
+                    ("restricted",
+                     _paths("study_a.txt", "study_b.txt", "study_c.txt"),
+                     (1,)),
+                )
+                self.assertEqual(
+                    decision.reason,
+                    "named in turn 1 and named in the question",
+                )
+                router.assert_not_called()
+
+    def test_one_earlier_document_is_not_a_comparison_set(self):
+        decision, _ = self.decide(_Q200_9, _F200, (_T200_2,))
+        self.assertEqual(
+            (decision.status, decision.reason),
+            ("unresolved",
+             "The comparison has an unresolved second operand."),
+        )
+
+    def test_comparison_reference_prefers_comparison_turns(self):
+        later = EarlierTurn(
+            3, "Compare study_a.txt and study_c.txt.",
+            _paths("study_a.txt", "study_c.txt"),
+            source_resolution=_saved("restricted", "study_a.txt",
+                                     "study_c.txt"),
+        )
+        for question, earlier, paths, turn in (
+            ("Summarize that comparison.", (_T200_2, _T200_1),
+             ("study_a.txt", "study_b.txt"), 1),
+            ("Summarize that comparison.", (later, _T200_2, _T200_1),
+             ("study_a.txt", "study_c.txt"), 3),
+            ("Summarize our first comparison.", (later, _T200_2, _T200_1),
+             ("study_a.txt", "study_b.txt"), 1),
+        ):
+            with self.subTest(question=question, turns=len(earlier)):
+                decision, _ = self.decide(question, _F200, earlier)
+                self.assertEqual(
+                    (decision.status, decision.paths, decision.antecedents),
+                    ("restricted", _paths(*paths), (turn,)),
+                )
+        # 020 Q7, unchanged.
+        decision, _ = self.decide(
+            "Summarize that comparison as two differences and one shared "
+            "principle. Attribute each claim to its physical paper.", _F020,
+            (EarlierTurn(
+                1, "Compare the methods described in patil25deep.pdf and "
+                "tiunn26braph2.pdf.", _F020,
+                source_resolution=_saved("restricted", *(
+                    path.name for path in _F020)),
+            ),),
+        )
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _F020))
+
+    def test_named_file_against_all_studies_is_preferred(self):
+        """200 Q3, the first turn of a new chat."""
+        decision, router = self.decide(
+            "How does study_c.txt change the comparison? Do its results "
+            "justify a general conclusion across all three fictional "
+            "studies?", _F200, cards=_CARDS200,
+        )
+        self.assertEqual(
+            (decision.status, decision.paths, decision.reason),
+            ("preferred", _paths("study_c.txt"), "named in the question"),
+        )
+        self.assertEqual(decision.scope().mode, "preferred")
+        router.assert_not_called()
+        decision, _ = self.decide(
+            "Compare study_c.txt with these studies.", _F200,
+        )
+        self.assertEqual(decision.status, "unresolved")
+
+
 if __name__ == "__main__":
     unittest.main()

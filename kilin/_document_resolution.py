@@ -127,12 +127,29 @@ _COMPARE_BACK = re.compile(
 # unlike a reference to "that paper". Demonstrative plurals only inherit
 # a set when the caller supplied conversational antecedents.
 _RESULT_BACK = re.compile(
-    r"\b(?:this|that|the (?:same|previous|earlier|above|last))\s+"
+    r"\b(?:this|that|the (?:same|previous|earlier|above|last|first)"
+    r"|our (?:first|earlier|previous|last))\s+"
     r"(?:comparison|contrast)\b", re.I,
+)
+# "Our first comparison" is the earliest earlier comparison, not the
+# nearest one.
+_FIRST_RESULT = re.compile(
+    r"\b(?:the|our) first\s+(?:comparison|contrast)\b", re.I,
+)
+# Wording that adds named operands to an earlier set ("... too").
+_ADDITION = re.compile(
+    r"\b(?:too|also|as well|in addition|additionally|add(?:ed|ing)?|plus)\b",
+    re.I,
 )
 _SET_BACK = re.compile(
     r"\b(both|these|those)\s+(?:papers|articles|studies|documents|sources"
     r"|pdfs|files|candidates)\b", re.I,
+)
+# Universal plurals name the whole remaining set ("all three studies"),
+# unlike demonstratives ("these articles"), which need an established set.
+_UNIVERSAL = re.compile(
+    r"\b(?:all|every|each|other|remaining)(?:\s+\w+){0,2}\s+(?:papers?"
+    r"|articles?|studies|documents?|sources?|pdfs?|files?)\b", re.I,
 )
 _REVISION = re.compile(
     r"^\s*(?:please\s+)?(?:make (?:it|that|the (?:answer|response)) "
@@ -489,7 +506,8 @@ def _mentions(
 def _antecedent(
     request: ToolRequest, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], authors: bool,
-    *, allow_set: bool = False,
+    *, allow_set: bool = False, comparison: bool = False,
+    first: bool = False,
 ) -> DocumentResolution:
     """Resolve the nearest linked documentary antecedent before fallback.
 
@@ -507,6 +525,12 @@ def _antecedent(
         Accept a previously resolved set of exact operands. Without a
         successful saved resolution, multiple paths might be alternatives
         or incidental evidence, not an established set.
+    comparison: bool, optional
+        The request refers to an earlier comparison. Turns that asked for
+        a comparison precede nearer turns about one of its documents.
+    first: bool, optional
+        With ``comparison``, take the earliest such turn ("our first
+        comparison") instead of the nearest.
 
     Returns
     -------
@@ -517,6 +541,11 @@ def _antecedent(
     """
     linked = [turn for turn in request.earlier if turn.linked]
     turns = linked or list(request.earlier[:1])
+    if comparison:
+        compared = [turn for turn in turns
+                    if _COMPARISON.search(_normalize(turn.question))]
+        if compared:
+            turns = compared[::-1] if first else compared
     for turn in turns:
         recorded = getattr(turn, "source_resolution", None)
         if recorded is not None:
@@ -686,6 +715,21 @@ def resolve_documents(
         )
     )
     antecedents = ()
+    first = bool(_FIRST_RESULT.search(text))
+    # "Revisit our first comparison using study_c.txt too": that
+    # comparison's operands plus the named addition. A single earlier
+    # document is not taken for the comparison's set; then the comparison
+    # rules below ask instead.
+    if (result_back and paths and request.earlier and not back
+            and _ADDITION.search(_RESULT_BACK.sub(" ", text))):
+        earlier = _antecedent(request, known, cards, authors, allow_set=True,
+                              comparison=True, first=first)
+        if earlier.resolved and len(earlier.paths) > 1:
+            return available(DocumentResolution(
+                "restricted", _unique((*earlier.paths, *paths)),
+                f"{earlier.reason} and named in the question",
+                earlier.antecedents, spellings,
+            ))
     pronoun = bool(
         not paths and _BACK.search(text) and not project_wide
         and (request.earlier or authors and has_document_antecedent(text))
@@ -703,6 +747,7 @@ def resolve_documents(
             return DocumentResolution("output_only", reason="answer revision")
         earlier = _antecedent(
             request, known, cards, authors, allow_set=set_back,
+            comparison=result_back, first=first,
         )
         # A generic plural can still mean the project. Without an
         # established set, preserve that existing interpretation, but
@@ -755,12 +800,16 @@ def resolve_documents(
             r"|respect to\b|details\b|grade\b|rank\b)",
             tail,
         ))
-        if not remainder and (
-            external or (
-                len(paths) == 1 and comparison and project_wide
-                and not re.search(r"\b(?:in|within|of)\s+", text)
-            )
-        ):
+        single_vs_set = (len(paths) == 1 and comparison and project_wide
+                         and not re.search(r"\b(?:in|within|of)\s+", text))
+        if (not remainder and not external and single_vs_set
+                and _UNIVERSAL.search(text) and not _SET_BACK.search(text)):
+            # "How does study_c.txt change the comparison? ... across all
+            # three fictional studies": the named file against the rest.
+            return available(DocumentResolution(
+                "preferred", paths, reason, antecedents, spellings,
+            ))
+        if not remainder and (external or single_vs_set):
             return DocumentResolution(
                 "unresolved", paths, "The comparison has an unresolved "
                 "second operand.", antecedents, spellings,

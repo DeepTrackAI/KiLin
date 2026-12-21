@@ -518,6 +518,10 @@ narrow scope when only one comparison target is recognized. The final
 operands rather than losing them in that intermediate result. When a
 comparison search resolves to one eligible documentary operand,
 it uses a preferred scope so other eligible targets can still be discovered.
+This includes one named file compared across all, every, each, other or
+remaining papers or studies ("How does study_c.txt change the comparison
+... across all three fictional studies?"); a demonstrative group ("these
+studies") must be established by earlier turns instead.
 Otherwise, a nonempty resolved scope is restricted to its authorized
 membership. No scope resolution guarantees that every requested source fits
 the evidence budget.
@@ -643,12 +647,17 @@ A restriction to several resolved documentary operands admits only their
 authorized members.
 
 An explicit follow-up to a previous comparison or contrast (for example,
-"summarize that comparison") can inherit its exact saved operands as a
-set. A demonstrative plural ("both papers", "those documents") can also
-refer to an established set when conversational antecedents are supplied.
-Without an established set, generic plurals retain project-wide behavior.
-This uses the nearest linked successful restricted resolution, not the
-files that happened to supply passages. Every member must still be
+"summarize that comparison" or "our first comparison") can inherit its
+exact saved operands as a set. A demonstrative plural ("both papers",
+"those documents") can also refer to an established set when
+conversational antecedents are supplied. Without an established set,
+generic plurals retain project-wide behavior. This uses the nearest linked
+successful restricted resolution, not the files that happened to supply
+passages; for a comparison, linked turns that asked for one come first,
+and "first" takes the earliest of them. Explicitly added files ("revisit
+our first comparison using study_c.txt too") join an inherited set of
+several documents; a single earlier document is not taken for a
+comparison's set, and the request asks instead. Every member must still be
 selected and eligible under the current source policy. An unresolved
 historical comparison, including multiple evidence paths with no successful
 resolution record, is not permission to search the whole project.
