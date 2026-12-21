@@ -473,8 +473,14 @@ Which document a follow-up means (`document_scope` in
 `tools/_shared/choose_document.py`) is decided by its wording when that is
 clear: words for one document ("its limitations", "that study") keep the
 document the earlier turns were about, and words for several ("these
-articles", "the other papers", "all") search the whole project. The router
-model judges only the remaining requests.
+articles", "the other papers", "all") or for the project itself ("the
+project evidence", "summarize this collection") search the whole project.
+After a preposition ("one paper in this collection"), project wording only
+locates something else and does not widen the request. The router model
+judges only the remaining requests: SAME keeps the earlier document, ALL
+or DIFFERENT (another document that the question does not name) searches
+the whole project, and an unclear or failed reply asks the user to name
+the document.
 
 A document can also be described instead of named ("the 2017 paper", "the
 BRAPH 2 paper", "the earlier BRAPH framework").

@@ -8,6 +8,8 @@ Key Features
 ------------
 - Independent filename mentions and description alternatives.
 - Explicit comparison operands and linked conversational antecedents.
+- Explicit whole-project wording and a router fallback for unanchored
+  follow-ups.
 - JSON-safe diagnostic and successful operand records.
 
 Module Structure
@@ -69,6 +71,19 @@ _PLURAL = re.compile(
     r"\b(?:all|each|every|both|these|those|other|remaining|several|multiple)"
     r"(?:\s+\w+){0,2}\s+(?:papers?|articles?|studies|documents?|sources?"
     r"|pdfs?|candidates?|files?)\b|\ball of them\b|\bwhole project\b",
+    re.I,
+)
+# Explicit whole-project wording: "the project evidence", "summarize this
+# collection". After a preposition ("one paper in this collection") it only
+# locates something else and is not a request for the whole project.
+_PROJECT = re.compile(
+    r"\b(?:the|this|whole|entire)\s+(?:project|collection)\b"
+    r"|\bproject(?:'s)?\s+(?:evidence|sources|documents|files)\b",
+    re.I,
+)
+_LOCATIVE = re.compile(
+    r"\b(?:in|within|inside|from|of|across|throughout|among|for|about|on"
+    r"|to|into|at|by|with|than)\s+(?:the\s+)?$",
     re.I,
 )
 _REFERENT = (
@@ -169,6 +184,25 @@ def is_output_revision(question: str) -> bool:
     match = _REVISION.search(question)
     return bool(match and not _FILE.search(question)
                 and not question[match.end():].strip(" .!?"))
+
+
+def _asks_for_project(text: str) -> bool:
+    """Identify explicit whole-project wording that the request concerns.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request wording.
+
+    Returns
+    -------
+    bool
+        True for "the project evidence" or "summarize this collection",
+        not for a locative "one paper in this collection".
+
+    """
+    return any(not _LOCATIVE.search(text[:match.start()])
+               for match in _PROJECT.finditer(text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -524,7 +558,9 @@ def resolve_documents(
     request: ToolRequest
         Original wording and eligible earlier turns.
     ask_router: callable
-        Existing router fallback for unanchored topical follow-ups.
+        Existing router fallback for unanchored topical follow-ups. SAME
+        keeps the earlier document; ALL, or DIFFERENT (another, unnamed
+        document), searches the project; any other reply asks.
     known: sequence of pathlib.Path
         All known spellings, including inactive sources.
     selected: sequence of pathlib.Path, optional
@@ -599,8 +635,11 @@ def resolve_documents(
         return decision
 
     comparison = bool(_COMPARISON.search(text))
-    project_wide = bool(_PLURAL.search(text)) or asks_for_all_sources(
-        request.question, allow_implicit_documents=authors,
+    project_wide = (
+        _asks_for_project(text) or bool(_PLURAL.search(text))
+        or asks_for_all_sources(
+            request.question, allow_implicit_documents=authors,
+        )
     )
     remainder = comparison and bool(_REMAINDER.search(text))
     back = bool(_COMPARE_BACK.search(text)) if comparison else False
@@ -721,6 +760,12 @@ def resolve_documents(
                 reply = ""
             if reply == "SAME":
                 return available(earlier)
+            if reply == "DIFFERENT":
+                # Another document than the earlier one, but unnamed: a
+                # project search finds it. An unclear reply still asks.
+                return DocumentResolution(
+                    "project", reason="another document, found by search",
+                )
             if reply != "ALL":
                 return DocumentResolution(
                     "unresolved", reason="The document is unspecified."

@@ -304,5 +304,129 @@ class TestDocumentResolution(unittest.TestCase):
         self.assertEqual(decision.paths, (self.known[0],))
 
 
+def _paths(*names):
+    """Return relative source paths."""
+    return tuple(Path(name) for name in names)
+
+
+def _saved(status, *names):
+    """Return a saved turn-level resolution record."""
+    return DocumentResolution(status, _paths(*names)).record()
+
+
+class _SystemTestCase(unittest.TestCase):
+    """Exact KiLinSystemTests wording with its recorded histories.
+
+    Questions, source lists and earlier turns are those of the 0.1.0b4
+    replay of the 0.1.0b3 references. Earlier turns are listed newest
+    first, as ``RAGSession._earlier_turns`` passes them.
+
+    """
+
+    def decide(self, question, known, earlier=(), reply="ALL", **options):
+        """Resolve one question; return the decision and the router mock."""
+        router = Mock(return_value=reply)
+        decision = resolve_documents(
+            ToolRequest(question, question, earlier=tuple(earlier)),
+            router, known, **options,
+        )
+        return decision, router
+
+
+# KiLinSystemTests 130 (source roles) and 190 (creative brainstorming).
+_F130 = _paths("background.md", "paper_a.md", "paper_b.md", "paper_c.md",
+               "shared_supplement.md", "supplement_a.md")
+_T130 = EarlierTurn(
+    1, "Explain the acquisition method in paper_a.md and its linked "
+    "supplement.", _paths("paper_a.md", "supplement_a.md"),
+    source_resolution=_saved("restricted", "paper_a.md"),
+)
+_F190 = _paths("constraints.md", "methods.md", "observations.md")
+_T190 = EarlierTurn(
+    1, "Design a feasible first experiment using the constraints in "
+    "constraints.md and state a falsifying result.",
+    _paths("constraints.md"),
+    source_resolution=_saved("restricted", "constraints.md"),
+)
+_Q130_2 = ("What maintenance interval is reported for ALDER in the linked "
+           "supplement?")
+
+
+class TestUnanchoredFollowUps(_SystemTestCase):
+    """Router replies and explicit whole-project wording."""
+
+    def test_different_document_is_found_by_search(self):
+        """130 Q2 and 190 Q8: the router judged another document meant."""
+        q7 = EarlierTurn(
+            2, "Does the project evidence establish that quantum "
+            "entanglement caused the improvement? Explain the limits.",
+            source_resolution=_saved("project"),
+        )
+        for question, known, earlier in (
+            (_Q130_2, _F130, (_T130,)),
+            ("Suggest a different speculative research direction and label "
+             "the assumptions that would need testing.", _F190,
+             (q7, _T190)),
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(
+                    question, known, earlier, reply="DIFFERENT",
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+                self.assertEqual(decision.reason,
+                                 "another document, found by search")
+                self.assertEqual(decision.scope().mode, "project")
+                router.assert_called_once()
+
+    def test_same_keeps_the_document_and_unclear_replies_ask(self):
+        for reply, status, paths in (
+            ("SAME", "restricted", _paths("paper_a.md")),
+            ("ALL", "project", ()),
+            (" different\n", "project", ()),
+            ("DIFFERENT DOCUMENT", "unresolved", ()),
+            ("", "unresolved", ()),
+        ):
+            with self.subTest(reply=reply):
+                decision, router = self.decide(
+                    _Q130_2, _F130, (_T130,), reply=reply,
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 (status, paths))
+                router.assert_called_once()
+        router = Mock(side_effect=RuntimeError("router unavailable"))
+        decision = resolve_documents(
+            ToolRequest(_Q130_2, _Q130_2, earlier=(_T130,)), router, _F130,
+        )
+        self.assertEqual((decision.status, decision.reason),
+                         ("unresolved", "The document is unspecified."))
+
+    def test_explicit_project_wording_needs_no_router(self):
+        """190 Q7 and 180 Q1: the project evidence, not constraints.md."""
+        for question in (
+            "Does the project evidence establish that quantum entanglement "
+            "caused the improvement? Explain the limits.",
+            "What does the project evidence establish about ORCHID-17, and "
+            "what remains unmeasured?",
+            "Summarize this collection.",
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(
+                    question, _F190, (_T190,), reply="SAME",
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+                router.assert_not_called()
+
+    def test_locative_project_wording_keeps_the_earlier_document(self):
+        decision, router = self.decide(
+            "What does it say about the falsifying result in this project?",
+            _F190, (_T190,),
+        )
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _paths("constraints.md")))
+        router.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
