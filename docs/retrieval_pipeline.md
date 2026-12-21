@@ -486,6 +486,18 @@ or DIFFERENT (another document that the question does not name) searches
 the whole project, and an unclear or failed reply asks the user to name
 the document.
 
+Tools that need exactly one document (`choose_document`: paper overviews,
+templated reports, full reading, reference and writing checks) ask the
+user when the request resolves to the whole project. The choice list holds
+at most four eligible files, the likeliest first, each with why it is
+offered: the files of the earlier turns ("used in turn 2"), the file whose
+passages rank highest for the question, preferring the tool's file types
+("best match for the question"), the other files among those passages
+("matches the question"), then other files, preferred types first ("in this
+project"). The ranking uses the operation's scoped source view and only
+orders the list; it never chooses. Where nobody can be asked, or the user
+cancels, the answer names the best matches and asks for a file.
+
 A document can also be described instead of named ("the 2017 paper", "the
 BRAPH 2 paper", "the earlier BRAPH framework").
 `retrievals/source_descriptions.py` matches such a description against the
