@@ -15,7 +15,9 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from kilin.retrievals.source_descriptions import described_sources
+from kilin.retrievals.source_descriptions import (
+    _description_mentions, described_sources,
+)
 
 CARDS = {
     Path("mijalkov17braph.pdf"): {
@@ -115,6 +117,32 @@ class TestDescribedSources(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 self.assertEqual(_names(question), [])
+
+    def test_pronoun_before_a_preposition_starts_no_description(self):
+        """KiLinSystemTests 070 Q8 names study_a.txt; "this" is a pronoun."""
+        cards = {Path("study_a.txt"): {
+            "title": "Correcting synthetic image drift with fixed "
+                     "fluorescent beads",
+            "year": "2026",
+        }}
+        question = ("Write a report of study_a.txt using the "
+                    "technical_summary template. Clearly identify this as a "
+                    "synthetic study.")
+        self.assertEqual(_description_mentions(question, cards), [])
+        self.assertEqual(
+            _description_mentions("Is that a synthetic study?", cards), [],
+        )
+        # A determiner still starts a description.
+        question = "Compare this with the 2026 study."
+        self.assertEqual(
+            [question[a:b] for a, b, _ in
+             _description_mentions(question, cards)],
+            ["the 2026 study"],
+        )
+        self.assertEqual(
+            _names("Summarize the synthetic image drift study.", cards),
+            ["study_a.txt"],
+        )
 
 
 if __name__ == "__main__":

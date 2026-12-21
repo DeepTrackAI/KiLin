@@ -512,5 +512,138 @@ class TestPronounReferents(_SystemTestCase):
                 router.assert_not_called()
 
 
+# KiLinSystemTests 070 (writing), 140 (bibliographies) and 200 (integrated
+# workflow), with 200's recorded source-card titles.
+_F070 = _paths("draft.txt", "study_a.txt")
+_T070 = (
+    EarlierTurn(2, "Prepare a technical summary of draft.txt using the "
+                "technical_summary template.", _paths("draft.txt"),
+                source_resolution=_saved("restricted", "draft.txt")),
+    EarlierTurn(1, "List available templates."),
+)
+_F140 = _paths("SI.tex", "article.tex", "biblio.bib", "control.tex",
+               "control_refs.bib", "matched_study.md", "unrelated_refs.bib")
+_F200 = _paths("SI.tex", "article.tex", "biblio.bib",
+               "softwarex-osp-template.tex", "study_a.txt", "study_b.txt",
+               "study_c.txt")
+_CARDS200 = {
+    Path("article.tex"): {"title": "\\kilin{}: Your Own Private AI "
+                                   "Assistant", "year": ""},
+    Path("SI.tex"): {"title": "Your Own Private AI Assistant", "year": ""},
+    Path("softwarex-osp-template.tex"): {
+        "title": "Title (SoftwareName: Then a short title)", "year": "",
+    },
+    Path("study_a.txt"): {"title": "Correcting synthetic image drift with "
+                                   "fixed fluorescent beads", "year": "2026"},
+    Path("study_b.txt"): {"title": "Synthetic fluorescence fading at two "
+                                   "exposure times", "year": "2026"},
+    Path("study_c.txt"): {"title": "Synthetic temperature sensitivity of "
+                                   "image drift", "year": "2026"},
+}
+_Q200_10 = ("Use the project_overview template to summarize this "
+            "collection. Distinguish the three fictional studies, the KíLín "
+            "article and supplement, bibliography and journal guide.")
+
+
+class TestUnmatchedMentions(_SystemTestCase):
+    """Which unidentified mentions stop a request."""
+
+    def test_pronoun_this_is_not_a_described_operand(self):
+        """070 Q8 and Q9 name study_a.txt."""
+        q8 = ("Write a report of study_a.txt using the technical_summary "
+              "template. Clearly identify this as a synthetic study.")
+        q9 = ("Write a report of study_a.txt using the research_briefing "
+              "template. Clearly identify this as a synthetic study.")
+        t8 = EarlierTurn(3, q8, _paths("study_a.txt"),
+                         source_resolution=_saved("restricted", "study_a.txt"))
+        for question, earlier in ((q8, _T070), (q9, (t8, *_T070))):
+            for cards in ({}, {Path("study_a.txt"): _CARDS200[
+                    Path("study_a.txt")]}):
+                with self.subTest(question=question, cards=bool(cards)):
+                    decision, _ = self.decide(
+                        question, _F070, earlier, cards=cards,
+                    )
+                    self.assertEqual(
+                        (decision.status, decision.paths, decision.reason),
+                        ("restricted", _paths("study_a.txt"),
+                         "named in the question"),
+                    )
+
+    def test_descriptions_are_parts_of_a_whole_project_request(self):
+        """200 Q10, whether or not "the KíLín article" fits a card."""
+        fitting = {**_CARDS200, Path("article.tex"): {
+            "title": "KíLín: Your Own Private AI Assistant", "year": "",
+        }}
+        for cards in (_CARDS200, fitting):
+            with self.subTest(fits=cards is fitting):
+                decision, router = self.decide(_Q200_10, _F200, cards=cards)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+                self.assertEqual(decision.mentions, ("the kílín article",))
+                router.assert_not_called()
+
+    def test_unmatched_description_still_stops_a_narrower_request(self):
+        for question in (
+            "Summarize the BRAPH paper in this collection.",
+            "Summarize study_a.txt and the BRAPH paper.",
+            "Compare the BRAPH paper and this collection.",
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=_CARDS200)
+                self.assertEqual(decision.status, "unresolved")
+                self.assertIn("could not be identified: the braph paper",
+                              decision.reason)
+
+    def test_file_the_question_calls_missing_is_a_topic(self):
+        """140 Q8, after the reference check of article.tex."""
+        question = (
+            "Explain the difference between a missing BibTeX file "
+            "(si_additions.bib) and a cited paper whose full text is "
+            "unavailable locally. Can either absence establish that a "
+            "scientific claim is false? Explain without running another "
+            "reference check."
+        )
+        earlier = (EarlierTurn(
+            2, "Check references in article.tex using the local "
+            "bibliography and available source files. Identify missing "
+            "references without claiming that unavailable papers are false.",
+            _paths("article.tex"),
+            source_resolution=_saved("restricted", "article.tex"),
+        ),)
+        for reply, status, paths in (
+            ("SAME", "restricted", _paths("article.tex")),
+            ("ALL", "project", ()),
+        ):
+            with self.subTest(reply=reply):
+                decision, router = self.decide(
+                    question, _F140, earlier, reply=reply,
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 (status, paths))
+                router.assert_called_once()
+        decision, _ = self.decide(question, _F140)
+        self.assertEqual(decision.status, "project")
+        decision, _ = self.decide(
+            "What would change if a hypothetical extra.bib were added?",
+            _F140,
+        )
+        self.assertEqual(decision.status, "project")
+
+    def test_unknown_file_still_stops_the_request(self):
+        for question, name in (
+            ("Read missing.pdf.", "missing.pdf"),
+            ("Summarize the missing file notes.pdf.", "notes.pdf"),
+            ("Compare article.tex with si_additions.bib.",
+             "si_additions.bib"),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F140)
+                self.assertEqual(
+                    (decision.status, decision.reason),
+                    ("unresolved", "A named or described source could not "
+                     f"be identified: {name}."),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -496,7 +496,19 @@ the oldest (or newest) of the papers that fit. Numbered title names such
 as "BRAPH 2" and "BRAPH2" are treated as exact version aliases, not as
 general fuzzy matches. A description resolves only when exactly one paper
 fits; a paper with no known year fits any year, so it keeps a year
-description ambiguous.
+description ambiguous. "This" or "that" before an article, preposition or
+verb ("identify this as a synthetic study") is a pronoun, not the start of
+a description.
+
+A description that fits no paper, like an unknown file name, stops the
+request and asks the user to name the document. Two exceptions apply. In a
+request for the whole project that is not a comparison ("summarize this
+collection; distinguish the three studies, the KíLín article and its
+supplement"), descriptions name parts of that whole: matched or not, they
+neither narrow nor stop it. A file the question itself presents as absent
+or hypothetical ("a missing BibTeX file (si_additions.bib)", "a
+hypothetical extra.bib") is a topic, not a document to read; "Read the
+missing file notes.pdf" still names one.
 
 Named and described targets are combined. For comparisons, all reliably
 identified sources are retained, including the earlier turn's document

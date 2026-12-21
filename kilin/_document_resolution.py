@@ -149,6 +149,14 @@ _FILE = re.compile(
     r"(?<![\w./-])[\w./-]+\.(?:pdf|docx?|odt|rtf|tex|md|txt|bib|ipynb)"
     r"(?:[\w/-]+|\.+[\w/-]+)*(?![\w/-])", re.I,
 )
+# Unless the question itself presents the file as absent or hypothetical
+# ("a missing BibTeX file (si_additions.bib)"): then it is a topic, not a
+# document to read. "Read the missing file notes.pdf" still names one.
+_ABSENT = re.compile(
+    r"\b(?:an?\s+(?:missing|absent|non-?existent)|hypothetical)\s+"
+    r"(?:[\w-]+\s+){0,3}\(?\s*$",
+    re.I,
+)
 _OUTPUT_CLAUSE = re.compile(
     r"\b(?:save|export|write)\s+(?:it|the (?:answer|report|result))"
     r"\s+(?:as|to|in)\b", re.I,
@@ -472,8 +480,9 @@ def _mentions(
             if paths:
                 mentions.append((*match.span(), paths, "named"))
     for match in _FILE.finditer(text):
-        if not overlaps(*match.span()):
-            mentions.append((*match.span(), (), "named"))
+        if overlaps(*match.span()) or _ABSENT.search(text[:match.start()]):
+            continue
+        mentions.append((*match.span(), (), "named"))
     return text, sorted(mentions, key=lambda item: item[:2])
 
 
@@ -599,6 +608,14 @@ def resolve_documents(
     ))
     reason = ("named in the question" if any(m[3] == "named" for m in matches)
               else "described in the question")
+    if (matches and _asks_for_project(text) and not _COMPARISON.search(text)
+            and all(kind == "described" for _, _, _, kind in matches)):
+        # "Summarize this collection. Distinguish ... the KíLín article":
+        # descriptions name parts of the requested whole, matched or not,
+        # and neither narrow nor block it. A named file still does.
+        return DocumentResolution(
+            "project", reason="project-wide request", mentions=spellings,
+        )
     missing_mentions = [text[a:b] for a, b, opts, _ in matches if not opts]
     if missing_mentions:
         names = ", ".join(missing_mentions)
