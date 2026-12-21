@@ -471,10 +471,14 @@ prioritize the search.
 
 Which document a follow-up means (`document_scope` in
 `tools/_shared/choose_document.py`) is decided by its wording when that is
-clear: words for one document ("its limitations", "that study") keep the
-document the earlier turns were about, and words for several ("these
-articles", "the other papers", "all") or for the project itself ("the
-project evidence", "summarize this collection") search the whole project.
+clear: words for one document ("What are its limitations?", "that study")
+keep the document the earlier turns were about, and ask when there is
+none. A pronoun that can refer to something in the question itself ("the
+calibration procedure and its limits") also keeps that document, but when
+the earlier turns were not about one document it is no reason to ask.
+Words for several ("these articles", "the other papers", "all") or for
+the project itself ("the project evidence", "summarize this collection")
+search the whole project.
 After a preposition ("one paper in this collection"), project wording only
 locates something else and does not widen the request. The router model
 judges only the remaining requests: SAME keeps the earlier document, ALL

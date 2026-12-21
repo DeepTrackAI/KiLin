@@ -108,6 +108,15 @@ _ORPHAN_BACK = re.compile(
     r"(?:\w+\s+){0,3}(?:it|its))\b",
     re.I,
 )
+# Documentary referents ("that paper", "the study") need an earlier
+# document. A bare pronoun can instead refer to something named in the
+# question itself ("the calibration procedure and its limits").
+_DOCUMENT_REFERENT = re.compile(
+    r"\b(?:(?:this|that|the (?:same|previous))\s+(?:paper|article|study"
+    r"|document|work|pdf|manuscript|publication|one)"
+    r"|the\s+(?:paper|study|article))\b",
+    re.I,
+)
 _COMPARE_BACK = re.compile(
     rf"\b(?:with|against|to|versus|vs\.?|from|and)\s+{_REFERENT}\b"
     rf"|\b{_REFERENT}\s+(?:compare\w*|differ\w*)\b"
@@ -660,10 +669,19 @@ def resolve_documents(
         )
     )
     antecedents = ()
-    if set_back or back or (not paths and _BACK.search(text)
-                and not project_wide
-                and (request.earlier or
-                     authors and has_document_antecedent(text))):
+    pronoun = bool(
+        not paths and _BACK.search(text) and not project_wide
+        and (request.earlier or authors and has_document_antecedent(text))
+    )
+    if (pronoun and not set_back and not back
+            and not _DOCUMENT_REFERENT.search(text)
+            and not has_document_antecedent(text)
+            and not _antecedent(request, known, cards, authors).resolved):
+        # "Explain the calibration procedure and its limits" after turns
+        # about the whole project: the pronoun refers to something in the
+        # question, and there is no earlier document to keep.
+        pronoun = False
+    if set_back or back or pronoun:
         if not paths and allow_revision and _REVISION.search(text):
             return DocumentResolution("output_only", reason="answer revision")
         earlier = _antecedent(

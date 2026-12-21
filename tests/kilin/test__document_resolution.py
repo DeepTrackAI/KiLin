@@ -428,5 +428,89 @@ class TestUnanchoredFollowUps(_SystemTestCase):
         router.assert_not_called()
 
 
+# KiLinSystemTests 100 (generation settings) and 020 (literature).
+_F100 = _paths("calibration.txt", "draft.txt")
+_T100_PROJECT = (
+    EarlierTurn(2, "What illumination wavelength is reported?",
+                _paths("calibration.txt"),
+                source_resolution=_saved("project")),
+    EarlierTurn(1, "What does the calibration note describe?",
+                _paths("calibration.txt"),
+                source_resolution=_saved("project")),
+)
+_F020 = _paths("patil25deep.pdf", "tiunn26braph2.pdf")
+
+
+class TestPronounReferents(_SystemTestCase):
+    """A pronoun asks for an earlier document only without a referent."""
+
+    def test_referent_in_question_needs_no_earlier_document(self):
+        """100 Q3, after turns about the whole project."""
+        for earlier in (_T100_PROJECT[:1], _T100_PROJECT):
+            for question in (
+                "Explain the calibration procedure and its limits.",
+                "Explain the calibration procedure and why it is needed.",
+            ):
+                with self.subTest(question=question, turns=len(earlier)):
+                    decision, router = self.decide(question, _F100, earlier)
+                    self.assertEqual((decision.status, decision.paths),
+                                     ("project", ()))
+                    router.assert_not_called()
+
+    def test_pronoun_keeps_an_earlier_document(self):
+        decision, router = self.decide(
+            "Explain the calibration procedure and its limits.", _F100,
+            (EarlierTurn(
+                2, "Read calibration.txt and find its exact exposure time.",
+                _paths("calibration.txt"),
+                source_resolution=_saved("restricted", "calibration.txt"),
+            ),),
+        )
+        self.assertEqual(
+            (decision.status, decision.paths, decision.antecedents),
+            ("restricted", _paths("calibration.txt"), (2,)),
+        )
+        router.assert_not_called()
+        # 020: the overview's paper, as before.
+        decision, router = self.decide(
+            "Explain its main contribution in two sentences.", _F020,
+            (EarlierTurn(
+                1, "Give me a short overview of tiunn26braph2.pdf.",
+                _paths("tiunn26braph2.pdf"),
+                source_resolution=_saved("restricted", "tiunn26braph2.pdf"),
+            ),),
+        )
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _paths("tiunn26braph2.pdf")))
+        router.assert_not_called()
+
+    def test_pronoun_after_several_documents_searches_the_project(self):
+        decision, router = self.decide(
+            "Explain the shared principle and its limits.", _F020,
+            (EarlierTurn(
+                1, "Compare the methods described in patil25deep.pdf and "
+                "tiunn26braph2.pdf.", _F020,
+            ),),
+        )
+        self.assertEqual((decision.status, decision.paths), ("project", ()))
+        router.assert_not_called()
+
+    def test_reference_without_referent_still_asks(self):
+        for question in (
+            "What are its limitations?", "Explain it.",
+            "Summarize that paper.", "Summarize the study.",
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(
+                    question, _F100, _T100_PROJECT,
+                )
+                self.assertEqual(
+                    (decision.status, decision.reason),
+                    ("unresolved",
+                     "No unambiguous earlier document was found."),
+                )
+                router.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
