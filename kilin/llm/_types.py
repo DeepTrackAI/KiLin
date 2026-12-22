@@ -438,15 +438,15 @@ class GenerationResult:
         -------
         dict[str, object]
             Detection observations with the policy restored to a mapping
-            and its sequence of pattern pairs restored to nested lists.
+            and its sequences of pattern pairs restored to nested lists.
 
         """
 
         record = dict(self.repetition)
         if "policy" in record:
             policy = dict(record["policy"])
-            if "patterns" in policy:
-                policy["patterns"] = [list(pair) for pair in
-                                      policy["patterns"]]
+            for name in ("patterns", "answer_patterns"):
+                if name in policy:
+                    policy[name] = [list(pair) for pair in policy[name]]
             record["policy"] = policy
         return record

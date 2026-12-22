@@ -515,11 +515,15 @@ visibility guarantees.
 
 The model output event may carry a `repetition` record with detector policy,
 phase, availability, generated-token observations, window counts and density.
+The policy gives the evidence of both phases: `patterns` and `density` while
+thinking, `answer_patterns` and `answer_density` elsewhere.
 A finish reason of `repetition` denotes an incomplete generation. Saved
 ordinary answers retain the corresponding `generation_repetition` metadata;
 individual tool-call observations remain in the full execution trace.
 Resolved detection flags are distinct from native sampling penalties. The
 observations refer to the recorded call, not the current model preferences.
+In a tool's own call, where answer detection is off by default, the input
+event gives `side_call_policy` as the origin of that setting.
 
 ## Related
 

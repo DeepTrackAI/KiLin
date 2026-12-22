@@ -579,13 +579,33 @@ def _incomplete_answer(error: IncompleteModelResponse) -> str:
     Returns
     -------
     str
-        A nonempty answer suitable for display and a saved checkpoint.
+        A nonempty answer suitable for display and a saved checkpoint. After
+        a repetition stop, it names the section of the app that shows the
+        retained text, and what can be changed: the same question with the
+        same settings would mostly repeat itself again.
 
     """
 
     if error.reason == "repetition":
-        return (f"{error} No reliable result was produced. "
-                "You can change the generation settings or retry manually.")
+        if thinking_is_open(error.raw_text):
+            kept = (
+                "Its thinking so far is under **Thinking from incomplete "
+                "generation**. " if extract_thinking(error.raw_text) else ""
+            )
+            return (
+                f"{error} {kept}Ask again with thinking off, ask for less at "
+                "once, or choose a higher effort level."
+            )
+        kept = (
+            "The text written so far is under **Partial answer from "
+            "incomplete generation**. It is an unchecked draft, and later "
+            "answers do not use it. " if strip_thinking(error.raw_text)
+            else ""
+        )
+        return (
+            f"{error} {kept}For a complete answer, ask for less at once or "
+            "choose a higher effort level."
+        )
     return (
         f"This operation could not be completed. {error} "
         "No reliable result was produced; this is not a finding that "

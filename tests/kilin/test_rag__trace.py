@@ -426,7 +426,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
                     second = self._ask_with_real_save("Second", _intent())
                 self.assertEqual(reply.call_count, 2)
                 self.assertIn("Complete answer.", first)
-                self.assertIn("repetitive thinking", second)
+                self.assertIn("kept repeating itself while thinking", second)
                 saved = self._conversation()["resume_state"]["turns"]
                 self.assertEqual(len(saved), 2)
                 for turn, stored in zip(session.turns, saved):
@@ -438,6 +438,11 @@ class TestRAGTraceIntegration(unittest.TestCase):
                     repetition = stored["parameters"]["generation_repetition"]
                     self.assertEqual(repetition["policy"]["patterns"],
                                      [[3, 4], [8, 3], [16, 2]])
+                    self.assertEqual(repetition["policy"]["density"], 0.65)
+                    self.assertEqual(repetition["policy"]["answer_patterns"],
+                                     [[16, 2]])
+                    self.assertEqual(
+                        repetition["policy"]["answer_density"], 0.9)
                 self.assertFalse(saved[0]["parameters"][
                     "generation_repetition"]["detected"])
                 self.assertTrue(saved[1]["parameters"][

@@ -9,6 +9,7 @@ Key Features
 - Bounded token windows and deterministic periodic checks.
 - Repeated short and longer token sequences, including nonadjacent repeats.
 - Phase tracking through reliable tokenizer-specific thinking markers.
+- Stricter evidence outside thinking, where repetition can be requested.
 
 Module Structure
 ----------------
@@ -44,11 +45,25 @@ class RepetitionPolicy:
     stride: int, optional
         Tokens between density checks.
     patterns: tuple, optional
-        Pairs of n-gram length and minimum occurrence count.
+        Pairs of n-gram length and minimum occurrence count that are evidence
+        while the model is thinking.
     density: float, optional
-        Minimum fraction of window tokens covered by repeated n-grams.
+        Minimum fraction of window tokens covered by repeated n-grams while
+        the model is thinking.
+    answer_patterns: tuple, optional
+        The pairs that are evidence outside identifiable thinking.
+    answer_density: float, optional
+        The minimum fraction outside identifiable thinking.
     persistence: int, optional
         Consecutive positive windows required to stop generation.
+
+    Notes
+    -----
+    A complete answer can repeat its wording on purpose. Tables, JSON and
+    numbered lines share short sequences, and a tokenizer that splits numbers
+    into digits makes a list of numbers look even more repetitive. Outside
+    thinking, only whole passages that occur again are evidence, and they
+    must cover almost the complete window.
 
     """
 
@@ -56,6 +71,8 @@ class RepetitionPolicy:
     stride: int = 64
     patterns: tuple[tuple[int, int], ...] = ((3, 4), (8, 3), (16, 2))
     density: float = 0.65
+    answer_patterns: tuple[tuple[int, int], ...] = ((16, 2),)
+    answer_density: float = 0.9
     persistence: int = 3
 
     def __post_init__(self) -> None:
@@ -65,18 +82,19 @@ class RepetitionPolicy:
 
         if (any(type(n) is not int or n < 1 for n in
                 (self.window, self.stride, self.persistence))
-                or self.stride > self.window or not self.patterns
-                or type(self.density) not in (float, int)
-                or not 0 < self.density <= 1):
+                or self.stride > self.window
+                or not self.patterns or not self.answer_patterns
+                or any(type(share) not in (float, int) or not 0 < share <= 1
+                       for share in (self.density, self.answer_density))):
             raise ValueError("Invalid repetition policy.")
-        object.__setattr__(self, "patterns", tuple(
-            tuple(pattern) for pattern in self.patterns
-        ))
-        for size, occurrences in self.patterns:
-            if (type(size) is not int or type(occurrences) is not int
-                    or not 1 <= size <= self.window
-                    or not 2 <= occurrences <= self.window - size + 1):
-                raise ValueError("Invalid repetition pattern.")
+        for name in ("patterns", "answer_patterns"):
+            pairs = tuple(tuple(pattern) for pattern in getattr(self, name))
+            object.__setattr__(self, name, pairs)
+            for size, occurrences in pairs:
+                if (type(size) is not int or type(occurrences) is not int
+                        or not 1 <= size <= self.window
+                        or not 2 <= occurrences <= self.window - size + 1):
+                    raise ValueError("Invalid repetition pattern.")
 
 
 def thinking_markers(tokenizer: object) -> tuple[int, int] | None:
@@ -212,9 +230,13 @@ class RepetitionMonitor:
                 or (self.phase_tokens - policy.window) % policy.stride):
             return False
         self.checked += 1
+        patterns, threshold = (
+            (policy.patterns, policy.density) if self.phase == "thinking"
+            else (policy.answer_patterns, policy.answer_density)
+        )
         window = tuple(self.tokens)
         scores = []
-        for size, occurrences in policy.patterns:
+        for size, occurrences in patterns:
             grams = [window[i:i + size]
                      for i in range(len(window) - size + 1)]
             count = Counter(grams)
@@ -231,7 +253,7 @@ class RepetitionMonitor:
         self.last_density = max(scores)
         self.peak_density = max(self.peak_density, self.last_density)
         self.consecutive = (self.consecutive + 1
-                            if self.last_density >= policy.density else 0)
+                            if self.last_density >= threshold else 0)
         self.detected = self.consecutive >= policy.persistence
         return self.detected
 

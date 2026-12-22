@@ -7,6 +7,7 @@
 # pylint: disable=C0103:invalid-name
 
 from dataclasses import replace
+from itertools import cycle, islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -16,8 +17,11 @@ from unittest.mock import Mock, patch
 from kilin._model_completion import (
     GenerationCancelled, IncompleteModelResponse, require_complete_reply,
 )
+from kilin.answering import side_reply
 from kilin.chat import ChatSession
-from kilin.llm import GenerationSettings, inspect_llm_settings
+from kilin.llm import (
+    GenerationSettings, inspect_llm_settings, write_llm_overrides,
+)
 from kilin.llm._backends import BackendResult, CallState, TorchBackend
 from kilin.llm._repetition import (
     RepetitionMonitor, RepetitionPolicy, thinking_markers,
@@ -110,6 +114,73 @@ class TestDetector(unittest.TestCase):
         self.assertEqual(_feed(_monitor(markers=None, answer=True),
                                [2] * 2000), 640)
 
+    def test_answers_may_repeat_what_was_asked_for(self):
+        """230 asks: "write 80 numbered lines each containing the words
+        'sample measured'". Qwen writes numbers digit by digit, so number
+        lists and JSON repeat short sequences even more.
+
+        """
+        cases = {
+            # Eight of eleven tokens recur in every line.
+            "numbered lines": [
+                token for i in range(80)
+                for token in (1000 + i, *range(1, 9), 2000 + i, 3000 + i)],
+            # One token per character.
+            "numbers": [ord(c) for i in range(1, 401) for c in f"{i}\n"],
+            "JSON": [ord(c) for i in range(100)
+                     for c in f'{{"t": {i}, "v": {i * 37 % 90 / 10}}}, '],
+        }
+        for name, tokens in cases.items():
+            with self.subTest(output=name):
+                # Thinking that looks like this is stopped.
+                self.assertIsNotNone(_feed(_monitor(), tokens))
+                for markers in (_MARKERS, None):  # answer, unknown phase
+                    monitor = _monitor(initial=False, markers=markers,
+                                       answer=True)
+                    self.assertIsNone(_feed(monitor, tokens))
+                    self.assertGreater(monitor.checked, 3)
+                    self.assertLess(monitor.peak_density, 0.65)
+
+    def test_looping_answer_stops_long_before_the_limit(self):
+        """170 Q6 at eebe901: four sentences, 126 tokens, repeat from token
+        200 to the limit of 4,096. The recorded ids stop at 832 as well.
+
+        """
+        answer = [*range(200), *islice(cycle(range(1000, 1126)), 3896)]
+        monitor = _monitor(initial=False, answer=True)
+        self.assertEqual(_feed(monitor, answer), 832)
+        self.assertEqual(monitor.phase, "answer")
+        policy = monitor.report()["policy"]
+        self.assertEqual(policy["answer_density"], 0.9)
+        self.assertEqual(policy["answer_patterns"], ((16, 2),))
+
+    def test_looping_answer_with_a_running_number_stops(self):
+        """Light answers 170 Q4 with "[19] SI.tex describes the software
+        architecture in Section 3.1.1, but does not mention […]" for every
+        passage: only the number changes.
+
+        """
+        lines = [token for i in range(1, 100)
+                 for token in (*map(ord, f"[{i}]"), *range(200, 224))]
+        self.assertEqual(_feed(_monitor(initial=False, answer=True), lines),
+                         640)
+
+    def test_each_phase_keeps_its_own_evidence(self):
+        # Six of ten tokens recur, in runs of six.
+        rows = [token for i in range(200) for token in (
+            *range(1, 7), *range(1000 + 4 * i, 1004 + 4 * i))]
+        for policy, thinking, answer in (
+            (RepetitionPolicy(density=0.5), 640, None),
+            (RepetitionPolicy(density=0.5, answer_density=0.5), 640, None),
+            (RepetitionPolicy(answer_density=0.5, answer_patterns=((6, 4),)),
+             None, 640),
+        ):
+            for initial, expected in ((True, thinking), (False, answer)):
+                with self.subTest(policy=policy, thinking=initial):
+                    monitor = RepetitionMonitor(policy, _MARKERS, initial,
+                                                True, True)
+                    self.assertEqual(_feed(monitor, rows), expected)
+
     def test_marker_detection_requires_dedicated_distinct_ids(self):
         tokenizer = Mock()
         tokenizer.get_added_vocab.return_value = {
@@ -121,6 +192,9 @@ class TestDetector(unittest.TestCase):
             tokenizer.get_added_vocab.return_value = vocab
             self.assertIsNone(thinking_markers(tokenizer))
         for kwargs in ({"window": 0}, {"stride": 999}, {"density": 0},
+                       {"answer_density": 0}, {"answer_density": 1.1},
+                       {"answer_density": True}, {"answer_patterns": ()},
+                       {"answer_patterns": ((16, 1),)},
                        {"patterns": ((1000, 3),)}):
             with self.assertRaises(ValueError):
                 replace(RepetitionPolicy(), **kwargs)
@@ -133,10 +207,10 @@ class TestRepetitionSettings(unittest.TestCase):
             (path / "config.json").write_text("{}", encoding="utf-8")
             view = inspect_llm_settings(str(path), "torch", True, 1., {})
         rows = {item["name"]: item for item in view["parameters"]}
-        self.assertTrue(rows["detect_repetition_thinking"]["value"])
-        self.assertFalse(rows["detect_repetition_answer"]["value"])
-        self.assertEqual(rows["detect_repetition_thinking"]["activity"],
-                         "conditional")
+        for name in ("detect_repetition_thinking", "detect_repetition_answer"):
+            self.assertTrue(rows[name]["value"])
+            self.assertEqual(rows[name]["source"], "class_default")
+            self.assertEqual(rows[name]["activity"], "conditional")
         values = {"detect_repetition_thinking": False}
         self.assertEqual(resolve_overrides(values, "mlx"), (values, ()))
         self.assertEqual(GenerationSettings().updated(values).to_dict()[
@@ -181,6 +255,66 @@ class TestRepetitionSettings(unittest.TestCase):
                   if c.args[0] == "llm.call.output"][-1]
         self.assertTrue(output["repetition"]["detected"])
 
+    def test_answer_detection_covers_replies_but_not_tool_calls(self):
+        """A tool call is monitored only when a setting turns it on."""
+
+        name = "detect_repetition_answer"
+        for instance, saved, reply, tool in (
+            ({}, {}, (True, "class_default"), (False, "side_call_policy")),
+            ({name: True}, {}, (True, "instance"), (True, "instance")),
+            ({name: False}, {}, (False, "instance"), (False, "instance")),
+            ({}, {name: True}, (True, "project_override"),
+             (True, "project_override")),
+            ({}, {name: False}, (False, "project_override"),
+             (False, "project_override")),
+            # The project's saved value comes after the instance's.
+            ({name: False}, {name: True}, (True, "project_override"),
+             (True, "project_override")),
+        ):
+            with (self.subTest(instance=instance, saved=saved),
+                  TemporaryDirectory() as directory):
+                llm = fake_llm(max_new_tokens=1000, **instance)
+                self.addCleanup(llm.close)
+                llm._runtime.tokenizer.get_added_vocab.return_value = {
+                    "<think>": _MARKERS[0], "</think>": _MARKERS[1],
+                }
+                chat = ChatSession(llm)
+                if saved:
+                    (Path(directory) / "profile.ini").touch()
+                    write_llm_overrides(directory, llm.model_id, llm.backend,
+                                        False, saved)
+                    chat.bind_project_generation(Path(directory), {
+                        "temperature": 0.0, "thinking_temperature": 1.0,
+                        "thinking": False, "max_new_tokens": 1000,
+                    })
+                monitors = []
+
+                def generate(tokens, settings, call, seen=monitors):
+                    seen.append(call.repetition)
+                    return BackendResult("Answer", "stop", 1)
+
+                with patch.object(llm._runtime, "generate",
+                                  side_effect=generate):
+                    chat.reply("Question")
+                    results = [chat.last_result]
+                    # Tools reach the model through side_reply.
+                    side_reply(chat, "System", "Request",
+                               max_new_tokens=None, inherit_settings=True)
+                    results.append(chat.last_result)
+                    side_reply(chat, "System", "Route", max_new_tokens=8)
+                    router = chat.last_result
+                for monitor, result, (value, source) in zip(
+                        monitors, results, (reply, tool)):
+                    self.assertIs(monitor.detect_answer, value)
+                    self.assertTrue(monitor.detect_thinking)
+                    self.assertIs(dict(result.applied_settings)[name], value)
+                    self.assertIs(
+                        result.resolved_settings.to_dict()[name], value)
+                    self.assertEqual(dict(result.settings_sources)[name],
+                                     source)
+                self.assertIsNone(monitors[2])
+                self.assertFalse(router.resolved_settings.to_dict()[name])
+
     def test_chat_repetition_retains_result_but_not_history(self):
         llm = fake_llm(max_new_tokens=1000)
         self.addCleanup(llm.close)
@@ -200,6 +334,12 @@ class TestRepetitionSettings(unittest.TestCase):
             require_complete_reply("Draft", "repetition",
                                    repetition_phase="thinking")
         self.assertEqual(caught.exception.raw_text, "<think>Draft")
+        self.assertIn("while thinking", str(caught.exception))
+        with self.assertRaises(IncompleteModelResponse) as caught:
+            require_complete_reply("Draft", "repetition",
+                                   repetition_phase="answer")
+        self.assertEqual(caught.exception.raw_text, "Draft")
+        self.assertNotIn("thinking", str(caught.exception))
 
     def test_blank_decoded_repetition_keeps_native_reason_and_usage(self):
         llm = fake_llm(max_new_tokens=1000)

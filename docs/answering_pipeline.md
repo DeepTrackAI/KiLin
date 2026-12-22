@@ -875,13 +875,25 @@ backend termination or token-callback behavior.
 
 ## Repetition-terminated generation
 
+Direct answers and thinking are stopped when they keep repeating themselves.
+Calls that a tool makes are monitored only while thinking, unless a setting
+turns answer detection on; see
+[Repetition detection](model_management.md#repetition-detection).
+
 A repetition termination uses the existing incomplete-generation contract,
 with reason and finish reason `repetition`. It never constitutes a successful
 answer or a tool finding. The saved turn preserves rejected thinking and
-partial answer text separately from the notice. Incomplete history is not
-reintroduced into model prompts. Repetition never triggers the existing
-bounded token-limit-only tool retry. The user can retry or edit settings
-explicitly; no automatic recovery is performed.
+partial answer text separately from the notice, and the notice names the
+section that shows it: **Partial answer from incomplete generation** or
+**Thinking from incomplete generation**. As for every incomplete answer, the
+turn keeps no evidence, so citation numbers in the draft have no source list.
+
+Incomplete history is not reintroduced into model prompts. Repetition never
+triggers the existing bounded token-limit-only tool retry, and no automatic
+recovery is performed: at temperature 0, the same request would repeat itself
+again. The notice suggests what the user can change instead: ask for less at
+once, choose a higher effort level or, when the thinking repeated itself, turn
+thinking off.
 
 ## Related
 

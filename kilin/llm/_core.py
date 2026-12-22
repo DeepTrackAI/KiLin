@@ -908,6 +908,7 @@ class LLM:
         inherit_sampling: bool = True,
         _settings_sources: Mapping[str, str] | None = None,
         _project_context: Mapping[str, object] | None = None,
+        _side_call: bool = False,
         trace: TraceSink | None = None,
         trace_turn_id: str | None = None,
         token_callback: Callable[[str], None] | None = None,
@@ -934,6 +935,10 @@ class LLM:
             Internal provenance for a complete conversation snapshot.
         _project_context: mapping of str to object | None, optional
             Standard temperature and saved override provenance for a project.
+        _side_call: bool, optional
+            Internal mark of a conversation's side call, such as a tool's own
+            request. Answer repetition detection is then off by default;
+            an explicit instance, project or call value still applies.
         trace: TraceSink | None, optional
             Trace sink for this call only. Defaults to a null sink.
         trace_turn_id: str | None, optional
@@ -977,7 +982,7 @@ class LLM:
                 messages, settings=settings, trace=trace,
                 inherit_sampling=inherit_sampling,
                 _settings_sources=_settings_sources,
-                _project_context=_project_context,
+                _project_context=_project_context, _side_call=_side_call,
                 trace_turn_id=trace_turn_id, token_callback=token_callback,
                 stop_requested=stop_requested,
                 language_context=language_context,
@@ -1047,6 +1052,11 @@ class LLM:
         diagnostics = (list(self.sampling_diagnostics)
                        + list(project_context.get("diagnostics", ()))
                        + diagnostics)
+        if inherit and options["_side_call"]:
+            # A tool checks its own replies, and it may ask for repetitive
+            # ones, such as notes or table rows. Explicit values follow.
+            native["detect_repetition_answer"] = False
+            sources["detect_repetition_answer"] = "side_call_policy"
         native.update(dict(requested.sampling))
         sources.update(origins)
         checked = _checked_messages(messages)

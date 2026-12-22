@@ -17,6 +17,8 @@ from pathlib import Path
 import shutil
 import unittest
 
+from kilin._model_completion import IncompleteModelResponse
+from kilin.rag import _incomplete_answer
 from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node as _node,
@@ -389,6 +391,21 @@ console.log("saved diagnostic answer passed");
         result = _node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("saved diagnostic answer passed", result.stdout)
+
+    def test_repetition_notice_uses_the_titles_of_the_page(self):
+        """The saved notice sends the user to a section by its title."""
+
+        page = _function(_APP.read_text(encoding="utf-8"), "renderAnswer")
+        for raw, title in (
+            ("Draft", "Partial answer from incomplete generation"),
+            ("<think>Idea", "Thinking from incomplete generation"),
+        ):
+            with self.subTest(title=title):
+                notice = _incomplete_answer(IncompleteModelResponse(
+                    "Stopped.", reason="repetition", raw_text=raw,
+                ))
+                self.assertIn(f"**{title}**", notice)
+                self.assertIn(f'"{title}"', page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_thinking_received_whole_shows_no_time(self):

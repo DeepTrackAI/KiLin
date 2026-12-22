@@ -676,28 +676,56 @@ rounded.
 
 ## Repetition detection
 
-`detect_repetition_thinking` (default true) and
-`detect_repetition_answer` (default false) are Boolean LLM controls, not
-native sampling penalties. Configure them in Settings → Models or through
-explicit instance/call overrides. Independent internal calls disable both
-unless explicitly requested. Neither native generation metadata nor
-sampling temperature activates or deactivates the detector.
+`detect_repetition_thinking` and `detect_repetition_answer` (both default
+true) are Boolean LLM controls, not native sampling penalties. Configure them
+in Settings → Models or through explicit instance/call overrides. Neither
+native generation metadata nor sampling temperature activates or deactivates
+the detector. The default depends on the kind of call:
 
-The shared initial `LLM.repetition_policy` checks a 512-token rolling window
-within each phase every 64 tokens. It computes the fraction of window tokens
-covered by 3-, 8- or 16-token sequences occurring at least 4, 3 or
-2 times, respectively. Three successive windows with a maximum density of
-at least 0.65 trigger termination (earliest 640 phase tokens). These are
-conservative initial heuristics, not empirically calibrated model profiles.
-The window and counters are reset at each delimiter; each LLM class may
-specialize the policy. Only generated tokens enter the detector.
+| Call | Thinking | Answer |
+| --- | --- | --- |
+| Direct answer: `ChatSession.reply`, `LLM.generate` | On | On |
+| Side call of a conversation, such as a tool's own request: `ChatSession.generate` | On | Off |
+| Independent internal call, such as the router: `inherit_sampling=False` | Off | Off |
 
-Default thinking-only detection requires reliable dedicated `<think>` and
-`</think>` added-token IDs and either an observed opener in generated tokens
-or a rendered prompt ending with an opener. Unknown phase formats are not
-silently inferred from the requested mode. Explicit answer detection also
-monitors unclassified output, so use it cautiously for tables, code or
-structured data. No arbitrary semantic repetition can be guaranteed to be
+A tool checks its own replies, and it may ask for repetitive ones, such as
+notes or table rows. An explicit value, true or false, applies to direct
+answers and tool calls alike.
+
+The shared `LLM.repetition_policy` checks a 512-token rolling window within
+each phase every 64 tokens. It computes the fraction of window tokens covered
+by token sequences that occur repeatedly. Generation stops when this fraction
+reaches the threshold of the phase in three successive windows (earliest 640
+phase tokens):
+
+| Phase | Sequences that count | Threshold |
+| --- | --- | --- |
+| Thinking (`patterns`, `density`) | 3, 8 or 16 tokens, at least 4, 3 or 2 times | 0.65 |
+| Outside identifiable thinking (`answer_patterns`, `answer_density`) | 16 tokens, at least twice | 0.9 |
+
+A complete answer can repeat its wording on purpose. Tables, JSON and numbered
+lines share short sequences, so outside thinking only whole passages count.
+The values were chosen on outputs of the Qwen models behind the five MLX
+effort levels. Stopped with the evidence of each phase:
+
+| Outputs | As thinking | As an answer |
+| --- | --- | --- |
+| 1,983 calls of the system tests, one of them a loop | The loop, a table, and 80 numbered lines that were asked for | The loop |
+| 132 answers to long writing questions, seven of them loops | 7 loops, 8 finished answers | 6 loops, 5 finished answers |
+| 20 synthetic tables, number lists, JSON, code and similar texts | 12 | None |
+
+The five finished answers give the same sentence, or the same list of almost
+all passages, for item after item. The missed loop describes the 48 passages
+one by one in changing words. A loop of very short numbered lines is missed as
+well. The values for thinking are initial heuristics. None of them is a model
+profile; each LLM class may specialize the policy. The window and counters are
+reset at each delimiter, and only generated tokens enter the detector.
+
+Thinking detection requires reliable dedicated `<think>` and `</think>`
+added-token IDs and either an observed opener in generated tokens or a
+rendered prompt ending with an opener. Unknown phase formats are not silently
+inferred from the requested mode. Answer detection also monitors output whose
+phase is unknown. No arbitrary semantic repetition can be guaranteed to be
 detected. A Torch call decoding multiple sequences disables the detector.
 
 `GenerationResult.repetition` and the output trace report the observed
