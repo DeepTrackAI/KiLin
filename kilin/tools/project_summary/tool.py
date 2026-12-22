@@ -694,9 +694,9 @@ def _write_section(
         calling one document's view an agreement or disagreement
         (``agreement_problem``) or, when marked ``all documents``, leaving
         out documents with notes (``coverage_problem``) is rewritten up to
-        ``repair_attempts`` times, with the same notes in the prompt; then
-        documents still named in the text ("Document 4") are written as
-        citations ("[4]"), and brackets still citing no document are
+        ``repair_attempts`` times, from the same notes (``fix_prompt``);
+        then documents still named in the text ("Document 4") are written
+        as citations ("[4]"), and brackets still citing no document are
         removed.
 
     """

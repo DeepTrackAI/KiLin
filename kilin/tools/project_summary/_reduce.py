@@ -132,6 +132,13 @@ _PHYSICAL_SOURCES: Final[str] = (
     " G labels identify logical documents, not citations."
     " A shared supplement is not independent confirmation."
 )
+# The problem of a section that names documents. Fixing it takes nothing from
+# the notes (see ``fix_prompt``).
+_NAMES_DOCUMENTS: Final[str] = (
+    "It names documents in the text (\"Document 4\", \"Document [4]\") "
+    "instead of citing them; cite them as [4] after the statement, without "
+    "the word Document."
+)
 # A bracketed citation, and one naming a document in prose ("Document 4",
 # "Documents 1 and 2").
 _BRACKETS = re.compile(r"\[([^\[\]]{1,40})\]")
@@ -429,13 +436,23 @@ def fix_prompt(
     tuple[str, str]
         System and user prompt asking for the content rewritten to fit,
         keeping its other facts and citations and adding only what the
-        notes say.
+        notes say. A section that names documents already says which
+        ones, so the prompt leaves the notes out: the model would copy
+        their "[4] ..." form, with each citation before its statement.
 
     """
 
     user = (
         f"This report section has a problem: {problem}\nLength wanted: "
         f"{_length(section)}\n\nSection “{section.name}”:\n{content}\n\n"
+    )
+    if problem == _NAMES_DOCUMENTS:
+        return _SYSTEM, user + (
+            "Rewrite it to fix that, keeping its facts and its citations of "
+            "documents, such as [2] or [1, 4], and adding nothing. Write "
+            "only the content."
+        )
+    user += (
         f"Notes:\n{notes or _NO_NOTES}\n\n"
         "Rewrite the section to fix that, and keep its other facts and "
         "citations. Take whatever you add, and the numbers you cite, from "
@@ -639,11 +656,7 @@ def citation_problem(
             "numbers of the notes these statements rest on instead."
         )
     if _DOCUMENT_WORDS.search(content):
-        return (
-            "It names documents in the text (\"Document 4\", \"Document "
-            "[4]\") instead of citing them; cite them as [4] after the "
-            "statement, without the word Document."
-        )
+        return _NAMES_DOCUMENTS
     if cite and not any(
         _cited(marker, documents) for marker in _BRACKETS.findall(content)
     ):

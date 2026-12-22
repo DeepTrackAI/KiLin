@@ -733,11 +733,12 @@ Compare the documents, with citations.
         self.assertTrue(report.startswith("# Deep learning for nuclei\n"))
         self.assertIn("and methods reviewed [2].", report)
 
-    def test_every_rewrite_gets_the_notes_of_the_section(self) -> None:
+    def test_rewrites_get_the_notes_of_the_section(self) -> None:
         (self.templates / "lab_overview.md").write_text(LAB.replace(
             "## Themes (3-40 words)", "## Themes (10-40 words, all documents)"
         ))
         drafts = [
+            "Document 1 segments nuclei and Document 3 classifies cells.",
             "Nuclei are segmented and cells classified with deep learning.",
             "Nuclei are segmented [1] and cells classified [3].",
             "Nuclei are segmented [1], cells classified [3], reviewed [2].",
@@ -750,15 +751,18 @@ Compare the documents, with citations.
             if "Section: Themes" in prompt or "has a problem" in prompt:
                 return next(replies)
             return _model(system, prompt, tokens)
-        result, context = self._run(model=model, repair_attempts=3)
+        result, context = self._run(model=model, repair_attempts=4)
         prompts = [c.args[1] for c in context.ask_model.call_args_list]
         draft = next(p for p in prompts if "Section: Themes" in p)
         notes = draft.split("Notes:\n")[1].split("\n\nWrite only")[0]
         self.assertEqual(notes.count("\n"), 2)
         self.assertIn("[2] Reviews segmentation methods.", notes)
-        fixes = [p for p in prompts if "has a problem" in p]
+        named, *fixes = [p for p in prompts if "has a problem" in p]
+        # This one needs nothing from the notes.
+        self.assertIn("It names documents", named)
+        self.assertNotIn("Notes:", named)
         self.assertEqual(len(fixes), 3)
-        for fix, text, problem in zip(fixes, drafts, (
+        for fix, text, problem in zip(fixes, drafts[1:], (
             "It cites no document", "leaves out [2]", "it should have 10-40",
         )):
             with self.subTest(problem=problem):
@@ -1402,15 +1406,18 @@ class TestReduce(unittest.TestCase):
 
 
 class TestRepairPrompts(unittest.TestCase):
-    """Repairs recorded in the project overviews of 120 Q7 and 200 Q10."""
+    """Repairs recorded in the reports of 120 Q7, 150 Q12 and 200 Q10."""
 
     def setUp(self) -> None:
-        template = parse_template(
-            (SHIPPED_TEMPLATES_DIR / "project_overview.md").read_text(
-                encoding="utf-8"
-            ), "project_overview", _config.TEMPLATE_RULES,
-        )
-        self.sections = {s.name: s for s in template.sections}
+        self.sections = {
+            section.name: section
+            for name in ("literature_table", "project_overview")
+            for section in parse_template(
+                (SHIPPED_TEMPLATES_DIR / f"{name}.md").read_text(
+                    encoding="utf-8"
+                ), name, _config.TEMPLATE_RULES,
+            ).sections
+        }
 
     def test_left_out_document_comes_with_its_note(self) -> None:
         # 200 Q10. Without this note, the model wrote that [2] "addresses
@@ -1442,6 +1449,39 @@ class TestRepairPrompts(unittest.TestCase):
                 self.assertIn(f"{content}\n\nNotes:\n{notes}\n\n", prompt)
                 self.assertIn("anything the notes do not say", prompt)
                 self.assertEqual("existing [n] IDs" in prompt, logical)
+
+    def test_named_documents_are_cited_without_the_notes(self) -> None:
+        # 150 Q12. With the notes, the model began each sentence with a
+        # citation, as the notes do, and added a sentence on Study C that
+        # ended with [3]. Study C is document 4.
+        overview = (
+            "The table includes original research documents on ALDER imaging "
+            "calibration, differing in methods, data, and findings. Document "
+            "1 is not a research paper but provides background on "
+            "calibration terminology. Studies 2, 3, and 4 report original "
+            "research, with variations in focus, methodology, and data "
+            "sources, including real measurements and a synthetic fixture "
+            "with fictional data."
+        )
+        problem = citation_problem(overview, 4, True)
+        for logical in (False, True):
+            with self.subTest(logical=logical):
+                _, prompt = fix_prompt(
+                    self.sections["Overview"], overview, problem,
+                    "[1] Background.\n[4] Study C is a synthetic fixture.",
+                    logical=logical,
+                )
+                self.assertEqual(
+                    prompt,
+                    "This report section has a problem: It names documents "
+                    "in the text (\"Document 4\", \"Document [4]\") instead "
+                    "of citing them; cite them as [4] after the statement, "
+                    "without the word Document.\nLength wanted: about 70 "
+                    "words (40-100)\n\nSection “Overview”:\n"
+                    f"{overview}\n\nRewrite it to fix that, keeping its "
+                    "facts and its citations of documents, such as [2] or "
+                    "[1, 4], and adding nothing. Write only the content.",
+                )
 
     def test_no_example_number_can_be_copied(self) -> None:
         # 120 Q7 covers three documents. The model copied the example "as
