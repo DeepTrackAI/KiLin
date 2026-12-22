@@ -172,10 +172,10 @@ for the values and exact activation rules. A disabled conditional
 instruction does not change core evidence authorization or citation
 validation, or remove a tool's required technical output format.
 
-The bundled Grounded Writing intent has custom `evidence_available` and
-`multiple_sources` values so that documentary citations appear in the
-evidence notes rather than manuscript prose. Change these in the intent
-editor if a different presentation is wanted; a project-level change
+The bundled Grounded Writing intent has a custom `evidence_available`
+value so that documentary citations appear in the evidence notes rather
+than manuscript prose, and disables `multiple_sources`. Change these in
+the intent editor if a different presentation is wanted; a project-level change
 alone does not replace an explicit intent value. Existing project-local
 prompt and conditional overrides continue to take precedence over updated
 packaged defaults.

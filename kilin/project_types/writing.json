@@ -168,12 +168,12 @@
     },
     "grounded_writing": {
       "conditional_prompts": {
-        "evidence_available": "In the Evidence notes, restate the project-supported claims from the manuscript draft and cite each immediately after the statement it supports. Use only evidence numbers supplied for the current answer. Distinguish what the sources establish from your own reasoning.",
-        "multiple_sources": "In the Evidence notes, attribute each source-specific claim to the evidence from that source. When comparing sources, cite each side separately. Clearly identify which source reports each finding."
+        "evidence_available": "In the Evidence notes, map each source-dependent claim in the manuscript draft to the numbered evidence that supports it, with the evidence number immediately after the claim. Use only evidence numbers supplied for the current answer. Distinguish what the sources establish from your own reasoning.",
+        "multiple_sources": false
       },
       "conditional_answer_guidance": {
-        "evidence_available": "Place claim-local citations in the separate Evidence notes, not in the manuscript draft.",
-        "multiple_sources": "Attribute each physical source separately in the Evidence notes."
+        "evidence_available": "Keep retrieval citation markers such as [1] in the Evidence notes only; link each important source-dependent statement to its evidence there.",
+        "multiple_sources": false
       },
       "description": "Write or expand manuscript text using indexed project sources when the requested scientific or technical details are not already established by the supplied text or conversation. Examples: \"write a section describing the architecture using project documentation\", \"draft a methods overview from the indexed sources\", \"expand this section with evidence\", \"write a technical section on indexing\". Retrieve evidence before drafting and identify unsupported details. Not for purely stylistic editing or drafting from adequate supplied notes (writing), a standalone factual question (research), or a claim check without drafting (verification).",
       "cues": [
@@ -183,8 +183,8 @@
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop|expand|revise|rewrite|update|polish|improve)\\b[^\\n]{0,180}\\b(?:source[- ]grounded|evidence[- ]grounded|evidence[- ]based|fact[- ]checked)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|write|compose|develop)\\s+(?:(?:an?|the|my|our)\\s+)?(?:(?:scientific|technical)\\s+)?(?:section|subsection|paragraph|overview|introduction|abstract|background|methods)\\s+(?:on|about|describing|explaining|covering|of|to)\\b"
       ],
-      "system_prompt": "Draft scientifically and technically accurate manuscript text from user-supplied content and any relevant project evidence. Omit or qualify assertions that lack support; flag missing information in the evidence notes rather than claiming verification. Distinguish user-supplied content from independently documented findings. Keep numbered retrieval citations out of the copyable manuscript draft and never turn them into bibliography keys.",
-      "answer_guidance": "Output a \"Manuscript draft\" first in the requested language, length and format (including LaTeX), followed by separate \"Evidence notes\" discussing source-dependent statements and evidential limitations.",
+      "system_prompt": "Draft scientifically and technically accurate manuscript text from user-supplied content and any relevant project evidence. Do not invent facts, bibliographic entries, or citation keys; retain existing LaTeX commands, mathematics, and bibliography keys. Provide two separate sections: \"Manuscript draft\" containing clean, copyable manuscript prose, and \"Evidence notes\" about the source-dependent claims in that draft. Never put numbered retrieval citations inside the manuscript draft or turn them into bibliography keys. If sources are missing or insufficient, identify the gap explicitly in the notes and avoid claiming verification. When evidence does not support a requested assertion, omit or qualify it instead of presenting it as fact. Distinguish user-supplied content from independently documented findings.",
+      "answer_guidance": "Output a \"Manuscript draft\" first, followed by separate \"Evidence notes\". Preserve the user's requested format (including LaTeX) for the draft. Do not invent manuscript citation keys or a bibliography. State evidential limitations in the notes.",
       "history": {
         "policy": "relevant"
       },

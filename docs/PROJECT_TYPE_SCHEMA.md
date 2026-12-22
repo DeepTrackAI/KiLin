@@ -258,9 +258,10 @@ A source-free intent can set these four names to `false`; it can also
 override only one name without affecting the others. All six bundled
 types enable the four conditions, except for explicit opt-outs in
 small talk and dedicated source-free editing intents. Writing's
-`grounded_writing` intent replaces the citation-placement and
-multi-source text so that citations appear in separate evidence notes,
-not in the copyable manuscript draft. These are ordinary editable intent
+`grounded_writing` intent replaces the citation-placement text so that
+citations appear in separate evidence notes, not in the copyable
+manuscript draft. It turns the multi-source text off: the numbers in the
+notes already identify each source. These are ordinary editable intent
 overrides; all other conditions inherit the project settings.
 
 Grounded brainstorming may use identified general scientific knowledge
@@ -304,7 +305,10 @@ The two maps are editable independently; when customizing citation
 behavior, review both to avoid conflicting guidance. Each bundled type
 declares its text in its JSON definition; source-free opt-outs explicitly
 disable both maps. Grounded writing uses guidance for separate Evidence
-notes. Tool-specific synthesis still uses its existing system-condition
+notes. When an intent replaces the citation text, show the notation, for
+example "[1]", in its `evidence_available` guidance. That text is sent only
+with evidence, and without the notation a model may name its sources in
+words instead of citing them. Tool-specific synthesis still uses its existing system-condition
 and ordinary guidance contracts; this field does not change tool prompts.
 
 ### Retrieval object
