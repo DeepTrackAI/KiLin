@@ -533,7 +533,7 @@ class TestWritingCheckRun(unittest.TestCase):
         )
 
     def test_instruction_overhead_is_included_in_hard_prompt_limit(self):
-        """Keep the original prompt limit, including behavioral text."""
+        """Bound a composed rewrite; checks do not carry the text."""
 
         instructions = InstructionContext("Neutral wording. " * 300)
         context = self._context(instruct=instructions.compose)
@@ -541,28 +541,77 @@ class TestWritingCheckRun(unittest.TestCase):
             "check grammar of draft.tex", context,
             level="grammar", max_prompt_characters=3000,
         )
-        # The generic brief does not receive behavioral instructions.
-        context.ask_model.assert_called_once()
-        self.assertIn("describe documents", context.ask_model.call_args[0][0])
-        self.assertNotIn("Neutral wording", context.ask_model.call_args[0][0])
-        self.assertEqual(result.summary["model_checks"], 0)
-        self.assertGreater(result.summary["prompt_skipped_checks"], 0)
-        self.assertIn("not truncated", result.answer)
+        self.assertEqual(result.summary["model_checks"], 4)
+        self.assertEqual(result.summary["prompt_skipped_checks"], 0)
+        context.ask_model.reset_mock()
+        result, _ = self._run(
+            "rephrase line 6 of draft.tex", context,
+            max_prompt_characters=3000,
+        )
+        context.ask_model.assert_not_called()
+        self.assertEqual(result.summary["reason"], "prompt_limit")
 
-    def test_writing_analysis_preserves_local_output_contract(self):
+    def test_checks_are_isolated_and_rewrites_composed(self):
+        """Keep project text out of the brief and findings only."""
+
         instructions = InstructionContext("Project marker", "Intent marker")
         context = self._context(instruct=instructions.compose)
-        result, _ = self._run("check grammar of draft.tex", context,
-                              level="grammar")
+        result, _ = self._run("check the grammar and style of draft.tex",
+                              context)
         systems = [c.args[0] for c in context.ask_model.call_args_list]
-        self.assertIn("describe documents", systems[0])
-        self.assertNotIn("Project marker", systems[0])
-        self.assertGreater(len(systems), 1)
-        for system in systems[1:]:
-            self.assertTrue(system.startswith(
-                "Project marker\n\nIntent marker\n\n"
-            ))
+        self.assertEqual(len(systems), 1 + 4 * 2)
+        self.assertNotIn("marker", "".join(systems))
         self.assertIn("We tracked", result.answer)
+        context.ask_model.reset_mock()
+        self._run("rephrase line 6 of draft.tex", context)
+        self.assertTrue(context.ask_model.call_args.args[0].startswith(
+            "Project marker\n\nIntent marker\n\n"
+        ))
+
+    def test_project_text_does_not_add_a_false_finding(self):
+        """Check IU040 Q2's paragraph as the writing project type does.
+
+        The fake model replies as Qwen3-8B did: with the writing
+        assistant's instructions it flagged the correct plural "analyses",
+        without them it found nothing to change.
+
+        """
+
+        paragraph = (
+            "We analyzed 40 synthetic recordings. The analyses used NMF "
+            "with four components and an MLP with one hidden layer of 16 "
+            "units."
+        )
+        (self.root / "sources" / "paper.md").write_text(
+            f"# Paper\n\n## 2.1 Data analysis\n\n{paragraph}\n",
+            encoding="utf-8",
+        )
+        writing = project_type("writing").system_prompt
+
+        def model(system, prompt, tokens):
+            if writing in system:
+                return ("ORIGINAL: The analyses used NMF\n"
+                        "SUGGESTION: The analysis used NMF\n"
+                        "REASON: Subject-verb agreement\n")
+            return "NONE"
+
+        context = self._context(
+            instruct=InstructionContext(writing).compose,
+            chunks=[chunk("p1", paragraph, path="paper.md")],
+            source_files=lambda: {Path("paper.md"): len(paragraph)},
+            card=Mock(return_value={"title": "Paper"}),
+            ask_model=Mock(side_effect=model),
+        )
+        result, _ = self._run(
+            "Check the grammar of section 2.1 of paper.md", context,
+            level="grammar",
+        )
+        self.assertEqual(result.summary["scope"],
+                         "section 2.1 Data analysis")
+        self.assertEqual(result.summary["model_checks"], 1)
+        self.assertEqual(result.summary["findings"]["grammar"], 0)
+        self.assertEqual(result.summary["dropped"], 0)
+        self.assertNotIn("The analysis used NMF", result.answer)
 
     def test_oversized_optional_brief_is_skipped(self) -> None:
         """An oversized document description must not block a short check.

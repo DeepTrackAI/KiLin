@@ -187,11 +187,12 @@ belong in its own README rather than in a second global tool manual.
 
 The coordinator resolves the effective project and selected intent system
 prompts once per request, including saved overrides. Direct answering uses
-the same composition as before. In a tool, opt in explicitly at each
-substantive model-call site:
+the same composition as before. In a tool, opt in explicitly at each model
+call that writes text for the user, and leave the calls that find something
+on their own system prompt:
 
 ~~~python
-notes = context.ask_model(context.instruct(system), prompt, None)
+notes = context.ask_model(notes_system, notes_prompt, None)
 answer = context.write(context.instruct(system), prompt, None)
 ~~~
 
@@ -223,13 +224,24 @@ structured intermediate outputs into final-answer citation prose merely
 because they refer to evidence. See the
 [conditional instructions schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
 
-Use this for analytical reading and notes, synthesis, report prose (including
-headlines and repairs), source explanations, and writing suggestions.
-Leave routing, term/document selection, evidence sufficiency, literal
+Use this for the final answer or synthesis, report prose (including
+headlines and repairs), source explanations, and rewrites. Leave reading
+notes, per-document notes and checks, note condensation, grammar and style
+findings, routing, term/document selection, evidence sufficiency, literal
 extraction, reference verification, numeric item selection, and other
 operational classifications on their original isolated prompts. A tool may
-do both kinds of work. For instance, a generated report's bibliography
-selection and generic writing-check document brief stay isolated.
+do both kinds of work. For instance, a report's reading notes and
+bibliography selection stay isolated while its sections are composed, and a
+writing check's document brief and findings stay isolated while a requested
+rewrite is composed.
+
+The project and intent text says how to answer. A small model can apply it to
+the extraction itself, merging separate facts into one note per topic,
+transcribing passages until the output limit, wrapping the `NOTHING` sentinel
+in a bullet, or reporting correct wording as an error. Later calls read those
+replies as data, so what is lost there cannot be recovered. A project's own
+instructions therefore shape what a tool writes, not what it notes or flags;
+put reading criteria in the question or the report template.
 
 In a standalone context without request instructions, the helper returns the
 local prompt unchanged. Do not fetch project configuration from a tool or
@@ -241,9 +253,9 @@ The full composed system prompt is tokenized with the other model messages.
 Auto generation allowances therefore include the added tokens. Explicit
 numeric output allowances retain their existing policy (not clamped to
 context metadata). Passage and batch limits are still evidence/content
-limits, not whole-model-context guarantees. Writing check's hard
-combined-character limit and project summary's actual prompt-work counter
-include composed instructions.
+limits, not whole-model-context guarantees. Where a call is composed, writing
+check's hard combined-character limit and project summary's actual
+prompt-work counter include the added instructions.
 
 ### Compact chat context: direct answers only
 

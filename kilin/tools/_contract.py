@@ -441,8 +441,8 @@ class ToolContext:
     instructions: InstructionContext, optional
         Request-local resolved project and intent prompts. Empty for hosts
         without behavioral configuration. Use ``instruct(system)`` for
-        substantive model calls; the model callbacks themselves do not
-        inject behavioral instructions.
+        model calls that write text for the user; the model callbacks
+        themselves do not inject behavioral instructions.
     model_id: str
         The answering model's ID, for plans and summaries.
     progress: Callable[..., None]
@@ -561,11 +561,17 @@ class ToolContext:
         self, system: str, *, source_count: int | None = None,
         incomplete_coverage: bool = False,
     ) -> str:
-        """Opt a substantive model call into behavioral instructions.
+        """Opt a model call that writes for the user into the instructions.
+
+        Use it for answers, report sections, headlines and their repairs,
+        source explanations and rewrites. Calls that find something keep
+        their own system prompt: reading notes, per-document notes and
+        checks, grammar and style findings, selection, classification and
+        routing. Instructions about the answer change what a small model
+        lists there, or how, and a parser reads those replies.
 
         Compose before any operation-owned prompt-size checks. Use the
-        result as the system prompt of ``ask_model`` or ``write``. Do not
-        use this helper for router or mechanical extraction requests.
+        result as the system prompt of ``ask_model`` or ``write``.
 
         Parameters
         ----------

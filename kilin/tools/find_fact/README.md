@@ -73,9 +73,9 @@ Only the shared internal-call adapter owns the one nonthinking retry.
 
 ## Behavioral instructions
 
-Cited reading notes and the final answer opt into project and intent
-instructions; term selection and evidence sufficiency checks remain
-isolated.
+The final answer opts into project and intent instructions. Cited reading
+notes, term selection and evidence sufficiency checks remain isolated:
+project instructions shape the answer, not what is noted.
 
 Only final prose opts into conditional instructions, counting physical
 sources represented by the actual ranked passages or validated cited notes. Indexed excerpts

@@ -87,9 +87,9 @@ missing and completed members.
 
 ## Behavioral instructions
 
-Both intermediate cited notes and final synthesis opt into the effective
-project and intent instructions. Document and term selection remain
-isolated.
+The final synthesis opts into the effective project and intent instructions.
+The intermediate cited notes and document and term selection remain isolated:
+project instructions shape the answer, not what is noted.
 
 Only final prose opts into conditional instructions, counting physical
 sources represented by validated cited notes from completed reads. Indexed excerpts

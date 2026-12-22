@@ -366,6 +366,7 @@ remains a separate single-file read and is never imported or indexed.
 
 ## Behavioral instructions
 
-Cited reading notes, headlines, section prose, and their existing repairs
-opt into project and intent instructions. Reference-entry number selection
-remains isolated.
+Headlines, section prose, and their existing repairs opt into project and
+intent instructions. Cited reading notes and reference-entry number selection
+remain isolated: the template's section guidance, not the project
+instructions, decides what is noted.

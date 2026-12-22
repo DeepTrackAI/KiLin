@@ -348,8 +348,8 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertFalse(result.summary["reading_complete"])
         self.assertIn("supplement.md (related source): 0/1", result.answer)
 
-    def test_reviewing_instructions_reach_notes_and_synthesis(self):
-        """Use actual saved project and intent text on every review stage.
+    def test_reviewing_instructions_reach_synthesis_not_notes(self):
+        """Apply the saved role boundary to the answer, not to the notes.
 
         """
 
@@ -419,15 +419,18 @@ class TestLiveSourceScope(unittest.TestCase):
                     )
                 self.assertIn("describe measurements", answer)
                 self.assertEqual(chat.generate.call_count, 3)
-                for call in chat.generate.call_args_list:
-                    system = call.args[0][0]["content"]
-                    self.assertIn(base_project + " " + marker, system)
-                    self.assertIn(base_intent + " " + marker, system)
-                    self.assertEqual(system.count("ROLE BOUNDARY"), 1)
-                    if marker == "SECOND":
-                        self.assertNotIn("FIRST", system)
                 systems = [c.args[0][0]["content"]
                            for c in chat.generate.call_args_list]
+                *notes, synthesis = systems
+                for system in notes:
+                    self.assertTrue(system.startswith("You read one part"))
+                    self.assertNotIn("ROLE BOUNDARY", system)
+                    self.assertNotIn(marker, system)
+                self.assertIn(base_project + " " + marker, synthesis)
+                self.assertIn(base_intent + " " + marker, synthesis)
+                self.assertEqual(synthesis.count("ROLE BOUNDARY"), 1)
+                if marker == "SECOND":
+                    self.assertNotIn("FIRST", synthesis)
                 from kilin._instructions import CONDITIONAL_PROMPTS
 
                 for name, text in CONDITIONAL_PROMPTS.items():

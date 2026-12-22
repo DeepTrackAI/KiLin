@@ -538,12 +538,13 @@ Tools never receive truncated text as parser input.
 
 After final intent selection, the coordinator captures the resolved project
 and intent system prompts in a small immutable `InstructionContext`.
-Both ordinary answering and substantive tool calls use its composition.
-Tools opt in explicitly with `context.instruct(system)`; isolated
-operational model calls keep their own system prompts. Project-wide
-behavioral constraints and intent-specific specialization are additive.
-Technical local output requirements and existing answer guidance remain
-separate. The optional `conditional_prompts` map adds named instructions
+Both ordinary answering and the tool calls that write text for the user use
+its composition. Tools opt in explicitly with `context.instruct(system)`;
+calls that read, check, select or classify keep their own system prompts (see
+[which calls to compose](tool_packages.md#behavioral-instructions-for-tools)).
+Project-wide behavioral constraints and intent-specific specialization are
+additive. Technical local output requirements and existing answer guidance
+remain separate. The optional `conditional_prompts` map adds named instructions
 after the project and intent text, before any local task instructions.
 Intent values override project values by name. See the
 [project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).

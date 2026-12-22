@@ -257,20 +257,28 @@ class TestRun(_Project):
         self.assertEqual(result.evidence, ())
 
     def test_report_propagation_and_prompt_work(self):
-        """Include analytical prompts but not key-document selection."""
+        """Compose the report's text, not its notes or its selection."""
 
         instructions = InstructionContext("Project marker", "Intent marker")
-        result, context = self._run(instructions=instructions)
+        with patch(
+            "kilin.tools.project_summary._configuration.GROUP_TOKENS", 1
+        ):
+            result, context = self._run(instructions=instructions)
         calls = context.ask_model.call_args_list
-        self.assertGreater(len(calls), 1)
-        self.assertTrue(any("NUMBERS" in c.args[1] for c in calls))
+        isolated = ("Document [", "Condense", "NUMBERS")
+        for kind in isolated:
+            self.assertTrue(any(kind in c.args[1] for c in calls), kind)
+        written = 0
         for call in calls:
             system, prompt, _ = call.args
-            if "NUMBERS" in prompt:
-                self.assertNotIn("Project marker", system)
+            if any(kind in prompt for kind in isolated):
+                self.assertNotIn("marker", system)
             else:
-                self.assertIn("Project marker", system)
-                self.assertIn("Intent marker", system)
+                written += 1
+                self.assertTrue(system.startswith(
+                    "Project marker\n\nIntent marker\n\n"
+                ))
+        self.assertGreaterEqual(written, 2)  # The section and the headline.
         self.assertEqual(result.summary["work"]["model_calls"], len(calls))
         self.assertEqual(
             result.summary["work"]["prompt_tokens"],

@@ -158,7 +158,6 @@ class TestDocumentNotes(unittest.TestCase):
 
         progress, emit = Mock(), Mock()
         context = SimpleNamespace(
-            instruct=lambda system: system,
             ask_model=Mock(return_value="- Observation [1]"),
             progress=progress,
             trace=SimpleNamespace(include_content=True, emit=emit),
@@ -176,13 +175,43 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertEqual(emit.call_args.kwargs["data"]["notes"], 1)
         self.assertIn("raw", emit.call_args.kwargs["data"])
 
+    def test_notes_do_not_receive_behavioral_instructions(self) -> None:
+        """Send only the reading prompt, as 130 Q2 reads background.md.
+
+        With the project instructions in front, the model wrapped the
+        sentinel in a bullet there, and the part was reported as failed.
+
+        """
+
+        question = (
+            "What maintenance interval is reported for ALDER in the linked "
+            "supplement?"
+        )
+        text = (
+            "CALIBRATION means comparing an instrument to a reference "
+            "under stated conditions."
+        )
+        context = SimpleNamespace(
+            instruct=Mock(side_effect=AssertionError("composed notes")),
+            ask_model=Mock(return_value=f"- {text} [1]"),
+            progress=Mock(),
+            trace=SimpleNamespace(include_content=False, emit=Mock()),
+            trace_turn_id=None,
+        )
+        take_notes(question, "background.md", [text], [[0]], context)
+        context.instruct.assert_not_called()
+        self.assertEqual(
+            context.ask_model.call_args.args,
+            (*notes_prompt(question, "background.md", 1, 1, [(1, text)]),
+             None),
+        )
+
     def test_failed_model_call_is_recorded_without_notes(self) -> None:
         """Record a failed reading part without treating it as empty notes.
 
         """
 
         context = SimpleNamespace(
-            instruct=lambda system: system,
             ask_model=Mock(side_effect=RuntimeError("offline")),
             progress=Mock(),
             trace=SimpleNamespace(include_content=False, emit=Mock()),

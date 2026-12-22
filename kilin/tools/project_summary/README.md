@@ -379,7 +379,7 @@ must check substantive conclusions against their original cited documents.
 
 ## Behavioral instructions
 
-Document analysis, note condensation, report sections, headlines, and their
-existing repairs opt into project and intent instructions. Key-document
-number selection remains isolated. Actual prompt-work estimates include the
-composed system prompts.
+Report sections, headlines, and their existing repairs opt into project and
+intent instructions. Each document's notes and checks, note condensation and
+key-document number selection remain isolated. Actual prompt-work estimates
+include the composed system prompts.
