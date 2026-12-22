@@ -652,6 +652,25 @@ the diagnostic parameter are not rewritten.
 Planning estimates and tool `model_calls` fields describe logical requests;
 recovery can add one actual inference to each eligible request.
 
+### Reading a document part again in halves
+
+Reading notes grow with the text they cover, so a dense part can reach the
+output limit where its halves do not. The shared reading notes
+(`take_notes`, used by `batch_review`, `find_fact` and
+`generate_paper_summary`) therefore read a part of at least two passages
+again as two halves when its reply ends at the limit. A half that reaches the
+limit is halved once more, so a part adds at most six calls. They are new
+requests on fewer passages, with the same citation numbers, and not a repeat
+of the request that failed. The truncated reply is neither parsed nor reused.
+
+A part counts as read only when all its pieces are. If one fails, the whole
+part is incomplete, as described below, and the notes of its other pieces are
+discarded. Unparseable notes, unfinished thinking, a repetition stop or a
+backend error are not read again. These calls come on top of the plan's
+reading parts and time estimate, and outside `max_model_calls`, which limits
+the planned parts. `tool.part.halved` records each halving, and the
+`tool.part.notes` event of such a part gives its number of `pieces`.
+
 ### Independent work and partial results
 
 Tool loops catch typed incomplete-result failures at independent item
@@ -708,7 +727,7 @@ prompt ending in `<think>` also establishes an open thinking
 block when the output has no delimiters, even if the backend reports `stop`
 or the requested thinking setting is off. If neither the output nor the
 rendered prompt identifies thinking, the coordinator cannot infer it from
-untagged text alone. The existing recovery condition remains restricted to
+untagged text alone. The internal thinking recovery remains restricted to
 thinking calls terminated by the output limit.
 
 ## Citation checks and answer truthfulness

@@ -227,6 +227,209 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertEqual(event["notes"], 0)
         self.assertNotIn("raw", event)
 
+    def test_bulleted_sentinel_is_an_empty_part(self) -> None:
+        """Accept the reply 130 Q2 gave on background.md, "- NOTHING"."""
+
+        context = SimpleNamespace(
+            ask_model=Mock(side_effect=[
+                "- NOTHING", NOTHING, "- NOTHING about ALDER",
+            ]),
+            progress=Mock(),
+            trace=SimpleNamespace(include_content=False, emit=Mock()),
+            trace_turn_id=None,
+        )
+        failures: list[dict[str, object]] = []
+        notes = take_notes(
+            "What maintenance interval is reported for ALDER in the linked "
+            "supplement?", "background.md", ["one", "two", "three"],
+            [[0], [1], [2]], context, failures=failures,
+        )
+        self.assertEqual(notes, [(1, []), (2, [])])
+        self.assertEqual([f["part"] for f in failures], [3])
+        self.assertEqual(failures[0]["reason"], "invalid_output")
+
+
+class TestPartsAtTheOutputLimit(unittest.TestCase):
+    """Follow 120 Q8's second part: passages 20-38 of patil25deep.pdf.
+
+    Its notes reached the 4,096-token limit while on passage 29, so the
+    popular-science report was partial and had no PDF.
+
+    """
+
+    def setUp(self) -> None:
+        """Number the passages as in the paper; read its first two parts."""
+
+        self.texts = [f"Passage {number}." for number in range(1, 115)]
+        self.parts = [range(0, 19), range(19, 38)]
+        self.read: list[tuple[int, int]] = []
+
+    def _context(self, fits, reply=None) -> SimpleNamespace:
+        """Fake a model whose notes fit only some ranges of passages.
+
+        Parameters
+        ----------
+        fits: Callable[[int, int], bool]
+            Whether the notes on passages first-last stay in the limit.
+        reply: Callable[[int, int], str] | None, optional
+            Notes on a range that fits; one note per passage by default.
+
+        Returns
+        -------
+        types.SimpleNamespace
+            Tool services that record the ranges read.
+
+        """
+
+        def notes(first, last):
+            return "\n".join(
+                f"- Fact {n} [{n}]" for n in range(first, last + 1)
+            )
+
+        def ask(system, prompt, tokens):
+            numbers = [int(line[1:line.index("]")])
+                       for line in prompt.splitlines()
+                       if line.startswith("[")]
+            span = numbers[0], numbers[-1]
+            self.assertEqual(numbers, list(range(span[0], span[1] + 1)))
+            self.assertIsNone(tokens)
+            self.read.append(span)
+            if fits(*span):
+                return (reply or notes)(*span)
+            raise IncompleteModelResponse(
+                "The model reached its output-token limit before "
+                "finishing.", reason="token_limit", finish_reason="length",
+                raw_text="- Truncated fact [20]",
+            )
+
+        return SimpleNamespace(
+            ask_model=Mock(side_effect=ask), progress=Mock(),
+            trace=SimpleNamespace(include_content=True, emit=Mock()),
+            trace_turn_id="turn-8",
+        )
+
+    def _take(self, context, failures=None):
+        """Read parts 1 and 2 for the report's note-taking task."""
+
+        return take_notes(
+            "Notes for a Popular Science Summary of this paper.",
+            "patil25deep.pdf", self.texts, self.parts, context,
+            what="paper", failures=failures,
+        )
+
+    @staticmethod
+    def _events(context, name):
+        """Return the data of the traced events of one type."""
+
+        return [call.kwargs["data"]
+                for call in context.trace.emit.call_args_list
+                if call.args[0] == name]
+
+    def test_part_is_read_again_in_halves(self) -> None:
+        """Complete the part from two readings of nine and ten passages."""
+
+        context = self._context(lambda first, last: last - first < 18
+                                or first == 1)
+        failures: list[dict[str, object]] = []
+        notes = self._take(context, failures)
+        self.assertEqual(self.read,
+                         [(1, 19), (20, 38), (20, 28), (29, 38)])
+        self.assertEqual(failures, [])
+        self.assertEqual([number for number, _ in notes], [1, 2])
+        self.assertEqual(notes[1][1],
+                         [f"- Fact {n} [{n}]" for n in range(20, 39)])
+        for call in context.ask_model.call_args_list[1:]:
+            self.assertIn("part 2 of 2 of patil25deep.pdf", call.args[1])
+            self.assertNotIn("Truncated", call.args[1])
+        self.assertEqual(
+            self._events(context, "tool.part.halved"),
+            [{"part": 2, "passages": [20, 38], "reason": "token_limit",
+              "finish_reason": "length"}],
+        )
+        first, second = self._events(context, "tool.part.notes")
+        self.assertNotIn("pieces", first)
+        self.assertEqual(second["pieces"], 2)
+        self.assertEqual(second["passages"], [20, 38])
+        self.assertEqual(second["notes"], 19)
+        self.assertNotIn("Truncated", second["raw"])
+        self.assertIn(
+            "Output limit reached; reading part 2 of 2 again in halves: "
+            "patil25deep.pdf",
+            [call.args[0] for call in context.progress.call_args_list],
+        )
+
+    def test_halves_are_halved_once_more_but_no_further(self) -> None:
+        """Spend at most six more calls on a part."""
+
+        context = self._context(lambda first, last: last - first < 5)
+        self.parts = [range(19, 38)]
+        failures: list[dict[str, object]] = []
+        notes = self._take(context, failures)
+        self.assertEqual(self.read, [
+            (20, 38), (20, 28), (20, 23), (24, 28),
+            (29, 38), (29, 33), (34, 38),
+        ])
+        self.assertEqual(failures, [])
+        self.assertEqual(len(notes[0][1]), 19)
+        self.read.clear()
+        context = self._context(lambda first, last: last - first < 4)
+        self.assertEqual(self._take(context, failures), [])
+        self.assertEqual(self.read,
+                         [(20, 38), (20, 28), (20, 23), (24, 28)])
+
+    def test_a_failed_piece_fails_the_whole_part(self) -> None:
+        """Never count a part as read from the notes of one half."""
+
+        context = self._context(
+            lambda first, last: (first, last) != (20, 38),
+            reply=lambda first, last: (
+                "- Fact [20]" if first == 20 else "Notes without a citation"
+            ),
+        )
+        self.parts = [range(19, 38)]
+        failures: list[dict[str, object]] = []
+        self.assertEqual(self._take(context, failures), [])
+        self.assertEqual(self.read, [(20, 38), (20, 28), (29, 38)])
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0]["part"], 1)
+        self.assertEqual(failures[0]["reason"], "invalid_output")
+        self.assertEqual(failures[0]["passage_numbers"],
+                         list(range(20, 39)))
+        self.assertEqual(self._events(context, "tool.part.notes"), [])
+        self.assertNotIn("Truncated", repr(failures))
+
+    def test_halving_also_applies_without_a_failure_collector(self) -> None:
+        """Recover, or raise the limit's own failure, in strict mode."""
+
+        self.parts = [range(19, 38)]
+        context = self._context(lambda first, last: last - first < 18)
+        self.assertEqual(len(self._take(context)[0][1]), 19)
+        context = self._context(lambda first, last: False)
+        with self.assertRaises(IncompleteModelResponse) as failure:
+            self._take(context)
+        self.assertEqual(failure.exception.reason, "token_limit")
+
+    def test_only_the_output_limit_is_read_again(self) -> None:
+        """Leave other failures, and single passages, as they were."""
+
+        for reason, part in (
+            ("repetition", range(19, 38)), ("empty_answer", range(19, 38)),
+            ("unfinished_thinking", range(19, 38)), ("token_limit", [19]),
+        ):
+            with self.subTest(reason=reason, passages=len(part)):
+                context = self._context(lambda first, last: False)
+                context.ask_model = Mock(side_effect=IncompleteModelResponse(
+                    "Rejected.", reason=reason,
+                ))
+                self.parts = [part]
+                failures: list[dict[str, object]] = []
+                self.assertEqual(self._take(context, failures), [])
+                context.ask_model.assert_called_once()
+                self.assertEqual(failures[0]["reason"], reason)
+                self.assertEqual(
+                    self._events(context, "tool.part.halved"), []
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

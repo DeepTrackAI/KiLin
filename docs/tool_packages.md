@@ -374,7 +374,9 @@ Output-limit resolution itself never retries a call. The core's separate
 permits one narrowly eligible internal thinking recovery; it excludes final
 streaming `write`, direct answers and routers. Both attempts count toward
 actual usage, even though planning and existing `model_calls` counters count
-logical requests. The reference checker additionally samples the
+logical requests. The shared reading notes can also read a part again
+[in halves](answering_pipeline.md#reading-a-document-part-again-in-halves),
+which adds calls in the same way. The reference checker additionally samples the
 adapter's attempt count around each verification request, reporting
 `model_attempts` by stage; other tools are unchanged.
 
@@ -413,7 +415,10 @@ and retain checked successes using the shared `partial_result` helper. The
 [completion contract](answering_pipeline.md#independent-work-and-partial-results)
 owns status meanings, dependency failure, history reuse and partial-report
 publication. Tools must not add another generation retry, parse truncated
-text or turn an unassessed item into a negative finding.
+text or turn an unassessed item into a negative finding. Reading a document
+part again [in halves](answering_pipeline.md#reading-a-document-part-again-in-halves)
+belongs to the shared `take_notes` service: use it rather than a loop of your
+own.
 
 Keep the normal evidence/template checks in that path. Output publication
 still follows [generated output safety](#generated-output-safety); a partial

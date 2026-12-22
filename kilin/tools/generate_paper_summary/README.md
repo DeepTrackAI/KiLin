@@ -331,8 +331,11 @@ for precedence, output-limit exceptions, and configuration validation.
 ## Partial completion
 
 Internal calls share the coordinator's one nonthinking recovery attempt when
-thinking exhausts the allowance before closing. Reading parts and report
-sections that still fail are explicitly recorded; independent work continues.
+thinking exhausts the allowance before closing. A reading part whose notes
+reach the output limit is read again
+[in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves).
+Reading parts and report sections that still fail are explicitly recorded;
+independent work continues.
 Failed notes and section placeholders are never supplied as evidence to later
 sections. If useful checked sections remain, the tool saves a labelled
 `*_summary_partial.md` with `status: partial`, `valid: false`, omissions and no

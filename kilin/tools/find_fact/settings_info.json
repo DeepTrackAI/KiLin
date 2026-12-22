@@ -8,8 +8,8 @@
     },
     "max_model_calls": {
       "title": "Maximum model calls",
-      "summary": "Caps model calls permitted for one tool operation.",
-      "description": "Limits computational cost and processing time. Work may stop early before every candidate is examined."
+      "summary": "Caps planned reading-part calls for one question.",
+      "description": "Limits computational cost and processing time: parts beyond the limit are not read. The final answer and bounded model recovery are separate."
     },
     "confirmation": {
       "title": "Confirmation policy",

@@ -119,6 +119,34 @@ class TestReportRecovery(unittest.TestCase):
         self.assertIn("Third completed", text)
         self.assertIn("Not completed:", text)
 
+    def test_part_at_the_output_limit_does_not_make_a_partial_report(self):
+        """Complete 120 Q8's kind of report from the halves of a part."""
+
+        passages = [chunk("1", "First observation."),
+                    chunk("2", "Second observation.", line=10)]
+        self.stack.enter_context(patch.object(
+            tool, "_choose_paper", return_value=GroupReading(
+                Path("paper.md"), tuple(passages), (Path("paper.md"),),
+                (), "named", False,
+            ),
+        ))
+        self.stack.enter_context(patch.object(
+            GroupReading, "parts", return_value=[[0, 1]]
+        ))
+        self.notes.side_effect = take_notes
+        self.context.ask_model = Mock(side_effect=[
+            _failure(), "- First observation [1]", "- Second observation [2]",
+        ])
+        self.context.trace.include_content = False
+        result = self._run()
+        self.assertNotIn("status", result.summary)
+        self.assertTrue(result.summary["reading_complete"])
+        self.assertEqual(result.summary["passages_read"], 2)
+        self.assertEqual(result.summary["notes"], 2)
+        self.assertTrue(result.summary["saved"].endswith("paper_summary.md"))
+        self.pdf.assert_called_once()
+        self.assertNotIn("UNSAFE", result.answer)
+
     def test_failed_reading_omits_notes_and_continues(self):
         passages = [chunk("1", "Failed input."),
                     chunk("2", "Verified later observation.", line=10)]

@@ -62,6 +62,9 @@ synthesis receives a coverage warning. Useful completed work is returned with
 `status: partial` and `incomplete_items`. No usable notes means an incomplete
 result without synthesis. The shared internal adapter may retry unfinished,
 length-limited thinking once without thinking; final `write` is not retried.
+A part whose notes reach the output limit is read again
+[in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves)
+before it counts as failed.
 
 ### Source organization settings
 
