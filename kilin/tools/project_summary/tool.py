@@ -694,9 +694,10 @@ def _write_section(
         calling one document's view an agreement or disagreement
         (``agreement_problem``) or, when marked ``all documents``, leaving
         out documents with notes (``coverage_problem``) is rewritten up to
-        ``repair_attempts`` times; then documents still named in the text
-        ("Document 4") are written as citations ("[4]"), and brackets
-        still citing no document are removed.
+        ``repair_attempts`` times, with the same notes in the prompt; then
+        documents still named in the text ("Document 4") are written as
+        citations ("[4]"), and brackets still citing no document are
+        removed.
 
     """
 
@@ -791,7 +792,8 @@ def _write_section(
         if not problem:
             break
         content = _clean(ask_writing(
-            *fix_prompt(section, content, problem), None
+            *fix_prompt(section, content, problem, text, logical=logical),
+            None,
         ), section) or content
     if not logical:
         content, _ = cite_document_names(content, len(documents))
