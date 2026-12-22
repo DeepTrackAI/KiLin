@@ -286,6 +286,10 @@ loses the repetition, whether it is a heading, a line of its own or a label
 in front of the text ("Controls and Quality Checks: Negative controls
 included ..."). A sentence that starts with the name is kept.
 
+A section outside its word limits is rewritten, at most `REPAIR_ATTEMPTS`
+times; one that is too short also gets the reading notes. A rewrite above the
+maximum is not sent back: it loses whole trailing sentences until it fits.
+
 ## Validation warnings
 
 The headline is checked immediately after each model call. The same

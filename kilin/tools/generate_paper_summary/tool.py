@@ -26,8 +26,8 @@ of re-implementing them.
    The citation and the reference items are copied by code: the model
    only chooses which reference entries fit, by number.
 5. Check each piece against its limit (``section_problem``) and ask the
-   model to fix exactly that problem; then check the whole report
-   (``check_report``).
+   model to fix exactly that problem; a rewrite that is too long is cut
+   back to its limit. Then check the whole report (``check_report``).
 6. Save it to ``outputs/<paper>_summary.md`` (never overwriting a file),
    where it is never indexed, and to a PDF next to it when the caller
    provides a PDF writer.
@@ -2141,10 +2141,33 @@ def _write_section(
     tuple[str, list[str]]
         The content and the problems that were sent for fixing. Each fix
         names the exact problem; a section that is too short also gets the
-        notes, so it can grow with real content. A section still too long
-        after its fixes loses whole trailing sentences.
+        notes, so it can grow with real content. A rewrite that is too long
+        loses whole trailing sentences instead of being sent again, and so
+        does a draft that is too long when no fix is allowed.
 
     """
+
+    def fitted(text: str) -> str:
+        """Cut a section above its word limit back to it.
+
+        Parameters
+        ----------
+        text: str
+            The section's content.
+
+        Returns
+        -------
+        str
+            The content without the trailing sentences above the limit;
+            unchanged within the limits' tolerance.
+
+        """
+
+        if section.words and section_problem(section, text) and (
+            count_words(text) > section.words[1]
+        ):
+            return _trim_words(text, section.words[1])
+        return text
 
     context.progress(f"Writing {section.name}")
     system, prompt = section_prompt(template, section, name, notes, written)
@@ -2175,20 +2198,16 @@ def _write_section(
         system, prompt = fix_prompt(
             section, content, problem, notes if short else None
         )
-        content = _content(
+        # A longer rewrite often overshoots, with the added text at its end.
+        # Asked to shorten it, Qwen3-8B nearly always repeats it unchanged.
+        content = fitted(_content(
             context.ask_model(
                 context.instruct(system), prompt + coverage, None
             ), section
-        )
+        ))
         problem = section_problem(section, content)
 
-    if problem and section.words and (
-        count_words(content) > section.words[1]
-    ):
-        # Too long after its fixes: cut whole trailing sentences.
-        content = _trim_words(content, section.words[1])
-
-    return content, fixes
+    return fitted(content), fixes
 
 
 def _fill_references(
