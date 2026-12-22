@@ -211,5 +211,81 @@ class TestSectionTooLong(SectionFixture):
         self.assertNotIn("really", prompts[2])
 
 
+class TestReportTooLong(unittest.TestCase):
+    """Shortening the whole report keeps each section within its limits."""
+
+    # 120 Q8, a popular science summary limited to 700 words: the words of
+    # each sentence of its sections.
+    RECORDED = {
+        "Based on the study": (2, 3, 9),
+        "The Puzzle": (18, 20, 16, 16, 21, 18),
+        "The Idea Behind the Investigation": (22, 31, 24, 23),
+        "How They Looked for an Answer": (26, 24, 11, 18, 17, 42),
+        "The Surprising or Important Result": (
+            28, 22, 35, 27, 21, 22, 20, 23,
+        ),
+        "What We Can and Cannot Conclude": (36, 22, 26, 35, 18),
+        "The Next Question": (18, 21, 17, 19),
+    }
+
+    def shorten(
+        self, **changes: tuple[int, ...]
+    ) -> tuple[dict[str, int], list[str]]:
+        """Return each section's words and the finished report's problems."""
+
+        template = tool.load_template(
+            "popular_science_summary", tool.SHIPPED_TEMPLATES_DIR
+        )
+        written = tool._fit_total([
+            (name, " ".join(
+                "Word " + "word " * (words - 2) + "end." for words in lengths
+            ))
+            for name, lengths in {**self.RECORDED, **changes}.items()
+        ], template)
+        report = tool.check_report(
+            tool._draft("A headline", written, template), template
+        )
+        self.assertEqual([name for name, _ in written], list(self.RECORDED))
+        return (
+            {name: tool.count_words(text) for name, text in written},
+            report.problems(),
+        )
+
+    def test_recorded_report_stays_valid(self):
+        words, problems = self.shorten()
+        self.assertEqual(problems, [])
+        self.assertEqual(words, {
+            "Based on the study": 14,
+            "The Puzzle": 109,
+            "The Idea Behind the Investigation": 100,
+            # Without its last sentence: 96, below the minimum of 110.
+            "How They Looked for an Answer": 138,
+            "The Surprising or Important Result": 175,
+            "What We Can and Cannot Conclude": 119,
+            "The Next Question": 75,
+        })
+
+    def test_other_sections_are_cut_instead(self):
+        # Furthest above its middle, but half of it is one sentence.
+        words, problems = self.shorten(**{
+            "How They Looked for an Answer": (40, 40, 80),
+        })
+        self.assertEqual(problems, [])
+        self.assertEqual(words["How They Looked for an Answer"], 160)
+        self.assertEqual(words["The Surprising or Important Result"], 175)
+        self.assertEqual(words["What We Can and Cannot Conclude"], 119)
+
+    def test_sections_are_cut_until_the_report_fits(self):
+        words, problems = self.shorten(**{
+            "The Puzzle": (18,) * 5,
+            "The Idea Behind the Investigation": (18,) * 5,
+            "How They Looked for an Answer": (10,) * 16,
+            "The Surprising or Important Result": (10,) * 21,
+            "What We Can and Cannot Conclude": (10,) * 15,
+        })
+        self.assertEqual(problems, [])
+        self.assertEqual(sum(words.values()), 699)
+
+
 if __name__ == "__main__":
     unittest.main()

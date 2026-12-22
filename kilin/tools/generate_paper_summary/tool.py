@@ -2458,34 +2458,32 @@ def _fit_total(
     list[tuple[str, str]]
         The sections, in the same order. While the total is over
         ``max_total_words``, the section furthest above the middle of its
-        word range loses its last sentence. Sections are never cut below
-        that middle; reference lists and one-line sections are left alone,
-        so the total can stay over the limit.
+        word range loses its last sentence. A section that would then be
+        outside its limits is passed over, as its last sentence can be
+        longer than what it has to spare. Reference lists and one-line
+        sections are left alone. The total can therefore stay over the
+        limit.
 
     """
 
-    limits = {s.name: s.words for s in template.sections if s.words}
+    prose = {s.name: s for s in template.sections if s.words}
     sections = dict(written)
-    total = sum(count_words(text) for text in sections.values())
-    while total > template.max_total_words:
-        over = [
-            (count_words(text) - sum(limits[name]) // 2, name)
-            for name, text in sections.items()
-            if name in limits
-            and count_words(text) > sum(limits[name]) // 2
-        ]
-        if not over:
+    while sum(map(count_words, sections.values())) > template.max_total_words:
+        spare = sorted((
+            (count_words(text) - sum(prose[name].words) // 2, name)
+            for name, text in sections.items() if name in prose
+        ), reverse=True)
+        for words, name in spare:
+            shorter = _trim_words(
+                sections[name], count_words(sections[name]) - 1
+            )
+            if words > 0 and shorter != sections[name] and (
+                section_problem(prose[name], shorter) is None
+            ):
+                sections[name] = shorter
+                break
+        else:
             break
-
-        _, name = max(over)
-        trimmed = _trim_words(
-            sections[name], count_words(sections[name]) - 1
-        )
-        if trimmed == sections[name]:
-            break
-
-        sections[name] = trimmed
-        total = sum(count_words(text) for text in sections.values())
 
     return [(name, sections[name]) for name, _ in written]
 
