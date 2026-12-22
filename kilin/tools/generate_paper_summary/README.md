@@ -279,6 +279,13 @@ failures, invalid citations and incomplete reading cannot be overridden
 by that approval. No invalid result is promoted to a validated report.
 Existing files remain untouched.
 
+## Section text
+
+The template supplies each heading. A reply that repeats the section's name
+loses the repetition, whether it is a heading, a line of its own or a label
+in front of the text ("Controls and Quality Checks: Negative controls
+included ..."). A sentence that starts with the name is kept.
+
 ## Validation warnings
 
 The headline is checked immediately after each model call. The same

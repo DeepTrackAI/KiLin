@@ -1450,10 +1450,10 @@ def _content(reply: str, section: TemplateSection) -> str:
     Returns
     -------
     str
-        The reply without leading blank lines or lines repeating the
-        section's name (as a heading, in bold, or with a colon). For a
-        labelled line, only the first remaining line, without a repeated
-        label.
+        The reply without leading blank lines, lines repeating the
+        section's name (as a heading, in bold, or with a colon), or the
+        name and a colon in front of the text. For a labelled line, only
+        the first remaining line, without a repeated label.
 
     """
 
@@ -1476,7 +1476,14 @@ def _content(reply: str, section: TemplateSection) -> str:
         )
         return line.strip()
 
-    return "\n".join(lines).strip()
+    # The report prints the heading, so a label would repeat it ("Controls
+    # and Quality Checks: Negative controls included ..."). Without a colon
+    # the name is part of a sentence ("Measurements and Analysis involved
+    # ...") and stays.
+    label = rf"(?:#+\s*)?(\**)\s*{re.escape(section.name)}\s*(?::\s*\1|\1\s*:)"
+    return re.sub(
+        rf"^(?:{label}\s*)+", "", "\n".join(lines).strip(), flags=re.I
+    )
 
 
 def summary_file_text(summary: str, source: Path) -> str:
