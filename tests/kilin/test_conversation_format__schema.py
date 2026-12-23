@@ -20,6 +20,7 @@ from pathlib import Path
 import unittest
 
 from kilin import conversation_format as fmt
+from kilin.regeneration import REPLACES_FIELD
 from tests.kilin._conversation_support import (
     checkpoint_state,
     conversation_metadata,
@@ -177,6 +178,19 @@ class TestConversationStateSchema(unittest.TestCase):
                 bad = {**turn, "conversation_turn_uuid": value}
                 self._reject_unchanged(resumable_state([bad]))
         self._reject_unchanged(resumable_state([turn, deepcopy(turn)]))
+
+    def test_replacement_names_the_turn_before_it(self):
+        first = saved_turn()
+        second = saved_turn(parameters={
+            REPLACES_FIELD: first["conversation_turn_uuid"]})
+        state = resumable_state([first, second, saved_turn("Next")])
+        self.assertIs(fmt.validate_conversation_state(state), state)
+        for turns in ([second], [second, first],
+                      [first, saved_turn(), second],
+                      [saved_turn("Other", turn_uuid=first[
+                          "conversation_turn_uuid"]), second]):
+            with self.subTest(turns=len(turns)):
+                self._reject_unchanged(resumable_state(turns))
 
     def test_evidence_requires_all_eight_fields(self):
         valid = _evidence()

@@ -23,7 +23,8 @@ Key Features
 
 - **Active-origin reconciliation**
 
-    Remove archived, deleted, or ineligible occurrences on synchronization.
+    Remove archived, deleted, replaced, or ineligible occurrences on
+    synchronization.
 
 Module Structure
 ----------------
@@ -70,6 +71,7 @@ from kilin.conversation_memory.persistence import (
     write_memory_index,
 )
 from kilin.project_type import ProjectType
+from kilin.regeneration import replaced_turns
 
 __all__ = [
     "MemoryIndex",
@@ -347,7 +349,11 @@ def _read_records(
         conversation_id = record.get("conversation_id", path.stem)
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError("The conversation identifier is invalid.")
+        replaced = replaced_turns(turn["parameters"] for turn in turns)
         for number, (turn, turn_uuid) in enumerate(zip(turns, ids), 1):
+            if number in replaced:
+                # In a branch, the same turn can still be in use.
+                continue
             params = turn["parameters"]
             intent = params.get("intent")
             timestamp = turn["timestamp"]

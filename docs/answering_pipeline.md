@@ -286,6 +286,9 @@ built from the project's own files (`with_project_routing`):
 project's `templates/`, so a template added there is routed to without
 editing the project type.
 
+A turn that was [replaced by a regenerated answer](#regenerating-the-last-answer)
+is always left out, in the same places as a rejected one.
+
 Disliked-answer exclusion is controlled by the saved project setting
 `history.exclude_disliked_answers` and is enabled by default for every
 project type, independently of long-term memory indexing. At the start of
@@ -956,6 +959,55 @@ incomplete answer; neither resumes partially generated tokens. Locking, trace
 ownership and failure recovery are specified in
 [Conversation ownership](conversation_ownership.md) and
 [Trace recording](trace_recording.md).
+
+## Regenerating the last answer
+
+`RAGSession.regenerate()` asks the last question of a conversation again. The
+new answer is a new turn, and it takes the place of the earlier one:
+
+```python
+session.ask("Suggest three titles for the talk.")
+session.regenerate()                                         # another seed
+session.regenerate(generation_settings={"temperature": 0.9})
+```
+
+**The earlier answer goes out of use, but is not deleted.** Its turn stays as
+it was, with its number, and the new turn names it in
+`parameters.replaces_turn_uuid`. `kilin/regeneration.py` holds this rule, and
+everything that reads saved turns takes it from there: model history, routing,
+related turns, evidence reuse, compact context, tools and
+[conversation memory](conversation_memory.md) leave a replaced turn out in the
+same way as a rejected one (see
+[History and follow-up semantics](#history-and-follow-up-semantics)), whatever
+the project's policy for disliked answers is. A branch that ends with the
+earlier answer has it as an ordinary answer again; this is the way back.
+
+- **The same prompt.** The replaced answer is already left out for its own
+  replacement. If nothing else has changed, the model reads exactly what it
+  read before. A plan or a choice is shown to the user again, also the one
+  after a question that was asked twice in a row.
+- **Another seed.** The new turn has the next number and therefore another
+  calculated [seed](model_management.md#seeds-of-projects-and-turns). A seed
+  that is set for the model is not used, because it would repeat the answer.
+  `seed=...` sets one for this answer.
+- **Only the last answer.** The core refuses any other one. Branch the
+  conversation after an earlier answer to regenerate it.
+- **Only if the answer can differ.** `RAGSession.regeneration()` compares the
+  saved answer with the settings that a new one would use, without a model
+  call. There is a reason to regenerate if a call was sampled or a tool chose
+  something at random, if the answer depended on a plan or a choice of the
+  user, or if one of these differs: the answering model and its settings in the
+  project, search depth, thinking, temperature, answer length, the project's
+  own instructions, or the index of the sources. Otherwise
+  `RegenerationRefused` says why.
+- **Marks of the question are kept.** Save, Like, Dislike and an exclusion from
+  the memory belong to the question and are copied to the new turn. Those of
+  the earlier answer stay with it, without effect.
+- **Stopped or failed:** nothing is saved, and the earlier answer stays in use.
+
+`ask(..., replaces=...)` is the same operation without these checks.
+`regenerate(check=False)` only skips the question whether the answer can differ;
+a replay uses it, because it repeats every recorded step.
 
 ## Instrumentation and failure boundaries
 
