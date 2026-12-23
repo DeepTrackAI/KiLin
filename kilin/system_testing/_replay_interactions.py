@@ -84,10 +84,11 @@ class InteractionReplay:
     Parameters
     ----------
     policy: str, optional
-        Strict matching by default. Diagnostic mode can continue an
-        unmatched local model plan and select the one live option with
-        the recorded option's name when only its annotation changed; it
-        never invents other option selections or approves unmatched
+        Strict matching by default. Diagnostic mode can answer an
+        unmatched local model plan with the recorded choice for the same
+        tool, or continue without one, and select the one live option
+        with the recorded option's name when only its annotation changed;
+        it never invents other option selections or approves unmatched
         network plans.
 
     """
@@ -184,10 +185,39 @@ class InteractionReplay:
             if (self.policy != "diagnostic" or kind != "plan"
                     or live.get("operation", "model") != "model"):
                 raise
-            response = {"action": "plan_choice", "choice": "continue"}
+            response = {"action": "plan_choice",
+                        "choice": self._diagnostic_choice(live)}
             self._intervention(str(error), kind, live, response)
             self.failure = None
             return response
+
+    def _diagnostic_choice(self, live: dict) -> str:
+        """Return the response to a local plan that does not match.
+
+        A changed plan still serves the same question: a user who chose
+        the quick answer of this tool keeps it. Every plan offers one; a
+        plan without a ``quick_label`` shows it as a sample. A plan of a
+        tool the user was not asked about continues, and so does one for
+        which only a network plan of the tool was answered.
+
+        Parameters
+        ----------
+        live: dict
+            Actual local model plan.
+
+        Returns
+        -------
+        str
+            ``quick`` or ``continue``.
+
+        """
+        for prefix, original, decision in self._expected:
+            if (prefix == "tool.plan.proposed"
+                    and original.get("tool") == live.get("tool")
+                    and original.get("operation", "model") == "model"):
+                return ("quick" if decision["choice"] == "quick"
+                        else "continue")
+        return "continue"
 
     def _intervention(self, reason: str, kind: str, prompt: dict | None,
                       response: dict | None) -> None:
