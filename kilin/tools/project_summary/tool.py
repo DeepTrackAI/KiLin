@@ -121,6 +121,7 @@ from kilin.tools._shared.report_templates import (
     check_report,
     load_template,
     section_problem,
+    without_request,
 )
 from . import _configuration as _config
 from ._documents import (
@@ -616,19 +617,22 @@ def _clean(content: str, section: TemplateSection) -> str:
     Returns
     -------
     str
-        Without thinking, a leading heading or label naming the section,
-        and surrounding blank lines; a labelled line is its first line.
+        Without thinking, copied lines of the request, a leading heading or
+        label naming the section, and surrounding blank lines; a labelled
+        line is its first line.
 
     """
 
-    lines = strip_thinking(content).strip().splitlines()
+    lines = without_request(strip_thinking(content)).splitlines()
     name = re.escape(section.name)
     while lines and (
         re.match(r"^\s*#+\s", lines[0])
         or re.match(rf"^\**\s*{name}\s*:?\**\s*:?\s*$", lines[0], re.I)
     ):
         lines.pop(0)
-    text = "\n".join(lines).strip()
+    # The request can also follow a repeated heading.
+    text = without_request("\n".join(lines)).strip()
+    lines = text.splitlines()
     if section.inline:
         first = next((line.strip() for line in lines if line.strip()), "")
         text = re.sub(rf"^\**\s*{name}\s*:?\**\s*:?\s*", "", first,

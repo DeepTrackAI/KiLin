@@ -12,8 +12,11 @@ checks for code-written sections.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 import unittest
 
+from kilin.tools.generate_paper_summary import tool as paper_tool
+from kilin.tools.project_summary import tool as project_tool
 from kilin.tools._shared.report_templates import (
     SCOPE_DOCUMENT,
     SCOPE_PROJECT,
@@ -24,6 +27,7 @@ from kilin.tools._shared.report_templates import (
     TemplateRules,
     check_report,
     parse_template,
+    without_request,
 )
 
 RULES = TemplateRules(limit_tolerance=0.1, min_total_words=50)
@@ -158,6 +162,50 @@ class TestProjectTemplates(unittest.TestCase):
                     "(", r"\(").replace(")", r"\)").replace(
                     "{", r"\{").replace("}", r"\}")):
                     _template(body, scope)
+
+
+class TestCopiedRequest(unittest.TestCase):
+    """The Puzzle in 080 Q4 and 120 Q2 of the system tests."""
+
+    TEXT = ("The study addresses a common issue in microscopic imaging: "
+            "apparent drift in synthetic recordings.")
+
+    def test_copied_lines_are_removed(self) -> None:
+        request = (
+            "What it contains: Open with a concrete question or familiar "
+            "phenomenon that leads naturally to the study. Explain why it is "
+            "interesting without assuming prior knowledge.  \n"
+            "Length: about 110 words (90-130)  \n\n"
+        )
+        for start in (
+            request,
+            "**What it should say:** The themes.\n**Length:** 2-3 items, one "
+            "per line starting with '- '\n",
+            "Length: a few concise sentences\n", "\n",
+        ):
+            with self.subTest(start=start):
+                self.assertEqual(without_request(start + self.TEXT),
+                                 self.TEXT)
+
+    def test_other_text_stays(self) -> None:
+        for text in (
+            self.TEXT, "Length: 12 mm.\nWidth: 3 mm.",
+            f"{self.TEXT}\nLength: about 110 words", "",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(without_request(text), text)
+
+    def test_both_report_tools_use_it(self) -> None:
+        section = SimpleNamespace(name="The Puzzle", inline=False)
+        for clean, line in (
+            (paper_tool._content, "What it contains: Open with a question."),
+            (project_tool._clean, "What it should say: The themes."),
+        ):
+            for reply in (f"{line}\nLength: about 110 words (90-130)\n\n",
+                          f"## The Puzzle\n{line}\n"):
+                with self.subTest(reply=reply):
+                    self.assertEqual(clean(reply + self.TEXT, section),
+                                     self.TEXT)
 
 
 class TestProjectReportChecks(unittest.TestCase):

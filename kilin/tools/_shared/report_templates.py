@@ -134,6 +134,10 @@ Module Structure
 
     Count the list items in section content.
 
+- ``without_request``
+
+    Remove the lines of the request that a reply begins with.
+
 - ``section_problem``
 
     Describe what is wrong with one section's content, if anything.
@@ -192,6 +196,7 @@ __all__ = [
     "parse_template",
     "section_problem",
     "template_names",
+    "without_request",
 ]
 
 
@@ -1087,6 +1092,41 @@ def _per_document(
         do=do,
         columns=columns,
     )
+
+
+# How the prompts of the report tools describe a section and its length.
+_REQUEST_LINE: Final[re.Pattern[str]] = re.compile(
+    r"[\s*#]*(?:What it (?:contains|should say)[\s*]*:"
+    r"|Length[\s*]*:[\s*]*(?:about \d+ words|\d+-\d+ items|one line only"
+    r"|a few concise sentences))",
+    re.IGNORECASE,
+)
+
+
+def without_request(text: str) -> str:
+    """Return a section's reply without copied lines of the request.
+
+    A model sometimes begins with what it was asked for: "What it contains:
+    Open with a concrete question ..." and "Length: about 110 words
+    (90-130)". Readers of the report must not see that.
+
+    Parameters
+    ----------
+    text: str
+        The model's reply, without its thinking.
+
+    Returns
+    -------
+    str
+        The reply from the first line that is neither blank nor a line of
+        the request. The rest is unchanged.
+
+    """
+
+    lines = text.strip().splitlines()
+    while lines and (not lines[0].strip() or _REQUEST_LINE.match(lines[0])):
+        lines.pop(0)
+    return "\n".join(lines)
 
 
 def count_words(text: str) -> int:

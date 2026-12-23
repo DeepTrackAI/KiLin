@@ -284,7 +284,9 @@ Existing files remain untouched.
 The template supplies each heading. A reply that repeats the section's name
 loses the repetition, whether it is a heading, a line of its own or a label
 in front of the text ("Controls and Quality Checks: Negative controls
-included ..."). A sentence that starts with the name is kept.
+included ..."). A sentence that starts with the name is kept. Lines of the
+request that a reply copies in front of the text ("What it contains: ...",
+"Length: about 110 words (90-130)") are removed too, also in project reports.
 
 A section outside its word limits is rewritten, at most `REPAIR_ATTEMPTS`
 times; one that is too short also gets the reading notes. A rewrite above the
