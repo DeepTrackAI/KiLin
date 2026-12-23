@@ -84,7 +84,17 @@ from kilin.tools._shared.report_templates import (
     TemplateSection,
 )
 from ._documents import ProjectDocument
+# Numerical assertions are checked against source passages, not notes.
+from ._facts import (
+    _FACT_NUMBER,
+    _QUANTITY,
+    _UNIT_IGNORED,
+    _comparisons,
+    _number,
+    topic_stems,
+)
 from ._mapping import (
+    CHECK_NOT_FOUND,
     CHECK_UNCLEAR,
     CHECK_YES,
     DocumentNotes,
@@ -155,19 +165,6 @@ _CLAUSE = re.compile(
     r"[,;:(—–]|\s-\s|\b(?:such\s+as|including|like|e\.g\.)\s",
     re.IGNORECASE,
 )
-# Words compared between a cited phrase and original source passages:
-# four or more letters, compared by their first five ("genomic" and
-# "genome-wide" match), without words that say nothing of a topic.
-_TOPIC_WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
-_STEM: Final[int] = 5
-_PLAIN_WORDS: Final[frozenset[str]] = frozenset({
-    "about", "across", "also", "along", "among", "based", "both", "each",
-    "from", "have", "into", "more", "most", "other", "such", "than",
-    "that", "their", "them", "these", "they", "this", "those", "through",
-    "using", "used", "when", "where", "which", "while", "with", "within",
-    "document", "documents", "paper", "papers", "study", "studies",
-    "focus", "focuses", "main", "different", "differences", "several",
-})
 # Sentences saying documents agree or disagree, which need two documents
 # in each citation.
 _AGREEMENT = re.compile(
@@ -185,23 +182,6 @@ _DANGLING = re.compile(
 # is flagged when another document shares this many of them.
 _SUPPORT_WORDS_MIN: Final[int] = 2
 _NUMBERS = re.compile(r"\d+")
-# Numerical assertions are checked against source passages, not notes.
-# Signs and exponents are part of a number: -5%, +5%, and 5e-3 differ.
-_NUMBER_TEXT: Final[str] = (
-    r"[+\-\u2212\u00b1\u2213]?(?:\d+(?:[.,]\d+)*|\.\d+)"
-    r"(?:[eE][+\-\u2212]?\d+)?%?"
-)
-_FACT_NUMBER = re.compile(rf"(?<![\w.]){_NUMBER_TEXT}(?!\w)")
-# Statistical comparisons must preserve the reported inequality direction.
-_COMPARISON = re.compile(
-    rf"(?<!\w)([a-z][a-z0-9_]*)\s*(<=|>=|<|>|=)\s*"
-    rf"({_NUMBER_TEXT})(?!\w)", re.IGNORECASE,
-)
-# A value alone cannot verify a differently scaled amount (40 vs 40 million).
-_QUANTITY = re.compile(
-    rf"(?<!\w)({_NUMBER_TEXT})\s+([a-z][a-z0-9-]*)",
-    re.IGNORECASE,
-)
 # Break assertions at paragraph, list-item, sentence and semicolon boundaries.
 _STATEMENT_END = re.compile(r"(?<=[.!?])\s+(?=\S)|;\s*(?=\S)")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)")
@@ -210,10 +190,6 @@ _ABBREVIATION = re.compile(
     r"\b(?:e\.g|i\.e|et\s+al|vs|fig|dr|prof|etc)\.",
     re.IGNORECASE,
 )
-_UNIT_IGNORED: Final[frozenset[str]] = frozenset({
-    "a", "an", "and", "as", "at", "by", "for", "from", "in", "into",
-    "is", "of", "on", "or", "the", "to", "was", "were", "with",
-})
 # A grouped citation can attribute distinct list items to distinct papers.
 # Commas inside numerical literals are not list boundaries.
 _SHARED_SEPARATOR = re.compile(
@@ -724,7 +700,7 @@ def _substantive(text: str) -> bool:
     """
 
     text = re.sub(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)", "", text)
-    return bool(_FACT_NUMBER.search(text)) or len(_stems(text)) >= 2
+    return bool(_FACT_NUMBER.search(text)) or len(topic_stems(text)) >= 2
 
 
 def statement_citation_problem(
@@ -819,30 +795,6 @@ def clean_citations(
     return cleaned, removed
 
 
-def _stems(text: str) -> set[str]:
-    """Return the topic words of a text, by their first letters.
-
-    Parameters
-    ----------
-    text: str
-        A phrase, or a document's title and notes.
-
-    Returns
-    -------
-    set[str]
-        The first ``_STEM`` letters, in lower case, of its words of four or
-        more letters that are not in ``_PLAIN_WORDS``.
-
-    """
-
-    return {
-        normalized[:_STEM]
-        for word in _TOPIC_WORD.findall(text)
-        if (normalized := word.casefold().replace("-", ""))
-        not in _PLAIN_WORDS and len(normalized) >= 4
-    }
-
-
 def _shared_parts(phrase: str) -> list[str]:
     """Separate substantive items sharing one citation marker.
 
@@ -893,7 +845,7 @@ def _source_supports_part(
 
     """
 
-    required = _stems(part) - _REPORTING_STEMS
+    required = topic_stems(part) - _REPORTING_STEMS
     values = {_number(value) for value in _FACT_NUMBER.findall(part)}
     if not required and not values:
         return False
@@ -988,7 +940,7 @@ def support_problem(
 
     """
 
-    stems = {number: _stems(text) for number, text in texts.items()}
+    stems = {number: topic_stems(text) for number, text in texts.items()}
     if len(stems) < 2 and not strict:
         return ""
     common = {
@@ -1029,9 +981,9 @@ def support_problem(
                 continue
             clause = _CLAUSE.split(phrase)[-1]
             threshold = 1 if strict else _SUPPORT_WORDS_MIN
-            if len(_stems(clause) - common) >= threshold:
+            if len(topic_stems(clause) - common) >= threshold:
                 phrase = clause
-            words = _stems(phrase) - common
+            words = topic_stems(phrase) - common
             if len(words) < threshold:
                 continue
             for number in cited:
@@ -1058,48 +1010,6 @@ def support_problem(
                         "the claim against the source."
                     )
     return ""
-
-
-def _number(value: str) -> str:
-    """Normalize one numeric literal without discarding its sign.
-
-    Parameters
-    ----------
-    value: str
-        A signed number, possibly with an exponent or percentage sign.
-
-    Returns
-    -------
-    str
-        Case-folded literal with Unicode minus normalized and grouping
-        commas removed. Unwritten signs are never inferred.
-
-    """
-
-    return value.casefold().replace("\u2212", "-").replace(",", "")
-
-
-def _comparisons(text: str) -> set[tuple[str, str, str]]:
-    """Extract comparison operators and values from source text.
-
-    Parameters
-    ----------
-    text: str
-        A claim or original source text.
-
-    Returns
-    -------
-    set[tuple[str, str, str]]
-        Variable, operator, and signed numerical value, with Unicode
-        comparison signs and scientific notation normalized.
-
-    """
-
-    normalized = text.replace("≤", "<=").replace("≥", ">=")
-    return {
-        (key.casefold(), operator, _number(value))
-        for key, operator, value in _COMPARISON.findall(normalized)
-    }
 
 
 def numeric_support_problem(
@@ -1150,7 +1060,7 @@ def numeric_support_problem(
                 parts = _shared_parts(clause)
                 if len(parts) > 1:
                     stems = {
-                        number: _stems(texts.get(number, ""))
+                        number: topic_stems(texts.get(number, ""))
                         for number in cited
                     }
                     matches = _shared_matches(parts, cited, texts, stems)
@@ -1418,21 +1328,60 @@ def per_document_markdown(
     -------
     str
         A count line ("3 of 12 documents."), with the unclear ones and why
-        ("Unclear: [4] (the quoted words are not in the document).") and
-        those not read; then one "- **Title**: entry [n]" line per matching
-        document, or for a table a Markdown table with a Document column.
-        "None of the documents" only when every document was checked;
-        otherwise "No confirmed matches" when none are established.
+        ("Unclear: [4] (the quoted words are not in the document)."), those
+        in which nothing was found, and those not read; then one
+        "- **Title**: entry [n]" line per matching document, or for a table
+        a Markdown table with a Document column. "None of the documents"
+        only when every document says so itself; otherwise "None found" or
+        "No confirmed matches" when none are established.
 
     """
 
+    def label_of(document: ProjectDocument) -> str:
+        """Return the number that names a document in the count line.
+
+        Parameters
+        ----------
+        document: ProjectDocument
+            One of the documents.
+
+        Returns
+        -------
+        str
+            ``G4`` for a logical group, ``[4]`` otherwise.
+
+        """
+
+        return (f"G{document.number}" if logical else f"[{document.number}]")
+
+    def named(items: Sequence[str]) -> str:
+        """Join the first items of a list, and count the others.
+
+        Parameters
+        ----------
+        items: Sequence[str]
+            Documents, possibly each with a reason.
+
+        Returns
+        -------
+        str
+            At most ``_UNCLEAR_NAMED`` items: "[1], [2] and 5 more".
+
+        """
+
+        more = len(items) - _UNCLEAR_NAMED
+        return ", ".join(items[:_UNCLEAR_NAMED]) + (
+            f" and {more} more" if more > 0 else ""
+        )
+
     matching: list[tuple[ProjectDocument, object]] = []
     unclear: list[str] = []
-    unread: list[int] = []
+    absent: list[str] = []
+    unread: list[str] = []
     for document in documents:
         found = notes.get(document.number)
         if found is None or found.failure:
-            unread.append(document.number)
+            unread.append(label_of(document))
             continue
         check = found.checks.get(section.name)
         if check is None:
@@ -1440,29 +1389,27 @@ def per_document_markdown(
         if check.answer == CHECK_YES:
             matching.append((document, check))
         elif check.answer == CHECK_UNCLEAR:
-            unclear.append(
-                (f"G{document.number}" if logical
-                 else f"[{document.number}]")
-                + (f" ({check.why})" if check.why else "")
-            )
+            unclear.append(label_of(document)
+                           + (f" ({check.why})" if check.why else ""))
+        elif check.answer == CHECK_NOT_FOUND:
+            absent.append(label_of(document))
+    total = ("1 document" if len(documents) == 1
+             else f"the {len(documents)} documents")
     count = (
         f"{len(matching)} of {len(documents)} documents."
         if matching else
         ("No confirmed matches in 1 document." if len(documents) == 1
          else f"No confirmed matches among {len(documents)} documents.")
         if unclear or unread else
+        f"None found in the text read of {total}." if absent else
         f"None of the {len(documents)} documents."
     )
     if unclear:
-        named = unclear[:_UNCLEAR_NAMED]
-        more = len(unclear) - len(named)
-        count += " Unclear: " + ", ".join(named) + (
-            f" and {more} more" if more else ""
-        ) + "."
+        count += f" Unclear: {named(unclear)}."
+    if absent and (matching or unclear or unread):
+        count += f" Not found in the text read: {named(absent)}."
     if unread:
-        count += " Not read: " + ", ".join(
-            f"G{n}" if logical else f"[{n}]" for n in unread
-        ) + "."
+        count += f" Not read: {', '.join(unread)}."
     lines = [count]
     if not matching:
         return "\n".join(lines)

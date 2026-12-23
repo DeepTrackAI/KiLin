@@ -11,11 +11,12 @@ call, for:
    that decide it, and, when it does, the entry its ``Do:`` asks for (for a
    table, one value per column).
 
-Code checks every quoted segment against the excerpt and the original
-indexed source passages. A positive entry or table row is accepted
-only when its text occurs in the source. Negative classifications require an
-explicit, relevant source quotation. Unsupported classifications remain
-unclear; the report marks unresolved evidence separately from completeness.
+Code checks the reply against the document's original passages (``_facts``). A
+positive quote, entry or table value is a quote of the document, or a summary
+whose numbers, names and most other words stand together in it. The excerpt
+also contains the source card, which a model wrote: what the reply copies from
+there is checked in the same way. A "no" is reported as "not found in the text
+read" unless the document itself says so.
 
 Key Features
 ------------
@@ -26,12 +27,12 @@ Key Features
 
 - **Evidence for every entry**
 
-    A document is listed only with words found in what was read.
+    A document is listed only with words that its passages confirm.
 
 Module Structure
 ----------------
 
-- ``CHECK_YES``, ``CHECK_NO`` and ``CHECK_UNCLEAR``
+- ``CHECK_YES``, ``CHECK_NO``, ``CHECK_NOT_FOUND`` and ``CHECK_UNCLEAR``
 
     A check's answers.
 
@@ -70,9 +71,11 @@ from kilin.tools._shared.report_templates import (
     TemplateSection,
 )
 from ._documents import ProjectDocument
+from ._facts import confirm, plain_text, source_passage, topic_stems
 
 __all__ = [
     "CHECK_NO",
+    "CHECK_NOT_FOUND",
     "CHECK_UNCLEAR",
     "CHECK_YES",
     "Check",
@@ -87,6 +90,7 @@ __all__ = [
 
 CHECK_YES: Final[str] = "yes"
 CHECK_NO: Final[str] = "no"
+CHECK_NOT_FOUND: Final[str] = "not found"
 CHECK_UNCLEAR: Final[str] = "unclear"
 _LINE = re.compile(
     r"^\s*\**(NOTE|CHECK|QUOTE|ENTRY|VALUE)\s+([0-9]+|[A-Z][0-9]{0,2})"
@@ -94,6 +98,8 @@ _LINE = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 _MISSING: Final[str] = "not reported"
+# Shown for a table value that the document does not confirm.
+_UNCONFIRMED: Final[str] = "*not confirmed*"
 _NONE = re.compile(r"^(?:none|n/?a|-|—|not (?:reported|stated|mentioned))\.?$",
                    re.IGNORECASE)
 _LETTERS: Final[str] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -126,16 +132,17 @@ class Check:
     Attributes
     ----------
     answer: str
-        ``CHECK_YES``, ``CHECK_NO`` or ``CHECK_UNCLEAR``.
+        ``CHECK_YES``, ``CHECK_NO``, ``CHECK_NOT_FOUND`` for a "no" that the
+        document does not state itself, or ``CHECK_UNCLEAR``.
     quote: str
-        The excerpt's words that decide it, as the model quoted them.
+        The words that decide it, as far as the document confirms them.
     entry: str
         For a yes, what the section writes for the document; else ``""``.
     cells: tuple[str, ...]
         For a yes in a table, one value per column; else empty.
     why: str
-        For an unresolved answer, its evidence-validation problem; else
-        ``""``. A negative classification needs an explicit quotation.
+        For an unresolved answer, its problem, and for a table row the
+        columns that the document does not confirm; else ``""``.
     quote_citations: tuple[int, ...]
         Physical source IDs supplying the checked quotation.
     entry_citations: tuple[int, ...]
@@ -364,34 +371,6 @@ def map_prompt(
     return system, "\n\n".join(parts)
 
 
-def _plain(text: str) -> str:
-    """Return text for comparing quotes: words only, lower case.
-
-    Parameters
-    ----------
-    text: str
-        A quote or an excerpt.
-
-    Returns
-    -------
-    str
-        Its words and mathematical comparison operators in lower case,
-        single-spaced, with line-break hyphenation joined.
-
-    """
-
-    text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)
-    text = (text.replace("≤", "<=").replace("≥", ">=")
-            .replace("≠", "!=").replace("−", "-"))
-    text = re.sub(r"(\d)\s+%", r"\1%", text)
-    # Preserve numerical sign, decimal, exponent and percentage meaning.
-    # Ignore ordinary punctuation and hyphens in prose as before.
-    return " ".join(re.findall(
-        r"<=|>=|!=|[<>=±]|(?<!\w)[+-]?\d+(?:[.,]\d+)*"
-        r"(?:e[+-]?\d+)?%?|\w+", text.casefold()
-    ))
-
-
 def quote_found(quote: str, excerpt: str) -> bool:
     """Tell whether quoted words are in the excerpt.
 
@@ -411,8 +390,8 @@ def quote_found(quote: str, excerpt: str) -> bool:
 
     """
 
-    text = f" {_plain(excerpt)} "
-    parts = [_plain(part) for part in re.split(r"\.\.\.|…", quote)]
+    text = f" {plain_text(excerpt)} "
+    parts = [plain_text(part) for part in re.split(r"\.\.\.|…", quote)]
     parts = [part for part in parts if part]
     if not parts:
         return False
@@ -436,7 +415,7 @@ def _source_quote_found(
     quote: str
         Model-proposed quotation, optionally with ellipses.
     passages: Sequence[str]
-        Original indexed source passages normalized by ``_plain`` once,
+        Original indexed source passages normalized by ``plain_text`` once,
         in document order.
 
     Returns
@@ -448,7 +427,7 @@ def _source_quote_found(
 
     """
 
-    parts = [_plain(part) for part in re.split(r"\.\.\.|…", quote)]
+    parts = [plain_text(part) for part in re.split(r"\.\.\.|…", quote)]
     parts = [part for part in parts if part]
     if not parts:
         return False
@@ -466,6 +445,90 @@ def _source_quote_found(
         else:
             return False
     return True
+
+
+def _action_forms(condition: str) -> set[str]:
+    """Return the forms of a condition's main action.
+
+    Parameters
+    ----------
+    condition: str
+        The template's ``When:`` condition.
+
+    Returns
+    -------
+    set[str]
+        ``{"trains", "train", "trained", "training"}`` for "the document
+        trains a model". Empty without a verb after "the document", or for a
+        form of "be" or "have", which names no action.
+
+    """
+
+    match = re.search(r"\bdocuments?\s+([a-z]+)\b", condition,
+                      flags=re.IGNORECASE)
+    if match is None:
+        return set()
+    verb = match.group(1).casefold()
+    if verb in {"is", "are", "was", "were", "has", "have", "does"}:
+        return set()
+    base = (verb[:-3] + "y" if verb.endswith("ies") else
+            verb[:-1] if verb.endswith("s") else verb)
+    past = base + ("d" if base.endswith("e") else "ed")
+    return {
+        verb, base, base + "s", past,
+        base[:-1] + "ing" if base.endswith("e") else base + "ing",
+    }
+
+
+def _action_topics(text: str, forms: set[str]) -> set[str]:
+    """Return distinctive word stems for conservative topic matching.
+
+    Parameters
+    ----------
+    text: str
+        A template condition or quoted clause.
+    forms: set[str]
+        Forms of the condition's action.
+
+    Returns
+    -------
+    set[str]
+        Five-letter stems excluding framing words and action forms.
+
+    """
+
+    return {
+        word[:5] for word in re.findall(r"[a-z]{4,}", plain_text(text))
+        if word not in _TOPIC_IGNORED and word not in forms
+    }
+
+
+def _speaks_of(quote: str, condition: str) -> bool:
+    """Tell whether a quotation speaks of what the condition asks about.
+
+    A "no" with such a quotation is not a "not found": the document says
+    something about it, and code cannot tell what.
+
+    Parameters
+    ----------
+    quote: str
+        An exact source quotation.
+    condition: str
+        The template's ``When:`` condition.
+
+    Returns
+    -------
+    bool
+        True if it shares a topic word with the condition, and either names
+        its action or contains a doubtful negation ("not necessarily").
+
+    """
+
+    forms = _action_forms(condition)
+    if not _action_topics(quote, forms) & _action_topics(condition, forms):
+        return False
+    words = set(plain_text(quote).split())
+    return bool(words & forms) or bool(_EQUIVOCAL_NEGATION.search(quote))
 
 
 def _explicit_negative(quote: str, condition: str) -> bool:
@@ -497,18 +560,10 @@ def _explicit_negative(quote: str, condition: str) -> bool:
     if re.search(r"\b(?:or|and|either|neither)\b|[,;]", condition,
                  flags=re.IGNORECASE):
         return False
-    match = re.search(r"\bdocuments?\s+([a-z]+)\b", condition,
-                      flags=re.IGNORECASE)
-    if match is None:
+    forms = _action_forms(condition)
+    if not forms:
         return False
-    verb = match.group(1).casefold()
-    if verb in {"is", "are", "was", "were", "has", "have", "does"}:
-        return False
-    base = (verb[:-3] + "y" if verb.endswith("ies") else
-            verb[:-1] if verb.endswith("s") else verb)
-    past = base + ("d" if base.endswith("e") else "ed")
-    forms = {verb, base, base + "s", past}
-    forms.add(base[:-1] + "ing" if base.endswith("e") else base + "ing")
+    past = max((form for form in forms if form.endswith("ed")), key=len)
     action = r"(?:" + "|".join(re.escape(word) for word in sorted(forms))
     action += r")"
     negative = re.compile(
@@ -523,27 +578,7 @@ def _explicit_negative(quote: str, condition: str) -> bool:
         re.IGNORECASE,
     )
 
-    def stems(text: str) -> set[str]:
-        """Return distinctive word stems for conservative topic matching.
-
-        Parameters
-        ----------
-        text: str
-            A template condition or quoted clause.
-
-        Returns
-        -------
-        set[str]
-            Five-letter stems excluding framing words and action forms.
-
-        """
-
-        return {
-            word[:5] for word in re.findall(r"[a-z]{4,}", _plain(text))
-            if word not in _TOPIC_IGNORED and word not in forms
-        }
-
-    required = stems(condition)
+    required = _action_topics(condition, forms)
     if not required:
         return False
     clauses = re.split(
@@ -567,35 +602,13 @@ def _explicit_negative(quote: str, condition: str) -> bool:
                 flags=re.IGNORECASE,
             ):
                 continue
-            if stems(clause) & required:
+            if _action_topics(clause, forms) & required:
                 justified = True
         elif re.search(rf"\b{action}\b", clause, re.IGNORECASE):
             # An affirmative statement elsewhere in the same quotation
             # invalidates a purported document-wide negative.
             return False
     return justified
-
-
-def _value_found(value: str, source: str) -> bool:
-    """Check a table value against indexed source words.
-
-    Parameters
-    ----------
-    value: str
-        Model-proposed table cell.
-    source: str
-        Original indexed passage normalized by ``_plain``.
-
-    Returns
-    -------
-    bool
-        True for a complete, contiguous match after whitespace and
-        punctuation normalization. Paraphrases cannot be verified here.
-
-    """
-
-    value = _plain(value)
-    return bool(value) and f" {value} " in f" {source} "
 
 
 def _cells(
@@ -671,12 +684,14 @@ def parse_notes(
     number: int
         The document's number.
     excerpt: str
-        What was supplied to the model, to check quotation boundaries.
+        What was supplied to the model.
     source_passages: Sequence[str] | None, optional
-        Ordered, original indexed passages (no source-card summaries).
-        Defaults to ``(excerpt,)`` for callers without source provenance.
+        Ordered, original indexed passages of the files that were read,
+        without source-card summaries. They can include passages that did
+        not fit the excerpt. Defaults to ``(excerpt,)`` for callers without
+        source provenance.
     source_ids: Sequence[int] | None
-        Physical IDs parallel to the original supplied passages.
+        Physical IDs parallel to ``source_passages``.
     grouped: bool
         Require explicit physical citations on map notes.
     incomplete_members: bool
@@ -686,18 +701,22 @@ def parse_notes(
     -------
     DocumentNotes
         Notes by section (``NONE`` and empty notes left out) and a check
-        per per-document section. Positive quotations must match both
-        the excerpt and original source. Entries and nonmissing table
-        cells must likewise be source-anchored. Negative answers require
-        explicit
-        quoted negative evidence relevant to the condition; otherwise
-        they are unresolved. Unverifiable rows are never marked positive.
+        per per-document section. A yes needs a quotation, and an entry or
+        at least one table value, that the document confirms (see
+        ``confirm``). Text without support is never part of them: a value
+        is replaced by ``_UNCONFIRMED``, an ending by an ellipsis. A no
+        without explicit quoted negative evidence is ``CHECK_NOT_FOUND``, or
+        unresolved if the quotation does speak of the condition.
 
     """
 
     lines: dict[tuple[str, str], str] = {}
+    # Some replies give a quotation for every table value.
+    quoted: dict[str, list[str]] = {}
     for kind, key, text in _LINE.findall(strip_thinking(reply)):
         lines.setdefault((kind.upper(), key.upper()), text.strip())
+        if kind.upper() == "QUOTE" and text.strip():
+            quoted.setdefault(key.upper(), []).append(text.strip())
     raw_source = tuple((excerpt,) if source_passages is None
                        else source_passages)
     ids = tuple(source_ids) if source_ids is not None else (
@@ -705,7 +724,8 @@ def parse_notes(
     )
     if len(ids) != len(raw_source):
         raise ValueError("Physical source IDs must match supplied passages.")
-    source = tuple(_plain(passage) for passage in raw_source)
+    passages = tuple(map(source_passage, ids, raw_source))
+    source = tuple(passage.words.strip() for passage in passages)
     by_id = {n: tuple(p for p, key in zip(source, ids) if key == n)
              for n in dict.fromkeys(ids)}
     notes: dict[str, str] = {}
@@ -732,51 +752,52 @@ def parse_notes(
             notes[section.name] = note
             note_citations[section.name] = cited
     checks: dict[str, Check] = {}
-    # Normalize indexed passages only once for all template conditions.
-    normalized_excerpt = _plain(excerpt)
-
-    def value_citations(value: str) -> tuple[int, ...]:
-        """Locate a literal value in one actual supplied physical source.
-
-        Parameters
-        ----------
-        value: str
-            Model-proposed entry or table value.
-
-        """
-        return next(((n,) for n, passages in by_id.items()
-                     if any(_value_found(value, p) for p in passages)), ())
     for letter, section in zip(_LETTERS, per_document_sections(template)):
         answer = lines.get(("CHECK", letter), "").split()
         answer = answer[0].strip(".:*").casefold() if answer else ""
-        quote = lines.get(("QUOTE", letter), "").strip()
+        quotes = quoted.get(letter, [])
         entry = lines.get(("ENTRY", letter), "").strip()
         # Even an ellipsis quotation must stay within one physical file.
-        # Checking the combined excerpt alone could splice unrelated files.
-        quote_ids = next(((n,) for n, passages in by_id.items()
-                          if quote and _source_quote_found(quote, passages)),
-                         ())
-        anchored = bool(quote_ids) and quote_found(quote, excerpt)
+        # Checking the combined text alone could splice unrelated files.
+        quote, quote_ids = next((
+            (text, (n,)) for text in quotes for n, own in by_id.items()
+            if _source_quote_found(text, own)
+        ), (quotes[0] if quotes else "", ()))
         if answer == CHECK_NO:
             if incomplete_members:
                 checks[section.name] = Check(
                     CHECK_UNCLEAR, quote, why="not all group members read",
                 )
-            elif anchored and _explicit_negative(quote, section.when):
+            elif quote_ids and _explicit_negative(quote, section.when):
                 checks[section.name] = Check(
                     CHECK_NO, quote, quote_citations=quote_ids,
                 )
-            else:
+            elif quote_ids and _speaks_of(quote, section.when):
                 checks[section.name] = Check(
                     CHECK_UNCLEAR, quote,
                     why="no explicit source-backed negative evidence",
                 )
-        elif answer != CHECK_YES:
+            else:
+                checks[section.name] = Check(CHECK_NOT_FOUND, quote)
+            continue
+        if answer != CHECK_YES:
             checks[section.name] = Check(
                 CHECK_UNCLEAR, quote,
                 why="" if answer == CHECK_UNCLEAR else "no answer",
             )
-        elif not anchored:
+            continue
+        # The words of the question say nothing about the document.
+        asked = topic_stems(f"{section.name} {section.when} {section.do}") | {
+            word[:5] for word in re.findall(
+                r"[^\W\d_]{3,}", " ".join(section.columns).casefold()
+            )
+        }
+        if not quote_ids:
+            quote, quote_ids = next((
+                found for text in quotes
+                if (found := confirm(text, passages, asked))[1]
+            ), (quote, ()))
+        if not quote_ids:
             checks[section.name] = Check(
                 CHECK_UNCLEAR, quote,
                 why="the quoted words are not in the document",
@@ -788,36 +809,40 @@ def parse_notes(
                     CHECK_UNCLEAR, quote, why="no values were written"
                 )
                 continue
-            cell_ids = tuple(value_citations(cell) if cell != _MISSING
-                             else () for cell in cells)
-            missing = [
-                column for column, cell, cited in zip(
-                    section.columns, cells, cell_ids
-                ) if cell != _MISSING and (
-                    not _value_found(cell, normalized_excerpt) or not cited
-                )
+            found = [
+                (cell, ()) if cell == _MISSING
+                else confirm(cell, passages, asked) for cell in cells
             ]
-            if missing:
+            unconfirmed = [
+                column for column, (text, _) in zip(section.columns, found)
+                if not text
+            ]
+            if not any(cited for _, cited in found):
                 checks[section.name] = Check(
                     CHECK_UNCLEAR, quote,
-                    why="unverified table value(s): " + ", ".join(missing),
+                    why=("unverified table value(s): "
+                         + ", ".join(unconfirmed)),
                 )
             else:
+                shown = tuple(text or _UNCONFIRMED for text, _ in found)
                 checks[section.name] = Check(
-                    CHECK_YES, quote, " | ".join(cells), cells,
-                    quote_citations=quote_ids, cell_citations=cell_ids,
+                    CHECK_YES, quote, " | ".join(shown), shown,
+                    why=("not confirmed by the document: "
+                         + ", ".join(unconfirmed)) if unconfirmed else "",
+                    quote_citations=quote_ids,
+                    cell_citations=tuple(cited for _, cited in found),
                 )
         elif not entry or _NONE.match(entry):
             checks[section.name] = Check(CHECK_UNCLEAR, quote,
                                          why="no entry was written")
-        elif not _value_found(entry, normalized_excerpt) or not (
-            entry_ids := value_citations(entry)
-        ):
-            checks[section.name] = Check(
-                CHECK_UNCLEAR, quote,
-                why="the entry's wording is not in the original source",
-            )
         else:
+            entry, entry_ids = confirm(entry, passages, asked)
+            if not entry:
+                checks[section.name] = Check(
+                    CHECK_UNCLEAR, quote,
+                    why="the entry's wording is not in the original source",
+                )
+                continue
             words = entry.split()
             if section.words and len(words) > section.words[1]:
                 entry = " ".join(words[:section.words[1]]).rstrip(",;:") + "…"

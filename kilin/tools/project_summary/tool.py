@@ -131,6 +131,7 @@ from ._documents import (
     prepare_excerpt,
     query_words,
 )
+from ._facts import confirm, source_passage
 from ._mapping import (
     CHECK_NO,
     CHECK_UNCLEAR,
@@ -832,13 +833,25 @@ def _evidence_passage(
     notes: Sequence[DocumentNotes]
         Checked mapping results from groups which read the file.
 
+    Returns
+    -------
+    Chunk
+        The first passage with a quoted text, else the one that supports a
+        summary, else the first passage.
+
     """
+    texts: list[str] = []
     for found in notes:
         if found.failure:
             continue
         for check in found.checks.values():
             if check.answer not in (CHECK_YES, CHECK_NO):
                 continue
+            texts.extend(text for text, cited in (
+                (check.quote, check.quote_citations),
+                (check.entry, check.entry_citations),
+                *zip(check.cells, check.cell_citations),
+            ) if number in cited)
             if number in check.quote_citations:
                 for passage in passages:
                     if quote_found(check.quote, passage.text):
@@ -857,7 +870,10 @@ def _evidence_passage(
                     for passage in passages:
                         if quote_found(value, passage.text):
                             return passage
-    return passages[0]
+    supplied = [source_passage(place, passage.text)
+                for place, passage in enumerate(passages)]
+    places = (place for text in texts for place in confirm(text, supplied)[1])
+    return passages[next(places, 0)]
 
 
 def _member_coverage(
@@ -1060,11 +1076,15 @@ def run(
             reply = ask(*map_prompt(template, document, excerpt.text), None)
             if not strip_thinking(reply).strip():
                 raise ValueError("Empty map response")
+            # The source card in the excerpt also covers passages that did
+            # not fit. Their files were read, so they can confirm it.
+            opened = {c.path for c in excerpt.passages}
+            originals = [c for c in document.passages if c.path in opened]
             notes[document.number] = parse_notes(
                 reply, template, document.number, excerpt.text,
-                tuple(c.text for c in excerpt.passages),
+                tuple(c.text for c in originals),
                 source_ids=tuple(citations[c.path.as_posix()]
-                                 for c in excerpt.passages),
+                                 for c in originals),
                 grouped=len(document.paths) > 1,
                 incomplete_members=incomplete,
             )
@@ -1086,6 +1106,7 @@ def run(
         for number, found in sorted(notes.items()) if not found.failure
         for section, check in found.checks.items()
         if check.answer == CHECK_UNCLEAR
+        or check.answer == CHECK_YES and check.why
     ]
     summary["failed"] = failed
     summary["uncertain_checks"] = uncertain

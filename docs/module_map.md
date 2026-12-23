@@ -230,6 +230,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/project_summary/__init__.py`](../kilin/tools/project_summary/__init__.py) | Expose the registered ``project_summary`` tool. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_configuration.py`](../kilin/tools/project_summary/_configuration.py) | Validate the defaults owned by the project_summary tool. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_documents.py`](../kilin/tools/project_summary/_documents.py) | Choose a project's documents and the excerpt read from each. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/project_summary/_facts.py`](../kilin/tools/project_summary/_facts.py) | Check what a project report states against the original passages. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_mapping.py`](../kilin/tools/project_summary/_mapping.py) | Take one document's notes for a project report, and check them. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_reduce.py`](../kilin/tools/project_summary/_reduce.py) | Write a project report from every document's notes and checks. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/tool.py`](../kilin/tools/project_summary/tool.py) | Tool ``project_summary``: one report on all the documents of a project. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -305,7 +306,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation memory | 8 |
 | GUI architecture | 14 |
 | Model management | 20 |
-| Per-tool README | 59 |
+| Per-tool README | 60 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
 | Project-type schema | 1 |
@@ -319,7 +320,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 271.**
+**Total production Python modules: 272.**
 
 ## Non-Python resources and UI assets
 
