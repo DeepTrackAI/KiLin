@@ -823,6 +823,11 @@ For PDFs, evidence stores the one-based physical page supplied by the index,
 when known. This is the page position in the file, not a printed page label
 or the citation number. The same saved location is rendered in the answer
 prompt, accounted for in evidence budgeting, and delivered to the GUI.
+If a direct answer has evidence from known pages and its question asks for
+pages ("citing each physical page", "on which page"), the prompt also asks to
+name them in the text (`_page_instruction`). It does so after the earlier
+turns, because the model tends to continue in the style of answers without
+pages. The prompt of every other question is unchanged.
 Notebook cell identifiers are likewise rendered with cell-local line ranges.
 Evidence also retains the original source-unit `kind` and `section` when
 known. The same core location formatter supplies answer headers, evidence

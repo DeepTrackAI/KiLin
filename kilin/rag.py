@@ -575,6 +575,19 @@ _WORDED_CITATION: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 
+# A question that wants the pages of what it asks for: "citing each physical
+# page", "on which page", "with page numbers". Not "from the scanned page" or
+# "how many pages".
+_ASKS_FOR_PAGES: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:which|what|with|by|cit\w+|giv\w+|nam\w+|includ\w+|stat\w+|"
+    r"add\w*|specif\w+|indicat\w+|mention\w*)\s+"
+    r"(?:(?:the|its|their|all|each|every|exact|physical|pdf|corresponding|"
+    r"relevant)\s+){0,3}"
+    r"pages?\b(?!\s+(?:\d|size|limit|count|length|layout))"
+    r"|\bpage\s+(?:numbers?|references?|citations?)\b",
+    re.IGNORECASE,
+)
+
 
 def _incomplete_answer(error: IncompleteModelResponse) -> str:
     """Explain a failed generation without presenting it as a result.
@@ -10001,7 +10014,8 @@ def _answer_prompt(
     reference markers ("... memory capacity [23]") were copied as
     citations. A question about several documents ("the five articles",
     "all the papers") also asks for each source of the evidence in turn
-    (``_per_source_instruction``). Evidence text is inserted without
+    (``_per_source_instruction``), and a question that asks for pages asks
+    to name them (``_page_instruction``). Evidence text is inserted without
     semantic validation. Each label includes the original physical location,
     including known PDF page or notebook cell coordinates, and optional
     symbol and context role. This is prompt construction, not instruction
@@ -10127,6 +10141,10 @@ def _answer_prompt(
     if compact_context:
         sections.append(compact_context)
     sections.extend(final_guidance)
+    # After the earlier turns, whose answers may name no pages.
+    pages = _page_instruction(question, evidence)
+    if pages:
+        sections.append(pages)
     # The question again, last, so its own length or format wins.
     sections.append(
         "Answer this question as asked, including any length or format it "
@@ -10217,6 +10235,36 @@ def _per_source_instruction(
         "immediately after the claims it supports under each heading; "
         "the heading is not a citation. Say plainly when a source is not "
         "relevant to the question or the evidence does not cover it."
+    )
+
+
+def _page_instruction(question: str, evidence: Sequence[Evidence]) -> str:
+    """Ask to name the pages when the question wants them.
+
+    Parameters
+    ----------
+    question: str
+        The user's question.
+    evidence: Sequence[Evidence]
+        The numbered evidence.
+
+    Returns
+    -------
+    str
+        For a question that asks for pages, such as "citing each physical
+        page", with evidence from known PDF pages: an instruction to write
+        them in the text; otherwise empty.
+
+    """
+
+    if not _ASKS_FOR_PAGES.search(question) or all(
+        item.page is None for item in evidence
+    ):
+        return ""
+    return (
+        "The question asks for pages. Name the page of each cited passage in "
+        "the text, as its evidence header gives it. A citation number alone "
+        "does not show the page."
     )
 
 

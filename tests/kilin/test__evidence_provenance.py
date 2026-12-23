@@ -55,6 +55,59 @@ class TestEvidenceProvenance(unittest.TestCase):
         self.assertIn("Citation numbers are not PDF page", prompt)
         self.assertIn(evidence_block(evidence[1], 2), prompt)
 
+    def test_question_about_pages_asks_to_name_them(self) -> None:
+        """Ask 250 Q4 for its pages, after earlier answers without any."""
+
+        question = ("Give the wavelength, exposure and frame count of the "
+                    "three instruments, citing each physical page.")
+        evidence = rag._document_evidence(SimpleNamespace(
+            chunks=(_chunk(1), _chunk(4), _chunk(3)),
+        ))
+        earlier = ("EARLIER CHAT CONTEXT (compact excerpts; not source "
+                   "evidence)\n\nEarlier turn 1\nUser: What calibration "
+                   "wavelength does LARK-01 have?\nAssistant excerpt: "
+                   "LARK-01's calibration wavelength is 520 nm.")
+        prompt = rag._answer_prompt(question, evidence,
+                                    compact_context=earlier)
+        order = [prompt.index(text) for text in (
+            "Citation numbers are not PDF page", earlier,
+            "The question asks for pages. Name the page of each cited "
+            "passage in the text",
+            "Answer this question as asked",
+        )]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(prompt.count("The question asks for pages."), 1)
+
+    def test_only_questions_about_pages_ask_to_name_them(self) -> None:
+        """Leave the prompt of all other questions as it was."""
+
+        pages = (rag.Evidence(**_chunk_evidence(_chunk(3), 1)),)
+        for question, expected in (
+            ("On which page is the exposure time?", True),
+            ("What pages describe the calibration?", True),
+            ("Cite the page for each value.", True),
+            ("List the values with their page numbers.", True),
+            ("Include the exact physical pages.", True),
+            # 250 Q5, and other uses of the word.
+            ("From the scanned page, give the ORCHID-17 exposure.", False),
+            ("How many pages does paper.pdf have?", False),
+            ("Summarize paper.pdf in one page.", False),
+            ("What does the table say, with page 3 as the source?", False),
+            ("Which page size does the journal require?", False),
+            ("What is the exposure time?", False),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    "The question asks for pages."
+                    in rag._answer_prompt(question, pages), expected,
+                )
+        # 060 Q7 asks for a web page. Its evidence is code, without pages.
+        code = (replace(pages[0], path=Path("js_file_B.html"), page=None),)
+        self.assertNotIn(
+            "The question asks for pages.",
+            rag._answer_prompt("Which page calls js_function_A?", code),
+        )
+
     def test_distinct_pages_survive_evidence_reuse(self) -> None:
         first = rag.Evidence(**_chunk_evidence(_chunk(2), 1))
         second = rag.Evidence(**_chunk_evidence(_chunk(7), 2))
