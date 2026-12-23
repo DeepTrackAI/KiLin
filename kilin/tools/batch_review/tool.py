@@ -278,7 +278,8 @@ Notes from reading {parts} parts of {name}:
 {blocks}
 
 Answer the question from these notes. If they do not settle it, say what
-the examined material does say."""
+the examined material does say. Leave out details the question does not ask
+for."""
     if guidance:
         user += f"\n\n{guidance}"
     return system, user
