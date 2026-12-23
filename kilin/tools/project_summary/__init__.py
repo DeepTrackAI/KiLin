@@ -85,6 +85,6 @@ PLUGIN = Tool(
     source_policies=source_policies,
     routing=routing,
     workspace_resources=workspace_resources,
-    version="0.2.0",
+    version="0.3.0",
     api_version=1,
 )
