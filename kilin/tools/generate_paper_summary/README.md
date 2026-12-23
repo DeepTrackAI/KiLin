@@ -349,6 +349,8 @@ Internal calls share the coordinator's one nonthinking recovery attempt when
 thinking exhausts the allowance before closing. A reading part whose notes
 reach the output limit is read again
 [in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves).
+A note that cites a PDF page instead of a passage number is credited to
+[the passages on that page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes).
 Reading parts and report sections that still fail are explicitly recorded;
 independent work continues.
 Failed notes and section placeholders are never supplied as evidence to later

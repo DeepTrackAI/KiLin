@@ -87,7 +87,9 @@ result evidence. With no usable notes the dependent answer is not generated.
 The shared internal-call adapter owns the one nonthinking retry. A part whose
 notes reach the output limit is read again
 [in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves),
-outside `MAX_MODEL_CALLS`, before it counts as failed.
+outside `MAX_MODEL_CALLS`, before it counts as failed. A note that cites a PDF
+page instead of a passage number is credited to
+[the passages on that page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes).
 
 ## Behavioral instructions
 

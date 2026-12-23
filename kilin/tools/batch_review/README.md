@@ -64,7 +64,9 @@ result without synthesis. The shared internal adapter may retry unfinished,
 length-limited thinking once without thinking; final `write` is not retried.
 A part whose notes reach the output limit is read again
 [in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves)
-before it counts as failed.
+before it counts as failed. A note that cites a PDF page instead of a passage
+number is credited to
+[the passages on that page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes).
 
 ### Source organization settings
 
