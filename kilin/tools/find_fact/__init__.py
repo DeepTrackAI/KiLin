@@ -41,6 +41,7 @@ from .tool import (
     fact_prompt,
     parse_settings,
     run,
+    source_policies,
 )
 
 __all__ = [
@@ -49,6 +50,7 @@ __all__ = [
     "fact_prompt",
     "parse_settings",
     "run",
+    "source_policies",
 ]
 
 
@@ -57,7 +59,8 @@ PLUGIN = Tool(
     summary="Find a specific fact in one paper or every paper by reading "
     "every passage; the user can choose a quick answer instead.",
     parse_settings=parse_settings,
+    source_policies=source_policies,
     run=run,
-    version="0.2.0",
+    version="0.3.0",
     api_version=1,
 )

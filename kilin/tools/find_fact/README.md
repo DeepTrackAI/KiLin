@@ -5,9 +5,15 @@ This package owns the `find_fact` registered tool. Its `defaults.json` is indepe
 Fact searches bind the accepted source generation before ranking or
 reading. Paper-oriented wording selects independent current document anchors;
 physical lookup includes selected dependents, retained versions and
-bibliographies. No related-file expansion is implicit. Named ineligible
-operands do not widen the search, and selected files without indexed text
-are reported as coverage omissions.
+bibliographies. Named ineligible operands do not widen the search, and
+selected files without indexed text are reported as coverage omissions.
+
+Files linked by a relation in `RELATED_EVIDENCE` are read after the documents
+in scope, one link away, whether or not the question mentions them. The answer
+prompt says what they are linked to and asks for their facts in the answer for
+that document. The plan for named documents lists them. A question that names a
+dependent file itself, such as a supplement, reads only the files it names. A
+bibliography is never read as a linked file.
 
 ## Defaults
 
@@ -19,6 +25,7 @@ are reported as coverage omissions.
 - `LARGE_BATCHES` (default `0`): With ``when_large``, plans with more parts than this ask first. Allowed range: 0–100.
 - `EXTRA_SEARCHES` (default `1`): Maximum extra ranked pages in a quick answer when the answering model clearly says the first selection is insufficient; `0` disables checking. Range: 0–5.
 - `MAX_CHECK_CHARACTERS` (default `12000`): Maximum characters in a complete evidence-check prompt. Oversized checks are skipped without dropping the passages. Range: 128–100000.
+- `RELATED_EVIDENCE` (default `[]`): Accepted relation identifiers whose linked files are read too. `literature` and `reviewing` set `supplement_to`.
 
 ### `ESTIMATES`
 

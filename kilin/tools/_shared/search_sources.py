@@ -13,6 +13,8 @@ Key Features
 Module Structure
 ----------------
 - ``search_sources``: choose a project-wide or named source view.
+- ``search_policies``: policies that read permitted linked files too.
+- ``linked_parents``: name the files that linked members belong to.
 - ``restrict_sources``: bind a narrower view without changing its policy.
 - ``unindexed_sources``: list selected members lacking original passages.
 
@@ -36,7 +38,10 @@ from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
 
-__all__ = ["search_sources", "restrict_sources", "unindexed_sources"]
+__all__ = [
+    "linked_parents", "restrict_sources", "search_policies",
+    "search_sources", "unindexed_sources",
+]
 
 
 def discover_documents(
@@ -129,9 +134,59 @@ def resolve_tool_documents(
     )
 
 
+def search_policies(
+    related: tuple[str, ...] = (),
+) -> tuple[SourcePolicy, SourcePolicy]:
+    """Return the policies of a paper request and of a physical lookup.
+
+    A documentary view reads its evidence members and a lookup view its
+    lookup members, so each policy declares the relations for its purpose.
+
+    Parameters
+    ----------
+    related: tuple[str, ...], optional
+        Relations whose directly linked files belong to the operation.
+
+    Returns
+    -------
+    tuple[SourcePolicy, SourcePolicy]
+        The document policy and the lookup policy.
+
+    """
+    return (
+        SourcePolicy(purpose="document", related_evidence=related),
+        SourcePolicy(purpose="lookup", related_lookup=related),
+    )
+
+
+def linked_parents(
+    services: ToolSourceServices,
+) -> dict[Path, tuple[Path, ...]]:
+    """Map each linked member of a view to the files it is linked to.
+
+    Parameters
+    ----------
+    services: ToolSourceServices
+        Bound view, whose groups already follow only permitted relations.
+
+    Returns
+    -------
+    dict[pathlib.Path, tuple[pathlib.Path, ...]]
+        Linked files with their anchors, in view order.
+
+    """
+    parents: dict[Path, list[Path]] = {}
+    for group in services.view.groups:
+        for member in dict.fromkeys((*group.evidence, *group.lookup)):
+            if member != group.anchor:
+                parents.setdefault(member, []).append(group.anchor)
+    return {path: tuple(anchors) for path, anchors in parents.items()}
+
+
 def resolved_search_sources(
     request: ToolRequest, context: ToolContext,
     *, policy: SourcePolicy | None = None,
+    related: tuple[str, ...] = (),
 ) -> tuple[ToolSourceServices, DocumentResolution]:
     """Resolve first, then bind only the authorized physical scope.
 
@@ -144,21 +199,40 @@ def resolved_search_sources(
     policy: SourcePolicy | None, optional
         Explicit scope policy. By default, distinguish paper requests
         from physical lookups.
+    related: tuple[str, ...], optional
+        Relations whose directly linked files are read with the documents
+        in scope. Ignored with an explicit policy. Defaults to none.
 
     Returns
     -------
     tuple[ToolSourceServices, DocumentResolution]
         Authorized services and the decision that selected their scope.
 
+    Notes
+    -----
+    Named files are treated as in an ordinary search. Naming documents
+    also reads the files linked to them, whatever the question's wording.
+    Naming a dependent file or a bibliography reads exactly the named
+    files. Bibliographies are never read as linked files of a document.
+
     """
-    if policy is None:
-        policy = SourcePolicy(
-            purpose="document" if paper_request(request.question)
-            else "lookup",
-        )
+    documents, lookup = search_policies(related)
+    by_wording = policy is None
+    if by_wording:
+        policy = documents if paper_request(request.question) else lookup
     decision = resolve_tool_documents(request, context, policy)
     record_resolution(context, decision)
-    return require_source_services(context, policy, decision.scope()), decision
+    scope = decision.scope()
+    if (by_wording and policy is lookup and related
+            and scope.mode == "restricted" and scope.paths):
+        view, _, _ = discover_documents(context, documents)
+        independent = {path.as_posix() for path in view.targets}
+        policy = (
+            documents if all(path.as_posix() in independent
+                             for path in scope.paths)
+            else SourcePolicy(purpose="lookup")
+        )
+    return require_source_services(context, policy, scope), decision
 
 
 def search_sources(

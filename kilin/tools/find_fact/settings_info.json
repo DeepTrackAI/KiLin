@@ -30,6 +30,11 @@
       "title": "Maximum check characters",
       "summary": "Caps evidence-check prompt length for quick answers.",
       "description": "An oversized evidence-check prompt is skipped; the selected passages are not truncated."
+    },
+    "related_evidence": {
+      "title": "Linked files",
+      "summary": "Selects the links whose files are read with a document.",
+      "description": "Accepted relation identifiers, such as supplement_to: a question about a paper then also reads its supplements. Empty reads only the documents in scope."
     }
   }
 }

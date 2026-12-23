@@ -35,6 +35,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
+from kilin.tools import check_source_ids
+
 from kilin.tools._defaults import (
     load_tool_defaults,
     require_int,
@@ -59,6 +61,7 @@ __all__ = [
     "DEFAULT_LARGE_BATCHES",
     "DEFAULT_EXTRA_SEARCHES",
     "DEFAULT_MAX_CHECK_CHARACTERS",
+    "DEFAULT_RELATED_EVIDENCE",
     "PROMPT_TOKENS_PER_SECOND",
     "REPLY_TOKENS_PER_SECOND",
     "NOTES_PROMPT_TOKENS",
@@ -85,6 +88,7 @@ require_keys(
         "LARGE_BATCHES",
         "EXTRA_SEARCHES",
         "MAX_CHECK_CHARACTERS",
+        "RELATED_EVIDENCE",
     }, "find_fact.SETTINGS"
 )
 DEFAULT_PART_TOKENS: Final[int] = (
@@ -109,6 +113,9 @@ DEFAULT_MAX_CHECK_CHARACTERS: Final[int] = (
         _SETTINGS, "MAX_CHECK_CHARACTERS", "find_fact.SETTINGS",
         128, 100000,
     )
+)
+DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
+    "find_fact.SETTINGS", _SETTINGS, "RELATED_EVIDENCE"
 )
 _ESTIMATES = require_section(
     _DEFAULTS, "ESTIMATES", "find_fact"

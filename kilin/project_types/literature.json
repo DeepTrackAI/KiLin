@@ -123,7 +123,8 @@
         "part_tokens": 6000,
         "max_model_calls": 200,
         "confirmation": "always",
-        "large_batches": 0
+        "large_batches": 0,
+        "related_evidence": ["supplement_to"]
       }
     },
     "compare_sources": {
