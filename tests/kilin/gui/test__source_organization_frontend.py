@@ -218,18 +218,22 @@ assert.deepEqual(bounds, {folders: []});
         result = run_node(function + r'''
 const assert = require("node:assert/strict");
 const answerSettingsSave = {pending: false, uncertain: false};
-let unansweredQuestion, answeringConversationId, draft, opened;
+let unansweredQuestion, unansweredSeed, answeringConversationId;
+let draft, seed, opened;
 const activeConversationId = "chat";
 const setQuestionDraft = text => {draft = text;};
+const setQuestionSeed = text => {seed = text;};
 const error = {textContent: "", classList: {remove() {}}};
 globalThis.kilinSourceOrganizationPanel = {
   pendingAttachments: () => ["manuscript.md"],
   open: section => {opened = section;},
 };
 sendQuestion({question: "Check this", files: ["sources/manuscript.md"],
-  leftOut: ["missing.pdf"]});
+  leftOut: ["missing.pdf"], seed: "77"});
 assert.equal(draft, "Check this\n\nAttached files:\n- sources/manuscript.md");
+assert.equal(seed, "77");
 assert.equal(unansweredQuestion, "");
+assert.equal(unansweredSeed, "");
 assert.equal(answeringConversationId, "");
 assert.equal(opened, "pending");
 assert.match(error.textContent, /Not added: missing.pdf/);
@@ -403,9 +407,11 @@ assert.equal(dependent.querySelector(".source-org-chain"), undefined);
         result = run_node(function + r'''
 const assert = require("node:assert/strict");
 const answerSettingsSave = {pending: false, uncertain: false};
-let unansweredQuestion, answeringConversationId, draft, opened;
+let unansweredQuestion, unansweredSeed, answeringConversationId;
+let draft, seed, opened;
 const activeConversationId = "chat";
 const setQuestionDraft = text => {draft = text;};
+const setQuestionSeed = text => {seed = text;};
 const error = {textContent: "", classList: {remove() {}}};
 globalThis.kilinSourceOrganizationPanel = {
   pendingAttachments: () => [],

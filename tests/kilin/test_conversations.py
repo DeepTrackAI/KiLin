@@ -32,6 +32,7 @@ from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     conversation_state,
     new_conversation_session,
+    validate_conversation_state,
 )
 
 from tests.kilin._conversation_support import (
@@ -923,6 +924,107 @@ class TestStoreBranching(ConversationStoreFixture):
         self.assertEqual(self.store.conversations(), [])
         self.assertIn(path, self.store.discovery_errors())
         self.assertIsNone(self.store.create().origin_turn_count)
+
+
+class TestStoreNumbers(ConversationStoreFixture):
+    """Number chats once, whatever happens to their files later."""
+
+    def test_new_chats_and_branches_are_numbered_in_order(self) -> None:
+        first = self.store.ensure()
+        second = self.store.create()
+        branch = self.store.create(branch_from=first.conversation_id)
+        self.assertEqual([first.number, second.number, branch.number],
+                         [1, 2, 3])
+        self.assertEqual(self._state(branch)["number"], 3)
+        self.assertEqual(self._state(first)["number"], 1)
+
+    def test_other_changes_keep_the_number(self) -> None:
+        self.store.ensure()
+        item = self.store.create()
+        self.assertEqual(
+            self.store.rename(item.conversation_id, "New name").number, 2,
+        )
+        self.assertEqual(self.store.touch(item.conversation_id).number, 2)
+        self.assertEqual(self._state(item)["number"], 2)
+
+    def test_number_does_not_depend_on_file_names_or_times(self) -> None:
+        """Rename the files and turn their times around, then go on."""
+
+        items = [self.store.ensure(), self.store.create(),
+                 self.store.create()]
+        for year, item in zip((2030, 2020, 2010), items):
+            path = self.store.state_path(item)
+            data = self._saved(path)
+            conversation_state(data).update(
+                created_at_utc=f"{year}-01-01T00:00:00.000Z",
+                updated_at_utc=f"{year}-01-01T00:00:00.000Z",
+            )
+            path.unlink()
+            path.with_name(f"conversation_{year}.json").write_text(
+                json.dumps(data), encoding="utf-8",
+            )
+        store = module.ConversationStore(self.project)
+        store.ensure()
+        self.assertEqual(
+            {item.conversation_id: item.number
+             for item in store.conversations()},
+            {item.conversation_id: n for n, item in enumerate(items, 1)},
+        )
+        self.assertEqual(store.create().number, 4)
+
+    def test_number_of_a_deleted_chat_is_not_given_again(self) -> None:
+        self.store.ensure()
+        last = self.store.create()
+        self.store.archive(last.conversation_id)
+        self.assertEqual(self.store.create().number, 3)
+        # The same in a new session, which has to look for deleted chats.
+        self.store.archive(self.store.active().conversation_id)
+        store = module.ConversationStore(self.project)
+        store.ensure()
+        self.assertEqual(store.create().number, 4)
+
+    def test_replacement_of_the_last_deleted_chat_is_new(self) -> None:
+        only = self.store.ensure()
+        replacement, _ = self.store.archive(only.conversation_id)
+        self.assertEqual(replacement.number, 2)
+
+    def test_unreadable_deleted_file_does_not_prevent_a_chat(self) -> None:
+        self.store.ensure()
+        deleted = self.store.root / ".deleted"
+        deleted.mkdir()
+        (deleted / "conversation_bad.json").write_text("{", encoding="utf-8")
+        (deleted / "conversation_list.json").write_text(
+            "[]", encoding="utf-8"
+        )
+        self.assertEqual(self.store.create().number, 2)
+
+    def test_chats_from_before_numbers_stay_without_one(self) -> None:
+        self._candidate("conversation_old.json")
+        old = self.store.ensure()
+        self.assertIsNone(old.number)
+        self.assertNotIn("number", self._state(old))
+        self.assertEqual(self.store.create().number, 1)
+        renamed = self.store.rename(old.conversation_id, "Old chat")
+        self.assertIsNone(renamed.number)
+        self.assertIsNone(
+            module.ConversationStore(self.project).ensure().number
+        )
+
+    def test_invalid_numbers_are_rejected(self) -> None:
+        for number in (0, -1, 1.0, True, "1"):
+            with self.subTest(number=number):
+                self._candidate("conversation_bad.json", number=number)
+                store = module.ConversationStore(self.project)
+                with self.assertLogs("kilin.conversations", "WARNING"):
+                    with self.assertRaisesRegex(ValueError, "invalid"):
+                        store.ensure()
+                self.assertIn("number is invalid", str(
+                    list(store.discovery_errors().values())
+                ))
+
+    def test_number_belongs_to_a_registered_chat(self) -> None:
+        with self.assertRaisesRegex(ValueError, "metadata is incomplete"):
+            validate_conversation_state({"number": 1})
 
 
 class TestStoreMetadata(ConversationStoreFixture):

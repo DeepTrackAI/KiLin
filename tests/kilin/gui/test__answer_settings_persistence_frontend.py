@@ -39,7 +39,7 @@ const byId = (id) => (fields[id] ||= {
   _value: "", checked: false, textContent: "",
   set value(raw) { this._value = String(raw); },
   get value() { return this._value; },
-  classList: { add: () => {}, remove: () => {} },
+  classList: { add: () => {}, remove: () => {}, toggle: () => {} },
 });
 const error = byId("error");
 const calls = [];
@@ -47,7 +47,7 @@ let ready = true;
 let busy = false;
 let openProjectPath = "/saved/alpha";
 let savedAnswerNumbers = { temperature: 0, nonthinking_temperature: 0.2,
-  thinking_temperature: 0, max_new_tokens: 8192 };
+  thinking_temperature: 0, max_new_tokens: 8192, seed: "11" };
 let savedAnswerThinking = true;
 const answerSettingsSave = {
   nextId: 0, pending: null, queued: null, uncertain: false,
@@ -61,6 +61,7 @@ const renderEffortPicker = () => {};
 const keepNewProjectValue = () => {};
 byId("temperature").value = "0";
 byId("max-new-tokens").value = "8192";
+byId("project-seed").value = "11";
 byId("thinking").checked = true;
 byId("question").style = {};
 byId("question").scrollHeight = 54;
@@ -68,6 +69,7 @@ byId("question").scrollHeight = 54;
         for name in (
             "resizeQuestionInput", "setQuestionDraft",
             "confirmedAnswerSettings", "sameAnswerSettings",
+            "seedProblem", "setQuestionSeed",
             "displayAnswerSettings", "resetAnswerSettings",
             "queueAnswerSettings", "matchesAnswerSettingsSave",
             "answerSettingsSaved", "answerSettingsFailed",
@@ -140,7 +142,7 @@ assert.equal(calls.length, 1);
 assert.deepEqual(calls[0], {
   request_id: 1, project: "/saved/alpha",
   settings: { temperature: 0.5, thinking: true, max_new_tokens: 8192,
-    nonthinking_temperature: 0.2, thinking_temperature: 0.5 },
+    nonthinking_temperature: 0.2, thinking_temperature: 0.5, seed: "11" },
 });
 assert.equal(savedAnswerNumbers.temperature, 0);
 assert.match(byId("model-download-status").textContent, /Saving/);
@@ -167,14 +169,14 @@ onEvent(JSON.stringify({
   event: "answer_settings_saved", request_id: 1,
   project: "/saved/alpha", temperature: 0.5, thinking: true,
   nonthinking_temperature: 0.2, thinking_temperature: 0.5,
-  max_new_tokens: 8192,
+  max_new_tokens: 8192, seed: "11",
 }));
 assert.equal(savedAnswerNumbers.temperature, 0.5);
 assert.equal(calls.length, 2);
 assert.deepEqual(calls[1], {
   request_id: 2, project: "/saved/alpha",
   settings: { temperature: 0.2, thinking: false, max_new_tokens: 2048,
-    nonthinking_temperature: 0.2, thinking_temperature: 0.5 },
+    nonthinking_temperature: 0.2, thinking_temperature: 0.5, seed: "11" },
 });
 
 // A failed second save can report a post-write profile, not old memory.
@@ -183,7 +185,7 @@ onEvent(JSON.stringify({
   project: "/saved/alpha", verified: true,
   message: "Could not finish save", temperature: 0.2,
   nonthinking_temperature: 0.2, thinking_temperature: 0.5,
-  thinking: false, max_new_tokens: 2048,
+  thinking: false, max_new_tokens: 2048, seed: "11",
 }));
 assert.equal(answerSettingsSave.pending, null);
 assert.equal(answerSettingsSave.queued, null);
@@ -211,7 +213,7 @@ assert.match(error.textContent, /Reopen the project/);
 // A different project resets the queue; late acknowledgements are ignored.
 resetAnswerSettings({
   temperature: 0.2, thinking: true, max_new_tokens: 512,
-  nonthinking_temperature: 0.4, thinking_temperature: 0.2,
+  nonthinking_temperature: 0.4, thinking_temperature: 0.2, seed: "11",
 });
 openProjectPath = "/saved/beta";
 byId("temperature").value = "0.3";
@@ -227,7 +229,7 @@ onEvent(JSON.stringify({
   event: "answer_settings_saved", request_id: 4,
   project: "/saved/beta", temperature: 0.3, thinking: true,
   nonthinking_temperature: 0.4, thinking_temperature: 0.3,
-  max_new_tokens: 512,
+  max_new_tokens: 512, seed: "11",
 }));
 assert.equal(savedAnswerNumbers.temperature, 0.3);
 assert.equal(answerSettingsSave.pending, null);
@@ -252,6 +254,8 @@ const form = byId("question-form");
 form.addEventListener = (name, handler) => { questionSubmit = handler; };
 let sent = [];
 const sendQuestion = (ask) => { sent.push(ask); };
+let refused = "";
+const showError = (message) => { refused = message; };
 const returnToAnswer = () => {};
 const renderAttachments = () => {};
 let messageAttachments = [];
@@ -275,7 +279,7 @@ onEvent(JSON.stringify({
   event: "answer_settings_saved", request_id: 1,
   project: "/saved/alpha", temperature: 0.8,
   nonthinking_temperature: 0.2, thinking_temperature: 0.8,
-  max_new_tokens: 8192, thinking: true,
+  max_new_tokens: 8192, thinking: true, seed: "11",
 }));
 submit();
 assert.equal(sent.length, 1);
@@ -283,12 +287,26 @@ assert.deepEqual(sent[0].settings, {
   temperature: 0.8, max_new_tokens: 8192, thinking: true,
   nonthinking_temperature: 0.2, thinking_temperature: 0.8,
 });
+assert.equal(sent[0].seed, "");
 assert.equal(byId("question").value, "");
+
+// A typed seed is checked, sent with one question and then gone.
+byId("question").value = "Once more";
+byId("effort-seed").value = "9223372036854775808";
+submit();
+assert.equal(sent.length, 1);
+assert.match(refused, /whole number from 0 to 9223372036854775807/);
+byId("effort-seed").value = " 9223372036854775807 ";
+submit();
+assert.equal(sent.length, 2);
+assert.equal(sent[1].seed, "9223372036854775807");
+assert.equal("seed" in sent[1].settings, false);
+assert.equal(byId("effort-seed").value, "");
 
 byId("question").value = "Another question";
 answerSettingsSave.uncertain = true;
 submit();
-assert.equal(sent.length, 1);
+assert.equal(sent.length, 2);
 assert.equal(byId("question").value, "Another question");
 console.log("answer submit gating passed");
 """
@@ -314,8 +332,10 @@ answerSettingsSave.pending = {
 sendQuestion({
   question: "Use this source", attachments: ["/tmp/a.txt"],
   files: [], leftOut: [], effort: "{}", settings: confirmedAnswerSettings(),
+  seed: "77",
 });
 assert.equal(byId("question").value, "Use this source");
+assert.equal(byId("effort-seed").value, "77");
 assert.deepEqual(messageAttachments, ["/tmp/a.txt"]);
 assert.match(error.textContent, /Confirm answer settings/);
 console.log("attached answer preserved");

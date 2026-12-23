@@ -61,6 +61,7 @@ def _profile() -> SimpleNamespace:
         thinking_temperature=1.0,
         max_new_tokens=128,
         block_unrequested_cjk=True,
+        seed=None,
         extensions=(".py",),
         max_file_bytes=10000,
         target_tokens=100,
@@ -156,6 +157,8 @@ def _session(root: Path | None = None) -> rag.RAGSession:
 
     session.chat_session.generate.side_effect = generate
     session.chat_session.temperature = 0.2
+    session.chat_session.sampled_calls = 0
+    session.chat_session.saved_seed.return_value = None
     session.chat_session.thinking = False
     session.chat_session.max_new_tokens = 128
     type(session.chat_session).project_generation_settings = PropertyMock(
@@ -184,6 +187,7 @@ def _session(root: Path | None = None) -> rag.RAGSession:
     session.source_changes = {}
     session.turns = []
     session._checkpoint_id = None
+    session._chat_number = None
     session._closed = False
     return session
 

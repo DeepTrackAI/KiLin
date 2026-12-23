@@ -183,7 +183,9 @@ whole values. Reaffirming a displayed value is indistinguishable from leaving
 it unchanged. If the comparison baseline is unavailable, explicit settings
 are recorded as null rather than guessed. The original request is preserved
 regardless of provenance; this classification does not change the settings
-applied during ordinary creation.
+applied during ordinary creation. `project_seed` is the seed that the new
+project got, whether it was typed or drawn; only a typed one is also an
+explicit setting.
 
 `gui.project.open` spans identify creation, resumption, or an internal reopen
 with the selected conversation ID. `gui.project.configuration.effective`
@@ -351,14 +353,17 @@ titles are separate diagnostics, not explicit rename requests.
 
 Each `gui.question.request` span in the conversation trace retains the
 question passed to the backend, the title question, requested retrieval
-count, generation settings, effort selectors, and active conversation ID.
+count, generation settings, effort selectors, a `seed` that was set for this
+question (else null), and active conversation ID.
 The GUI's full-form generation settings are compared with the saved profile
 before applying the request. Reaffirming an unchanged value is not separately
 observable. Partial/direct requests are explicit. The resolved selection is
 recorded in `gui.question.settings.resolved`. The core turn is correlated to
 the request by its parent span. `state.checkpoint.committed` and
 `gui.question.saved` identify the persisted turn UUID and checkpoint, so the
-original request is not confused with a branch's inherited turn. Settings
+original request is not confused with a branch's inherited turn. The latter
+also contains the `seed` that the turn was answered with, whatever chose it.
+Settings
 changes performed while answering are part of that question operation, not
 additional user commands. Direct RAG calls retain their own core turn input
 and checkpoint diagnostics, but are not GUI command recordings.

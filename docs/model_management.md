@@ -231,7 +231,7 @@ constraints (for example, a known MLX vocabulary size bounds top-k).
 | `presence_context_size` | `20` | Unsupported | Positive integer, recent tokens considered for the presence penalty. |
 | `frequency_penalty` | `0.0` | Unsupported | Finite signed additive penalty per token occurrence in the context. |
 | `frequency_context_size` | `20` | Unsupported | Positive integer, recent tokens considered for the frequency penalty. |
-| `seed` | `None` | `None` | Optional nonnegative integer up to 2^63 - 1; None uses ordinary backend randomness. |
+| `seed` | `None` | `None` | Optional nonnegative integer up to 2^63 - 1; None uses ordinary backend randomness. The turns of a project always supply one: see [Seeds of projects and turns](#seeds-of-projects-and-turns). |
 
 These are native controls, not a guarantee of identical distributions across
 backends. In particular, filter order and penalty history differ. The MLX
@@ -312,6 +312,59 @@ Shared LLM use is sequential. Overlapping generation calls are rejected rather
 than promising thread-safe tokenizer, detokenizer, backend, or RNG behavior.
 Closing the LLM releases its runtime references and requests backend cleanup;
 it does not close caller-owned trace sinks or delete cached model files.
+
+### Seeds of projects and turns
+
+Above temperature zero, the backend draws each token at random. In a project,
+the seed of this drawing is never left to chance: every turn has one seed, and
+it decides every random choice of the turn. It is saved with the answer as
+`parameters.seed`. Asking the same question again with that seed repeats the
+answer, as long as the model reads the same: the chat before the question, the
+sources and the settings must not have changed. Where the
+[conversation memory](conversation_memory.md) is on, it must not have changed
+either. It also finds later messages and those of other chats, so the same
+question can get another answer some time later.
+
+The seed of a turn is the first of these that exists:
+
+1. **Set for the turn:** `RAGSession.ask(..., seed=...)`, or **Seed, next
+   question** in the menu of the question box. It counts for that question
+   only. A replay hands over the seed that was saved with the original answer.
+2. **Set for the model:** `seed` in the project's
+   [model settings](#model-profiles-and-project-overrides), for the thinking
+   mode of the answer. Every turn then starts from the same seed.
+3. **Calculated:** the first 32 bits of the SHA-256 hash of
+   `project seed/chat number/turn number`, such as `42/1/1`. Every project gets
+   a random [seed of its own](project_workspaces.md#the-projects-seed) when it
+   is created, and every chat a
+   [number](conversation_ownership.md#registration-fields). The turn number is
+   the position of the question in the chat, from 1. File names, times and
+   random identifiers have no part in it.
+4. **Drawn at random:** only in a project from an earlier version that was not
+   given a seed. The desktop app gives it one with its next question.
+
+It is settled once, after the question was routed, and `turn.seed.resolved`
+records it with its origin. After that only the seed itself counts, whatever
+it came from.
+
+A turn can sample several calls, for example in a tool. The first one uses the
+turn's seed and each further one the next number; the same seed for all of
+them would make their choices alike. `parameters.sampled_calls` is their
+number. Calls at temperature zero (routing, checks, most tool calls that read
+documents) use no seed and are not counted. A call that brings its own `seed`
+keeps it.
+
+A stopped or failed question saves no turn. Asked again, it is still the same
+turn of the chat and gets the same seed. In the app, a seed that was typed for
+it returns to its field together with the question.
+
+The answer's details in the app show the seed only if it had an effect. Seeds
+that KíLín draws or calculates have at most ten digits; every value up to
+2^63 - 1 can be set.
+
+A seed is no guarantee across devices, versions of the backend or revisions of
+the model: the same seed selects the same random numbers, but the
+probabilities they are applied to can differ slightly.
 
 ## Chat generation lifecycle
 
@@ -602,7 +655,9 @@ Project `profile.ini` stores `temperature` for nonthinking answers and
 `thinking_temperature` for thinking answers. Both use the standard 0–2
 scale and currently map identically to native temperatures. Thinking
 starts off, thinking temperature starts at 1.0, and the shared output
-allowance defaults to Auto. Historical turns never replace current project
+allowance defaults to Auto. The project's `seed` is not a sampling setting of
+the calls itself; [the seeds of the turns](#seeds-of-projects-and-turns) are
+calculated from it. Historical turns never replace current project
 preferences on reopen. A fixed-mode model selects its supported mode;
 unknown capability uses the requested preference.
 

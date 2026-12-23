@@ -33,6 +33,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_paths.py`](../kilin/_paths.py) | Check the relative paths stored in manifests, workspace records, tool resources and traces. | [Source pipeline](source_pipeline.md) | [Path tests](../tests/kilin/test__paths.py) |
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
 | [`kilin/_latex_sources.py`](../kilin/_latex_sources.py) | Extract literal LaTeX bibliography names and resolve selected paths. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
+| [`kilin/_seeds.py`](../kilin/_seeds.py) | Draw, read and calculate the seeds of projects and turns. | [Model management](model_management.md#seeds-of-projects-and-turns) | [Seed tests](../tests/kilin/test__seeds.py) |
 | [`kilin/_source_access.py`](../kilin/_source_access.py) | Resolve authorized source files within a project workspace. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_tool_sources.py`](../kilin/_tool_sources.py) | Bind tool source services to a captured generation. | [Plugin API](PLUGIN_API.md) | [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_source_discovery.py`](../kilin/_source_discovery.py) | Reconcile deterministic relationships under accepted project settings. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
@@ -305,7 +306,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
 | GUI architecture | 14 |
-| Model management | 20 |
+| Model management | 21 |
 | Per-tool README | 60 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
@@ -320,7 +321,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 272.**
+**Total production Python modules: 273.**
 
 ## Non-Python resources and UI assets
 

@@ -368,6 +368,10 @@ Core-created projects do not need GUI-specific settings sections. Existing
 optional GUI settings and router initialization retain their own current
 contracts.
 
+`[generation] seed` is optional: new projects always have
+[a seed](project_workspaces.md#the-projects-seed), and projects from earlier
+versions open without one.
+
 ### PDF extraction policy
 
 New profiles record `[pdf] ocr_mode = auto`. Existing profiles without this
@@ -601,6 +605,9 @@ higher temperatures allow more variety in writing and ideation. The global
 `PROJECT_PROFILE` settings remain fallbacks for custom types that omit
 these fields. They do not override the explicit bundled type settings.
 
+A project type cannot set a [seed](project_workspaces.md#the-projects-seed):
+each new project draws its own.
+
 These settings initialize `profile.ini` only when creating a project.
 Explicit creation settings override them. Once saved, a project's own
 profile is authoritative; reopening it never re-applies project-type
@@ -833,7 +840,8 @@ duplicate or unexpected entries fail validation. See
 ## Configuration changes and reproducibility
 
 A reproducible session report needs at least project type, saved profile
-(including backend/model IDs, chunk/search values and allow-download flag),
+(including backend/model IDs, chunk/search values, seed and allow-download
+flag), the seeds that were set for single questions,
 selected source snapshot, loaded model revision/identity, query format,
 actual retrieval query and optional trace configuration. An ID in a default
 JSON is not proof that a particular model revision ran.

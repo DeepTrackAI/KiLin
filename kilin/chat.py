@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Final, Literal, TypeAlias
 
 from kilin._model_completion import require_complete_reply
+from kilin._seeds import MAX_SEED
 from kilin.llm import GenerationResult, GenerationSettings, LLM
 from kilin.llm._core import _CompactContextPreflight
 from kilin.llm._preferences import read_llm_overrides, resolve_overrides
@@ -99,6 +100,8 @@ class ChatSession:
         Generated tokens counted for this wrapper, including partial streams.
     stop_requested: Callable[[], bool] | None
         Default cancellation predicate, copied into each call context.
+    sampled_calls: int
+        Calls of the current or last turn that were sampled with its seed.
 
     Notes
     -----
@@ -160,6 +163,9 @@ class ChatSession:
         self._project_root: Path | None = None
         self._mode_temperatures: tuple[float, float] | None = None
         self._mode_temperature_sources = ("project", "project")
+        self._turn_seed: int | None = None
+        self._turn_seed_source = "turn"
+        self._sampled_calls = 0
 
     @property
     def settings(self) -> GenerationSettings:
@@ -396,6 +402,70 @@ class ChatSession:
                 data={"sources": source_map, "changed": sorted(changes)},
                 turn_id=trace_turn_id,
             )
+
+    @property
+    def sampled_calls(self) -> int:
+        """Number of the turn's calls that were sampled with its seed."""
+
+        return self._sampled_calls
+
+    def start_turn(
+        self, seed: int | None, *, source: str = "turn",
+    ) -> None:
+        """Set the seed from which the next calls count on.
+
+        The first sampled call takes the seed itself and each further one the
+        next number. With the same seed for all of them, the many small
+        decisions of one turn would tend to come out alike.
+
+        Parameters
+        ----------
+        seed: int | None
+            Seed of the turn. None ends it: later calls keep the randomness
+            of the backend, or the seed that is set for the model.
+        source: str, optional
+            Recorded origin of the seed in these calls. Defaults to
+            ``"turn"``.
+
+        Notes
+        -----
+        A call at temperature zero needs no seed and does not count, and a
+        call that brings its own seed keeps it.
+
+        """
+
+        self._turn_seed = seed
+        self._turn_seed_source = source
+        if seed is not None:
+            self._sampled_calls = 0
+
+    def saved_seed(self, thinking: bool | None = None) -> int | None:
+        """Return the seed that the project sets for the loaded model.
+
+        Parameters
+        ----------
+        thinking: bool | None, optional
+            Thinking request of the calls. None reads the settings of the
+            conversation's own request. Defaults to None.
+
+        Returns
+        -------
+        int | None
+            Seed from the project's settings for this model and mode, or None
+            without one or outside a project.
+
+        """
+
+        if self._project_root is None:
+            return None
+        mode = self.llm.sampling_mode(
+            self.llm.signature,
+            self.thinking if thinking is None else thinking,
+        )
+        saved, _ = resolve_overrides(read_llm_overrides(
+            self._project_root, self.model_id, self.backend, mode,
+        ), self.backend)
+        return saved.get("seed")
 
     def _preflight_compact_context(
         self,
@@ -780,6 +850,16 @@ class ChatSession:
             explicit = {**normalize(advanced, self.backend), **language}
             settings = settings.updated(explicit)
             sources.update({key: "call" for key in explicit})
+        if (
+            self._turn_seed is not None and settings.temperature > 0
+            and sources.get("seed") != "call"
+        ):
+            settings = settings.updated({
+                "seed": (self._turn_seed + self._sampled_calls)
+                % (MAX_SEED + 1),
+            })
+            sources["seed"] = self._turn_seed_source
+            self._sampled_calls += 1
         stop = (
             self.stop_requested if stop_requested is _UNSET else stop_requested
         )

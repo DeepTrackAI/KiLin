@@ -91,6 +91,8 @@ def _chat_model(llm, **kwargs):
     model.input_token_total = 0
     model.output_token_total = 0
     model.last_finish_reason = None
+    model.saved_seed.return_value = None
+    model.sampled_calls = 0
 
     def configure(values, **kwargs):
         for key, value in values.items():

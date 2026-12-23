@@ -120,7 +120,7 @@ from __future__ import annotations
 
 from configparser import ConfigParser
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from io import StringIO
 import json
 from math import isfinite
@@ -140,6 +140,7 @@ from kilin._project_creation import (
     claim_workspace,
     destination_path,
 )
+from kilin._seeds import new_seed, parse_seed
 from kilin.defaults import (
     load_defaults_section,
     require_default_bool,
@@ -295,6 +296,7 @@ temperature = {temperature}
 thinking_temperature = {thinking_temperature}
 max_new_tokens = {max_new_tokens}
 block_unrequested_cjk = {block_unrequested_cjk}
+seed = none
 """
 
 _EDITABLE_SETTINGS = {
@@ -317,6 +319,7 @@ _EDITABLE_SETTINGS = {
     "thinking_temperature": "generation",
     "max_new_tokens": "generation",
     "block_unrequested_cjk": "generation",
+    "seed": "generation",
 }
 
 
@@ -496,7 +499,9 @@ def configure_project(
     publishes pending diagnostics after the configuration observations. A
     trace error after writing does not roll back the file. This updates
     configuration only; it does not reconfigure a loaded RAGSession or
-    rebuild indexes in place.
+    rebuild indexes in place. An empty ``seed`` draws a new one, because a
+    project always has a seed. Later turns use it; saved answers keep the
+    seed they were made with.
 
     """
 
@@ -525,6 +530,8 @@ def configure_project(
             parser.add_section(section)
         parser.set(section, option, str(value))
     updated = _read_profile(parser)
+    if "seed" in settings and updated.seed is None:
+        parser.set("generation", "seed", str(new_seed()))
     if "ocr_mode" in settings or "extensions" in settings:
         _validate_pdf_policy(updated)
     path = project.root / "profile.ini"
@@ -658,6 +665,10 @@ class ProjectProfile:
         script tokens on a best-effort basis, using original user text for
         permission. Required in every saved profile; the packaged default
         is used only when creating a new project.
+    seed: int | None
+        Seed from which the seeds of the project's turns are calculated.
+        Every new project gets one. None is a default profile, or a project
+        from before projects had a seed.
 
     Methods
     -------
@@ -699,6 +710,7 @@ class ProjectProfile:
     block_unrequested_cjk: bool
     thinking_temperature: float
     ocr_mode: OcrMode = "auto"
+    seed: int | None = None
 
     def __post_init__(self) -> None:
         """Validate the source name and PDF policy on direct construction.
@@ -1048,6 +1060,11 @@ def _prepared_profile(
     tuple[str, ProjectProfile, ProjectCreationProvenance]
         Final profile text, parsed settings, and captured creation identity.
 
+    Notes
+    -----
+    A project that is not given a seed gets a random one, whatever way it is
+    created, so that its answers can be repeated.
+
     """
 
     extensions = ", ".join(load_project_types()[type_id].extensions)
@@ -1064,6 +1081,9 @@ def _prepared_profile(
                 value = ", ".join(value)
             parser.set(section, option, str(value))
     profile = _read_profile(parser)
+    if profile.seed is None:
+        profile = replace(profile, seed=new_seed())
+        parser.set("generation", "seed", str(profile.seed))
     _validate_pdf_policy(profile)
     provenance = _creation_provenance(type_id)
     parser["metadata"] = {
@@ -1965,6 +1985,11 @@ def _read_profile(
     if ocr_mode not in OCR_MODES:
         raise ValueError("pdf.ocr_mode must be off, auto, or force.")
 
+    try:
+        seed = parse_seed(parser.get("generation", "seed", fallback=None))
+    except ValueError as error:
+        raise ValueError(f"generation.seed is invalid. {error}") from error
+
     return ProjectProfile(
         ocr_mode=cast(OcrMode, ocr_mode),
         type_id=type_id,
@@ -2004,6 +2029,7 @@ def _read_profile(
         block_unrequested_cjk=_boolean(
             parser, "generation", "block_unrequested_cjk",
         ),
+        seed=seed,
     )
 
 

@@ -566,6 +566,7 @@ class _Conversation:
     parent: str | None = None
     origin_count: int | None = None
     origin_checkpoint: str | None = None
+    number: int | None = None
     turns: list[str] = field(default_factory=list)
     checkpoint: str | None = None
     deleted: bool = False
@@ -619,8 +620,12 @@ class _ConversationHistory:
                  "Unexpected conversation parent.")
         count = data.get("origin_turn_count")
         origin = data.get("origin_checkpoint_id")
+        number = data.get("number")
+        _require(number is None or type(number) is int and number > max(
+            (item.number or 0 for item in self.conversations.values()),
+            default=0), "Conversation number was given before.")
         item = _Conversation(path, _text(data.get("name")), parent,
-                             count, origin)
+                             count, origin, number)
         if parent is not None:
             ancestor = self._known(parent)
             _require(type(count) is int and 0 <= count <= len(ancestor.turns)
@@ -668,7 +673,8 @@ class _ConversationHistory:
                  item.name and data.get("parent_conversation_id") ==
                  item.parent and data.get("origin_turn_count") ==
                  item.origin_count and data.get("origin_checkpoint_id") ==
-                 item.origin_checkpoint, "Conversation metadata disagrees "
+                 item.origin_checkpoint and data.get("number") ==
+                 item.number, "Conversation metadata disagrees "
                  "with recorded history.")
 
     def consume(self, op: TimelineOperation) -> None:
@@ -944,6 +950,9 @@ class _ConversationHistory:
         stored = [turn for turn in self.recording.states[start.path]["turns"]
                   if turn["conversation_turn_uuid"] == uid]
         _require(len(stored) == 1, "Missing committed question state.")
+        _require(saved.details.get("seed") ==
+                 stored[0]["parameters"].get("seed"),
+                 "Recorded seed differs from the saved turn.")
         _question_completion(op, core, committed, stored[0]["parameters"])
         self.questions[uid] = question
         self.checkpoints.add(checkpoint)
@@ -1025,7 +1034,8 @@ class _ConversationHistory:
                          and item.origin_count == state.get(
                              "origin_turn_count")
                          and item.origin_checkpoint ==
-                         state.get("origin_checkpoint_id"),
+                         state.get("origin_checkpoint_id")
+                         and item.number == state.get("number"),
                          "Final conversation metadata differs from history.")
                 turns = state.get("turns", [])
                 _require([t["conversation_turn_uuid"] for t in turns] ==
@@ -1325,7 +1335,7 @@ def _operation_checks(op: TimelineOperation) -> None:
             changes = event.details.get("requested_settings")
             _require(isinstance(changes, dict) and set(changes) <= {
                 "temperature", "thinking_temperature", "thinking",
-                "max_new_tokens"},
+                "max_new_tokens", "seed"},
                 "Unsupported configuration change inside question.")
 
 
@@ -1523,6 +1533,10 @@ def _configuration_checks(recording: Recording,
                 and not parser.has_option("pdf", "ocr_mode")
                 and observed.get("ocr_mode") == "auto"):
             observed.pop("ocr_mode")
+        # The same for recordings from before projects had a seed.
+        if (profile is not None and "seed" not in profile
+                and observed.get("seed") is None):
+            observed.pop("seed")
         _require(profile is not None and observed == profile,
                  "Saved profile differs from the last recorded profile.")
         # Explicit behavior changes are not supported during reference

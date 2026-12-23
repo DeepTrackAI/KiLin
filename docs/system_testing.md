@@ -136,6 +136,12 @@ must agree with the recorded profile. No historical configuration is
 rewritten; new replays use the current creation defaults and report
 configuration differences normally.
 
+The [seed](model_management.md#seeds-of-projects-and-turns) recorded with every
+question must be the one that was saved with its answer, and every conversation
+must have the number that it was created with. Recordings from before projects
+had a seed and conversations a number contain neither; they stay valid, and
+nothing is added to them.
+
 A `save_llm_settings` operation is reconstructed from the existing
 `project.llm_settings.changed` event after an atomic replacement of one
 model/backend/mode's sparse override record. The before/after records must
@@ -333,6 +339,13 @@ requests for unretained external inputs can be omitted with an explicit
 reported difference. A source command with no identifiable retained input
 cannot be reproduced and is rejected. Do not include irrelevant, unretained
 sources in reference commands.
+
+Every question gets the seed that was saved with the original answer, whatever
+chose it then, and the replayed project gets the seed of the original one. A
+replay in the same environment therefore repeats sampled answers too, as long
+as the program sends the same prompts. A reference from before seeds has
+nothing to hand over: its questions get calculated seeds, and its sampled
+answers cannot be repeated.
 
 Every question is executed in the mapped conversation with its recorded
 inputs. New conversation and turn IDs are allocated normally; branch
@@ -635,6 +648,11 @@ it does not reconstruct arbitrary Python-only sampling overrides or historical
 native RNG states. Recorded project-local advanced override changes can be
 replayed through the supported project settings commands described above.
 A matching seed is not a guarantee of identical generated output.
+
+Each question lists the seed of both answers. A seed that only the replayed
+call has is not reported as a changed setting: the reference is from before
+turns had one. Its conditional category remains `nonzero_temperature`, and its
+output is no evidence of a changed program.
 
 ## Limits and ownership
 

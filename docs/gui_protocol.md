@@ -132,7 +132,7 @@ paths and source paths remain subject to downstream core validation.
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
-| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None` |
+| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. |
 | `cancel_answer` | None | **Special:** applied by the input thread as soon as it arrives, so it stops a running `ask` at the model's next token; ends a wait for a tool plan or option; otherwise ignored |
 | `new_conversation` | None | Create an empty conversation or reuse an unused empty one |
 | `branch_conversation` | None | Create a branch of the active conversation; optional `turn_count` keeps only its first turns (default: all) |
@@ -149,7 +149,7 @@ paths and source paths remain subject to downstream core validation.
 | `apply_indexing` | `settings` | Atomically save validated indexing settings, reopen the project and revalidate its index; send `indexing_applied` with the `profile` only after reopening succeeds |
 | `save_source_cards` | `settings` | Save project-wide source-card policy and both backend generation models, then reconcile derived cards only; send `source_cards_applied` with resolved settings and outcome counts |
 | `regenerate_source_cards` | None | Confirmed user action regenerating derived cards without rescanning chunks or rebuilding ordinary retrieval indexes; send `source_cards_regenerated` with counts |
-| `save_answer_settings` | `settings` | The dispatcher forwards `None` when omitted; the handler requires an object and an open project. Accepted updates are `temperature` (active standard value), `nonthinking_temperature`, `thinking_temperature`, `thinking`, and `max_new_tokens`; other keys are ignored. Complete snapshots must agree with the selected mode. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
+| `save_answer_settings` | `settings` | The dispatcher forwards `None` when omitted; the handler requires an object and an open project. Accepted updates are `temperature` (active standard value), `nonthinking_temperature`, `thinking_temperature`, `thinking`, `max_new_tokens`, and `seed` (decimal digits; an empty one draws a new random seed); other keys are ignored. Complete snapshots must agree with the selected mode. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
 | `settings_info` | None | Fetch descriptive core and registered tool metadata without opening a project; returns `settings_info` or `settings_info_failed` |
 | `source_organization` | `request` | Inspect, preview, apply, initialize or reconcile accepted source organization; correlated `source_organization` reply; see [semantic source commands](#semantic-source-commands) |
 | `project_behavior` | None | Read project-wide, capability and intent editors, defaults, identity and revision |
@@ -362,7 +362,7 @@ correlated failure emits `answer_settings_failed` with the same identity,
 `message`, and `verified`: if true, the engine successfully reread
 `profile.ini` and reconfigured the live chat, and returns its authoritative
 `temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`,
-and `max_new_tokens`. The inactive temperature is retained on every save. If false, the page discards
+`max_new_tokens`, and `seed`. The inactive temperature is retained on every save. If false, the page discards
 pending edits and requires reopening the project before answering. The GUI
 ignores stale acknowledgements and discards queued edits after any failure.
 Uncorrelated callers receive the generic `error` event on failure. An
@@ -701,7 +701,7 @@ can accompany an event.
 | Setup | `readiness` (`backend`, `ready`, `environment_ready`, `unavailable_reason` (empty unless the selected backend is unsupported), `required_models`, `cached_models`, `missing_models`, `replacements`, `can_use_installed`, `install_command`, `install_commands` (backend-to-command map), `projects_folder`, `folder_confirmed`, `terms`, `terms_version`, `terms_accepted`, `copyright` (the Settings copyright line, built from the package authors)); `installed_models_used` (`replacements`, updated model settings); `backend_preference_saved`, `backend_preference_failed` (Qt events: saved `backend` or failed `backend` and `message`); `terms_acceptance_saved` (`version`); `terms_acceptance_failed` (`version`, `reason`, `message`, and `current_version` for outdated terms) |
 | Installation | `installation_started` (`total`, `backend`, `models`: the missing models in download order); `installation_progress` (`index`, `total`, `model_id`, progress details); `installation_model_complete` (`model_id`, elapsed times); `installation_complete` (`elapsed_seconds`) |
 | Projects folder (Qt) | `projects_folder` (`folder`: effective folder, `standard`: default without a saved choice, `saved`: saved choice or empty string, `missing`: whether a saved folder is unavailable); `projects_folder_cancelled` (native Browse dialog dismissed); `projects_folder_failed` (`message`: unable to save the chosen folder) |
-| Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `model_generation_settings` (correlated preview, saved state and snapshot or error); `indexing_applied` (`profile` after successful reopening and index revalidation); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`, `max_new_tokens`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (`behavior` containing validated editors, defaults, identity and revision; correlated save status or error); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
+| Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `model_generation_settings` (correlated preview, saved state and snapshot or error); `indexing_applied` (`profile` after successful reopening and index revalidation); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`, `max_new_tokens`, `seed`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (`behavior` containing validated editors, defaults, identity and revision; correlated save status or error); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
 | Plugins | `plugins` (`request_id`, `operation`, optional `error`, `validation`, `change`, `canceled`, `inventory` with installed, runtime and pending records) |
 | Versions | `versions` (`request_id`, `project`, `creation_provenance`, `inventory` or `error`) |
 | Semantic source organization | `source_organization` (correlated operation, inspection, preview or mutation outcome); `source_organization_lifecycle` (project, operation, reconciliation outcome and pending roles) |
@@ -743,6 +743,14 @@ boolean separate from the configured and effective thinking requests.
 The frontend displays the summary
 unchanged; if that field is absent, it reconstructs the line from available
 saved parameters.
+
+Seeds travel as text of decimal digits in both directions, because JavaScript
+rounds whole numbers above 2^53. In events they are `settings.profile.seed`,
+`answer_settings_saved.seed`, `answer_settings_failed.seed` and the `seed` of
+each turn object. The latter is null if the
+[seed](model_management.md#seeds-of-projects-and-turns) had no effect on the
+answer; `parameters.seed` is always there, but the page must not display that
+number.
 
 The browser calls the Qt slot `previewReference(conversation_id,
 turn_uuid, turn_index, citation, request_id)`, using the actual saved citation

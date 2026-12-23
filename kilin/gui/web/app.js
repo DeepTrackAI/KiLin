@@ -88,7 +88,7 @@ let answerSettingsEdited = false;
 // The last engine-confirmed answer settings; the UI may show newer edits.
 let savedAnswerNumbers = {
   temperature: 0, nonthinking_temperature: 0, thinking_temperature: 1,
-  max_new_tokens: null,
+  max_new_tokens: null, seed: "",
 };
 let savedAnswerThinking = false;
 let savedLLMOverrides = {};
@@ -202,6 +202,8 @@ let attachedAsk = null;
 // The question being answered, put back in the message box if the answer
 // fails or is stopped.
 let unansweredQuestion = "";
+// The seed typed for it, which returns to its field with the question.
+let unansweredSeed = "";
 // Set while Qt restarts the engine to use another projects folder.
 let switchingProjectsFolder = false;
 let currentTurnCount = 0;
@@ -3386,6 +3388,7 @@ function showSettings(data) {
       thinking_temperature: profile.thinking_temperature,
       thinking: profile.thinking,
       max_new_tokens: profile.max_new_tokens,
+      seed: profile.seed,
     });
   }
   showModelFields();
@@ -3668,7 +3671,31 @@ function sameAnswerSettings(left, right) {
     && left.nonthinking_temperature === right.nonthinking_temperature
     && left.thinking_temperature === right.thinking_temperature
     && left.thinking === right.thinking
-    && left.max_new_tokens === right.max_new_tokens;
+    && left.max_new_tokens === right.max_new_tokens
+    && left.seed === right.seed;
+}
+
+/**
+ * Explain why a typed seed is refused.
+ *
+ * Seeds stay text in the page: JavaScript rounds numbers of this size.
+ *
+ * @param seed Trimmed content of a seed field.
+ * @returns The problem, or "" for a valid seed and for an empty field.
+ */
+function seedProblem(seed) {
+  return !seed || (/^[0-9]{1,19}$/.test(seed) && BigInt(seed) < 2n ** 63n) ? ""
+    : "Choose a whole number from 0 to 9223372036854775807 as the seed, or leave it blank.";
+}
+
+/**
+ * Put a seed into the question box's menu, for the next question only.
+ *
+ * @param seed Digits of the seed, or "" for an automatic one.
+ */
+function setQuestionSeed(seed) {
+  byId("effort-seed").value = seed || "";
+  renderEffortPicker();
 }
 
 /**
@@ -3679,6 +3706,9 @@ function displayAnswerSettings(settings) {
   byId("temperature").value = settings.temperature;
   byId("max-new-tokens").value = settings.max_new_tokens ?? "";
   if (byId("effort-max-new-tokens")) byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
+  byId("project-seed").value = settings.seed ?? "";
+  // A new project draws its own seed, so there is none to replace yet.
+  byId("new-project-seed").classList.toggle("hidden", !ready);
   byId("thinking").checked = settings.thinking;
   renderEffortPicker();
 }
@@ -3693,6 +3723,7 @@ function resetAnswerSettings(settings) {
     nonthinking_temperature: settings.nonthinking_temperature,
     thinking_temperature: settings.thinking_temperature,
     max_new_tokens: settings.max_new_tokens ?? null,
+    seed: settings.seed ?? "",
   };
   savedAnswerThinking = settings.thinking;
   answerSettingsSave.pending = null;
@@ -3763,6 +3794,7 @@ function answerSettingsSaved(data) {
     nonthinking_temperature: data.nonthinking_temperature,
     thinking_temperature: data.thinking_temperature,
     max_new_tokens: data.max_new_tokens ?? null,
+    seed: data.seed ?? "",
   };
   savedAnswerThinking = data.thinking;
   const queued = answerSettingsSave.queued;
@@ -3797,6 +3829,7 @@ function answerSettingsFailed(data) {
       nonthinking_temperature: data.nonthinking_temperature,
       thinking_temperature: data.thinking_temperature,
       max_new_tokens: data.max_new_tokens ?? null,
+      seed: data.seed ?? "",
     };
     savedAnswerThinking = data.thinking;
   }
@@ -3823,17 +3856,19 @@ function saveAnswerNumbers(event) {
   const temperature = Number(byId("temperature").value);
   const tokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = tokens ? Number(tokens) : null;
+  // An empty seed asks the engine for a new random one.
+  const seed = byId("project-seed").value.trim();
   const invalid = !byId("temperature").value.trim() || !Number.isFinite(temperature) || (temperature < 0 || temperature > 2)
     ? "Choose a temperature between zero and two."
     : tokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)
       ? "Choose a positive answer-token limit or leave it blank."
-      : "";
+      : seedProblem(seed);
   const last = answerSettingsSave.queued
     || answerSettingsSave.pending?.settings
     || confirmedAnswerSettings();
   const thinking = byId("thinking").checked;
   const snapshot = {
-    ...last, temperature, max_new_tokens: maxNewTokens, thinking,
+    ...last, temperature, max_new_tokens: maxNewTokens, thinking, seed,
     [thinking ? "thinking_temperature" : "nonthinking_temperature"]: temperature,
   };
   if (!ready) {
@@ -3851,6 +3886,7 @@ function saveAnswerNumbers(event) {
     byId("temperature").value = last.temperature;
     byId("effort-temperature").value = last.temperature;
     byId("max-new-tokens").value = last.max_new_tokens ?? "";
+    byId("project-seed").value = last.seed;
     return;
   }
   queueAnswerSettings({ ...snapshot });
@@ -3863,8 +3899,9 @@ function saveAnswerNumbers(event) {
  * with them; later changes are saved when a question is asked.
  *
  * @returns ``thinking``, plus ``temperature`` and ``max_new_tokens`` when
- *   valid ("none" for a blank token limit); invalid values are left out so
- *   the project keeps its defaults.
+ *   valid ("none" for a blank token limit), and a typed ``seed``; invalid
+ *   values are left out so the project keeps its defaults. Without a seed
+ *   the project draws one.
  */
 function newProjectAnswerSettings() {
   const settings = {
@@ -3880,6 +3917,8 @@ function newProjectAnswerSettings() {
   const tokens = byId("max-new-tokens").value.trim();
   if (!tokens) settings.max_new_tokens = "none";
   else if (Number.isInteger(Number(tokens)) && Number(tokens) > 0) settings.max_new_tokens = Number(tokens);
+  const seed = byId("project-seed").value.trim();
+  if (seed && !seedProblem(seed)) settings.seed = seed;
   return settings;
 }
 
@@ -4399,8 +4438,13 @@ async function openWorkspaceFile(path) {
  */
 function restoreUnansweredQuestion() {
   const question = unansweredQuestion;
+  const seed = unansweredSeed;
   unansweredQuestion = "";
-  if (question && !byId("question").value.trim()) setQuestionDraft(question);
+  unansweredSeed = "";
+  if (question && !byId("question").value.trim()) {
+    setQuestionDraft(question);
+    if (seed) setQuestionSeed(seed);
+  }
 }
 
 /**
@@ -4865,7 +4909,7 @@ function setBusy(value, message = "") {
   const answering = value && ready && activity.classList.contains("answer-progress");
   byId("question-form").classList.toggle("composer-disabled", value && !answering);
   byId("question-form").setAttribute("aria-busy", String(value));
-  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature", "effort-max-new-tokens"]) {
+  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature", "effort-max-new-tokens", "effort-seed"]) {
     byId(id).disabled = value || !ready
       || (id === "effort-temperature" && byId(id).dataset.nativeOverride === "true");
   }
@@ -7034,10 +7078,11 @@ function renderEffortPicker() {
       point.classList.toggle("selected", pointIndex === index);
     });
   }
+  const seed = byId("effort-seed").value.trim();
   byId("effort-button").textContent =
-    `${levels[selectedModelLevel].name} · ${depth[selectedDepthStep]}`;
+    `${levels[selectedModelLevel].name} · ${depth[selectedDepthStep]}${seed ? " · seed" : ""}`;
   byId("effort-button").title =
-    `${levels[selectedModelLevel].name}: ${levels[selectedModelLevel].model.split("/").pop()} · search depth ${depth[selectedDepthStep]} passages`;
+    `${levels[selectedModelLevel].name}: ${levels[selectedModelLevel].model.split("/").pop()} · search depth ${depth[selectedDepthStep]} passages${seed ? ` · seed ${seed} for the next question` : ""}`;
 }
 
 /**
@@ -7203,7 +7248,7 @@ function renderTimeline(record, turn) {
   const tokens = usageSum(usage);
   const applied = turn.parameters?.generation_applied;
   const hasApplied = applied && typeof applied === "object" && !Array.isArray(applied);
-  if (!record && !tokens && !hasApplied) return null;
+  if (!record && !tokens && !hasApplied && !turn.seed) return null;
   const details = document.createElement("details");
   details.className = "answer-duration";
   const summary = document.createElement("summary");
@@ -7260,6 +7305,16 @@ function renderTimeline(record, turn) {
       list.append(modelRow);
     }
   }
+  // Only a seed that had an effect is sent to the page.
+  if (turn.seed) {
+    const row = document.createElement("li");
+    row.className = "timeline-seed";
+    const label = document.createElement("span");
+    label.textContent = `Seed: ${turn.seed}`;
+    label.title = "The same question with this seed gives the same answer, as long as the chat before it, the files, the settings and the conversation memory are the same.";
+    row.append(label);
+    list.append(row);
+  }
   if (hasApplied) {
     const row = document.createElement("li");
     row.className = "timeline-model";
@@ -7307,6 +7362,7 @@ function renderTimeline(record, turn) {
  */
 function completeAfterAnswerStages(turn) {
   unansweredQuestion = "";
+  unansweredSeed = "";
   // Freeze the display timer; final timing comes from the saved turn.
   if (pendingTurn && pendingTurn.elapsedMs === null) {
     pendingTurn.elapsedMs = performance.now() - pendingTurn.started;
@@ -8561,6 +8617,7 @@ function onEvent(raw) {
     if (attachedAsk) {
       // Adding the attached files failed: give the question back.
       setQuestionDraft(attachedAsk.question);
+      setQuestionSeed(attachedAsk.seed);
       messageAttachments = attachedAsk.attachments;
       attachedAsk = null;
       renderAttachments();
@@ -8832,6 +8889,8 @@ byId("question-form").addEventListener("submit", (event) => {
   if (answerTokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)) {
     return showError("Choose a positive answer-token limit or leave it blank.");
   }
+  const seed = byId("effort-seed").value.trim();
+  if (seedProblem(seed)) return showError(seedProblem(seed));
   const thinking = byId("thinking").checked;
   const answerSettings = {
     ...confirmedAnswerSettings(), temperature, max_new_tokens: maxNewTokens, thinking,
@@ -8846,13 +8905,16 @@ byId("question-form").addEventListener("submit", (event) => {
     return;
   }
   setQuestionDraft("");
+  setQuestionSeed("");
   // A question goes to the chat the engine has open.
   returnToAnswer();
   const ask = {
     question, attachments: messageAttachments, files: [], leftOut: [],
     effort: JSON.stringify({ model: selectedModelLevel, search_depth: selectedDepthStep }),
-    settings: confirmedAnswerSettings(),
+    settings: confirmedAnswerSettings(), seed,
   };
+  // The project's seed is no setting of the question.
+  delete ask.settings.seed;
   messageAttachments = [];
   renderAttachments();
   if (!ask.attachments.length) return sendQuestion(ask);
@@ -9008,11 +9070,13 @@ function finishProjectsFolderSwitch(message = "") {
  * Ask a question; attached files, already in sources, are listed under it.
  *
  * @param ask Question, its attached ``sources/`` paths (``files``), names
- *   that could not be added (``leftOut``), and the answer settings.
+ *   that could not be added (``leftOut``), the answer settings, and the
+ *   ``seed`` typed for this question, if any.
  */
 function sendQuestion(ask) {
   if (answerSettingsSave.pending || answerSettingsSave.uncertain) {
     setQuestionDraft(ask.question);
+    setQuestionSeed(ask.seed);
     messageAttachments = ask.attachments;
     renderAttachments();
     error.textContent = "Confirm answer settings before sending the question.";
@@ -9020,6 +9084,7 @@ function sendQuestion(ask) {
     return;
   }
   unansweredQuestion = ask.question;
+  unansweredSeed = ask.seed || "";
   answeringConversationId = activeConversationId;
   const listed = ask.files.map((path) => `- ${path}`).join("\n");
   const text = listed ? `${ask.question}\n\nAttached files:\n${listed}` : ask.question;
@@ -9031,8 +9096,10 @@ function sendQuestion(ask) {
     // The copies are already saved. Preserve their exact paths in the
     // draft rather than silently asking before their roles are reviewed.
     unansweredQuestion = "";
+    unansweredSeed = "";
     answeringConversationId = "";
     setQuestionDraft(text);
+    setQuestionSeed(ask.seed);
     error.textContent = (pendingAttachments.length ? "Some attached files need source roles." : "Newly imported files need source roles.")
       + " Review their organization, then send the draft when ready."
       + (ask.leftOut.length ? ` Not added: ${ask.leftOut.join(", ")}.` : "");
@@ -9043,7 +9110,9 @@ function sendQuestion(ask) {
   addPendingTurn(text);
   showAskingConversation(ask.question);
   setBusy(true, "Finding evidence and answering…");
-  bridge.askQuestion(text, ask.effort, JSON.stringify({ ...ask.settings, _title_question: ask.question }));
+  bridge.askQuestion(text, ask.effort, JSON.stringify({
+    ...ask.settings, _title_question: ask.question, ...(ask.seed ? { _seed: ask.seed } : {}),
+  }));
   if (ask.leftOut.length) {
     error.textContent = `KíLín could not add ${ask.leftOut.join(", ")}, so the answer does not use ${ask.leftOut.length === 1 ? "it" : "them"}.`;
     error.classList.remove("hidden");
@@ -9246,6 +9315,12 @@ byId("effort-max-new-tokens").addEventListener("change", () => {
   byId("max-new-tokens").dispatchEvent(new Event("change"));
   byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
 });
+// Show on the closed menu that the next question has a seed of its own.
+byId("effort-seed").addEventListener("input", renderEffortPicker);
+byId("new-project-seed").addEventListener("click", () => {
+  byId("project-seed").value = "";
+  saveAnswerNumbers();
+});
 byId("effort-model-settings").addEventListener("click", () => {
   byId("effort-menu").classList.add("hidden");
   byId("effort-button").setAttribute("aria-expanded", "false");
@@ -9291,10 +9366,10 @@ byId("attach-folder").addEventListener("click", () => {
   bridge?.chooseAttachmentFolder();
 });
 byId("appearance").addEventListener("change", (event) => applyAppearance(event.target.value));
-for (const id of ["thinking", "temperature", "max-new-tokens"]) {
+for (const id of ["thinking", "temperature", "max-new-tokens", "project-seed"]) {
   byId(id).addEventListener("change", () => { if (!ready) answerSettingsEdited = true; });
 }
-for (const id of ["temperature", "max-new-tokens"]) {
+for (const id of ["temperature", "max-new-tokens", "project-seed"]) {
   rememberValue(byId(id));
   byId(id).addEventListener("change", saveAnswerNumbers);
 }

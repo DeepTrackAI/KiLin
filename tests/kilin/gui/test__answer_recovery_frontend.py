@@ -238,29 +238,38 @@ console.log("stopping passed");
         script = r"""
 const assert = require("node:assert/strict");
 const box = { value: "", style: {}, scrollHeight: 54 };
+const seed = { value: "" };
 const byId = (id) => {
-  assert.equal(id, "question");
-  return box;
+  assert.ok(["question", "effort-seed"].includes(id));
+  return id === "question" ? box : seed;
 };
+const renderEffortPicker = () => {};
 let unansweredQuestion = "Why?";
+let unansweredSeed = "77";
 """
         for name in (
-            "resizeQuestionInput", "setQuestionDraft",
+            "resizeQuestionInput", "setQuestionDraft", "setQuestionSeed",
             "restoreUnansweredQuestion",
         ):
             script += _function(source, name)
         script += r"""
 restoreUnansweredQuestion();
 assert.equal(box.value, "Why?");
+// The seed typed for it comes back with it.
+assert.equal(seed.value, "77");
 // Restored once: a second failure does not bring it back again.
 box.value = "";
+seed.value = "";
 restoreUnansweredQuestion();
 assert.equal(box.value, "");
-// A question typed while the answer ran is kept.
+assert.equal(seed.value, "");
+// A question typed while the answer ran is kept, without the old seed.
 unansweredQuestion = "Old";
+unansweredSeed = "77";
 box.value = "New question";
 restoreUnansweredQuestion();
 assert.equal(box.value, "New question");
+assert.equal(seed.value, "");
 console.log("restore passed");
 """
         result = _node(script)

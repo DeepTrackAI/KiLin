@@ -43,7 +43,11 @@ _DESCRIPTIONS = {
     "repetition_context_size": "Recent tokens considered for repetition.",
     "presence_context_size": "Recent tokens considered for presence.",
     "frequency_context_size": "Recent tokens considered for frequency.",
-    "seed": "Per-call random seed; None retains ordinary randomness.",
+    "seed": (
+        "Random seed of a call. Set for a project's model, every turn starts "
+        "from it; None uses a calculated seed there and ordinary randomness "
+        "elsewhere."
+    ),
 }
 _DEFAULTS = {
     "mlx": {
