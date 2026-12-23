@@ -753,9 +753,10 @@ detect changes that have been restored before inspection.
 ## Scripted references and notebook batch workflows
 
 KíLín owns the recording, validation, replay, comparison and analysis
-interfaces and the packaged notebook templates. The experimental repository
-owns trusted experiment recipes, local source fixtures, reference and replay
-workspaces, and experimental results. Comparison reports use format 2;
+interfaces, the packaged notebook templates, and the
+[transcripts](#a-test-suite-of-your-own). The experimental
+repository owns trusted experiment recipes, local source fixtures, reference
+and replay workspaces, and experimental results. Comparison reports use format 2;
 reference-publication and replay-execution receipts are independently
 versioned and each currently uses format 1.
 
@@ -873,6 +874,82 @@ the notebook stages. `mistune` 3 is optional for formatted Markdown answers;
 without it, answer text remains escaped. Normal system-testing imports do
 not load Jupyter, a model backend or Qt. Generating and replaying actual
 experiments still requires the configured KíLín backend and models.
+
+## A test suite of your own
+
+A suite is a repository with experiments that matter to its authors: their
+documents, their project types and tools, their own idea of what a baseline is.
+KíLín provides what every suite needs and knows nothing about a particular one.
+
+| KíLín | The suite |
+| --- | --- |
+| Recording, validation, replay, comparison and analysis | Recipes and their input files |
+| Transcripts, and the format of reviewers' comments | The workspaces, the pages and the comments themselves |
+| | What makes a reference a certified baseline, and further checks |
+
+KíLín assumes one layout: `workspaces/` with `<stem>_original`,
+`<stem>_replay`, their reports and `<stem>_generator.ipynb`, and
+`transcripts/` and `comments/` beside it. The last two are optional. Whatever a
+suite adds is passed as an argument. The modules below do
+not import a model backend, Qt or the desktop app, and they never change a
+workspace.
+
+### Transcripts
+
+A transcript shows an experiment turn by turn for people to read, the reference
+on the left and the replay on the right:
+
+```python
+from kilin.system_testing.transcripts import export_transcripts
+
+export_transcripts("workspaces")  # writes transcripts/<stem>.md and an index
+```
+
+- Each turn says whether the answer is the same, different or was not reached.
+  Changed words are marked. *Details* compares what can explain a difference,
+  and the turn's status names the details that differ.
+- Pages leave out timestamps, identifiers, timings and absolute paths. A diff of
+  two versions of a page therefore shows changed behavior and new comments only.
+  `check=True` reports what is out of date without writing.
+- During a run, pass its `results` and `comparisons` from `batch.run_batch`. The
+  page then says how this replay ended, and a replay of an earlier run is never
+  shown as the result of this one. Without them, the saved comparison, analysis
+  and `_batch_summary.json` are used, and the page says that they are historical.
+- `stems` selects experiments and leaves the other pages and index entries as
+  they are, so a runner can write each page as soon as its experiment is done.
+- Without `stems`, pages are removed whose reference no longer exists. Only files
+  whose first line is KíLín's marker (`generated_marker`) are ever removed.
+
+What a suite can add: `question_helpers` for functions of its recipes that ask a
+question, so that their labels are found, and `script`, its own script that writes
+the pages, named in them.
+
+### Reviewers' comments
+
+Whether an answer is good is decided by people. Their comments are stored apart
+from the recordings, in one file for each experiment and reviewer
+(`comments/<stem>_<username>.json`), and are shown in the transcript:
+
+```python
+from pathlib import Path
+from kilin.system_testing.transcript_comments import (
+    load_reviews, review_targets, save_review, update_comments,
+)
+from kilin.system_testing.transcripts import load_chats, ordered_turns
+
+folder, stem = Path("comments"), "010_hello_world"
+targets = review_targets(ordered_turns(load_chats(
+    Path("workspaces") / f"{stem}_original")))
+saved = load_reviews(folder, stem).get("anna", {})
+edited = update_comments(saved, targets, {"experiment": "Clear answers."})
+save_review(folder, stem, "anna", edited, expected=saved)
+```
+
+A comment refers to the exact text of an original question and to the answer that
+it was written for. If that answer changes, the comment is shown as stale until
+the reviewer edits or reconfirms it. If the question is gone, it moves to the
+historical comments. A new replay changes neither. `save_review` refuses to
+overwrite a file that changed since it was loaded.
 
 ## Plugin provenance and availability
 

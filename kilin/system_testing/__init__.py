@@ -7,6 +7,7 @@ Key Features
 - Independent reproduction of validated workspace histories.
 - Independent quantitative comparison of original and replayed workspaces.
 - Recipe-driven reference generation and reproducible batch reporting.
+- Readable transcripts of test runs.
 
 Module Structure
 ----------------
@@ -20,6 +21,8 @@ Module Structure
 - Reference receipt publication and inspection functions.
 - ``generation``, ``batch``, ``analysis``, ``sweep``: optional system-testing
   workflows, imported explicitly when needed.
+- ``transcripts``, ``transcript_comments``: what a test suite needs to show
+  and discuss its runs, also imported explicitly.
 
 Examples
 --------
