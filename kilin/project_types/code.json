@@ -84,6 +84,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "hybrid",
         "include_related_evidence": true,
@@ -103,7 +104,8 @@
         "part_tokens": 6000,
         "max_model_calls": 200,
         "confirmation": "always",
-        "large_batches": 0
+        "large_batches": 0,
+        "related_evidence": ["attached_to"]
       }
     },
     "code_generation": {
@@ -114,6 +116,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "hybrid",
         "include_related_evidence": true
@@ -126,6 +129,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "hybrid",
         "include_related_evidence": true,

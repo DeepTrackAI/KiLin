@@ -356,9 +356,11 @@ the type vocabulary; project overrides additionally use the accepted
 manifest vocabulary. Ordinary intents may retain declarations when retrieval is
 `none`, but no retrieval is enabled by these fields. Literature, writing and
 reviewing ordinary search intents declare `supplement_to` and the generic
-`attached_to` for evidence, and `bibliography_for` for lookup. A dependent
-file is not an independent candidate, so without its relation it is searched
-only when the question names it. Other intents default to empty arrays. These
+`attached_to` for evidence, and `bibliography_for` for lookup. The search
+intents of the other bundled types declare `attached_to`, their only
+dependency. A dependent file is not an independent candidate, so without its
+relation it is searched only when the question names it. Other intents default
+to empty arrays. These
 are validated configuration; ordinary search now expands the allowed
 one-hop evidence and lookup members before ranking. For example, a restricted
 manuscript search with `related_evidence: ["supplement_to"]` can rank its

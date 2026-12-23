@@ -92,6 +92,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 16,
@@ -114,6 +115,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 16,
@@ -136,6 +138,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 14,
@@ -157,6 +160,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 12,
@@ -179,6 +183,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 12,
@@ -201,6 +206,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 12,
