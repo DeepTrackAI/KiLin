@@ -866,6 +866,27 @@ and answers in another language than their evidence stay uncited. Citations are
 added after the answer has been streamed, so a client must show the returned
 or saved answer at the end.
 
+### Citations written as words
+
+Reading notes give the location of a passage as `(source coordinates: citation
+10: notes.md | Section: Methods | Lines 4-8)`. A model can copy this, or only
+its words, instead of writing `[10]`. The answer would then have no link to its
+evidence, and an answer of `find_fact` would show no evidence at all, because
+that tool returns the passages that its answer cites. `find_fact` and
+`batch_review` therefore put brackets around the number after the word
+"citation": `Citation: 10` becomes `Citation: [10]`. All words stay.
+
+This is done only if
+
+- the answer has no number in brackets. If it has one, "citation 12" can be a
+  reference of the paper; and
+- the model was given a passage with that number.
+
+Other words are not read: "passage 5" can be the age of a cell culture, and
+"source 2" a lamp. The tool summary gives the number of changed places as
+`linked_citations`, only if there are any. As with missing citations, the
+answer changes after it has been streamed.
+
 ## Persistence and exactly one committed turn
 
 `_save_conversation()` writes resumable state using the active trace sink or

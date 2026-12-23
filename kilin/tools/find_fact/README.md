@@ -101,3 +101,5 @@ Only final prose opts into conditional instructions, counting physical
 sources represented by the actual ranked passages or validated cited notes. Indexed excerpts
 and notes cannot establish exhaustive coverage of the originals.
 Technical citation instructions and validation remain unchanged.
+If the answer has no citation but names one, such as "Citation: 10", the number
+is [put in brackets](../../../docs/answering_pipeline.md#citations-written-as-words).

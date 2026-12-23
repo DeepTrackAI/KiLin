@@ -58,7 +58,9 @@ from __future__ import annotations
 
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.tools import partial_result
-from kilin.tools._shared.citations import inspect_citations
+from kilin.tools._shared.citations import (
+    inspect_citations, link_worded_citations,
+)
 from kilin.tools._shared.document_notes import (
     NOTHING,
     take_notes,
@@ -515,6 +517,7 @@ def run(
         system, source_count=len(paths), incomplete_coverage=True,
     ), prompt, None)
     reading.validate()
+    answer, linked = link_worded_citations(answer, cited)
     citation_report = inspect_citations(answer, len(passages))
     invalid = sorted(set(citation_report.invalid_numbers) | (
         citation_report.valid - {i + 1 for i in read}
@@ -551,6 +554,8 @@ def run(
             "model": context.model_id,
         }
     )
+    if linked:
+        summary["linked_citations"] = linked
     if citation_report.invalid_groups:
         summary["invalid_citation_groups"] = list(
             citation_report.invalid_groups

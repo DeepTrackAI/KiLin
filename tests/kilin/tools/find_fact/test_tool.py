@@ -246,6 +246,49 @@ class TestFindFact(unittest.TestCase):
             [(2, 3)],
         )
 
+    def test_answer_that_names_its_citation_keeps_its_evidence(self) -> None:
+        """Show the evidence of 130 Q2, which copies the word "citation"."""
+
+        passages = [
+            chunk("a", "ALDER uses a 37 ms exposure.", path="paper_a.md"),
+            chunk("b", "The ALDER and BIRCH instruments share a maintenance "
+                  "interval of 14 days.", path="shared_supplement.md"),
+        ]
+        question = ("What maintenance interval is reported for ALDER in the "
+                    "linked supplement?")
+        context = _quick_context(passages, ["ALDER"])
+        context.ask_model = Mock(side_effect=[
+            "- ALDER uses a 37 ms exposure [1]",
+            "- The ALDER and BIRCH instruments share a maintenance interval "
+            "of 14 days [2]",
+        ])
+        context.write = Mock(return_value=(
+            "The maintenance interval for ALDER is reported as 14 days in "
+            "the linked supplement.\n\nCitation: 2"
+        ))
+        result = tool.run(
+            tool.FactSettings(), ToolRequest(question, question), context
+        )
+        self.assertIn("\n\nCitation: [2]\n\n*Quick answer", result.answer)
+        self.assertEqual(
+            [(item["citation"], item["path"].as_posix())
+             for item in result.evidence],
+            [(2, "shared_supplement.md")],
+        )
+        self.assertEqual(result.summary["linked_citations"], 1)
+        # Another answer to the same notes needs no change.
+        context.ask_model.side_effect = [
+            "- ALDER uses a 37 ms exposure [1]",
+            "- The ALDER and BIRCH instruments share a maintenance interval "
+            "of 14 days [2]",
+        ]
+        context.write.return_value = "It is 14 days [2]."
+        result = tool.run(
+            tool.FactSettings(), ToolRequest(question, question), context
+        )
+        self.assertTrue(result.answer.startswith("It is 14 days [2]."))
+        self.assertNotIn("linked_citations", result.summary)
+
     def test_notes_follow_selected_reading_plan(self) -> None:
         """Read exact-term passages or all passages through real notes."""
 
