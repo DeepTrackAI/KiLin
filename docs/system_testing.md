@@ -395,6 +395,68 @@ is closed if possible and retained for diagnosis; it is never presented as a
 successful replay. Invalid original recordings raise `InvalidRecordingError`
 before replay. Destination conflicts are rejected before execution.
 
+## Repeating single questions
+
+A complete replay is the test that decides. It takes long, though, and after
+the first changed answer all later questions of the chat have another history.
+`repeat_question()` asks one recorded question by itself, for example while you
+change the code that it uses:
+
+```python
+experiment = Experiment("260_long_chat_original")
+outcome = experiment.repeat_question(17)
+print(outcome.status, outcome.first_difference)
+```
+
+`repeat_questions()` does this with all questions of the recording, or with the
+numbers that you give it. The numbers are those of the transcripts, from 1.
+
+```python
+from kilin.system_testing.questions import repeat_report
+
+print(repeat_report(experiment.repeat_questions()))
+```
+
+| Outcome | Meaning |
+| --- | --- |
+| `same` | The new answer equals the recorded one exactly |
+| `different` | It does not |
+| `refused` | The question cannot be asked by itself; `reason` says why |
+| `failed` | It got no answer, for example because a tool asked something else than in the recording; `reason` holds the error |
+
+`first_difference` tells where both executions began to differ: a setting, an
+excerpt, a prompt, a reply. It can be there although the answers are the same.
+`comparison` holds all observations in the form of
+[a comparison report](#comparing-recorded-workspaces).
+
+**What a question finds.** Each question runs in a temporary copy of the
+workspace, with KíLín's ordinary engine and the real models. Before it starts,
+the copy is put back to the moment before the question:
+
+- the chats that existed then, with their names and their turns up to that
+  moment. Conversation memory therefore finds the same earlier turns;
+- the ratings of messages and the messages left out of the memory;
+- the settings of the project and of the models, and the chat model that was
+  loaded;
+- the generated files. A report of the same question gets the same name again.
+
+The question gets the seed, the settings, the approved plans and the choices of
+the recording. The recording itself is only read, and the copy is deleted.
+
+**What it does not show.**
+
+- A question is refused if files were imported, the organization of the sources
+  was changed, or other source cards were made after it: the copy has the
+  sources of the end. Only a replay can test it.
+- Every question gets the recorded history. What a changed answer does to the
+  questions after it, only a replay shows.
+- Each question opens the project again and loads the models. For all questions
+  of a recording, this takes longer than a replay.
+
+By default the interaction policy is `diagnostic`, so that a changed plan of a
+tool is a difference and not a failure (see
+[Diagnostic interaction replay](#diagnostic-interaction-replay)).
+
 ## Comparing recorded workspaces
 
 Once the replay exists, comparison can run independently, including from a

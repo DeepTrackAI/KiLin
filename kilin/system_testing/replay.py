@@ -412,7 +412,7 @@ class _Runner:
 
     def __init__(self, workspace: Path,
                  operations: tuple[TimelineOperation, ...],
-                 sources: SourceReplay,
+                 sources: SourceReplay | None,
                  interaction_policy: str = "strict") -> None:
         """Create an idle headless command coordinator.
 
@@ -422,8 +422,9 @@ class _Runner:
             New sibling replay destination.
         operations: tuple[TimelineOperation, ...]
             Validated operation history.
-        sources: SourceReplay
-            Preflighted additive source input plans.
+        sources: SourceReplay | None
+            Preflighted additive source input plans. None if the workspace
+            exists already and only one question is repeated.
         interaction_policy: str, optional
             Strict or explicitly enabled diagnostic interaction handling.
 
@@ -930,6 +931,38 @@ class _Runner:
                         restored.details["turn_uuids"]]
             _require(self._ids() == expected,
                      "Restored replay history differs from mapped turns.")
+
+    def repeat(self, op: TimelineOperation) -> str:
+        """Repeat one question in a workspace that was prepared for it.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Original question. The workspace holds its conversation, with
+            the original identities and the turns before the question.
+
+        Returns
+        -------
+        str
+            Identity of the new turn.
+
+        """
+        chat = op.request["conversation_id"]
+        self.conversations[chat] = chat
+        try:
+            self._call(self.engine.resume_project, str(self.workspace), chat,
+                       expected="opened")
+            session = self.engine.session
+            model = one(op.events, "gui.question.settings.resolved").details[
+                "chat_model"]
+            if (op.request["effort"] is None
+                    and model != session.chat_session.model_id):
+                # Without a level, a question uses the model that is loaded.
+                session.use_chat_model(model)
+            self._ask(op)
+        finally:
+            self.engine.close()
+        return next(iter(self.turns.values()))
 
     def run(self, progress: ProgressCallback | None) -> None:
         """Execute the chronological operations, stopping at first failure.
