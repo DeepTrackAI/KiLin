@@ -194,6 +194,8 @@ class TestShownSeed(EngineRecordingFixture):
         for parameters, shown in (
             ({"seed": MAX_SEED, "sampled_calls": 2}, str(MAX_SEED)),
             ({"seed": 0, "sampled_calls": 1}, "0"),
+            ({"seed": 5, "sampled_calls": 0, "random_choices": True}, "5"),
+            ({"seed": 5, "sampled_calls": 0, "random_choices": False}, None),
             ({"seed": 5, "sampled_calls": 0}, None),
             ({"seed": 5}, None), ({}, None),
         ):

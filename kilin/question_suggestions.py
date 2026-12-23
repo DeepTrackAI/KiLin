@@ -140,7 +140,7 @@ _FORMAT: Final[str] = "suggestion-words-v3"
 _VARIANTS: Final[int] = 3
 
 # How much of the sources the model reads: a few lines per file, for the
-# first files (usually the user's own) and a random mix of the others.
+# first files (usually the user's own) and a mix of the others.
 _DESCRIBED_FILES: Final[int] = 12
 _FIRST_DESCRIBED: Final[int] = 2
 _DESCRIPTION_CHARACTERS: Final[int] = 300
@@ -166,7 +166,8 @@ _SENTENCE_LOOKBACK: Final[int] = 4
 _SHORT_WORD: Final[int] = 2
 _SENTENCE_START: Final[re.Pattern[str]] = re.compile(r"(?:\A|[.!?:\n])\s*\Z")
 _PLACEHOLDER: Final[re.Pattern[str]] = re.compile(r"\{([a-z0-9]+)\}")
-# Shared generator for the random choices; tests pass their own.
+# Shared generator for an empty chat, which varies each time. In an answer,
+# the choices follow the seed of the turn.
 _RANDOM: Final[random.Random] = random.Random()
 # Card fields that describe a paper best, in order.
 _CARD_FIELDS: Final[tuple[str, ...]] = ("aim", "abstract")
@@ -265,7 +266,6 @@ def ask_for_words(
     chunks: Sequence[Chunk],
     cards: Sequence[SourceCard],
     ask: Callable[[str, str, int], str],
-    rng: random.Random | None = None,
     *,
     prefer_code: bool = True,
 ) -> SuggestionWords:
@@ -281,9 +281,6 @@ def ask_for_words(
     ask: Callable[[str, str, int], str]
         Sends a system instruction, a prompt, and a reply limit to a model
         and returns its reply.
-    rng: random.Random | None, optional
-        Picks the random mix of files the model reads. Defaults to
-        ``None``, a shared generator.
     prefer_code: bool, optional
         Whether to describe the project's code or documents when both
         are indexed. Defaults to True.
@@ -303,7 +300,7 @@ def ask_for_words(
     documents = "\n".join(
         f"- {name}: {text}"
         for name, text in _descriptions(
-            chunks, cards, rng or _RANDOM, prefer_code=prefer_code
+            chunks, cards, prefer_code=prefer_code
         ).items()
     )
     reply = ask(_SYSTEM, _PROMPT.format(documents=documents), _REPLY_TOKENS)
@@ -438,7 +435,6 @@ def suggestion_words(
     cards: Sequence[SourceCard],
     ask: Callable[[str, str, int], str] | None,
     model_id: str | None,
-    rng: random.Random | None = None,
     *,
     prefer_code: bool = True,
 ) -> SuggestionWords:
@@ -459,9 +455,6 @@ def suggestion_words(
         out of date; None for no model.
     model_id: str | None
         Identifies the model, so another model picks the pool again.
-    rng: random.Random | None, optional
-        Picks the random mix of files the model reads. Defaults to
-        ``None``, a shared generator.
     prefer_code: bool, optional
         Prefer code or document sources in mixed collections. Defaults
         to True; included in the cache fingerprint.
@@ -475,7 +468,8 @@ def suggestion_words(
     -----
     A pool is saved only when the model answered, so after a failure the
     next call tries again. A reply without usable words is saved: asking
-    again about the same sources would not help.
+    again about the same sources would not help. The model reads the same
+    lines each time, so the pool depends on the sources and the model alone.
 
     """
 
@@ -493,9 +487,7 @@ def suggestion_words(
         return SuggestionWords((), ())
     try:
         words = checked_words(
-            ask_for_words(
-                chunks, cards, ask, rng, prefer_code=prefer_code
-            ),
+            ask_for_words(chunks, cards, ask, prefer_code=prefer_code),
             chunks,
             prefer_code=prefer_code,
         )
@@ -638,7 +630,6 @@ def _shuffled_values(
 def _descriptions(
     chunks: Sequence[Chunk],
     cards: Sequence[SourceCard],
-    rng: random.Random,
     *,
     prefer_code: bool = True,
 ) -> dict[str, str]:
@@ -650,8 +641,6 @@ def _descriptions(
         The project's indexed passages.
     cards: Sequence[SourceCard]
         The project's source cards.
-    rng: random.Random
-        Picks the random mix of files.
     prefer_code: bool, optional
         Prefer code or document files when both are present. Defaults
         to True.
@@ -660,10 +649,15 @@ def _descriptions(
     -------
     dict[str, str]
         For the first two files of ``_ranked_paths`` (usually the user's
-        own) and a random mix of the others, twelve in all: file name to
-        its card's title and aim, or else its first lines, on one line and
-        shortened. A code file starts with the names it defines, so the
-        model can pick them as terms.
+        own) and a mix of the others, twelve in all: file name to its card's
+        title and aim, or else its first lines, on one line and shortened. A
+        code file starts with the names it defines, so the model can pick
+        them as terms.
+
+    Notes
+    -----
+    A hash of its path decides whether a file is in the mix. The same files
+    always give the same mix, and it does not favor one folder or name.
 
     """
 
@@ -675,10 +669,13 @@ def _descriptions(
         if chunk.symbol and chunk.symbol not in symbols.get(chunk.path, []):
             symbols.setdefault(chunk.path, []).append(chunk.symbol)
     ranked = _preferred_paths(chunks, prefer_code)
-    others = ranked[_FIRST_DESCRIBED:]
-    chosen = ranked[:_FIRST_DESCRIBED] + rng.sample(
-        others, min(len(others), _DESCRIBED_FILES - _FIRST_DESCRIBED)
-    )
+    mix = set(sorted(ranked[_FIRST_DESCRIBED:], key=lambda path: sha256(
+        path.as_posix().encode("utf-8")
+    ).digest())[:_DESCRIBED_FILES - _FIRST_DESCRIBED])
+    chosen = [
+        path for position, path in enumerate(ranked)
+        if position < _FIRST_DESCRIBED or path in mix
+    ]
     descriptions: dict[str, str] = {}
     for path in chosen:
         card = by_card.get(path)

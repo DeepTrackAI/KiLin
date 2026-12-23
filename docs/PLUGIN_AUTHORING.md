@@ -206,6 +206,37 @@ The runnable `examples/plugins/tools/source_note` example uses an explicit
 lookup view and then a restricted view of the chosen original excerpt.
 See [source-view services](PLUGIN_API.md#source-view-services).
 
+## Give the same answer again
+
+Every question has a [seed](model_management.md#seeds-of-projects-and-turns)
+that is saved with its answer. The same question, sources, settings and seed
+must give the same model calls, answer and files. Users repeat an answer this
+way, and [system tests](system_testing.md) compare versions of KíLín with it.
+
+- **Model calls:** use those of the context (`ask_model`, `write`,
+  `ask_check`, `ask_router`). KíLín sets their seeds. A model that a tool loads
+  itself would be sampled without one.
+- **Random choices:** draw them only from `context.rng`, such as
+  `context.rng.choice(items)`. The functions of the module `random`, a
+  generator of your own, and random identifiers differ each time.
+- **Libraries that take a seed:** draw one for each,
+  `seed=context.rng.getrandbits(32)`.
+- **Order:** sort what comes from a set, and what comes from a folder. The
+  order of a set of strings changes with every start of Python.
+- **Time:** do not let the clock, a date or a time limit change the answer.
+  Measuring how long something takes is fine.
+- **Parallel work:** collect results in a fixed order, not in the order in
+  which they finish, and make model calls one after the other.
+
+Say in the README what cannot be repeated, such as the answers of an online
+service. `reference_check` is the only tool that ships with KíLín for which
+this holds, and only if the user allows an online lookup.
+
+To test it, run the tool twice with stand-ins for the services, each time with
+`rng=random.Random(7)`, in two processes with different values of
+`PYTHONHASHSEED`. KíLín does this with
+[its own tools](../tests/kilin/tools/test__repeatability.py).
+
 ## Acceptance checklist
 
 - Stable ID, explicit version and API/schema generation; no private imports,
@@ -216,6 +247,8 @@ See [source-view services](PLUGIN_API.md#source-view-services).
   access, source modifications or output overwrites.
 - Optional callbacks handled, recorded interactions, incomplete generation
   and cancellation handled according to the host contract.
+- The same question gives the [same answer again](#give-the-same-answer-again)
+  with the same seed; the README names what cannot be repeated.
 - Structural and trusted checks succeed; real deterministic execution tests
   succeed; installation, update and removal verified in an isolated store.
 - README documents every setting, expected inputs, output and limitations.

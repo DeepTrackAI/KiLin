@@ -5752,8 +5752,9 @@ def _turn_payloads(turns: list) -> list[dict]:
 
     Notes
     -----
-    ``seed`` is text, or None if it had no effect: no call was sampled. At
-    temperature zero another seed would give the same answer.
+    ``seed`` is text, or None if it had no effect: no call was sampled, and
+    no tool chose something at random. Another seed would then give the same
+    answer.
 
     """
 
@@ -5762,7 +5763,8 @@ def _turn_payloads(turns: list) -> list[dict]:
         payload = asdict(turn)
         payload["seed"] = (
             _seed_text(turn.parameters.get("seed"))
-            if turn.parameters.get("sampled_calls") else None
+            if turn.parameters.get("sampled_calls")
+            or turn.parameters.get("random_choices") else None
         )
         for item, record in zip(turn.evidence, payload["evidence"]):
             record["location"] = _source_location(item)

@@ -508,8 +508,9 @@ template.
 
 1. **Obtain a word pool on demand.** When generation is permitted and no
    valid pool exists, the router reads short descriptions of up to twelve
-   eligible files (the first two ranked files and a random sample of the
-   rest). It proposes up to three themes (one subject of up to four words
+   eligible files (the first two ranked files and a mix of the rest, chosen
+   by a hash of their paths, so that the same files give the same pool). It
+   proposes up to three themes (one subject of up to four words
    each, such as "Alzheimer's disease"), ten topics and ten exact terms.
    Only words and phrases verified in eligible indexed passages are kept.
    A successful result is saved in `indexes/suggestion_words.json`.
@@ -519,8 +520,10 @@ template.
    invalidates the pool but does not itself trigger generation.
 2. **Fill templates whenever examples are requested.** Each template is
    filled up to three times with files, themes, topics and terms chosen at
-   random from the available values. Filling itself uses no model. A
-   question with an unfilled placeholder is left out; code projects
+   random from the available values. In an answer, the
+   [seed of the turn](model_management.md#seeds-of-projects-and-turns)
+   decides; an empty chat shows others each time. Filling itself uses no
+   model. A question with an unfilled placeholder is left out; code projects
    prefer code files when present.
 
 `RAGSession.question_suggestions()` and `RAGSession.welcome_prompts()`

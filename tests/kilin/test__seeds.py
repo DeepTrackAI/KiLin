@@ -11,18 +11,23 @@ model-free backends, so they check which seed reaches which model call.
 # pylint: disable=C0103:invalid-name
 
 from dataclasses import replace
+from functools import partial
 import json
 from pathlib import Path
+from random import Random
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from kilin import rag
 from kilin._model_completion import GenerationCancelled
 from kilin._seeds import MAX_SEED, new_seed, parse_seed, turn_seed
 from kilin.answering import side_reply
 from kilin.conversations import ConversationStore
 from kilin.llm import write_llm_overrides
 from kilin.project_type import RETRIEVAL_MODE_NONE
+from kilin.question_suggestions import Suggestion
+from kilin.tools import ToolResult, ToolUse
 from kilin.trace_logging import NullTraceLogger
 from tests.kilin._llm_fakes import fake_chat, mock_generation
 from tests.kilin._rag_support import _answer_patches, _intent, _session
@@ -310,6 +315,82 @@ class TestTurnSeed(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.session._load_conversation(path=path)
         self.assertEqual(self.session._chat_number, 3)
+
+
+class TestToolChoices(unittest.TestCase):
+    """A tool draws its random choices from the seed of the turn."""
+
+    def setUp(self):
+        self.session = _session()
+        self.session.project.profile.seed = 42
+        self.session._chat_number = 3
+
+    def _ask(self, tool, **options):
+        """Run a stand-in for the tool with the context of a real turn."""
+
+        intent = _intent(RETRIEVAL_MODE_NONE,
+                         tool=ToolUse("assistant_guide", object()))
+        with _answer_patches(self.session, intent) as mocks, patch.object(
+            rag, "run_tool", side_effect=lambda use, request, context: (
+                ToolResult(str(tool(context)), (), {"name": use.name})
+            ),
+        ):
+            mocks.run.side_effect = partial(
+                rag.RAGSession._run_tool, self.session,
+            )
+            answer = self.session.ask("Question", use_router=False, **options)
+        return answer, self.session.turns[-1].parameters
+
+    @staticmethod
+    def _draw(context):
+        return [context.rng.random() for _ in range(3)]
+
+    def test_generator_starts_from_the_seed_of_the_turn(self):
+        for options, seed in (
+            ({"seed": 5}, 5), ({"seed": 5}, 5), ({"seed": MAX_SEED}, MAX_SEED),
+            ({}, turn_seed(42, chat=3, turn=4)),
+        ):
+            with self.subTest(options=options):
+                answer, parameters = self._ask(self._draw, **options)
+                rng = Random(seed)
+                self.assertEqual(answer, str([
+                    rng.random() for _ in range(3)
+                ]))
+                self.assertEqual(parameters["seed"], seed)
+
+    def test_answer_records_whether_its_tool_chose_at_random(self):
+        self.assertTrue(self._ask(self._draw)[1]["random_choices"])
+        for tool in (lambda context: "Nothing", lambda context: context.rng):
+            self.assertFalse(self._ask(tool)[1]["random_choices"])
+
+    def test_example_questions_draw_from_the_same_generator(self):
+        example = Suggestion("other", "Example?")
+        self.session.question_suggestions = Mock(return_value=[example])
+
+        def tool(context):
+            self.assertEqual(context.suggestions(), [example])
+            self.assertIs(
+                self.session.question_suggestions.call_args.kwargs["rng"],
+                context.rng,
+            )
+
+        self._ask(tool)
+        self.session.question_suggestions.assert_called_once()
+
+    def test_session_hands_the_generator_to_the_suggestions(self):
+        self.session._closed = False
+        self.session.chunks = (object(),)
+        self.session._suggestion_words = Mock(return_value="words")
+        config = Mock(suggestions=(), suggestion_templates=(("a", "b"),))
+        rng = Random(1)
+        with patch.object(self.session, "_behavior_config",
+                          return_value=config), patch.object(
+            rag, "project_type", return_value=config,
+        ), patch.object(rag, "question_suggestions") as write:
+            self.session.question_suggestions(rng=rng)
+            self.session.question_suggestions()
+        self.assertEqual([call.args[3] for call in write.call_args_list],
+                         [rng, None])
 
 
 if __name__ == "__main__":

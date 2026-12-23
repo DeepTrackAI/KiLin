@@ -200,6 +200,7 @@ Treat indexed data and host-owned records as read-only.
 | `model_id`, `model_attempt_count()` | Model identifier and optional cumulative internal-generation attempt count. |
 | `progress(message, **details)`, `done(message, **details)` | Report progress and result status. |
 | `confirm`, `choose` | Optional host callbacks; use the recorded interaction helpers below. |
+| `rng` | `random.Random` that starts from the [seed of the turn](model_management.md#seeds-of-projects-and-turns): the only source of a tool's random choices. Unseeded in a context made without a turn. See [Give the same answer again](PLUGIN_AUTHORING.md#give-the-same-answer-again). |
 | `trace`, `trace_turn_id` | Host-owned diagnostic sink and turn correlation ID. |
 | `write_pdf(markdown, path, label=...)` | Optional PDF renderer; returns actual page count. |
 | `suggestions()`, `fixed_suggestions` | Optional current suggested questions and fixed example requests. |

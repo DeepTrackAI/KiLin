@@ -33,6 +33,70 @@ _COMPOSED = {
     ("show_source", "run"),
     ("writing_check", "_rewrite"),
 }
+# Modules whose results differ from one run to the next. A tool that uses one
+# of them can give another answer to the same question with the same seed.
+_UNREPEATABLE = frozenset((
+    "asyncio", "concurrent", "datetime", "http", "huggingface_hub", "mlx",
+    "mlx_lm", "multiprocessing", "numpy", "random", "requests", "secrets",
+    "socket", "subprocess", "time", "torch", "transformers", "urllib", "uuid",
+    "kilin.chat", "kilin.embeddings", "kilin.huggingface", "kilin.llm",
+))
+# The only places where the shipped tools use them, and why the answer still
+# depends on the question, the sources, the settings and the seed alone.
+_ALLOWED = {
+    # The type of ``ToolContext.rng``.
+    ("_contract.py", "random"),
+    ("assistant_guide/tool.py", "random"),
+    # The identity of a plan in the trace.
+    ("_shared/planning.py", "uuid"),
+    # Durations for the progress display, the trace and the tool summary.
+    ("_shared/document_notes.py", "time"),
+    ("batch_classify/tool.py", "time"),
+    ("batch_review/tool.py", "time"),
+    ("find_fact/tool.py", "time"),
+    ("generate_paper_summary/tool.py", "time"),
+    # The online lookup, only if the user agrees to it. Its answers can
+    # change, which the README says.
+    ("reference_check/_resolution.py", "urllib"),
+}
+
+
+def _calls(tree: ast.AST, module: str) -> set[str]:
+    """Name what a module calls from another one, however it is imported.
+
+    Parameters
+    ----------
+    tree: ast.AST
+        Parsed module.
+    module: str
+        Imported module, such as ``"random"``.
+
+    Returns
+    -------
+    set[str]
+        Called names, such as ``{"Random", "choice"}``.
+
+    """
+
+    names: dict[str, str] = {}
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == module:
+            names |= {a.asname or a.name: a.name for a in node.names}
+        elif isinstance(node, ast.Import):
+            modules |= {a.asname or a.name for a in node.names
+                        if a.name == module}
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = node.func
+            if isinstance(called, ast.Name) and called.id in names:
+                found.add(names[called.id])
+            elif (isinstance(called, ast.Attribute)
+                    and isinstance(called.value, ast.Name)
+                    and called.value.id in modules):
+                found.add(called.attr)
+    return found
 
 
 def _callers(tree: ast.AST, method: str, inside: str = "") -> set[str]:
@@ -125,6 +189,28 @@ class TestToolPackageArchitecture(unittest.TestCase):
             )
         }
         self.assertEqual(composed, _COMPOSED)
+
+    def test_nothing_random_comes_from_outside_the_turn(self) -> None:
+        """Give the same answer to the same question with the same seed."""
+
+        used = set()
+        for file in _ROOT.rglob("*.py"):
+            name = file.relative_to(_ROOT).as_posix()
+            tree = ast.parse(file.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                imported = (
+                    [node.module or ""] if isinstance(node, ast.ImportFrom)
+                    else [alias.name for alias in node.names]
+                    if isinstance(node, ast.Import) else []
+                )
+                used |= {(name, module) for item in imported
+                         for module in _UNREPEATABLE
+                         if item == module or item.startswith(f"{module}.")}
+            with self.subTest(module=name):
+                # Not even the allowed ones make a generator of their own.
+                self.assertEqual(_calls(tree, "random"), set())
+                self.assertLessEqual(_calls(tree, "time"), {"perf_counter"})
+        self.assertEqual(used, _ALLOWED)
 
     def test_private_shared_modules_do_not_import_tools(self) -> None:
         """Prevent circular dependencies from shared infrastructure.

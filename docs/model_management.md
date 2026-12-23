@@ -354,13 +354,18 @@ number. Calls at temperature zero (routing, checks, most tool calls that read
 documents) use no seed and are not counted. A call that brings its own `seed`
 keeps it.
 
+A tool can also choose something at random without a model, such as the example
+questions of `assistant_guide`. It draws from `ToolContext.rng`, a generator
+that starts from the turn's seed, and `parameters.random_choices` tells whether
+it did. An empty chat shows other suggestions each time, without a seed.
+
 A stopped or failed question saves no turn. Asked again, it is still the same
 turn of the chat and gets the same seed. In the app, a seed that was typed for
 it returns to its field together with the question.
 
-The answer's details in the app show the seed only if it had an effect. Seeds
-that KíLín draws or calculates have at most ten digits; every value up to
-2^63 - 1 can be set.
+The answer's details in the app show the seed only if it had an effect: a call
+was sampled, or a tool chose at random. Seeds that KíLín draws or calculates
+have at most ten digits; every value up to 2^63 - 1 can be set.
 
 A seed is no guarantee across devices, versions of the backend or revisions of
 the model: the same seed selects the same random numbers, but the
@@ -572,6 +577,12 @@ exceptional exit; no dedicated model is loaded when there are no pending
 cards. The adapter calls `LLM.generate()` with explicit messages and applies
 the established completion validation without creating conversation history.
 Its optional `llm_factory` injection follows the same ownership contract.
+
+Above temperature zero (the default is zero), every card is sampled with the
+[project's seed](project_workspaces.md#the-projects-seed). The same file then
+gives the same card again, whatever other cards are generated. A new project
+seed counts for the cards that are generated afterwards; it does not make saved
+cards outdated.
 
 The project-wide `allow_download` setting is passed to this generator;
 source-card settings do not grant permission to download additional models.

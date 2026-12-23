@@ -63,7 +63,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-import random
+from random import Random
 import re
 from typing import Final
 
@@ -137,8 +137,6 @@ _FILE_WORD: Final[re.Pattern[str]] = re.compile(
     r"\b(files?|folders?|papers?|pdfs?|documents?|sources?)\b",
     re.IGNORECASE,
 )
-# Varies the examples from one answer to the next.
-_RANDOM: Final[random.Random] = random.Random()
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,8 +196,9 @@ def run(
     request: ToolRequest
         The user's question; its wording does not change the answer.
     context: ToolContext
-        KíLín's services; ``context.suggestions`` gives the examples and
-        ``context.fixed_suggestions`` the fallback.
+        KíLín's services; ``context.suggestions`` gives the examples,
+        ``context.rng`` picks one for each kind of request, and
+        ``context.fixed_suggestions`` is the fallback.
 
     Returns
     -------
@@ -215,7 +214,8 @@ def run(
     suggestions = (
         list(context.suggestions()) if context.suggestions is not None else []
     )
-    examples = _one_per_intent(suggestions)[: settings.max_listed]
+    examples = _one_per_intent(suggestions, context.rng)
+    examples = examples[: settings.max_listed]
     if examples:
         lines = [_WITH_SOURCES, ""]
         lines += [
@@ -323,7 +323,9 @@ def _has_sources(context: ToolContext) -> bool:
     return bool(context.chunks) or bool(context.source_files())
 
 
-def _one_per_intent(suggestions: Sequence[object]) -> list[tuple[str, str]]:
+def _one_per_intent(
+    suggestions: Sequence[object], rng: Random
+) -> list[tuple[str, str]]:
     """Pick one question at random for each intent, in first-seen order.
 
     Parameters
@@ -331,6 +333,9 @@ def _one_per_intent(suggestions: Sequence[object]) -> list[tuple[str, str]]:
     suggestions: Sequence[object]
         Items with ``intent`` and ``question``, possibly several per
         intent.
+    rng: random.Random
+        The turn's generator, which varies the examples from one answer to
+        the next and repeats them with the same seed.
 
     Returns
     -------
@@ -343,7 +348,7 @@ def _one_per_intent(suggestions: Sequence[object]) -> list[tuple[str, str]]:
     for item in suggestions:
         by_intent.setdefault(item.intent, []).append(item.question)
     return [
-        (intent, _RANDOM.choice(questions))
+        (intent, rng.choice(questions))
         for intent, questions in by_intent.items()
     ]
 

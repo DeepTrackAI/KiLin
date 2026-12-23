@@ -225,7 +225,8 @@ backend option or numerical operation.
 [seed of the turn](model_management.md#seeds-of-projects-and-turns) once, after
 routing: `seed`, `source` (`set`, `model`, `calculated` or `random`),
 `chat_number` (0 for a chat without one) and `turn_number`. The saved turn
-repeats it in its parameters as `seed`, together with `sampled_calls`. In a
+repeats it in its parameters as `seed`, together with `sampled_calls` and, for
+an answer written by a tool, `random_choices`. In a
 sampled call, `generation.seed` is the seed of that call and the source of
 `seed` in `generation_provenance.sources` is `turn`, or `project_override` if
 the turn started from the seed that is set for the model. `gui.question.saved`

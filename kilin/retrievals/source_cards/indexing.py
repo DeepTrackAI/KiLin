@@ -213,7 +213,7 @@ def reconcile_source_cards(
                 with generator_factory(
                     settings, backend=backend,
                     allow_download=project.profile.allow_download,
-                    trace=trace,
+                    trace=trace, seed=project.profile.seed,
                 ) as generator:
                     for number, (path, kind_id) in enumerate(pending, 1):
                         kind = SOURCE_CARD_KINDS.get(kind_id)

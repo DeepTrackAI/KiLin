@@ -161,6 +161,7 @@ import json
 from math import isfinite
 from pathlib import Path
 import platform
+from random import Random
 import re
 import sys
 from threading import RLock
@@ -3265,6 +3266,8 @@ class RAGSession:
                 # The tool, not the answering model, writes the answer.
                 incomplete_thoughts: list[str] = []
                 incomplete_answers: list[str] = []
+                rng = Random(effective["seed"])
+                unused = rng.getstate()
                 result = self._run_tool(
                     intent.tool,
                     question,
@@ -3286,7 +3289,9 @@ class RAGSession:
                     instructions=instructions,
                     incomplete_thoughts=incomplete_thoughts,
                     incomplete_answers=incomplete_answers,
+                    rng=rng,
                 )
+                effective["random_choices"] = rng.getstate() != unused
                 if incomplete_thoughts:
                     effective["incomplete_thinking"] = "\n\n".join(
                         incomplete_thoughts
@@ -4643,7 +4648,7 @@ class RAGSession:
         )
 
     def question_suggestions(
-        self: RAGSession, *, generate: bool = True
+        self: RAGSession, *, generate: bool = True, rng: Random | None = None
     ) -> list[Suggestion]:
         """Return example questions about the project's own sources.
 
@@ -4653,6 +4658,10 @@ class RAGSession:
             When False, read only a saved pool and never call the router.
             GUI project opening uses this non-generating form. Defaults
             to True for explicitly requested examples.
+        rng: random.Random | None, optional
+            Picks the files, topics, and terms. An answer passes the turn's
+            generator, which repeats them with the same seed. Defaults to
+            ``None``, a shared generator.
 
         Returns
         -------
@@ -4683,6 +4692,7 @@ class RAGSession:
             config.suggestion_templates,
             self.chunks,
             self._suggestion_words(generate=generate),
+            rng,
             prefer_code=self.project.profile.type_id == "code",
         )
 
@@ -7460,6 +7470,7 @@ class RAGSession:
         excluded_turn_ids: frozenset[int] = frozenset(),
         incomplete_thoughts: list[str] | None = None,
         incomplete_answers: list[str] | None = None,
+        rng: Random | None = None,
     ) -> ToolResult:
         """Run an intent's tool with this session's services.
 
@@ -7504,6 +7515,10 @@ class RAGSession:
             Turn-owned diagnostic collector for rejected final tool replies.
             Internal parser output is not a user-facing answer and is not
             collected here. Defaults to ``None``.
+        rng: random.Random | None, optional
+            Generator of the turn for the tool's random choices, including
+            the example questions it asks for. Defaults to ``None``, an
+            unseeded one.
 
         Returns
         -------
@@ -7513,6 +7528,7 @@ class RAGSession:
         """
 
         trace = getattr(self, "trace", NullTraceLogger())
+        rng = Random() if rng is None else rng
         source_host = ToolSourceHost(self, trace_turn_id)
         self._validate_frozen_sources()
         # The project may have changed the tool's settings in profile.ini.
@@ -7755,7 +7771,7 @@ class RAGSession:
             # not list itself as an example.
             suggestions=lambda: [
                 item
-                for item in self.question_suggestions()
+                for item in self.question_suggestions(rng=rng)
                 if item.intent != decision.intent
             ],
             fixed_suggestions=self._behavior_config().suggestions,
@@ -7765,6 +7781,7 @@ class RAGSession:
             validate_publication=lambda: self._validate_frozen_sources(
                 rehash=True
             ),
+            rng=rng,
         )
 
         request = ToolRequest(

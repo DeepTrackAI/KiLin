@@ -749,8 +749,8 @@ rounds whole numbers above 2^53. In events they are `settings.profile.seed`,
 `answer_settings_saved.seed`, `answer_settings_failed.seed` and the `seed` of
 each turn object. The latter is null if the
 [seed](model_management.md#seeds-of-projects-and-turns) had no effect on the
-answer; `parameters.seed` is always there, but the page must not display that
-number.
+answer: no call was sampled, and no tool chose anything at random.
+`parameters.seed` is always there, but the page must not display that number.
 
 The browser calls the Qt slot `previewReference(conversation_id,
 turn_uuid, turn_index, citation, request_id)`, using the actual saved citation
