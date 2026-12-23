@@ -15,6 +15,14 @@ that document. The plan for named documents lists them. A question that names a
 dependent file itself, such as a supplement, reads only the files it names. A
 bibliography is never read as a linked file.
 
+A quick answer reads the passages that mention the question's exact terms.
+If some of the terms have matches and others do not, it also reads the
+passages ranked closest to the others. The terms take turns until one page of
+results is added (the project's `retrieval_count`), and the plan says so. Names
+of documents and phrases such as "linked supplementary evidence" are not
+searched for. If no term has a match, the answer comes from the passages ranked
+for the whole question.
+
 ## Defaults
 
 ### `SETTINGS`

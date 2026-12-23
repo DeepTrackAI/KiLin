@@ -241,6 +241,104 @@ class TestFindFact(unittest.TestCase):
                               context.write.call_args.args[1])
                 self.assertEqual([e["citation"] for e in result.evidence], [1])
 
+    def _quick(self, texts, question, terms, closest, page=5):
+        """Give a quick answer; ``closest`` ranks the passages per query."""
+
+        passages = [chunk(str(number), text, path="a.md")
+                    for number, text in enumerate(texts, 1)]
+        context = _quick_context(passages, terms)
+        context.retrieval_count = page
+        context.rank.side_effect = lambda query: [
+            HybridResult(1.0, passages[number - 1], ("semantic",))
+            for number in closest.get(query, range(1, len(texts) + 1))
+        ]
+        context.ask_model = Mock(return_value="NOTHING")
+        context.write.return_value = "Not stated."
+        result = tool.run(
+            tool.FactSettings(), ToolRequest(question, question), context,
+        )
+        read = [number for number, text in enumerate(texts, 1)
+                if f"[{number}] {text}" in "".join(
+                    call.args[1] for call in context.ask_model.call_args_list)]
+        return read, context, result
+
+    def test_quick_answer_reads_closest_to_an_absent_term(self) -> None:
+        """150 Q1: the paper words "exposure time" as "37 ms exposure"."""
+
+        texts = ("The authors thank the workshop.",
+                 "Images used a 37 ms exposure.",
+                 "The acquisition temperature was 22 C.",
+                 "Drift was corrected afterwards.")
+        read, context, result = self._quick(
+            texts, "What exposure time and acquisition temperature are used?",
+            ["exposure time", "acquisition temperature"],
+            # Passage 3 is read anyway, so it does not use up the page.
+            {"exposure time": (3, 2, 4, 1)}, page=1,
+        )
+        self.assertEqual(read, [2, 3])
+        plan = context.confirm.call_args.args[0]
+        self.assertEqual(
+            (plan.quick_label, plan.quick_items, plan.quick_note),
+            ("Quick answer", 2,
+             "1 passage mentions “acquisition temperature”; none mentions "
+             "“exposure time”, so the 1 closest passage is read too"),
+        )
+        self.assertEqual(result.summary["terms_without_hits"],
+                         ["exposure time"])
+        self.assertEqual(result.summary["passages_read"], 2)
+        self.assertIn(
+            "Quick answer from the 2 passages that mention acquisition "
+            "temperature or are closest to “exposure time”;", result.answer)
+
+    def test_absent_terms_take_turns(self) -> None:
+        """Two absent terms share one page, and each gets its best match."""
+
+        texts = [f"Passage {number}." for number in range(1, 9)]
+        texts[7] = "The laser power is 5 mW."
+        question = "What are the laser power, dwell time and pixel size?"
+        terms = ["laser power", "dwell time", "pixel size"]
+        ranks = {"dwell time": (1, 2, 3, 4, 5), "pixel size": (6, 1, 7, 5, 4)}
+        for page, expected in ((5, [1, 2, 3, 6, 7, 8]), (1, [1, 6, 8])):
+            with self.subTest(page=page):
+                read, context, _ = self._quick(texts, question, terms, ranks,
+                                               page)
+                self.assertEqual(read, expected)
+                self.assertIn(
+                    "none mentions “dwell time” or “pixel size”, so the "
+                    f"{len(expected) - 1} closest passages are read too",
+                    context.confirm.call_args.args[0].quick_note)
+
+    def test_document_names_are_not_absent_terms(self) -> None:
+        """130 and 150 name files and linked evidence, not only content."""
+
+        texts = ("The temperature was 22 C.", "Another passage.")
+        question = ("What temperature do a.md and its linked supplementary "
+                    "evidence report?")
+        read, context, result = self._quick(
+            texts, question,
+            ["a.md", "temperature", "linked supplementary evidence"], {},
+        )
+        self.assertEqual(read, [1])
+        context.rank.assert_called_once_with(question)
+        plan = context.confirm.call_args.args[0]
+        self.assertEqual(plan.quick_label, "Exact matches only")
+        self.assertNotIn("none mentions", plan.quick_note)
+        self.assertNotIn("terms_without_hits", result.summary)
+        # With an absent term, only terms that occur are said to occur.
+        question = question.replace("temperature", "temperature and humidity")
+        read, context, result = self._quick(
+            texts, question,
+            ["a.md", "temperature", "humidity",
+             "linked supplementary evidence"], {"humidity": (2, 1)},
+        )
+        self.assertEqual(read, [1, 2])
+        self.assertEqual(
+            context.confirm.call_args.args[0].quick_note,
+            "1 passage mentions “temperature”; none mentions “humidity”, "
+            "so the 1 closest passage is read too")
+        self.assertIn("2 passages that mention temperature or are closest "
+                      "to “humidity”;", result.answer)
+
     def test_only_the_answer_receives_project_instructions(self) -> None:
         """Read 130 Q2's files literally; compose only the final answer."""
 

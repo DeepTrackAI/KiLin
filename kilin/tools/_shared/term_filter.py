@@ -42,6 +42,14 @@ Module Structure
 
     Return the question's exact terms and the passages that mention them.
 
+- ``matched_terms``
+
+    Return the terms that at least one passage mentions.
+
+- ``content_terms``
+
+    Return the terms about content, without those that name documents.
+
 - ``term_label``
 
     Name the quick version and say what it covers.
@@ -61,6 +69,7 @@ term "XYZ" found in six passages, ``note`` is "6 passages mention “XYZ”".
 from __future__ import annotations
 
 from collections.abc import Sequence
+import re
 from typing import Final
 
 from kilin.chunking import Chunk
@@ -71,12 +80,22 @@ from kilin.tools._shared.terms import (
     validated_terms,
 )
 
-__all__ = ["term_hits", "term_label"]
+__all__ = ["content_terms", "matched_terms", "term_hits", "term_label"]
 
 # Words that refer to the documents themselves, not to their content.
 _DOCUMENT_WORDS: Final[frozenset[str]] = frozenset(
     "the a an this that these those paper papers study studies document "
     "documents file files article articles project source sources".split()
+)
+# Words that make a phrase the name of a linked file, and words that go
+# with them: "linked supplementary evidence", "supporting information".
+_LINKED_FILE_WORDS: Final[frozenset[str]] = frozenset(
+    "linked attached supplement supplements supplementary supplemental "
+    "supporting appendix appendices".split()
+)
+_LINKED_CONTENT_WORDS: Final[frozenset[str]] = frozenset(
+    "currently its their evidence information material materials data text "
+    "note notes".split()
 )
 # Longest router reply naming the terms; the same budget as exact-term
 # listing without categories.
@@ -131,6 +150,74 @@ def term_hits(
         if any(pattern.search(chunk.text) for pattern in patterns)
     ]
     return terms, hits
+
+
+def matched_terms(
+    terms: Sequence[str], passages: Sequence[Chunk]
+) -> tuple[str, ...]:
+    """Return the terms that at least one passage mentions.
+
+    Parameters
+    ----------
+    terms: Sequence[str]
+        The exact terms, from ``term_hits``.
+    passages: Sequence[Chunk]
+        The passages that were searched for them.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Terms with an exact match, in the given order.
+
+    """
+
+    patterns = {
+        term: term_pattern(term, case_sensitive=False, whole_words=True)
+        for term in terms
+    }
+    return tuple(
+        term for term, pattern in patterns.items()
+        if any(pattern.search(chunk.text) for chunk in passages)
+    )
+
+
+def content_terms(
+    terms: Sequence[str], question: str, names: Sequence[str] = ()
+) -> tuple[str, ...]:
+    """Return the terms about content, without those that name documents.
+
+    The passages closest to a document's name do not help to answer. Left
+    out are what the question calls its sources, such as "paper_a.md" or
+    "the Smith paper", and phrases such as "linked supplementary evidence".
+
+    Parameters
+    ----------
+    terms: Sequence[str]
+        The exact terms, from ``term_hits``.
+    question: str
+        The question that the terms come from.
+    names: Sequence[str], optional
+        The question's own names of its sources, as in
+        ``DocumentResolution.mentions``. Defaults to ``()``.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Terms about content, in the given order.
+
+    """
+
+    text = " ".join(question.split()).casefold()
+    for name in sorted(names, key=len, reverse=True):
+        text = text.replace(" ".join(name.split()).casefold(), "\n")
+    phrase = _DOCUMENT_WORDS | _LINKED_FILE_WORDS | _LINKED_CONTENT_WORDS
+    kept = []
+    for term in terms:
+        words = set(re.findall(r"\w+", term.casefold()))
+        linked_file = words <= phrase and words & _LINKED_FILE_WORDS
+        if term.casefold() in text and not linked_file:
+            kept.append(term)
+    return tuple(kept)
 
 
 def term_label(

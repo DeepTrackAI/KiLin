@@ -25,6 +25,11 @@ their supplements, are read after them. The answer prompt says what they are
 linked to and asks for their facts in the answer for that paper. The plan for
 named documents lists them.
 
+A document can word a term of the question differently: "37 ms exposure" for
+"exposure time". When some of the exact terms have matches and others do not,
+the quick answer also reads the passages ranked closest to the others, up to
+one page of results.
+
 Parts beyond ``max_model_calls`` are not read, and the answer says so. A
 failed notes call gives that part no notes; it is not retried. Only the
 cited passages are kept as evidence, because a whole project has thousands
@@ -98,8 +103,9 @@ KíLín supplies the required tool context and conversation state.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain, zip_longest
 from pathlib import Path
 from time import perf_counter
 from typing import Final
@@ -139,7 +145,9 @@ from kilin.tools import (
     ToolPlan,
     confirm_plan,
 )
-from kilin.tools._shared.term_filter import term_hits, term_label
+from kilin.tools._shared.term_filter import (
+    content_terms, matched_terms, term_hits, term_label,
+)
 
 __all__ = [
     "FactSettings",
@@ -443,11 +451,29 @@ def run(
     budget = all_parts[: settings.max_model_calls]
 
     order = {chunk.identifier: index for index, chunk in enumerate(passages)}
-    ranking = list(dict.fromkeys(
-        order[result.chunk.identifier]
-        for result in sources.rank(request.text)
-        if result.chunk.identifier in order
-    ))
+
+    def closest(text: str) -> list[int]:
+        """Return the passages in scope, those ranked best for a text first.
+
+        Parameters
+        ----------
+        text: str
+            The question, or one term of it.
+
+        Returns
+        -------
+        list[int]
+            Indices into ``passages``.
+
+        """
+
+        return list(dict.fromkeys(
+            order[result.chunk.identifier]
+            for result in sources.rank(text)
+            if result.chunk.identifier in order
+        ))
+
+    ranking = closest(request.text)
     ranked = ranking[: context.retrieval_count]
 
     # Quick: when the question names exact terms, only the passages that
@@ -459,6 +485,24 @@ def run(
     missing: tuple[str, ...] = ()
     if terms and not hits:
         missing, terms = terms, ()
+    # A term with matches must not hide one without: the passages closest to
+    # the absent terms fill one more page of results.
+    found, exact = terms, hits
+    nearest: list[int] = []
+    if terms:
+        matched = matched_terms(terms, passages)
+        missing = tuple(
+            term for term in content_terms(
+                terms, request.question, resolution.mentions,
+            ) if term not in matched
+        )
+        if missing:
+            found = matched
+            nearest = _take_turns(
+                [closest(term) for term in missing], set(exact),
+                max(context.retrieval_count, len(missing)),
+            )
+            hits = sorted((*exact, *nearest))
     hit_set = set(hits)
     quick_by_file = [
         (
@@ -472,7 +516,16 @@ def run(
         for path, parts in quick_by_file
     ]
     if terms:
-        label, note = term_label(terms, hits)
+        label, note = term_label(found, exact)
+        if missing:
+            label = "Quick answer"
+            note += "; none mentions " + " or ".join(
+                f"“{term}”" for term in missing
+            )
+        if nearest:
+            note += f", so the {len(nearest)} closest " + (
+                "passage is" if len(nearest) == 1 else "passages are"
+            ) + " read too"
         quick_parts = [part for _, parts in quick_by_file for part in parts]
         quick_seconds = _estimate(quick_parts, texts)
     else:
@@ -655,11 +708,15 @@ def run(
     invalid = list(citation_report.invalid_numbers)
     if choice == PLAN_CHOICE_QUICK:
         which = (
-            "passages that mention " + " or ".join(terms)
+            "passages that mention " + " or ".join(found)
             if terms
             else "best-ranked passages"
         )
-        if missing:
+        if nearest:
+            which += " or are closest to " + " or ".join(
+                f"“{term}”" for term in missing
+            )
+        elif missing:
             which += " (no passage mentions " + " or ".join(
                 f"“{term}”" for term in missing
             ) + ")"
@@ -765,6 +822,37 @@ def _notes(
                  [line for _, lines in notes for line in lines])
             )
     return material
+
+
+def _take_turns(
+    rankings: Sequence[Sequence[int]], skip: Collection[int], count: int,
+) -> list[int]:
+    """Pick passages from several rankings in turns, the best ones first.
+
+    Parameters
+    ----------
+    rankings: Sequence[Sequence[int]]
+        Passage indices per ranking, best first.
+    skip: Collection[int]
+        Passages that are read anyway; they take no place.
+    count: int
+        Most passages to pick.
+
+    Returns
+    -------
+    list[int]
+        Distinct passages: the best of every ranking, then the second
+        best, and so on.
+
+    """
+
+    picked: dict[int, None] = {}
+    for index in chain.from_iterable(zip_longest(*rankings)):
+        if len(picked) >= count:
+            break
+        if index is not None and index not in skip:
+            picked[index] = None
+    return list(picked)
 
 
 def _plan_scope(
