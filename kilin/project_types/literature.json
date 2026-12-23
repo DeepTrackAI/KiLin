@@ -98,7 +98,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
@@ -124,7 +124,7 @@
         "max_model_calls": 200,
         "confirmation": "always",
         "large_batches": 0,
-        "related_evidence": ["supplement_to"]
+        "related_evidence": ["supplement_to", "attached_to"]
       }
     },
     "compare_sources": {
@@ -142,7 +142,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
@@ -465,7 +465,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",

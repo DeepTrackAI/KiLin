@@ -23,7 +23,10 @@ restricted physical lookup instead of independent-document discovery. Naming
 both a manuscript and its supplement permits both named operands without
 creating a separate paper candidate or widening the search to unrelated
 files. A request naming only the manuscript continues to use its configured
-logical evidence group. Document-only tools retain their stricter policies.
+logical evidence group. In `literature`, `writing` and `reviewing` that group
+holds its supplements (`supplement_to`) and attached files (`attached_to`),
+which project-wide questions search as well. Document-only tools retain their
+stricter policies.
 
 ## Ownership and initialization
 

@@ -189,7 +189,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
@@ -239,7 +239,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
@@ -262,7 +262,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",

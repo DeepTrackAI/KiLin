@@ -582,12 +582,13 @@ class TestFindFact(unittest.TestCase):
                 self.assertIn("Do not infer facts or absence",
                               context.write.call_args.args[1])
 
-    def test_only_document_types_follow_supplements(self) -> None:
+    def test_only_document_types_follow_linked_files(self) -> None:
         """The packaged default follows nothing; two types opt in."""
 
         self.assertEqual(tool.FactSettings().related_evidence, ())
-        for name, expected in (("literature", ("supplement_to",)),
-                               ("reviewing", ("supplement_to",)),
+        followed = ("supplement_to", "attached_to")
+        for name, expected in (("literature", followed),
+                               ("reviewing", followed),
                                ("code", ())):
             with self.subTest(name=name):
                 intent = project_type(name).intents["fact_finding"]

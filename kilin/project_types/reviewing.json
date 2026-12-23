@@ -98,7 +98,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
@@ -125,7 +125,7 @@
         "max_model_calls": 200,
         "confirmation": "always",
         "large_batches": 0,
-        "related_evidence": ["supplement_to"]
+        "related_evidence": ["supplement_to", "attached_to"]
       },
       "system_prompt": "Extract factual values, names, settings and lists. Distinguish reported values from independently verified facts.",
       "answer_guidance": "Present the findings clearly; mark missing or uncertain values."
@@ -218,7 +218,7 @@
         "policy": "relevant"
       },
       "retrieval": {
-        "related_evidence": ["supplement_to"],
+        "related_evidence": ["supplement_to", "attached_to"],
         "related_lookup": ["bibliography_for"],
         "mode": "search",
         "strategy": "source_first",
