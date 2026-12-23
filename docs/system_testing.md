@@ -714,7 +714,10 @@ Publish only after the reference is complete and closed. The receipt records
 the original event prefix, command count, managed source/template/output
 hashes and generator coverage observations. It is never rewritten by an
 ordinary replay or inspection. Later closed GUI inspection may extend the
-trace without modifying the published prefix or managed files. Additional
+trace without modifying the published prefix or managed files. It may also use
+a later KíLín, whose effective defaults differ: at the end of a recording, the
+settings of sessions that only open the project, select chats and close it are
+not compared with those of the reference. The saved files still are. Additional
 substantive commands are reported as an extension; changed prefix or file
 contents are reported separately. These observations do not override the
 recording validator or block intentionally extended valid references.

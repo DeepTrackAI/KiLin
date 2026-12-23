@@ -234,6 +234,39 @@ class TestSourceSnapshotInspection(unittest.TestCase):
                          "inspection_only")
         self.assertEqual(receipt_before, receipt.read_bytes())
 
+    def test_reference_opened_later_with_other_defaults(self):
+        """Replay a reference that a later KíLín only opened and closed.
+
+        A later version has other effective defaults. In the run of
+        0.1.0b4-7 this rejected the reference of experiment 020.
+        """
+        publish_receipt(self.workspace, self._report(), [])
+        later = patch("kilin.gui.engine._router_models_by_backend",
+                      return_value={"mlx": "a later default"})
+        with later:
+            self._resume()
+            self._resume()
+        report = self._report()
+        self.assertEqual(inspect_receipt(self.workspace, report)["status"],
+                         "inspection_only")
+        replay = self.experiment.replay(self.target)
+        self.assertTrue(replay.validation.valid, replay.validation.issues)
+        self.assertEqual(replay.operation_count, 6)
+        self.assertTrue(self.experiment.compare(self.target).complete)
+        # A session that works with the other settings is still rejected.
+        source = self.root / "extra.txt"
+        source.write_text("Additional synthetic evidence.\n", "utf-8")
+        with later:
+            self.engine.resume_project(str(self.workspace))
+            self.engine.add_project_sources([str(source)])
+            self.engine.close()
+            self._resume()
+        report = self.experiment.validate()
+        self.assertEqual({issue.message for issue in report.issues},
+                         {"Persistent settings changed between openings."})
+        with self.assertRaises(InvalidRecordingError):
+            self.experiment.replay(self.root / "second_replay")
+
     def test_source_change_creates_new_snapshots(self):
         self._resume()
         previous = self._report()

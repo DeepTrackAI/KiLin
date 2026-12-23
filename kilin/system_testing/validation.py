@@ -1379,6 +1379,39 @@ def _llm_change(settings: dict, event: TraceEvent) -> dict:
     return result
 
 
+def _end_of_work(operations: tuple[TimelineOperation, ...]) -> float:
+    """Find the end of the last session that did more than look.
+
+    A closed reference may be opened again to read it, also with a later
+    KíLín. The app records its own effective defaults then, which say
+    nothing about the reference.
+
+    Parameters
+    ----------
+    operations: tuple[TimelineOperation, ...]
+        Candidate command boundaries, in order.
+
+    Returns
+    -------
+    float
+        Last sequence of that session's closing command. All later sessions
+        only open the project, select chats and close it. Infinity if that
+        session was not closed.
+
+    """
+    end = float("inf")
+    for op in operations:
+        if op.status != "completed" or op.kind not in (
+            "open_project", "select_conversation", "close_project",
+        ) or (op.kind == "open_project" and (
+            op.request.get("reason") != "resume" or "relocation" in op.request
+        )):
+            end = float("inf")
+        elif op.kind == "close_project" and end == float("inf"):
+            end = op.end_sequence
+    return end
+
+
 def _configuration_checks(recording: Recording,
                           operations: tuple[TimelineOperation, ...]) -> None:
     """Check recorded configuration transitions and durable final settings.
@@ -1394,9 +1427,14 @@ def _configuration_checks(recording: Recording,
     profile = None
     configuration = None
     directory = None
+    end_of_work = _end_of_work(operations)
     for event in recording.events:
         data = event.details
         kind = event.event_type
+        if (kind == "gui.project.configuration.effective"
+                and event.sequence > end_of_work):
+            # The saved files are still compared below.
+            continue
         try:
             if kind == "gui.project.configuration.effective":
                 current = data.get("profile")
