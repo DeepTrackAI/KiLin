@@ -754,7 +754,7 @@ detect changes that have been restored before inspection.
 
 KíLín owns the recording, validation, replay, comparison and analysis
 interfaces, the packaged notebook templates, and the
-[transcripts](#a-test-suite-of-your-own). The experimental
+[transcripts and run bundles](#a-test-suite-of-your-own). The experimental
 repository owns trusted experiment recipes, local source fixtures, reference
 and replay workspaces, and experimental results. Comparison reports use format 2;
 reference-publication and replay-execution receipts are independently
@@ -885,12 +885,13 @@ KíLín provides what every suite needs and knows nothing about a particular one
 | --- | --- |
 | Recording, validation, replay, comparison and analysis | Recipes and their input files |
 | Transcripts, and the format of reviewers' comments | The workspaces, the pages and the comments themselves |
-| | What makes a reference a certified baseline, and further checks |
+| Which source code a run executed | What makes a reference a certified baseline |
+| The bundle with the files of a run | Further files that belong in it, and further checks |
 
 KíLín assumes one layout: `workspaces/` with `<stem>_original`,
 `<stem>_replay`, their reports and `<stem>_generator.ipynb`, and
-`transcripts/` and `comments/` beside it. The last two are optional. Whatever a
-suite adds is passed as an argument. The modules below do
+`transcripts/`, `comments/` and `_run_bundles/` beside it. The last three are
+optional. Whatever a suite adds is passed as an argument. The modules below do
 not import a model backend, Qt or the desktop app, and they never change a
 workspace.
 
@@ -950,6 +951,47 @@ it was written for. If that answer changes, the comment is shown as stale until
 the reviewer edits or reconfirms it. If the question is gone, it moves to the
 historical comments. A new replay changes neither. `save_review` refuses to
 overwrite a file that changed since it was loaded.
+
+### Which code ran
+
+A long run must not be attributed to code that it did not execute. Python goes on
+with the modules it imported, also when the checkout is switched meanwhile:
+
+```python
+from kilin.system_testing.source_identity import (
+    git_source, kilin_source, source_label,
+)
+
+print(source_label(kilin_source()))  # gv/topic @ ffdc289, clean
+```
+
+The first call of `kilin_source` remembers the source; make it right after
+importing KíLín. A later call raises `RuntimeError` if the files on disk have
+changed. A runner calls it before each experiment and stops when it fails: the
+finished experiments remain valid, the next ones would not be. `git_source`
+describes the suite's own checkout in the same form.
+
+### Run bundles
+
+`save_run_bundle` writes one zip with the files of a run, to compare it later or
+to let somebody else look at it. Its name says which KíLín recorded the
+references and which one replayed them:
+
+```python
+from kilin.system_testing.run_bundle import save_run_bundle
+
+save_run_bundle(".", ["010_hello_world"], kilin_source(),
+                suite=git_source("."), extra=["comments"])
+```
+
+It contains the batch summary and, for each experiment, the comparison, analysis,
+publication receipt and transcript. With `traces=True` (the default), the traces,
+outputs and settings of both workspaces are added, but not the source files.
+`extra` names the suite's own files and folders. A recording tells only the
+version of the KíLín that made it; a suite that knows the commit, for example from
+its certificates, passes it as `recorded`. `MANIFEST.json` lists both sources and
+all files. An existing bundle is never replaced. Bundles contain the full
+questions and answers: review them before sharing.
 
 ## Plugin provenance and availability
 

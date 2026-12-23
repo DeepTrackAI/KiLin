@@ -43,7 +43,9 @@ assert not any(name.split('.')[0] in blocked for name in sys.modules)
 
     def test_what_a_suite_uses_needs_no_desktop_app(self):
         self.run_script("""
-from kilin.system_testing import transcript_comments, transcripts
+from kilin.system_testing import (
+    run_bundle, source_identity, transcript_comments, transcripts,
+)
 assert not [name for name in sys.modules
             if name.split('.')[0] in blocked or name.startswith('kilin.gui')]
 """)
