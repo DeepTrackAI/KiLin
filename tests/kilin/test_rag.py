@@ -55,6 +55,8 @@ class TestCitationIdentifierValidation(unittest.TestCase):
             ("Called here [source 3].", "Called here [3]."),
             ("See [Source 3] and [sources 3, 6].", "See [3] and [3, 6]."),
             ("Both [sources 1 and 2].", "Both [1, 2]."),
+            ("It drifts [Citation 1].", "It drifts [1]."),
+            ("Both [Citations 1, 3 and citation 4].", "Both [1, 3, 4]."),
             ("Kept [2] and [1, 3].", "Kept [2] and [1, 3]."),
             ("No number [source].", "No number [source]."),
             ("A list [a, b] stays.", "A list [a, b] stays."),
@@ -86,7 +88,7 @@ class TestCitationIdentifierValidation(unittest.TestCase):
             "Look [source 3], code `[source 4]`; "
             "```python\nx = '[source 5]'\n```\n"
             "~~~python\nx = '[source 6]'\n~~~\n"
-            "Now [sources 7 and 8], unfinished [source 9"
+            "Now [sources 7 and 8] and [Citation 9], unfinished [source 9"
         )
         expected = rag._numbered_citations(original)
         for size in (1, 2, 3, 7, 53, len(original)):

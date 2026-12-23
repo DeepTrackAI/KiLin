@@ -102,7 +102,8 @@ paragraphs. Attribute-free `<br>`, `<br/>` and `<br />` tags create line
 breaks in inline Markdown, including in table headers and cells. They
 remain literal in code spans and fenced code blocks. Other raw HTML is
 not interpreted. Markdown is rendered while the answer streams, and
-citation links are added when it completes. Numeric citations are made
+citation links are added when it completes. So are the citations of an answer
+that repeats its evidence and cites none of it. Numeric citations are made
 clickable only when they refer to evidence records supplied with that
 answer.
 LaTeX maths (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is drawn by the bundled

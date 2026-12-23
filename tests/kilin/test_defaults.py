@@ -341,6 +341,7 @@ class TestCoreDefaultIntegration(unittest.TestCase):
                 rag._MAX_EVIDENCE_CHECK_CHARACTERS
             ),
             "MAX_EXPANDED_RESULTS": rag._MAX_EXPANDED_RESULTS,
+            "CITATION_MIN_MATCH": rag._CITATION_MIN_MATCH,
         }
         self.assertEqual(values, settings)
 

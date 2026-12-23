@@ -59,6 +59,7 @@ ask(question, options)
    |         -> preflight actual template and output allowance
    |         -> ChatSession.reply() with accepted context, history and evidence
    +-- validate completion or retain an explicitly incomplete result
+   +-- add missing citations (direct answer with evidence)
    +-- normalize citations and check citation IDs
    +-- prepare optional router-generated summary; collect token usage
    +-- freeze core activity timeline; form ConversationTurn + representation
@@ -732,8 +733,9 @@ thinking calls terminated by the output limit.
 
 ## Citation checks and answer truthfulness
 
-Prose citations such as `[source 3]` are normalized to `[3]` in streamed
-and saved answers without rewriting inline or fenced Markdown code examples.
+Prose citations such as `[source 3]` or `[Citation 3]` are normalized to `[3]`
+in streamed and saved answers without rewriting inline or fenced Markdown code
+examples.
 After output normalization, `_invalid_citations()` checks whether cited
 numeric identifiers correspond to supplied evidence. Invalid references are
 recorded in turn parameters. Bare prose placeholders such as `[source]`,
@@ -743,6 +745,7 @@ excludes ordinary Markdown code and links, including escaped brackets.
 These are **diagnostics**, not semantic verification of scientific claims;
 neither triggers another generation or auto-correction of the text.
 An answer may contain unsupported claims even if all citation IDs resolve.
+Only an answer without any citation [gets some](#missing-citations).
 
 Historical assistant messages, including retrieved memories and router
 summaries, enter model context without turn-local prose citation labels.
@@ -803,6 +806,42 @@ original passages rather than assigning the window a single arbitrary
 section. Project-summary citations still identify physical documents with
 representative passages; a representative page or heading is not proof of
 every statement about that document.
+
+### Missing citations
+
+A complete direct answer that was given evidence and cites none of it is
+compared with that evidence by `kilin/_citation_matching.py`. No model is
+asked, and nothing but citations is added.
+
+Every sentence and list item is a statement. A passage is cited behind it if
+the passage
+
+- contains at least half of the statement's distinctive words and numbers
+  (`CITATION_MIN_MATCH`, see
+  [packaged defaults](package_defaults.md#rag--evidence-retention-indexing-and-progress-reporting)),
+  where words that few passages contain count more;
+- contains all of its numbers; and
+- matches clearly better than any passage of another file. "No statistical
+  tests were reported" can belong to each of three studies, so it stays
+  without a citation.
+
+A statement that names one of the files is compared with that file only.
+Sentences that follow each other and repeat the same passage share one
+citation, after the last of them. Headings, tables, code and questions are
+left alone.
+
+The turn parameter `added_citations` holds how many citations were added; `0`
+means that no statement matched. It is absent if the answer was not compared:
+it already had a citation, had no evidence, was incomplete or came from a
+tool, or the project type sets `evidence_available` to `false`. Where the
+instructions ask for "Evidence notes", as `grounded_writing` does, citations
+are added in that section only, and an answer without it is left alone.
+
+A match shows where the words of a statement come from, not that it is right:
+a statement that turns a finding around still repeats its words. Paraphrases
+and answers in another language than their evidence stay uncited. Citations are
+added after the answer has been streamed, so a client must show the returned
+or saved answer at the end.
 
 ## Persistence and exactly one committed turn
 

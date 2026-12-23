@@ -259,6 +259,15 @@ No transcript or checkpoint format changes are required. Direct generation also 
 The editable wording is available from the project-type configuration and
 is not duplicated in this event.
 
+### Missing citations
+
+`answer.citations.added` lists the
+[citations added](answering_pipeline.md#missing-citations) to an answer that
+had none: for each one the `citation` number and the `match`, the share of the
+statement's distinctive words found in the passage. The event is not written
+if nothing was added; the turn parameter `added_citations` is then `0`, or
+absent if the answer was not compared.
+
 ### Compact context
 
 The existing direct-answer `generation.input.prepared` event contains an

@@ -255,7 +255,10 @@ purposes:
   material from absence in original documents; indexed text may be incomplete.
 
 A source-free intent can set these four names to `false`; it can also
-override only one name without affecting the others. All six bundled
+override only one name without affecting the others. With
+`evidence_available` off in both maps, an answer without citations stays as
+it is; otherwise KíLín adds the
+[missing citations](answering_pipeline.md#missing-citations). All six bundled
 types enable the four conditions, except for explicit opt-outs in
 small talk and dedicated source-free editing intents. Writing's
 `grounded_writing` intent replaces the citation-placement text so that
