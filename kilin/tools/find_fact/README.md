@@ -90,6 +90,8 @@ notes reach the output limit is read again
 outside `MAX_MODEL_CALLS`, before it counts as failed. A note that cites a PDF
 page instead of a passage number is credited to
 [the passages on that page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes).
+A note that cites the passage next to the right one is
+[corrected](../../../docs/answering_pipeline.md#notes-that-cite-the-passage-next-to-the-right-one).
 
 ## Behavioral instructions
 

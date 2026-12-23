@@ -20,6 +20,10 @@ Key Features
 
     Credit a note that cites a PDF page to the passages on that page.
 
+- **Neighbouring passages**
+
+    Credit a note to the passage that has its words and numbers.
+
 - **Reusable model orchestration**
 
     Report progress and trace notes using the caller's context.
@@ -42,6 +46,10 @@ Module Structure
 - ``page_citations``
 
     Replace the PDF pages that notes cite by the passages on them.
+
+- ``place_notes``
+
+    Correct notes that cite a passage without their facts.
 
 - ``quote_citations``
 
@@ -69,6 +77,7 @@ import sys
 from time import perf_counter
 from typing import Final
 
+from kilin._citation_matching import matching_passages
 from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import (
     _has_structural_location, _located_text, _page_number,
@@ -84,6 +93,7 @@ __all__ = [
     "clean_notes",
     "notes_prompt",
     "page_citations",
+    "place_notes",
     "plan_parts",
     "quote_citations",
     "take_notes",
@@ -297,6 +307,48 @@ def page_citations(
         position = group.end()
         changed += 1
     return "".join([*pieces, reply[position:]]), changed
+
+
+def place_notes(
+    lines: Sequence[str], passages: Mapping[int, str]
+) -> tuple[list[str], int]:
+    """Give each note the passage of its part that has its facts.
+
+    A model that reads many passages often cites the one next to the right
+    one, so that the reader does not find the fact there.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        Checked note lines, as ``clean_notes`` returns them.
+    passages: Mapping[int, str]
+        Text of the part's passages, by their number.
+
+    Returns
+    -------
+    tuple[list[str], int]
+        The notes, and how many got another passage.
+
+    Notes
+    -----
+    Only the number changes. A note that cites several passages stays as it
+    is. See ``matching_passages`` for the comparison.
+
+    """
+
+    placed = list(lines)
+    single = []
+    for index, line in enumerate(lines):
+        cited = inspect_citations(line, max(passages, default=0)).valid
+        if len(cited) == 1:
+            single.append((index, _CITATION_GROUP.sub("", line), *cited))
+    moved = 0
+    numbers = matching_passages([note[1:] for note in single], passages)
+    for (index, _, cited), number in zip(single, numbers):
+        if number != cited:
+            placed[index] = _CITATION_GROUP.sub(f"[{number}]", lines[index])
+            moved += 1
+    return placed, moved
 
 
 def quote_citations(
@@ -643,6 +695,9 @@ def take_notes(
                 f"Document reading failed in part {number}: {error}",
                 reason="model_error",
             ) from error
+        lines, moved = place_notes(
+            lines, {index + 1: texts[index] for index in part}
+        )
         if passages is not None:
             # Attach locations to checked notes deterministically. Keep
             # model-generated facts and their original citation IDs intact.
@@ -672,6 +727,8 @@ def take_notes(
             data["pieces"] = len(replies)
         if changed:
             data["page_citations"] = changed
+        if moved:
+            data["moved_citations"] = moved
         if paths is not None:
             data["path"] = member
         if context.trace.include_content:

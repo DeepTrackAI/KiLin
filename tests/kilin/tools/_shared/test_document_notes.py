@@ -23,6 +23,7 @@ from kilin.tools._shared.document_notes import (
     clean_notes,
     notes_prompt,
     page_citations,
+    place_notes,
     plan_parts,
     quote_citations,
     take_notes,
@@ -470,6 +471,79 @@ class TestPagesCitedAsPassages(unittest.TestCase):
         self.assertEqual(
             page_citations("- A [3]", {2: None}), ("- A [3]", 0)
         )
+
+
+class TestNeighbouringPassages(unittest.TestCase):
+    """Credit notes to the passage with their facts."""
+
+    TEXTS = (
+        "It is mandatory to publicly share the code referred to in your "
+        "software article.",
+        "Our word limit is 4,000 words.\nLimit figures to a maximum of six.",
+        "Provide at least one illustrative example.",
+    )
+
+    def test_only_the_number_changes(self) -> None:
+        """Keep the words of a note, and notes with several citations."""
+
+        passages = dict(enumerate(self.TEXTS, start=1))
+        lines = [
+            "- The word limit is 4,000 words [1].",
+            "- The word limit is 4,000 words [2].",
+            "- The word limit is 4,000 words [1, 3].",
+            "- [1] The word limit is 4,000 words [1]",
+        ]
+        placed, moved = place_notes(lines, passages)
+        self.assertEqual(placed, [
+            "- The word limit is 4,000 words [2].",
+            "- The word limit is 4,000 words [2].",
+            "- The word limit is 4,000 words [1, 3].",
+            "- [2] The word limit is 4,000 words [2]",
+        ])
+        self.assertEqual(moved, 2)
+        self.assertEqual(place_notes([], passages), ([], 0))
+
+    def _notes(self, reply, passages=None):
+        context = SimpleNamespace(
+            ask_model=Mock(return_value=reply), progress=Mock(),
+            trace=SimpleNamespace(emit=Mock(), include_content=True),
+            trace_turn_id="test",
+        )
+        notes = take_notes(
+            "What does the template ask for?", "template.tex",
+            self.TEXTS, [[0, 1, 2]], context, passages=passages,
+        )
+        return notes, context.trace.emit.call_args.kwargs["data"]
+
+    def test_reading_reports_corrected_notes(self) -> None:
+        """Count them in the trace, and keep the reply as it was."""
+
+        reply = ("- The code must be publicly shared [1]\n"
+                 "- The word limit is 4,000 words [1]")
+        notes, data = self._notes(reply)
+        self.assertEqual(notes, [(1, [
+            "- The code must be publicly shared [1]",
+            "- The word limit is 4,000 words [2]",
+        ])])
+        self.assertEqual(data["moved_citations"], 1)
+        self.assertEqual(data["raw"], reply)
+        _, data = self._notes("- The word limit is 4,000 words [2]")
+        self.assertNotIn("moved_citations", data)
+
+    def test_location_is_that_of_the_right_passage(self) -> None:
+        """Correct the number before the location is added."""
+
+        passages = [
+            Chunk(str(page), Path("template.pdf"), text, 1, 1, "pdf_page",
+                  None, f"Page {page}")
+            for page, text in enumerate(self.TEXTS, start=7)
+        ]
+        notes, _ = self._notes("- The word limit is 4,000 words [1]",
+                               passages)
+        self.assertEqual(notes[0][1], [
+            "- The word limit is 4,000 words [2] (source coordinates: "
+            "citation 2: template.pdf | Page 8 | Lines 1-1)",
+        ])
 
 
 class TestPartsAtTheOutputLimit(unittest.TestCase):

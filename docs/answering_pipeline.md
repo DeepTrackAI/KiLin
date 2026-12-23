@@ -695,6 +695,28 @@ is still rejected. `tool.part.notes` gives the number of changed citations as
 If all numbers of a reply can be both, they count as passages. In a part with
 passages 2 and 3 on pages 3 and 4, `[3]` alone is passage 3.
 
+### Notes that cite the passage next to the right one
+
+A model that reads many passages often cites the one before the right one. In
+the recorded readings of several passages, every fifth note does so, and in those
+of a long PDF four of ten. The number of a note is therefore corrected by
+comparing its words, as for [missing citations](#missing-citations):
+
+- The cited passage lacks the note if it does not contain at least half of its
+  distinctive words and all of its numbers. Otherwise nothing changes.
+- The note then gets another passage of the same part that does contain them,
+  and at least a quarter more of the words than the cited one. Among equally good
+  passages, the nearest one is chosen.
+
+Notes that cite several passages, and notes that match no passage, stay as they
+are. `tool.part.notes` gives the number of corrected notes as `moved_citations`,
+only if there are any; its `raw` reply stays as the model wrote it.
+
+The comparison sees words, not meaning. If a note rewrites its passage in other
+words and another passage about the same thing uses the words of the note, the
+number can move although it was right. Of 81 corrections checked by hand, this
+happened once.
+
 ### Independent work and partial results
 
 Tool loops catch typed incomplete-result failures at independent item
