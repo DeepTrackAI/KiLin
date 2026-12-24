@@ -771,13 +771,13 @@ the original lock companion is reused. See
 [conversation-file ownership](../../docs/conversation_ownership.md) for the
 error and recovery contract.
 
-Completed questions and answers have independent **Save**, **Like**, and
-**Dislike** buttons beneath the message. Save explicitly selects the message
-for memory without asserting correctness; Like substantially prioritizes a
+Completed questions and answers have the buttons **Remember this**, **Like** and
+**Dislike** beneath the message. Remember this adds it to what KíLín always remembers.
+Like selects the message for the conversation memory, prioritizes a
 relevant memory turn and gives a liked reply more discretionary context.
 Dislike excludes the message from memory and, by default,
-removes its associated turn from future automatic chat context. Reactions
-and selection can be reversed. These controls save authoritative feedback
+removes its associated turn from future automatic chat context. All of them
+can be reversed. Like and Dislike save authoritative feedback
 in the project's `memory/feedback.json`, independently of conversation
 checkpoints. A stale or invalid update shows an error and reloads the saved
 feedback. Controls remain unavailable while an answer is in progress.
@@ -803,6 +803,27 @@ outline as text. It comes from the saved turns, without calling a model:
 the [core](../../docs/answering_pipeline.md#outline-of-a-conversation) tells what
 belongs to it. Answers that you dislike leave it at once.
 
+**KíLín remembers what you ask it to.** Write *"From now on, give all lengths in
+micrometres."*, *"Remember that the boat is in Vadstena."*, *"We decided to survey twelve
+sites."* or *"In this project, a pass means three calls."* KíLín repeats your words and
+follows them in every later answer of the chat, or of the whole project if your sentence
+names the project. Below the confirmation you can choose:
+
+- **For the whole project:** it holds in all chats, as if you had just said it there.
+- **Remove:** KíLín does not follow it any more.
+- **Answer this instead:** it was meant as an ordinary message. KíLín forgets it and
+  answers it from the documents.
+
+If your message also asks something, it is answered, and your words count already for this
+answer. **Always remembered**, at the top of the outline and of the overview, lists
+everything with the same buttons. The icon **Remember this** below a message does the
+same as writing it; below an answer it keeps the sentence that KíLín saved with it, which
+you then see. If two entries contradict each other, the later one counts, and what you ask
+for in a message always wins. Below an answer that uses something you decided, KíLín shows
+your own words, so that you can tell them from what the documents say. Up to 40 entries
+hold in a chat. The sentences are recognized in English; for other languages use the icon.
+The [core](../../docs/answering_pipeline.md#what-is-remembered) tells more.
+
 Questions about the chat, such as *"Which laser did we choose?"*, *"What is still
 open?"* or *"Summarize this conversation."*, are answered from the chat itself, at once
 and without a model. For a topic, KíLín quotes what you wrote about it, with a short
@@ -816,7 +837,8 @@ The list icon next to **Conversations** opens the overview of the project in pla
 the chat. It shows every chat as in the list, with the day of its last question. Open a
 chat there to see its topics and results, and click a question to go to it. A branch
 lists only its own questions and names the chat that it continues. Questions that the
-documents do not answer are listed at the end, with their chats. **Copy overview** copies
+documents do not answer are listed at the end, with their chats. What KíLín always
+remembers in the whole project stands at the top. **Copy overview** copies
 all of it as text. Switch **In the overview** off to keep a chat out; it then stands in a
 closed list at the end and can be taken back in. This does not delete anything, and the
 conversation memory still finds its messages. The overview is made without a model, so it

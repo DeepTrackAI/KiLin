@@ -44,6 +44,10 @@ Module Structure
 
     Find the entries that a question or its answer is about.
 
+- ``ListedEntry``
+
+    An entry with the place where it was said, for a list.
+
 - ``REMEMBERING``
 
     Intent that is saved with a confirmation.
@@ -82,7 +86,7 @@ from kilin.tools._registry import (
 )
 
 __all__ = [
-    "REMEMBERING", "Confirmation", "PromptList", "concerning",
+    "REMEMBERING", "Confirmation", "ListedEntry", "PromptList", "concerning",
     "forgotten_turns", "in_words", "not_remembered",
 ]
 
@@ -304,6 +308,30 @@ class Confirmation:
         """
 
         return {}
+
+
+@dataclass(frozen=True, slots=True)
+class ListedEntry:
+    """An entry with the place where it was said.
+
+    Attributes
+    ----------
+    entry: RememberedEntry
+        The entry.
+    number: int
+        Position of its turn in the chat. 0 if this chat is not listed or
+        deleted.
+    conversation_id: str
+        The chat, in a list for several chats. Otherwise empty.
+    name: str
+        Its name, or empty.
+
+    """
+
+    entry: RememberedEntry
+    number: int = 0
+    conversation_id: str = ""
+    name: str = ""
 
 
 def not_remembered(entries: Sequence[Entry]) -> str:

@@ -21,6 +21,9 @@ from unittest.mock import patch
 from kilin.answering import _router_prompt, turn_representation
 from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
 from kilin.conversation_memory.models import MessageFeedback
+from kilin.conversation_memory.remembered import (
+    RememberedEntry, RememberedSnapshot,
+)
 from kilin.conversation_outline import (
     ANSWERED, NOT_FOUND, UNANSWERED, outline_conversation,
 )
@@ -56,10 +59,13 @@ class TestConversationOutline(unittest.TestCase):
     def setUp(self) -> None:
         self.project = project_type("literature")
 
-    def _outline(self, turns, marks=None):
+    def _outline(self, turns, marks=None, entries=()):
         return outline_conversation(turns, self.project, FeedbackSnapshot(
             "", {_uuid(number): {role: MessageFeedback(**mark)}
-                 for (number, role), mark in (marks or {}).items()}))
+                 for (number, role), mark in (marks or {}).items()}),
+            RememberedSnapshot("revision", entries=tuple(
+                RememberedEntry(_uuid(number), role, 1, text, project)
+                for number, role, text, project in entries)))
 
     def _numbers(self, turns, marks=None):
         """Return the topics as numbers of turns, and the turns left out."""
@@ -151,17 +157,55 @@ class TestConversationOutline(unittest.TestCase):
                 REPLACES_FIELD: _uuid(4)}),
         ]
         self.assertEqual(self._numbers(turns), ([[1, 3]], [2, 4, 5]))
-        outline = self._outline(turns)
+        entries = [(2, "user", "Remember that we use 25 ms.", False),
+                   (4, "user", "Always answer in German.", False)]
+        outline = self._outline(turns, entries=entries)
         self.assertEqual(
             [(entry.number, entry.line()) for entry in outline.confirmed],
             [(2, "Remember that we use 25 ms."),
              (5, "Always answer in German.")])
-        self.assertNotIn("25 ms", outline.markdown())
+        self.assertEqual(outline.forgotten, ())
         for role in ("user", "assistant"):
             outline = self._outline(
-                turns, {(2, role): {"reaction": "disliked"}})
+                turns, {(2, role): {"reaction": "disliked"}}, entries)
             self.assertEqual([entry.number for entry in outline.confirmed],
                              [5])
+        # The user removed one, or both.
+        outline = self._outline(turns, entries=entries[1:])
+        self.assertEqual([entry.number for entry in outline.confirmed], [5])
+        self.assertEqual(outline.forgotten, (2,))
+        outline = self._outline(turns)
+        self.assertEqual((outline.confirmed, outline.forgotten),
+                         ((), (2, 4, 5)))
+        self.assertNotIn("25 ms", outline.markdown())
+
+    def test_what_is_remembered_stands_before_the_topics(self) -> None:
+        turns = [
+            _turn(1, "Which lasers are there?"),
+            _turn(2, "We use 25 ms. And the camera?"),
+            _turn(3, "We use 25 ms. And the camera?", **{
+                REPLACES_FIELD: _uuid(2)}),
+        ]
+        outline = self._outline(turns, entries=[
+            (9, "user", "Use metres.", True),
+            (2, "user", "We use 25 ms.", False),
+            (8, "user", "Only in another chat.", False),
+            (3, "assistant", "There are two lasers.", True)])
+        self.assertEqual(
+            [(item.entry.text, item.number) for item in outline.remembered],
+            # A question that was asked again has the place of the last turn.
+            [("Use metres.", 0), ("We use 25 ms.", 3),
+             ("There are two lasers.", 3)])
+        self.assertEqual(outline.revision, "revision")
+        self.assertTrue(outline.markdown().startswith(
+            "**Always remembered**\n\n"
+            "- Use metres. *(whole project)*\n- We use 25 ms.\n"
+            "- There are two lasers. *(whole project)*\n\n"
+            "**Topics**\n\n- **Which lasers are there?**"))
+        alone = self._outline([], entries=[(9, "user", "Use metres.", True)])
+        self.assertEqual(
+            alone.markdown(), "**Always remembered**\n\n"
+            "- Use metres. *(whole project)*")
 
     def test_questions_that_the_documents_do_not_answer(self) -> None:
         question = "At which temperature are the samples measured?"

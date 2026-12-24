@@ -67,7 +67,6 @@ from kilin.topic_turns import (
     SavedChat, SavedTurn, choose_turns, passage_about,
 )
 from kilin.project_overview import OverviewChat, outline_project
-from kilin.remembering import forgotten_turns
 from kilin.project_type import (
     HISTORY_POLICY_RELEVANT, RETRIEVAL_MODE_NONE, RETRIEVAL_STRATEGY_HYBRID,
     Intent, ProjectType,
@@ -316,17 +315,13 @@ def _saved_chat(
         name: getattr(turn, name) for name in (
             "answer", "parameters", "timestamp", "conversation_turn_uuid")
     } for turn in turns]
-    outline = outline_conversation(turns, project, ratings)
-    forgotten = forgotten_turns(
-        ((turn["conversation_turn_uuid"], turn["parameters"])
-         for turn in saved), remembered.entries)
+    outline = outline_conversation(turns, project, ratings, remembered)
     entries = [
         *(entry for topic in outline.topics for entry in topic.entries
           if about_chat(entry.question) is None
           and recall_topic(entry.question) is None
           and not _RECALLS.search(entry.question)),
-        *(entry for entry in outline.confirmed
-          if entry.number not in forgotten),
+        *outline.confirmed,
     ]
     quotable = []
     for entry in entries:

@@ -52,7 +52,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/conversation_memory/__init__.py`](../kilin/conversation_memory/__init__.py) | Keep project conversation memory distinct from research sources. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
 | [`kilin/conversation_memory/models.py`](../kilin/conversation_memory/models.py) | Define durable turn identities and conversation feedback values. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
 | [`kilin/conversation_memory/feedback.py`](../kilin/conversation_memory/feedback.py) | Persist project-local conversation feedback with independent ownership. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
-| [`kilin/conversation_memory/remembered.py`](../kilin/conversation_memory/remembered.py) | Keep what the user decided about the chats of a project. | [Conversation memory](conversation_memory.md) | [Remembered tests](../tests/kilin/conversation_memory/test_remembered.py) |
+| [`kilin/conversation_memory/remembered.py`](../kilin/conversation_memory/remembered.py) | Keep what the user asked KíLín to remember, and which chats the overview leaves out. | [Conversation memory](conversation_memory.md) | [Remembered tests](../tests/kilin/conversation_memory/test_remembered.py) |
 | [`kilin/conversation_memory/index.py`](../kilin/conversation_memory/index.py) | Synchronize independently indexed project conversation messages. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_index.py) |
 | [`kilin/conversation_memory/inspection.py`](../kilin/conversation_memory/inspection.py) | Inspect active conversation messages without embedding or indexing. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/test_inspection.py) |
 | [`kilin/conversation_memory/persistence.py`](../kilin/conversation_memory/persistence.py) | Persist rebuildable conversation-memory vectors and occurrence records. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_index.py) |
@@ -102,6 +102,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/plugins/_versioning.py`](../kilin/plugins/_versioning.py) | Validate independent semantic versions without initializing plugin catalogs. | [Plugin API](PLUGIN_API.md) | [Plugin versioning tests](../tests/kilin/test__plugin_versioning.py) |
 | [`kilin/project.py`](../kilin/project.py) | Create and open project workspaces independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/project_files.py`](../kilin/project_files.py) | Manage project-owned outputs and templates independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
+| [`kilin/remember_message.py`](../kilin/remember_message.py) | Remember a message that the user points at. | [Conversation memory](conversation_memory.md#what-the-user-asked-to-remember) | [Message tests](../tests/kilin/test_remember_message.py) |
 | [`kilin/remembering.py`](../kilin/remembering.py) | Confirm what the user asked KíLín to remember, and choose what the prompt of an answer gets of it. | [Answering pipeline](answering_pipeline.md#what-is-remembered) | [Confirmation and list tests](../tests/kilin/test_remembering.py), [Session tests](../tests/kilin/test_rag__remembering.py), [Prompt tests](../tests/kilin/test_rag__remembered_list.py) |
 | [`kilin/settings_info.py`](../kilin/settings_info.py) | Read and validate shared and tool-owned setting descriptions without GUI dependencies. | [Configuration](configuration.md) | [Metadata tests](../tests/kilin/test_settings_info.py) |
 | [`kilin/project_behavior.py`](../kilin/project_behavior.py) | Resolve and edit validated project-local behavior. | [Configuration](configuration.md) | [Core tests](../tests/kilin/test_project_behavior.py) |
@@ -320,7 +321,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 4 |
-| Conversation memory | 9 |
+| Conversation memory | 10 |
 | GUI architecture | 15 |
 | Model management | 21 |
 | Per-tool README | 60 |
@@ -337,7 +338,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 289.**
+**Total production Python modules: 290.**
 
 ## Non-Python resources and UI assets
 

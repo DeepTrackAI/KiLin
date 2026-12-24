@@ -37,6 +37,14 @@ const later = () => {
 _OVERVIEW = r"""
 let project = "/project", current = "b", idle = true;
 const asked = [], changes = [], opened = [], copied = [], shown = [];
+// The entries are drawn by a class of their own.
+const remembered = { revision: "", list: (entries, place, open) =>
+  entries.map((entry) => {
+    const line = new Node("button"); line.className = "entry";
+    line.textContent = [entry.text, place(entry)].filter(Boolean).join(" | ");
+    line.addEventListener("click", () => open(entry));
+    return line;
+  }) };
 const overview = new globalThis.OverviewPage({
   requestOverview: (raw) => asked.push(JSON.parse(raw)),
   changeRemembered: (raw) => changes.push(JSON.parse(raw)),
@@ -45,7 +53,7 @@ const overview = new globalThis.OverviewPage({
   idle: () => idle, visible: (open) => shown.push(open),
   question: (text) => text, day: (time) => `day ${time}`,
   open: (chat, number) => opened.push([chat, number]),
-  copy: (text) => copied.push(text),
+  copy: (text) => copied.push(text), remembered,
 });
 const entry = (number, question, status = "answered") => ({
   number, turn_uuid: `t${number}`, question, status,
@@ -53,7 +61,7 @@ const entry = (number, question, status = "answered") => ({
     : "Not found in the documents" });
 const chat = (id, name, topics, continues = null) => ({
   conversation_id: id, name, last_question: id, continues, topics,
-  questions: topics.flat().length });
+  questions: topics.flat().length, remembered: [] });
 const missing = entry(3, "At which temperature?", "not_found");
 const data = {
   name: "study", questions: 5, revision: "r1", markdown: "# study",
@@ -65,7 +73,7 @@ const data = {
       { conversation_id: "a", name: "Laser", number: 2 }),
   ],
   not_found: [{ ...missing, conversation_id: "a", name: "Laser" }],
-  kept_out: [{ conversation_id: "c", name: "Test" }],
+  kept_out: [{ conversation_id: "c", name: "Test" }], remembered: [],
 };
 const reply = (values = {}) => overview.receive({
   request_id: overview.requestId, project, ...data, ...values });
@@ -189,17 +197,45 @@ assert.deepEqual(changes, [["keep_out", "a", 1], ["include", "c", 2]].map(
 // Locked until the engine has answered the last one.
 const locked = () => switches().map((x) => x.disabled);
 assert.deepEqual(locked(), [true, true, true]);
-overview.changed({ project, request_id: 1 });
+const include = { project, operation: "include" };
+overview.changed({ ...include, request_id: 1 });
 assert.deepEqual(locked(), [true, true, true]);
-overview.changed({ project, request_id: 2 }); later();
+// Not the reply to a change of an entry.
+overview.changed({ project, operation: "forget", request_id: 2 });
+assert.deepEqual(locked(), [true, true, true]);
+overview.changed({ ...include, request_id: 2 }); later();
 assert.equal(asked.length, 2);
 assert.deepEqual(locked(), [false, false, false]);
 // Nothing was saved: the switch goes back and the reason stays.
-turn(0); overview.changed({ project, request_id: 3, error: "Changed." });
+turn(0);
+overview.changed({ ...include, request_id: 3, error: "Changed." });
 later(); reply();
 assert.equal(switches()[0].checked, true);
 assert.equal(text("overview-error"), "Could not save the change: Changed.");
 turn(0); assert.equal(text("overview-error"), "");
+""")
+
+    def test_what_is_remembered_in_the_project_and_in_each_chat(self) -> None:
+        self._run(r"""
+const list = (node) => node.querySelectorAll(".entry");
+const none = () => byId("overview-remembered").classList.contains("hidden");
+start(); assert.equal(none(), true);
+assert.equal(part(boxes()[0], "overview-chat-remembered"), null);
+const said = (text, question, chat = "a", name = "Laser") => ({
+  text, question, conversation_id: chat, name });
+reply({ revision: "r2", remembered: [said("Use metres.", 2),
+  said("Old.", 0, "", "")], chats: [
+  { ...data.chats[0], remembered: [said("Two lasers.", 1)] },
+  data.chats[1]] });
+assert.equal(none(), false);
+const everywhere = list(byId("overview-remembered-list"));
+assert.deepEqual(everywhere.map((x) => x.textContent),
+  ["Use metres. | Laser", "Old."]);
+const own = list(boxes()[0]);
+assert.deepEqual(own.map((x) => x.textContent), ["Two lasers."]);
+everywhere[0].click(); own[0].click();
+assert.deepEqual(opened, [["a", 2], ["a", 1]]);
+assert.equal(remembered.revision, "r2");
 """)
 
     def test_switches_are_locked_during_an_answer(self) -> None:
@@ -255,6 +291,7 @@ class TestOverviewInThePage(unittest.TestCase):
     def test_page_has_the_overview_beside_the_chat(self) -> None:
         page = (_WEB / "index.html").read_text(encoding="utf-8")
         for earlier, later in (
+            ('src="remembered_entries.js"', 'src="outline_panel.js"'),
             ('src="outline_panel.js"', 'src="overview_page.js"'),
             ('src="overview_page.js"', 'src="app.js"'),
             ('aria-controls="conversation-list"', 'id="open-overview"'),

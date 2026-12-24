@@ -160,7 +160,7 @@ paths and source paths remain subject to downstream core validation.
 | `save_project_behavior` | `project`, `scope`, `values`, `revision`, `request_id`; `intent_id` for `intent` or `intent_memory` | For `global`, `capabilities` and `memory`, omit `intent_id` or supply `null`. Check project and revision; refresh source indexes only for capabilities. |
 | `conversation_feedback` | `project` | Read the active project's feedback revision and per-message ratings without changing its conversation files |
 | `save_message_feedback` | `request` | Write one saved-message selection/reaction with project, conversation ID, turn UUID, role, expected revision and positive request ID |
-| `change_remembered` | `request` | Keep a chat out of the project overview, or take it back in, with project, conversation ID, operation, expected revision and request ID |
+| `change_remembered` | `request` | Remember a message, change or remove what KíLín remembers, or keep a chat out of the project overview, with project, conversation ID, operation, expected revision and request ID, and for a message its turn UUID, role and entry number |
 | `memory_messages` | `project` | Optional zero-based `offset` defaults to `0`. Inspect a page of active saved messages and current memory eligibility without an embedding call. |
 | `memory_summaries` | `project`, `request` (`request_id`, `references`) | Read current untruncated summaries from referenced active conversation traces, without embeddings or model calls |
 | `set_memory_exclusion` | `request` | Exclude/restore one persisted message with project, turn, role, feedback revision and request ID checks |
@@ -290,12 +290,28 @@ authoritative feedback after an error. UUIDs persist across branches.
 A successful update also emits `memory_status`.
 
 `change_remembered(request)` accepts exactly `project`, `conversation_id`,
-`operation` (`keep_out` or `include`), the SHA-256 `revision` of
-`memory/remembered.json`, and `request_id`. `remembered` echoes `project`,
-`conversation_id` and `request_id`, with the new `revision` and all chats that
-are `kept_out`, or with an `error`. The rules for revisions and for a running
-answer are those of the feedback. No model is called, and nothing that an
-answer uses changes.
+`operation`, the SHA-256 `revision` of `memory/remembered.json`, and
+`request_id`. The rules for revisions and for a running answer are those of the
+feedback, and no model is called. The operations are:
+
+- `keep_out` and `include`: whether the project overview shows the chat.
+- `remember` a message: what it asks to remember, or all of it, and of an answer the
+  sentence that was saved with it.
+- `for_project`: let the entries of a message hold in the whole project.
+- `forget` the entries of a message.
+
+The last three also need the `turn_uuid` and `role` of the message, and the
+`number` of one of its entries or `null` for all of them (always `null` for
+`remember`). `remembered` echoes `project`, `conversation_id`, `operation` and
+`request_id`, with the new `revision` and all chats that are `kept_out`, or with an
+`error`. After a change of entries it also has those of the open conversation, so
+that the page does not wait for the next `outline`:
+
+- `remembered`: the entries that hold there, in the order in which they count.
+  `turn_uuid`, `role` and `number` identify an entry; `text` and `project` tell what
+  holds, and whether in the whole project; `question` is the position of its turn in the
+  conversation, or 0 if it was said in another one.
+- `forgotten`: the positions of the confirmations that no longer hold.
 
 `memory_messages(project, offset=0)` emits `memory_messages` with `project`,
 `offset`, `total`, `revision`, and up to 100 `messages`. Each message has
@@ -721,8 +737,8 @@ can accompany an event.
 | Managed source synchronization | `sources_synchronized` (`project`, `index_status`, `changes`, `skipped_source_formats`, `source_read_failures`, `workspace_files`); emitted before answering when automatic synchronization returns an outcome. The page refreshes the matching open workspace and source warnings without ending the answer operation. |
 | Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, `source_organization`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (project, request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (project, request ID, `summaries` or error); `memory_exclusion` (project, request ID, turn UUID/role, revision/entries or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
-| Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `conversation_viewed` (`conversation_id`, saved `turns` and their `outline`, or `turns` null when unreadable; `outline` is null if it cannot be made), sent by Qt for a chat read while an answer runs; `outline` (`project`, `conversation_id`, `request_id`; `topics`, each a list of questions with `number`, `turn_uuid`, `question`, `outcome` and `status`; the unanswered ones again in `not_found`; the number of `questions`; the outline to copy in `markdown`; or an `error`); `project_overview` (`project`, `request_id`; `name` of the project; `chats` in the order of the request, each with `conversation_id`, `name`, `last_question` time, `continues`, `topics` and `questions`; `not_found` with the chat of each question; `kept_out`; the number of `questions`; the `revision` for `change_remembered`; the overview to copy in `markdown`; or an `error`), sent by Qt; `remembered` (`project`, `conversation_id`, `request_id`, `revision`, `kept_out` or error) |
-| Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`); `answer_cancelled` (`usage`); `regeneration` (`project`, `conversation_id`, `request_id`; `turn_uuid` of the last answer, the `reason` why it cannot be regenerated or null, and the names of the settings that would differ in `changes`; or an `error`); `progress` (core progress record) |
+| Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `conversation_viewed` (`conversation_id`, saved `turns` and their `outline`, or `turns` null when unreadable; `outline` is null if it cannot be made), sent by Qt for a chat read while an answer runs; `outline` (`project`, `conversation_id`, `request_id`; `topics`, each a list of questions with `number`, `turn_uuid`, `question`, `outcome` and `status`; the unanswered ones again in `not_found`; the number of `questions`; `remembered`, `forgotten` and `revision` as after `change_remembered`; the outline to copy in `markdown`; or an `error`); `project_overview` (`project`, `request_id`; `name` of the project; `chats` in the order of the request, each with `conversation_id`, `name`, `last_question` time, `continues`, `topics`, `questions` and `remembered`, the entries that hold only there; `remembered` with those for the whole project, each with the `conversation_id` and `name` of the chat that lists it, or empty ones; `not_found` with the chat of each question; `kept_out`; the number of `questions`; the `revision` for `change_remembered`; the overview to copy in `markdown`; or an `error`), sent by Qt; `remembered` (`project`, `conversation_id`, `operation`, `request_id`, `revision`, `kept_out` or error; after a change of entries also `remembered` and `forgotten`) |
+| Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`, and what KíLín remembers in the conversation, as in `outline`); `answer_cancelled` (`usage`); `regeneration` (`project`, `conversation_id`, `request_id`; `turn_uuid` of the last answer, the `reason` why it cannot be regenerated or null, and the names of the settings that would differ in `changes`; or an `error`); `progress` (core progress record) |
 | Evidence (Qt worker) | `reference_preview` (`project`, `conversation_id`, `turn_uuid`, `turn_index`, `citation`, `request_id`, `path`, `page`, `start_line`, `end_line`, `location`, `note`, `lines`); `reference_error` (same request identity and `message`) |
 | Creation conflict | `workspace_conflict` (`workspace`, `existing_project`, `message`); current session remains active and destination is unchanged |
 | Diagnostics | `trace_ready` (`trace_path`, `scope`, `conversation_id`); `error` (`message`, optionally `trace_path`, `pending_choice`; `resume_released` for saved-project opening failures); `backend_failed` (`message`) |

@@ -417,10 +417,10 @@ class RememberedStore:
                 current, entries=current.entries + added))
 
     def for_project(
-        self, turn_uuid: str, role: FeedbackRole, number: int, *,
-        expected_revision: str | None = None,
+        self, turn_uuid: str, role: FeedbackRole, number: int | None = None,
+        *, expected_revision: str | None = None,
     ) -> RememberedSnapshot:
-        """Let an entry hold in all chats of the project.
+        """Let an entry, or all of a message, hold in the whole project.
 
         This counts as saying it again: the entry becomes the latest one.
 
@@ -430,8 +430,9 @@ class RememberedStore:
             Turn of the entry.
         role: FeedbackRole
             Its role.
-        number: int
-            Its position among the entries of the message.
+        number: int | None, optional
+            Its position among the entries of the message. None, the default,
+            chooses all of them.
         expected_revision: str | None, optional
             Revision that the caller read. None, the default, changes the
             latest state.
@@ -454,12 +455,13 @@ class RememberedStore:
 
         key = turn_uuid, role, number
         with self._changing(expected_revision) as current:
-            chosen = self._named(current, key)[0]
-            if chosen.project:
+            chosen = tuple(entry for entry in self._named(current, key)
+                           if not entry.project)
+            if not chosen:
                 return current
             return self._write(replace(current, entries=(
-                *(entry for entry in current.entries if entry != chosen),
-                replace(chosen, project=True),
+                *(entry for entry in current.entries if entry not in chosen),
+                *(replace(entry, project=True) for entry in chosen),
             )))
 
     def forget(

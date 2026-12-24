@@ -4017,13 +4017,14 @@ class RAGSession:
         -------
         ConversationOutline
             Its topics and what came out of each question, without the turns
-            that the user rejected.
+            that the user rejected, and what KíLín remembers in it.
 
         """
 
         return outline_conversation(
             self.turns, self._behavior_config(),
             FeedbackStore(self.project.root).load(),
+            RememberedStore(self.project.root).load(),
         )
 
     def regeneration(

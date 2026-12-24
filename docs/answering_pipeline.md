@@ -1056,8 +1056,11 @@ that was saved with the answer for the router.
   questions about KíLín or [about the chat](#questions-about-the-chat) itself.
   `left_out` has their numbers. A turn that the user
   rejected still connects its topic, and the next question becomes the title.
-- **`confirmed`** has the turns in which KíLín only confirmed
-  [what it remembers](#what-is-remembered). They belong to no topic.
+- **`remembered`** has [what KíLín remembers](#what-is-remembered) in the conversation,
+  each entry with the position of its turn, or 0 if it was said in another one.
+  `outline_conversation()` needs the content of `RememberedStore` for it.
+- **`confirmed`** has the turns in which KíLín only confirmed such an entry, as long as it
+  holds; the others are in `forgotten`. They belong to no topic.
 - **`not_found`:** the answer says that the documents do not state it. The usual
   English wordings are recognized in the first sentence and in the saved one, for
   direct answers, `find_fact` and `batch_review`, if the message asks something.
@@ -1093,6 +1096,9 @@ for chat in overview.chats:
   ([where this is saved](conversation_memory.md#chats-kept-out-of-the-overview)). It is
   then only named in `kept_out`. If a branch shares turns with it, or with a deleted
   chat, the branch lists them itself.
+- **Always remembered:** `remembered` has the entries for the whole project, each with the
+  chat that lists its turn. The outline of a chat has those that hold only there; an entry
+  of a shared turn belongs to the same chat as the turn.
 - **`not_found()`** lists the questions that the documents do not answer, with their
   chats. `markdown()` writes the overview as a text to copy, without the chats that are
   kept out.
@@ -1164,6 +1170,11 @@ KíLín keeps such sentences, word for word, for the chat or the project.
   after the turn. A branch keeps the entries of the turns that it keeps.
 - **At most 40 entries** hold in a chat, those of the project included. A further one is
   not remembered, and the answer says so.
+- **By a click:** `remember_message()` in `kilin/remember_message.py` keeps a message that
+  was not recognized, or the one sentence that was saved with an answer. The user can also
+  remove an entry, or let it hold in the whole project. It then counts as said again.
+- **Listed** before the topics in the [outline](#outline-of-a-conversation) of the chat and
+  in the [overview](#overview-of-a-project), always in the order in which the entries count.
 - **Regenerating** the answer changes nothing: the entry stays with the first turn, and
   one that the user removed does not come back.
 

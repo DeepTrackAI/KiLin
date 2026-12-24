@@ -1,5 +1,6 @@
 /**
- * The outline of a chat: its topics, and what came out of each question.
+ * The outline of a chat: what KíLín always remembers in it, its topics, and
+ * what came out of each question.
  *
  * The core makes the outline from the saved turns. These controllers ask for
  * it, draw it, and mark the selected answer. They never group, filter or
@@ -31,7 +32,8 @@ class OutlineHover {
    * Show a text while the pointer rests on a line.
    *
    * @param line Element of the line.
-   * @param entry Question of the outline.
+   * @param entry Question of the outline; its ``number`` is 0 if it is not
+   *   in the chat.
    * @param question Its text.
    * @param outcome What came out of it, or empty.
    */
@@ -57,7 +59,7 @@ class OutlineHover {
   /** Fill the box and place it. */
   show(line, entry, question, outcome) {
     if (!this.box) this.make();
-    const parts = [["number", `Question ${entry.number}`],
+    const parts = [["number", entry.number ? `Question ${entry.number}` : ""],
       ["question", question], ["outcome", outcome]].filter(([, text]) => text);
     this.box.replaceChildren(...parts.map(([name, text]) => {
       const part = document.createElement("p");
@@ -245,7 +247,8 @@ class OutlinePanel {
    * @param page What the panel needs from the page, besides what its lines
    *   need: ``chat()`` gives ``project`` and ``conversation_id`` of the open
    *   chat; ``idle()`` whether the engine can be asked; ``name()`` the name
-   *   of the chat on screen; ``copy(text)`` fills the clipboard.
+   *   of the chat on screen; ``copy(text)`` fills the clipboard;
+   *   ``remembered`` draws and changes the entries (``RememberedEntries``).
    */
   constructor(bridge, page) {
     this.bridge = bridge;
@@ -297,6 +300,7 @@ class OutlinePanel {
     this.outline = null;
     this.reading = false;
     this.clear();
+    this.page.remembered.show(null);
     if (turns < OUTLINE_MIN_QUESTIONS) this.element("outline-panel").classList.add("hidden");
   }
 
@@ -312,6 +316,20 @@ class OutlinePanel {
     this.draw();
   }
 
+  /**
+   * The user changed what KíLín remembers, or could not.
+   *
+   * @param data The ``remembered`` event, with the entries of the open chat.
+   */
+  changed(data) {
+    if (this.outline && !data.error) {
+      const { remembered, forgotten, revision } = data;
+      Object.assign(this.outline, { remembered, forgotten, revision });
+      if (!this.reading) this.draw();
+    }
+    this.request();
+  }
+
   /** Back in the open chat, where an answer may have been completed. */
   returned() {
     this.reading = false;
@@ -323,32 +341,47 @@ class OutlinePanel {
   /** Take the lines away, for example of a chat that is closed. */
   clear() {
     this.list.toggled.clear();
-    this.list.draw([]);
-    this.element("outline-missing").replaceChildren();
-    this.element("outline-count").textContent = "";
+    this.drawTopics(null);
+    this.element("outline-remembered-list").replaceChildren();
   }
 
   /** Draw the outline of the chat on screen. */
   draw() {
     const outline = this.reading ? this.read : this.outline;
-    const shown = Boolean(outline) && outline.questions >= OUTLINE_MIN_QUESTIONS;
-    this.element("outline-panel").classList.toggle("hidden", !shown);
-    if (!shown) {
-      this.clear();
-      return;
-    }
-    this.element("outline-count").textContent = `${outlineCount(outline.topics.length, "topic")}`
-      + ` · ${outlineCount(outline.questions, "question")}`;
-    this.list.draw(outline.topics);
+    const entries = outline?.remembered ?? [];
+    const topics = Boolean(outline) && outline.questions >= OUTLINE_MIN_QUESTIONS;
+    this.page.remembered.show(outline);
+    this.element("outline-panel").classList.toggle("hidden", !topics && !entries.length);
+    // As high as its lines if it has nothing but these.
+    this.element("outline-panel").classList.toggle("outline-short", !topics);
+    this.element("outline-remembered").classList.toggle("hidden", !entries.length);
+    this.element("outline-remembered-count").textContent = `(${entries.length})`;
+    this.element("outline-remembered-list").replaceChildren(...this.page.remembered.list(
+      entries, (entry) => (entry.project ? "Whole project" : "This chat"),
+      (entry) => this.page.open({ number: entry.question })));
+    if (!topics) this.list.toggled.clear();
+    this.drawTopics(topics ? outline : null);
+  }
+
+  /**
+   * Draw the topics, and the questions that the documents do not answer.
+   *
+   * @param outline Outline of the chat on screen, or null for none.
+   */
+  drawTopics(outline) {
+    this.element("outline-count").textContent = !outline ? ""
+      : `${outlineCount(outline.topics.length, "topic")}`
+        + ` · ${outlineCount(outline.questions, "question")}`;
+    this.list.draw(outline?.topics ?? []);
     const missing = this.element("outline-missing");
     missing.replaceChildren();
-    if (outline.not_found.length) {
+    if (outline?.not_found.length) {
       const heading = document.createElement("p");
       heading.textContent = "Not found in the documents";
       missing.append(heading, ...outline.not_found.map(
         (entry) => this.list.line(entry, "").button));
     }
-    this.reveal();
+    if (outline) this.reveal();
   }
 
   /**

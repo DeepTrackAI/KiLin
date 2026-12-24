@@ -73,7 +73,8 @@ class TestSavedOutline(_ProjectFixture):
     def test_data_of_the_event(self) -> None:
         data = json.loads(json.dumps(saved_outline(self.root, self.turns)))
         self.assertEqual(set(data), {
-            "topics", "not_found", "questions", "markdown"})
+            "topics", "not_found", "questions", "markdown", "remembered",
+            "forgotten", "revision"})
         self.assertEqual(data["questions"], 3)
         self.assertEqual(
             [[(entry["number"], entry["question"], entry["status"])
@@ -88,6 +89,31 @@ class TestSavedOutline(_ProjectFixture):
         self.assertEqual(missing["outcome"], "Not found in the documents")
         self.assertEqual(data["not_found"], [missing])
         self.assertTrue(data["markdown"].startswith("- **Which laser?**"))
+        self.assertEqual((data["remembered"], data["forgotten"]), ([], []))
+
+    def test_what_is_remembered_in_the_chat(self) -> None:
+        self._save("Laser", self.turns)
+        store, uuid = RememberedStore(self.root), self.turns[1][
+            "conversation_turn_uuid"]
+        store.remember("conversation_Laser", uuid, "user",
+                       [("Use metres.", False), ("Two lasers.", True)])
+        data = saved_outline(self.root, self.turns)
+        self.assertEqual(data["remembered"], [{
+            "turn_uuid": uuid, "role": "user", "number": number, "text": text,
+            "project": project, "question": 2, "conversation_id": "",
+            "name": "",
+        } for number, text, project in (
+            (1, "Use metres.", False), (2, "Two lasers.", True))])
+        self.assertEqual(data["revision"], store.load().revision)
+        self.assertTrue(data["markdown"].startswith(
+            "**Always remembered**\n\n- Use metres.\n"
+            "- Two lasers. *(whole project)*\n\n**Topics**\n\n"
+            "- **Which laser?**"))
+        # In another chat only what holds in the whole project.
+        other = saved_outline(self.root, self.turns[:1])
+        self.assertEqual([(entry["text"], entry["question"])
+                          for entry in other["remembered"]],
+                         [("Two lasers.", 0)])
 
     def test_chat_can_be_shown_without_its_outline(self) -> None:
         self.assertIsNone(saved_outline(self.root, None))
@@ -168,12 +194,12 @@ class TestOverview(_ProjectFixture):
         data = json.loads(json.dumps(overview_data(overview)))
         self.assertEqual(set(data), {
             "name", "chats", "not_found", "kept_out", "questions",
-            "revision", "markdown"})
+            "revision", "markdown", "remembered"})
         self.assertEqual((data["name"], data["questions"]), ("project", 4))
         branch, laser = data["chats"]
         self.assertEqual(set(branch), {
             "conversation_id", "name", "last_question", "continues",
-            "topics", "questions"})
+            "topics", "questions", "remembered"})
         self.assertEqual(branch["continues"], {
             "conversation_id": "conversation_Laser", "name": "Laser",
             "number": 3})

@@ -263,7 +263,8 @@ turns; `gui/web/outline_panel.js` only draws it:
 - The number of a line is that of its question in the chat. A line is cut after three
   rows; the page draws the whole text in a narrow box of its own (`OutlineHover`) next to
   the line under the pointer, because the width of a system tooltip cannot be limited.
-- The section is hidden for fewer than three questions.
+- The topics are shown from three questions on. The section is hidden if it has neither
+  topics nor [remembered entries](#remembered-entries).
 
 The **overview of the project** is a page of its own in place of the chat. The icon
 next to "Conversations" opens it, and showing any chat closes it. The
@@ -278,6 +279,30 @@ next to "Conversations" opens it, and showing any chat closes it. The
   its chat there, for reading only while an answer is written.
 - The switch "In the overview" sends `change_remembered` to the engine, which records it
   as an operation of the user. It is locked during an answer, like the other marks.
+
+#### Remembered entries
+
+The [core](answering_pipeline.md#what-is-remembered) keeps what the user asked to
+remember; `gui/web/remembered_entries.js` draws it in three places and sends what the
+user clicks with `change_remembered`:
+
+- **"Always remembered"** is the first part of the outline, with everything that holds in
+  the chat, and of the overview, with what holds in the whole project. In the overview,
+  each chat lists what holds only there. Every entry has **Remove** and, if it holds in one
+  chat, **For the whole project**. A click on the words goes to their message.
+- **Below a message:** a confirmation has the same buttons, and **Answer this instead**.
+  That removes the entry and, once this is saved, sends the message again with
+  `_from_documents`; the answer is a turn of its own. A message that was also answered has
+  its entries in a line below it. The icon **Remember this** keeps a message, or the one
+  sentence that was saved with an answer, and takes it back. There is none below an
+  answer that only quotes or confirms.
+- **Below an answer:** the entries that it is about (`parameters.remembered.shown`), as
+  "You asked KíLín to remember". They belong to the saved answer and do not change.
+
+The page keeps no state of its own: `outline`, `answered` and `remembered` bring the
+entries of the open chat, and the last revision goes with every change. Everything is
+locked during an answer and in a chat that is only read. What cannot be saved, for
+example the 41st entry of a chat, is told where the app tells its errors.
 
 **Answers from the chat itself** ([quotes and lists](answering_pipeline.md#questions-about-the-chat))
 are ordinary answers whose text the core has written. `gui/web/chat_answers.js`

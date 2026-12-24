@@ -218,6 +218,17 @@ class TestEntries(RememberedFixture):
         self.assertTrue(saved.entries[1].project)
         self.assertEqual(self.store.for_project(_uuid(2), "user", 1), saved)
 
+    def test_whole_message_for_the_project(self) -> None:
+        self._remember(1, (self.BOAT, False), (self.METRES, True),
+                       ("Never use lists.", False))
+        self._remember(2, ("Two lasers.", False))
+        saved = self.store.for_project(_uuid(1), "user")
+        self.assertEqual(self._keys(saved.entries),
+                         [(1, 2), (2, 1), (1, 1), (1, 3)])
+        self.assertEqual([entry.project for entry in saved.entries],
+                         [True, False, True, True])
+        self.assertEqual(self.store.for_project(_uuid(1), "user"), saved)
+
     def test_forget_one_or_all_of_a_message(self) -> None:
         self._remember(1, (self.BOAT, False), (self.METRES, True))
         self._remember(2, ("Never use lists.", False))

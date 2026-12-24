@@ -1,5 +1,6 @@
 /**
- * The overview of a project: every chat with its topics, in place of the chat.
+ * The overview of a project: what KíLín always remembers in it, and every chat
+ * with its topics, in place of the chat.
  *
  * The core makes the overview from the saved chats. This controller asks for
  * it, draws it, and sends which chats the user keeps out. It never groups,
@@ -18,7 +19,8 @@ class OverviewPage {
    *   ``visible(open)`` shows the overview or the chat; ``question(text)`` a
    *   question without its attached files; ``day(time)`` a saved time as a
    *   day; ``open(chat, number)`` goes to an answer of a chat; ``copy(text)``
-   *   fills the clipboard.
+   *   fills the clipboard; ``remembered`` draws and changes the entries
+   *   (``RememberedEntries``).
    */
   constructor(bridge, page) {
     this.bridge = bridge;
@@ -108,7 +110,8 @@ class OverviewPage {
    * @param data The ``remembered`` event.
    */
   changed(data) {
-    if (!this.isOpen || data.request_id !== this.changeId
+    if (!["keep_out", "include"].includes(data.operation)
+        || !this.isOpen || data.request_id !== this.changeId
         || data.project !== this.page.project()) return;
     this.pending = false;
     // Sets the switches back if nothing was saved.
@@ -136,6 +139,11 @@ class OverviewPage {
     this.element("overview-count").textContent = !overview ? "Reading the chats…"
       : `${outlineCount(overview.chats.length, "chat")}`
         + ` · ${outlineCount(overview.questions, "question")}`;
+    const entries = overview?.remembered ?? [];
+    if (overview) this.page.remembered.revision = overview.revision;
+    this.element("overview-remembered").classList.toggle("hidden", !entries.length);
+    this.element("overview-remembered-list").replaceChildren(
+      ...this.entries(entries, (entry) => entry.name));
     host.replaceChildren(...(overview?.chats ?? []).map((chat) => this.chat(chat)));
     missing.replaceChildren();
     if (overview?.not_found.length) {
@@ -203,9 +211,24 @@ class OverviewPage {
     line.append(this.continues(chat.continues), this.inOverview(chat, true));
     const list = this.list(chat.conversation_id);
     list.draw(chat.topics);
-    body.append(line, list.element);
+    body.append(line);
+    if (chat.remembered.length) {
+      const box = document.createElement("div"), heading = document.createElement("p");
+      box.className = "overview-chat-remembered";
+      heading.className = "remembered-title";
+      heading.textContent = "Always remembered in this chat";
+      box.append(heading, ...this.entries(chat.remembered, () => ""));
+      body.append(box);
+    }
+    body.append(list.element);
     box.append(head, body);
     return box;
+  }
+
+  /** Draw what KíLín remembers, with a link to where it was said. */
+  entries(entries, place) {
+    return this.page.remembered.list(entries, place,
+      (entry) => this.page.open(entry.conversation_id, entry.question));
   }
 
   /**

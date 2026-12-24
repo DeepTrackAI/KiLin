@@ -14,8 +14,8 @@ Key Features
 - Turns that the user rejected are left out at once: a disliked or excluded
   message, or an answer that was replaced. So are small talk and questions
   about KíLín or the chat itself.
-- What the user only asked KíLín to remember belongs to no topic. It is listed
-  by itself.
+- What the user only asked KíLín to remember belongs to no topic. Everything
+  that KíLín remembers in the chat is a list of its own, before the topics.
 - Questions that the documents do not answer, and answers that were not
   completed, can be listed by themselves. What the user only states ("We use
   the 532 nm laser.") is never among them.
@@ -30,6 +30,14 @@ Module Structure
 - ``ConversationOutline``, ``OutlineTopic``, ``OutlineEntry``
 
     The outline, one topic, and one question.
+
+- ``saved_sentence``
+
+    What came out of a question, in one sentence.
+
+- ``remembered_lines``
+
+    What KíLín remembers, as lines of a list.
 
 Notes
 -----
@@ -63,16 +71,17 @@ from kilin.answering import (
 )
 from kilin.chat import ASSISTANT_ROLE, USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackSnapshot
+from kilin.conversation_memory.remembered import RememberedSnapshot
 from kilin.project_type import ProjectType
 from kilin.regeneration import replaced_turns
-from kilin.remembering import REMEMBERING
+from kilin.remembering import REMEMBERING, ListedEntry, forgotten_turns
 from kilin.tools._registry import (
     TOOL_ASSISTANT_GUIDE, TOOL_BATCH_REVIEW, TOOL_FIND_FACT,
 )
 
 __all__ = [
     "ConversationOutline", "OutlineEntry", "OutlineTopic",
-    "outline_conversation",
+    "outline_conversation", "remembered_lines", "saved_sentence",
 ]
 
 ANSWERED: Final[str] = "answered"
@@ -255,13 +264,23 @@ class ConversationOutline:
         Positions of the turns that are not part of the topics.
     confirmed: tuple[OutlineEntry, ...]
         Those among them that KíLín only confirmed, because the user asked to
-        remember something. They have no result.
+        remember something, and that still hold. They have no result.
+    forgotten: tuple[int, ...]
+        Positions of the confirmations that no longer hold.
+    remembered: tuple[ListedEntry, ...]
+        What KíLín remembers in this conversation, in the order in which it
+        counts.
+    revision: str
+        Revision of the file with these entries, or empty.
 
     """
 
     topics: tuple[OutlineTopic, ...] = ()
     left_out: tuple[int, ...] = ()
     confirmed: tuple[OutlineEntry, ...] = ()
+    forgotten: tuple[int, ...] = ()
+    remembered: tuple[ListedEntry, ...] = ()
+    revision: str = ""
 
     def with_status(self, status: str) -> tuple[OutlineEntry, ...]:
         """List the questions with one status, over all topics.
@@ -327,18 +346,48 @@ class ConversationOutline:
         Returns
         -------
         str
-            A line for each topic with its first question, the further
-            questions below it, and what came out of each. Empty without
-            topics.
+            What KíLín remembers, then a line for each topic with its first
+            question, the further questions below it, and what came out of
+            each. Empty without both.
 
         """
 
         lines = [line for line, _ in self.lines()]
+        if self.remembered:
+            lines = ["**Always remembered**", "",
+                     *remembered_lines(self.remembered),
+                     *(("", "**Topics**", "") if lines else ()), *lines]
         unknown = self.with_status(NOT_FOUND) if missing else ()
         if unknown:
             lines += ["", f"**{_OUTCOMES[NOT_FOUND]}**", ""]
             lines += [f"- {entry.written()}" for entry in unknown]
         return "\n".join(lines)
+
+
+def remembered_lines(
+    entries: Sequence[ListedEntry], *, project: bool = True,
+) -> tuple[str, ...]:
+    """Write what KíLín remembers as lines of a Markdown list.
+
+    Parameters
+    ----------
+    entries: Sequence[ListedEntry]
+        Entries in the order of the list.
+    project: bool, optional
+        Whether to tell which ones hold in the whole project. Defaults to
+        True.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One line for each, in the user's words.
+
+    """
+
+    return tuple(
+        f"- {item.entry.text}"
+        + (" *(whole project)*" if project and item.entry.project else "")
+        for item in entries)
 
 
 def _without_marks(text: str) -> str:
@@ -408,13 +457,13 @@ def _states_only(message: str) -> bool:
         for sentence in _SENTENCE_END.split(message.strip()))
 
 
-def _result(turn: SimpleNamespace) -> str:
+def saved_sentence(turn: object) -> str:
     """Return the sentence that was saved with an answer.
 
     Parameters
     ----------
-    turn: SimpleNamespace
-        Saved turn.
+    turn: object
+        Saved turn with its question, answer and parameters.
 
     Returns
     -------
@@ -475,6 +524,7 @@ def outline_conversation(
     turns: Sequence[Mapping[str, object] | object],
     project: ProjectType,
     ratings: FeedbackSnapshot,
+    remembered: RememberedSnapshot = RememberedSnapshot(),
 ) -> ConversationOutline:
     """Outline the saved turns of one conversation.
 
@@ -488,12 +538,14 @@ def outline_conversation(
     ratings: FeedbackSnapshot
         The user's marks. A disliked message, or one that is excluded from the
         memory, takes its turn out of the outline.
+    remembered: RememberedSnapshot, optional
+        What KíLín remembers in the project. Defaults to nothing.
 
     Returns
     -------
     ConversationOutline
-        Topics with their questions, the turns that were left out, and what
-        KíLín only confirmed.
+        Topics with their questions, the turns that were left out, what KíLín
+        only confirmed, and what it remembers here.
 
     Notes
     -----
@@ -512,6 +564,9 @@ def outline_conversation(
         }) for turn in turns
     ]
     replaced = replaced_turns(turn.parameters for turn in saved)
+    forgotten = forgotten_turns(
+        ((turn.conversation_turn_uuid, turn.parameters) for turn in saved),
+        remembered.entries)
     topic: dict[int, int] = {}
     entries: dict[int, list[OutlineEntry]] = {}
     left_out: list[int] = []
@@ -528,7 +583,7 @@ def outline_conversation(
             mark.excluded or mark.reaction == "disliked" for mark in marks)
         if parameters.get("intent") == REMEMBERING.intent_id:
             left_out.append(number)
-            if not rejected:
+            if not rejected and number not in forgotten:
                 confirmed.append(OutlineEntry(
                     number, turn.conversation_turn_uuid, turn.question, ""))
             continue
@@ -544,13 +599,22 @@ def outline_conversation(
         if about_chat or rejected:
             left_out.append(number)
             continue
-        result = _result(turn)
+        result = saved_sentence(turn)
         entries.setdefault(topic[number], []).append(OutlineEntry(
             number, turn.conversation_turn_uuid, turn.question, result,
             _status(turn, result),
         ))
+    # What was said with a question that was asked again belongs to the last
+    # one of these turns.
+    place, places = 0, {}
+    for number in range(len(saved), 0, -1):
+        place = place if number in replaced else number
+        places[saved[number - 1].conversation_turn_uuid] = place
     return ConversationOutline(
         tuple(OutlineTopic(tuple(group)) for group in sorted(
             entries.values(), key=lambda group: group[0].number)),
-        tuple(left_out), tuple(confirmed),
+        tuple(left_out), tuple(confirmed), tuple(sorted(forgotten)),
+        tuple(ListedEntry(entry, places.get(entry.turn_uuid, 0))
+              for entry in remembered.for_chat(places)),
+        remembered.revision,
     )

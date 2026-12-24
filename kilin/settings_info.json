@@ -164,7 +164,7 @@
     "project_behavior.memory.answers": {
       "title": "Answers in memory",
       "summary": "Choose whether assistant answers are indexed automatically, by selection, or never.",
-      "description": "Selected requires an explicit Save or Like; all permits eligible non-disliked answers automatically; none forbids answer indexing even when liked. Intent never and Dislike remain hard exclusions."
+      "description": "Selected requires a Like; all permits eligible non-disliked answers automatically; none forbids answer indexing even when liked. Intent never and Dislike remain hard exclusions."
     },
     "project_behavior.memory.max_hits": {
       "title": "Maximum memory turns",
@@ -224,7 +224,7 @@
     "project_behavior.intents.memory.indexing": {
       "title": "Intent memory indexing",
       "summary": "Choose automatic indexing, explicit selection, or never for this intent.",
-      "description": "Automatic follows project question and answer policies, explicit requires user Save or Like, and never prevents memory indexing even when explicitly selected. The rule applies to turns produced by this intent."
+      "description": "Automatic follows project question and answer policies, explicit requires a Like, and never prevents memory indexing even when explicitly selected. The rule applies to turns produced by this intent."
     },
     "project_behavior.intents.memory.read": {
       "title": "Intent memory retrieval",

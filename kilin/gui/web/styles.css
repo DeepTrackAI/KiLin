@@ -455,6 +455,27 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .outline-hover-number, .outline-hover-outcome { color: var(--muted); }
 .outline-hover-question { font-weight: 650; }
 .outline-missing p { margin: 16px 0 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
+/* What KíLín always remembers: a list in the outline and the overview, a line
+   below the message in which it was said, and quotes below an answer. */
+.outline-panel.outline-short { flex: 0 1 auto; }
+.outline-panel.outline-short .outline-heading { display: none; }
+#outline-remembered { margin: 4px 0 14px; }
+#outline-remembered > summary { position: static; margin: 0; padding: 2px 6px; color: var(--muted); background: none; font-size: 12px; }
+.remembered-entry { padding: 5px 6px; }
+.remembered-words { display: -webkit-box; overflow: hidden; width: auto; min-height: 0; margin: 0 0 1px; padding: 0; border: 0; border-radius: 3px; color: var(--text); background: none; font-size: 13px; font-weight: 400; line-height: 1.4; text-align: left; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+button.remembered-words:hover, button.remembered-words:focus-visible { background: var(--highlight); }
+.remembered-controls { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.remembered-change { flex: none; min-height: 0; padding: 0 2px; border: 0; border-radius: 3px; color: var(--control-strong); background: none; font-size: 12px; font-weight: 500; }
+.remembered-change:first-child { margin-left: -2px; }
+.remembered-change:hover:not(:disabled), .remembered-change:focus-visible { background: var(--highlight); }
+.remembered-note { margin: 2px 0 10px; }
+.remembered-note[data-role="user"] .remembered-controls { justify-content: flex-end; }
+.remembered-confirmed { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
+.remembered-confirmed .remembered-controls { font-size: 13px; }
+.remembered-confirmed .remembered-change { font-size: 13px; }
+.remembered-shown { margin: 4px 0 12px; color: var(--muted); font-size: 0.86em; }
+.remembered-shown p { margin: 0 0 4px; }
+.remembered-shown blockquote { margin: 0 0 4px; padding: 0 0 0 10px; border-left: 2px solid var(--line); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The overview of the project stands in place of the chat. Outline and
    References belong to a chat, so only Workspace stays beside it. */
 .overview { display: none; flex: 1; min-height: 0; padding: 14px 4px 24px; overflow-y: auto; }
@@ -484,6 +505,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .overview .outline-line { font-size: 14px; }
 .overview .outline-outcome { font-size: 13px; }
 .overview .outline-missing p { margin: 24px 14px 6px; font-size: 13px; }
+#overview-remembered { margin: 0 0 18px; padding: 12px 14px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+#overview-remembered h2 { margin: 0 0 4px 6px; font-size: 14px; }
+.overview .remembered-words { font-size: 14px; }
+.overview-chat-remembered { margin: 0 4px 10px 20px; }
+.remembered-title { margin: 0 6px 2px; color: var(--muted); font-size: 12px; font-weight: 650; }
 #overview-kept-out { margin: 24px 14px 0; }
 #overview-kept-out summary { color: var(--muted); font-size: 13px; font-weight: 650; cursor: pointer; }
 .overview-kept-out { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 0; font-size: 14px; }
@@ -578,6 +604,7 @@ button:disabled { opacity: .62; cursor: default; }
 .message-action.copied { color: var(--citation); }
 .message-action.feedback-active { color: var(--citation); background: var(--highlight); }
 .message-feedback.feedback-active svg { fill: currentColor; }
+.message-remember.feedback-active svg { fill: currentColor; }
 .message-action.feedback-disliked { color: var(--danger, #ad4242); background: var(--highlight); }
 .message-action:disabled, .message-action[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .message-action[aria-disabled="true"]:hover { color: var(--muted); background: transparent; }

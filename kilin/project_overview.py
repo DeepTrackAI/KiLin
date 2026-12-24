@@ -13,6 +13,7 @@ Key Features
   continues.
 - The user can keep a chat out. The others then list the turns that they share
   with it.
+- What KíLín remembers in the whole project, and in each chat.
 - The questions that the documents do not answer, over all chats.
 - The overview can be written as a text to copy.
 
@@ -45,11 +46,12 @@ from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.remembered import RememberedStore
 from kilin.conversation_outline import (
     NOT_FOUND, ConversationOutline, OutlineEntry, OutlineTopic,
-    outline_conversation,
+    outline_conversation, remembered_lines,
 )
 from kilin.conversation_format import _parse_utc_timestamp
 from kilin.conversations import ConversationInfo, ConversationStore
 from kilin.project_behavior import effective_project_type
+from kilin.remembering import ListedEntry
 
 __all__ = [
     "Continuation", "OverviewChat", "ProjectOverview", "outline_project",
@@ -89,8 +91,9 @@ class OverviewChat:
     last_question: str
         UTC time saved with its last question.
     outline: ConversationOutline
-        Topics with the questions that no other chat of the overview lists.
-        Their numbers are positions in this chat.
+        Topics with the questions, and entries with the turns, that no other
+        chat of the overview lists. Their numbers are positions in this chat.
+        Entries for the whole project are listed in the overview itself.
     continues: Continuation | None
         The chat that lists the questions before them, for a branch.
 
@@ -116,7 +119,11 @@ class ProjectOverview:
     kept_out: tuple[OverviewChat, ...]
         Chats that the user keeps out, without their outlines.
     revision: str
-        Revision of the file with the chats that are kept out.
+        Revision of the file with the chats that are kept out and with all
+        entries.
+    remembered: tuple[ListedEntry, ...]
+        What KíLín remembers in the whole project, each with the chat that
+        lists its turn, if there is one.
 
     """
 
@@ -124,6 +131,7 @@ class ProjectOverview:
     chats: tuple[OverviewChat, ...] = ()
     kept_out: tuple[OverviewChat, ...] = ()
     revision: str = ""
+    remembered: tuple[ListedEntry, ...] = ()
 
     @property
     def questions(self) -> int:
@@ -159,15 +167,19 @@ class ProjectOverview:
         Returns
         -------
         str
-            Name of the project, then a section for each chat with its
-            outline, and at the end the questions that the documents do not
-            answer. Chats that are kept out do not appear.
+            Name of the project, what KíLín remembers in it, then a section
+            for each chat with its outline, and at the end the questions that
+            the documents do not answer. Chats that are kept out do not
+            appear.
 
         """
 
         parts = [f"# {self.name}", ", ".join((
             _counted(len(self.chats), "chat"),
             _counted(self.questions, "question")))]
+        if self.remembered:
+            parts += ["## Always remembered", "\n".join(
+                remembered_lines(self.remembered, project=False))]
         for chat in self.chats:
             day = _local_day(chat.last_question)
             parts.append(f"## {chat.name}" + (f" ({day})" if day else ""))
@@ -295,6 +307,38 @@ def _own_questions(
     return own, known[last.turn_uuid]
 
 
+def _own_entries(
+    chat: OverviewChat, known: dict[tuple[str, str, int], ListedEntry],
+) -> tuple[ListedEntry, ...]:
+    """List what KíLín remembers only in one chat.
+
+    Parameters
+    ----------
+    chat: OverviewChat
+        Chat with its complete outline.
+    known: dict[tuple[str, str, int], ListedEntry]
+        Entries of the turns of earlier chats, by their keys. Those of this
+        chat are added, also the ones for the whole project.
+
+    Returns
+    -------
+    tuple[ListedEntry, ...]
+        Entries that no earlier chat lists and that hold only here.
+
+    """
+
+    own = []
+    for item in chat.outline.remembered:
+        if not item.number or item.entry.key in known:
+            continue
+        item = replace(item, conversation_id=chat.conversation_id,
+                       name=chat.name)
+        known[item.entry.key] = item
+        if not item.entry.project:
+            own.append(item)
+    return tuple(own)
+
+
 def outline_project(
     project_directory: str | Path, *, order: Sequence[str] = (),
 ) -> ProjectOverview:
@@ -345,14 +389,16 @@ def outline_project(
             kept_out.append((info, chat))
         else:
             complete.append((info, replace(chat, outline=outline_conversation(
-                turns, project, ratings))))
+                turns, project, ratings, decisions))))
     complete.sort(key=lambda item: (
         _parse_utc_timestamp(item[0].created_at_utc),
         item[0].conversation_id))
     known: dict[str, Continuation] = {}
+    said: dict[tuple[str, str, int], ListedEntry] = {}
     chats = []
     for info, chat in complete:
         own, continues = _own_questions(chat.outline, known)
+        own = replace(own, remembered=_own_entries(chat, said))
         known.update({
             entry.turn_uuid: Continuation(
                 chat.conversation_id, chat.name, entry.number)
@@ -361,4 +407,6 @@ def outline_project(
         chats.append((info, replace(chat, outline=own, continues=continues)))
     return ProjectOverview(
         store.project_directory.name, _in_order(chats, order),
-        _in_order(kept_out, order), decisions.revision)
+        _in_order(kept_out, order), decisions.revision,
+        tuple(said.get(entry.key, ListedEntry(entry))
+              for entry in decisions.entries if entry.project))

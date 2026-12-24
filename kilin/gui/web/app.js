@@ -2243,7 +2243,7 @@ function createIntentMemoryEditor(item) {
   heading.textContent = "Conversation memory";
   const mode = behaviorField("indexing", "Index this intent", item.memory.values.indexing,
     "select", { choices: [["automatic", "Use project policy"],
-      ["explicit", "Only when saved or liked"], ["never", "Never"]] });
+      ["explicit", "Only when liked"], ["never", "Never"]] });
   const read = behaviorField("read", "Retrieve earlier memory for this intent",
     item.memory.values.read, "checkbox");
   const actions = document.createElement("div");
@@ -5395,6 +5395,7 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
   });
   answer.append(body);
   globalThis.kilinChatAnswers?.show(answer, body, item, turn);
+  globalThis.kilinRemembered?.below(answer, turn);
   if (turn.parameters?.finish_reason === "length") {
     const notice = document.createElement("p");
     notice.className = "answer-limit-notice";
@@ -6112,8 +6113,7 @@ function refreshFeedbackControls() {
   for (const button of conversation.querySelectorAll(".message-feedback")) {
     const { turnUuid, feedbackRole: role, feedbackAction: action } = button.dataset;
     const state = messageFeedback(turnUuid, role);
-    const active = action === "save" ? state.saved
-      : state.reaction === action;
+    const active = state.reaction === action;
     const loaded = feedbackData.project === openProjectPath
       && Boolean(feedbackData.revision);
     button.disabled = !ready || busy || !loaded || Boolean(feedbackSave.pending)
@@ -6123,16 +6123,16 @@ function refreshFeedbackControls() {
     button.setAttribute("aria-pressed", String(active));
     const forbidden = memoryIntentNever(button.closest(".turn")?.dataset.intentId);
     button.title = forbidden && action !== "disliked"
-      ? "This intent cannot be indexed, even when saved or liked."
-      : action === "save" ? (active ? "Remove from memory" : "Save to memory")
-        : action === "liked" ? "Like this message"
-          : role === "assistant"
-            ? "Dislike this answer (exclude from memory and, when enabled, context)"
-            : "Dislike this question (exclude from memory indexing)";
+      ? "This intent cannot be indexed, even when liked."
+      : action === "liked" ? "Like this message"
+        : role === "assistant"
+          ? "Dislike this answer (exclude from memory and, when enabled, context)"
+          : "Dislike this question (exclude from memory indexing)";
   }
+  globalThis.kilinRemembered?.refresh();
   for (const row of conversation.querySelectorAll(".message-actions")) {
     row.classList.toggle("feedback-selected", Boolean(row.querySelector(
-      ".message-feedback.feedback-active")));
+      ".message-action.feedback-active")));
   }
 }
 
@@ -6390,10 +6390,9 @@ function setMessageFeedback(button) {
   const { turnUuid, feedbackRole: role, feedbackAction: action } = button.dataset;
   const conversationId = button.closest(".turn")?.dataset.conversationId;
   if (!turnUuid || !conversationId || !feedbackData.revision) return;
-  const previous = messageFeedback(turnUuid, role);
-  const next = { ...previous };
-  if (action === "save") next.saved = !next.saved;
-  else next.reaction = next.reaction === action ? "neutral" : action;
+  // An earlier version could save a message; this stays as it is.
+  const next = { ...messageFeedback(turnUuid, role) };
+  next.reaction = next.reaction === action ? "neutral" : action;
   const requestId = ++feedbackSave.nextId;
   feedbackSave.pending = {
     requestId, project: openProjectPath, turnUuid, role,
@@ -6410,15 +6409,15 @@ function setMessageFeedback(button) {
 }
 
 /**
- * Attach Save, Like, and Dislike to one committed message.
+ * Attach Remember this, Like, and Dislike to one committed message.
  * @param row Existing Copy and Branch action row.
  * @param turn Saved turn including a durable UUID.
  * @param role User question or assistant answer.
  */
 function appendFeedbackActions(row, turn, role) {
   if (!/^[0-9a-f]{32}$/.test(turn.conversation_turn_uuid || "")) return;
+  row.append(...[globalThis.kilinRemembered?.icon(turn, role)].filter(Boolean));
   for (const [action, label, icon] of [
-    ["save", "Save", '<path d="M5 4h14v17l-7-5-7 5z"/>'],
     ["liked", "Like", '<path d="M7 10v11H4V10h3zm3 11h8l3-10-2-2h-5l1-6-2-1-5 9v10z"/>'],
     ["disliked", "Dislike", '<path d="M7 14V3H4v11h3zm3-11h8l3 10-2 2h-5l1 6-2 1-5-9V3z"/>'],
   ]) {
@@ -6551,8 +6550,8 @@ function turnWithEarlier(item) {
 /**
  * Show an answer that was replaced by a newer one as one folded line.
  *
- * It can be opened, copied and branched from. It has no Save, Like or
- * Dislike, because no later answer uses it.
+ * It can be opened, copied and branched from. It has no Remember this, Like
+ * or Dislike, because no later answer uses it.
  *
  * @param turn Saved turn that was replaced.
  * @param index Its position in the saved chat.
@@ -6623,7 +6622,9 @@ function refreshRegenerate() {
     : known && regeneration.reason === "same_answer"
       ? shownTurns.get(last).turn.parameters?.about_chat
         ? "The answer would be the same: it comes from the chat itself."
-        : "The answer would be the same. Change a setting below to get another one."
+        : shownTurns.get(last).turn.parameters?.intent === "remembering"
+          ? "The answer would be the same: it confirms your own words."
+          : "The answer would be the same. Change a setting below to get another one."
       : "Regenerate";
 }
 
@@ -8739,6 +8740,7 @@ function onEvent(raw) {
     }
     if (data.source_read_failures) sourceReadFailures = data.source_read_failures;
     if (data.usage) usageTotals = data.usage;
+    if (!reading && data.revision) globalThis.kilinRemembered?.show(data);
     completeAfterAnswerStages(data.turn);
     renderUsage();
     if (data.workspace_files) renderWorkspace(data.workspace_files);
@@ -8751,6 +8753,7 @@ function onEvent(raw) {
     globalThis.kilinOverviewPage?.receive(data);
   } else if (data.event === "remembered") {
     globalThis.kilinOverviewPage?.changed(data);
+    globalThis.kilinRemembered?.changed(data);
   } else if (data.event === "regeneration") {
     receiveRegeneration(data);
   } else if (data.event === "project_behavior") {
@@ -9810,10 +9813,33 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
       globalThis.kilinVersionPanel.applicationVersion(version);
     });
   }
+  if (globalThis.RememberedEntries) {
+    globalThis.kilinRemembered = new globalThis.RememberedEntries(bridge, {
+      chat: () => ({ project: openProjectPath, conversation_id: activeConversationId }),
+      idle: () => ready && !busy && !reading,
+      turns: () => [...conversation.querySelectorAll(".turn")].filter(
+        (element) => shownTurns.has(element)).map((element) => {
+        const { turn, earlier } = shownTurns.get(element);
+        return { element, turn, earlier: earlier.map((item) => item.turn) };
+      }),
+      ask: askTheDocuments,
+      changed: (data) => {
+        clearError();
+        if (data.error) {
+          error.textContent = data.error;
+          error.classList.remove("hidden");
+        }
+        globalThis.kilinOutlinePanel?.changed(data);
+        globalThis.kilinOverviewPage?.request(0);
+        requestRegeneration();
+      },
+    });
+  }
   if (globalThis.OutlinePanel) {
     globalThis.kilinOutlinePanel = new globalThis.OutlinePanel(bridge, {
+      remembered: globalThis.kilinRemembered,
       chat: () => ({ project: openProjectPath, conversation_id: activeConversationId }),
-      idle: () => ready && !busy && !reading && Boolean(lastSavedTurn()),
+      idle: () => ready && !busy && !reading && Boolean(activeConversationId),
       name: () => byId("topbar-chat-name").textContent,
       question: (text) => splitAttached(text).question,
       open: (entry) => openMemoryOrigin({
@@ -9824,6 +9850,7 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
   }
   if (globalThis.OverviewPage) {
     globalThis.kilinOverviewPage = new globalThis.OverviewPage(bridge, {
+      remembered: globalThis.kilinRemembered,
       project: () => openProjectPath,
       order: () => [...document.querySelectorAll(".conversation-item")].map(
         (item) => item.dataset.conversationId),
