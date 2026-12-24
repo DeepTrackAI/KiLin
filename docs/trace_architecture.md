@@ -349,7 +349,10 @@ inherited turn count, if any. Inherited turns retain their persistent UUIDs;
 branching does not ask their questions again. Deletion records the archive
 and replacement identity, including whether a replacement was created.
 Selecting the already active conversation is recorded as a no-op. Generated
-titles are separate diagnostics, not explicit rename requests.
+titles are separate diagnostics, not explicit rename requests. Keeping a chat
+out of the project overview is `gui.conversation.remembered`, with the
+`operation` and, in `gui.conversation.remembered.saved`, all chats that are kept
+out afterwards.
 
 Each `gui.question.request` span in the conversation trace retains the
 question passed to the backend, the title question, requested retrieval

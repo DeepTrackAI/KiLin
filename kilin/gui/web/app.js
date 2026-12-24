@@ -293,12 +293,16 @@ function updateChatSummary(count = currentTurnCount) {
 }
 
 /**
- * Keep the compact chat header visible after scrolling the conversation.
+ * Keep the name of the chat, or of the project over its overview, visible
+ * after scrolling.
  */
 function updateFloatingHeader() {
-  const scrolled = ready && conversationScroll.scrollTop > 96;
+  const overview = shell.classList.contains("overview-open");
+  const scrolled = ready && (overview
+    ? byId("overview").scrollTop > 48 : conversationScroll.scrollTop > 96);
   document.querySelector(".topbar").classList.toggle("floating", scrolled);
-  byId("topbar-chat").classList.toggle("hidden", !scrolled);
+  byId("topbar-chat").classList.toggle("hidden", !scrolled || overview);
+  byId("topbar-overview").classList.toggle("hidden", !scrolled || !overview);
 }
 
 /**
@@ -4945,6 +4949,7 @@ function setBusy(value, message = "") {
   refreshFeedbackControls();
   requestRegeneration();
   globalThis.kilinOutlinePanel?.request();
+  globalThis.kilinOverviewPage?.request();
   showMemoryPolicy();
   byId("home-logo").disabled = value;
   byId("new-project").disabled = value;
@@ -5440,11 +5445,12 @@ function openMemoryOrigin(origin, select = false) {
     select,
   };
   if (origin.conversation_id === (reading?.id || activeConversationId)) {
+    globalThis.kilinOverviewPage?.hide();
     highlightMemoryOrigin();
   } else if (busy && answeringConversationId) {
     readConversation(candidate);
   } else if (!busy) {
-    setBusy(true, "Opening remembered conversation…");
+    setBusy(true, select ? "Opening conversation…" : "Opening remembered conversation…");
     bridge.selectConversation(origin.conversation_id);
   } else {
     memoryNavigation = null;
@@ -5936,10 +5942,22 @@ function messageTime(timestamp, now = new Date()) {
   const date = new Date(timestamp || "");
   if (!timestamp || Number.isNaN(date.getTime())) return "";
   const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-  if (date.toDateString() === now.toDateString()) return time;
+  return date.toDateString() === now.toDateString() ? time : `${messageDay(timestamp, now)} ${time}`;
+}
+
+/**
+ * Format the day of a saved time.
+ *
+ * @param timestamp ISO 8601 time.
+ * @param now Current time.
+ * @returns "28 Oct" this year, "28 Oct 2025" before, or "" if the time is
+ *   missing or invalid.
+ */
+function messageDay(timestamp, now = new Date()) {
+  const date = new Date(timestamp || "");
+  if (!timestamp || Number.isNaN(date.getTime())) return "";
   const day = `${date.getDate()} ${MESSAGE_MONTHS[date.getMonth()]}`;
-  return date.getFullYear() === now.getFullYear()
-    ? `${day} ${time}` : `${day} ${date.getFullYear()} ${time}`;
+  return date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear()}`;
 }
 
 /**
@@ -6436,6 +6454,7 @@ function addMessageActions(item, turn) {
 function openEmptyChat(draft) {
   if (busy) return;
   if (!conversation.querySelector(".turn")) {
+    globalThis.kilinOverviewPage?.hide();
     if (draft) setQuestionDraft(draft);
     byId("question").focus();
     return;
@@ -6835,6 +6854,7 @@ function renderConversations(data) {
     button.textContent = name;
     let opening = null;
     button.addEventListener("click", () => {
+      if (item.conversation_id === shown) globalThis.kilinOverviewPage?.hide();
       if (readConversation(item)) return;
       if (busy || item.conversation_id === activeConversationId) return;
       // Wait briefly so a double-click renames instead of opening.
@@ -6890,6 +6910,8 @@ function renderConversations(data) {
   byId("conversation-name").textContent = heading;
   byId("conversation-name").classList.toggle("hidden", !heading);
   updateChatSummary();
+  // It lists the chats in the same order.
+  globalThis.kilinOverviewPage?.request();
 }
 
 /**
@@ -6933,6 +6955,7 @@ function showReadConversation(turns, outline = null) {
   conversation.replaceChildren();
   clearReferences();
   globalThis.kilinOutlinePanel?.show(outline);
+  globalThis.kilinOverviewPage?.hide();
   let used = 0;
   if (turns) {
     used = addTurns(turns);
@@ -6961,8 +6984,10 @@ function returnToAnswer() {
     conversationScroll.scrollTop = scroll;
     updateChatSummary(count);
   }
+  globalThis.kilinOverviewPage?.hide();
   unreadConversations.delete(activeConversationId);
   renderConversations(lastConversationData);
+  highlightMemoryOrigin();
   updateSendButton();
   requestRegeneration();
   globalThis.kilinOutlinePanel?.returned();
@@ -8547,6 +8572,7 @@ function onEvent(raw) {
     conversation.replaceChildren();
     clearReferences();
     globalThis.kilinOutlinePanel?.opened(data.turns.length);
+    globalThis.kilinOverviewPage?.hide();
     renderConversations(data);
     const used = addTurns(data.turns);
     restoreStoppedTurn();
@@ -8604,6 +8630,7 @@ function onEvent(raw) {
     conversation.replaceChildren();
     clearReferences();
     globalThis.kilinOutlinePanel?.opened(data.turns.length);
+    globalThis.kilinOverviewPage?.hide();
     renderConversations(data);
     if (data.workspace_files) renderWorkspace(data.workspace_files);
     const used = addTurns(data.turns);
@@ -8669,6 +8696,10 @@ function onEvent(raw) {
     else bridge?.requestMemoryStatus(openProjectPath);
   } else if (data.event === "outline") {
     globalThis.kilinOutlinePanel?.receive(data);
+  } else if (data.event === "project_overview") {
+    globalThis.kilinOverviewPage?.receive(data);
+  } else if (data.event === "remembered") {
+    globalThis.kilinOverviewPage?.changed(data);
   } else if (data.event === "regeneration") {
     receiveRegeneration(data);
   } else if (data.event === "project_behavior") {
@@ -9441,8 +9472,10 @@ questionInput.addEventListener("keydown", (event) => {
   }
 });
 conversationScroll.addEventListener("scroll", updateFloatingHeader, { passive: true });
+byId("overview").addEventListener("scroll", updateFloatingHeader, { passive: true });
 byId("conversation-name").addEventListener("input", () => updateChatSummary());
 byId("new-chat").addEventListener("click", () => openEmptyChat(""));
+byId("open-overview").addEventListener("click", () => globalThis.kilinOverviewPage?.toggle());
 /**
  * Send a valid edited conversation title to the backend.
  */
@@ -9735,6 +9768,24 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
       open: (entry) => openMemoryOrigin({
         conversation_id: reading?.id || activeConversationId, turn_number: entry.number,
       }, true),
+      copy: copyToClipboard,
+    });
+  }
+  if (globalThis.OverviewPage) {
+    globalThis.kilinOverviewPage = new globalThis.OverviewPage(bridge, {
+      project: () => openProjectPath,
+      order: () => [...document.querySelectorAll(".conversation-item")].map(
+        (item) => item.dataset.conversationId),
+      current: () => reading?.id || activeConversationId,
+      idle: () => ready && !busy,
+      visible: (open) => {
+        shell.classList.toggle("overview-open", open);
+        byId("open-overview").setAttribute("aria-pressed", String(open));
+        updateFloatingHeader();
+      },
+      question: (text) => splitAttached(text).question,
+      day: messageDay,
+      open: (id, number) => openMemoryOrigin({ conversation_id: id, turn_number: number }, true),
       copy: copyToClipboard,
     });
   }

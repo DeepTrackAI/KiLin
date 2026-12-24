@@ -803,6 +803,16 @@ outline as text. It comes from the saved turns, without calling a model:
 the [core](../../docs/answering_pipeline.md#outline-of-a-conversation) tells what
 belongs to it. Answers that you dislike leave it at once.
 
+The list icon next to **Conversations** opens the overview of the project in place of
+the chat. It shows every chat as in the list, with the day of its last question. Open a
+chat there to see its topics and results, and click a question to go to it. A branch
+lists only its own questions and names the chat that it continues. Questions that the
+documents do not answer are listed at the end, with their chats. **Copy overview** copies
+all of it as text. Switch **In the overview** off to keep a chat out; it then stands in a
+closed list at the end and can be taken back in. This does not delete anything, and the
+conversation memory still finds its messages. The overview is made without a model, so it
+also opens while an answer is written.
+
 Clicking an answer selects its evidence when the side panels are visible;
 selecting text does not change the current reference. The References panel
 identifies the selected answer as ``Turn N`` followed by its full saved

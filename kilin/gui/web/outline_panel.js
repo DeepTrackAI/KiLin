@@ -12,7 +12,7 @@ const OUTLINE_MIN_QUESTIONS = 3;
 // Characters of a question that are shown: a message can hold a whole text.
 const OUTLINE_QUESTION_LENGTH = 300;
 
-/** Count things in words, such as "1 topic" or "3 topics". */
+/** Count things in words, such as "1 topic" or "3 topics". Also for the overview. */
 function outlineCount(number, one) {
   return `${number} ${one}${number === 1 ? "" : "s"}`;
 }
@@ -28,10 +28,13 @@ class OutlineList {
    * @param element Element that belongs to this list alone.
    * @param page What the lines need from the page: ``question(text)`` gives a
    *   question without its attached files; ``open(entry)`` goes to an answer.
+   * @param allOpen Whether every topic is open until the user closes it,
+   *   instead of only the one with the selected answer.
    */
-  constructor(element, page) {
+  constructor(element, page, allOpen = false) {
     this.element = element;
     this.page = page;
+    this.allOpen = allOpen;
     // Position of the selected answer, from 1, and the topics that the user
     // opened or closed.
     this.selected = 0;
@@ -116,7 +119,7 @@ class OutlineList {
   /** Tell whether a topic shows all its questions. */
   isOpen(topic) {
     return this.toggled.get(topic.id)
-      ?? topic.lines.some((line) => line.entry.number === this.selected);
+      ?? (this.allOpen || topic.lines.some((line) => line.entry.number === this.selected));
   }
 
   /**
