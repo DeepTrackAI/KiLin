@@ -266,15 +266,21 @@ class ConversationOutline:
 
         return sum(len(topic.entries) for topic in self.topics)
 
-    def markdown(self) -> str:
+    def markdown(self, *, missing: bool = True) -> str:
         """Write the outline as a Markdown list.
+
+        Parameters
+        ----------
+        missing: bool, optional
+            Whether to list the questions that the documents do not answer
+            once more at the end. Defaults to True.
 
         Returns
         -------
         str
             A line for each topic with its first question, the further
-            questions below it, and what came out of each. At the end, the
-            questions that the documents do not answer. Empty without topics.
+            questions below it, and what came out of each. Empty without
+            topics.
 
         """
 
@@ -286,10 +292,10 @@ class ConversationOutline:
                     ("  - " + question if position else f"- **{question}**")
                     + (f" \u2192 {entry.outcome}" if entry.outcome else "")
                 )
-        missing = self.with_status(NOT_FOUND)
-        if missing:
+        unknown = self.with_status(NOT_FOUND) if missing else ()
+        if unknown:
             lines += ["", f"**{_OUTCOMES[NOT_FOUND]}**", ""]
-            lines += [f"- {entry.written()}" for entry in missing]
+            lines += [f"- {entry.written()}" for entry in unknown]
         return "\n".join(lines)
 
 

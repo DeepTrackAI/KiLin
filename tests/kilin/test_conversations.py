@@ -362,6 +362,44 @@ class TestStoreDiscovery(ConversationStoreFixture):
                             older.conversation_id)
         self.assertEqual(len(self.store.conversations()), 1)
 
+    def test_saved_turns_are_read_without_changing_the_registry(self):
+        first = self.store.create()
+        self._persist(first, resumable_state(
+            _identified([{"question": "Q1"}])))
+        self._candidate("conversation_other.json")
+        self._candidate("conversation_same.json",
+                        conversation_id="conversation_other")
+        (self.store.root / "conversation_bad.json").write_text(
+            "{", encoding="utf-8")
+        (self.store.root / ".deleted").mkdir()
+        (self.store.root / "conversation_other.json").rename(
+            self.store.root / "conversation_another.json")
+        (self.store.root / ".deleted" / "conversation_gone.json").write_text(
+            "{}", encoding="utf-8")
+        reader = module.ConversationStore(self.store.project_directory)
+        saved = {item.conversation_id: [turn["question"] for turn in turns]
+                 for item, turns in reader.saved_turns()}
+        self.assertEqual(saved, {
+            first.conversation_id: ["Q1"], "conversation_other": []})
+        self.assertEqual(reader.conversations(), [])
+        self.assertEqual(reader.discovery_errors(), {})
+        self.assertEqual(self.store.active(), first)
+        missing = module.ConversationStore(self.store.root / "nothing")
+        self.assertEqual(list(missing.saved_turns()), [])
+        self.assertFalse(missing.project_directory.exists())
+
+    def test_saved_turns_refuse_a_linked_folder(self):
+        self.store.create()
+        project = self.store.project_directory / "linked"
+        (project / "logs").mkdir(parents=True)
+        try:
+            (project / "logs" / "traces").symlink_to(
+                self.store.root, target_is_directory=True)
+        except (NotImplementedError, OSError) as error:
+            self.skipTest(f"Symbolic links are not available: {error}")
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            list(module.ConversationStore(project).saved_turns())
+
     def test_malformed_unhashable_id_does_not_interrupt_discovery(self):
         """One corrupt file must not interrupt valid record discovery."""
         self._candidate("conversation_good.json")

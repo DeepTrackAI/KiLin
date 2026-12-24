@@ -1055,6 +1055,32 @@ numbers and identities for the turns that it shares.
 documents" or "No complete answer". The text is without Markdown, which only the
 beginning of an answer has. `markdown()` writes the whole outline as a list to copy.
 
+### Overview of a project
+
+`outline_project(directory)` in `kilin/project_overview.py` puts the outlines of all
+saved chats next to each other. It needs no session and no model, and it reads the
+conversation files without a lock, so it also works while an answer is generated.
+
+```python
+overview = kilin.outline_project("/path/to/project")
+for chat in overview.chats:
+    print(chat.name, chat.last_question, chat.outline.questions)
+```
+
+- **Chats:** all that are not deleted and have a saved question, those that changed last
+  first, or in the given `order`. A file that is invalid is left out, as in the list of
+  chats.
+- **Branches:** turns that several chats share count once. They belong to the oldest of
+  these chats, which is the original. A branch has only its own questions, and `continues`
+  names the chat and the question that they go on from.
+- **Kept out:** the user can keep a chat out of the overview
+  ([where this is saved](conversation_memory.md#chats-kept-out-of-the-overview)). It is
+  then only named in `kept_out`. If a branch shares turns with it, or with a deleted
+  chat, the branch lists them itself.
+- **`not_found()`** lists the questions that the documents do not answer, with their
+  chats. `markdown()` writes the overview as a text to copy, without the chats that are
+  kept out.
+
 ## Instrumentation and failure boundaries
 
 Trace spans cover routing, retrieval, model loading and generation; content

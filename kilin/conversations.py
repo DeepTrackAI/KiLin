@@ -58,7 +58,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
@@ -209,6 +209,8 @@ class ConversationStore:
         Resolve the registered file path of a conversation.
     contains_turn(conversation_id, turn_uuid)
         Check whether an active saved conversation contains a turn.
+    saved_turns()
+        Read every conversation of the project with its saved turns.
     discovery_errors()
         Return rejected paths and their validation errors from the last scan.
 
@@ -742,6 +744,35 @@ class ConversationStore:
         saved = self._registered_state(self._items[conversation_id])
         return turn_uuid in require_saved_turn_ids(saved.get("turns", []))
 
+    def saved_turns(
+        self,
+    ) -> Iterator[tuple[ConversationInfo, list[dict[str, object]]]]:
+        """Read the saved turns of every conversation, one after the other.
+
+        Yields
+        ------
+        tuple[ConversationInfo, list[dict[str, object]]]
+            Metadata and turn records, in the order of the file names.
+
+        Raises
+        ------
+        ValueError
+            If the traces directory is a symbolic link.
+
+        Notes
+        -----
+        Each file is read once and nothing is written, so this also works
+        next to another process that saves a conversation. The registry and
+        its selection stay as they are. Invalid files are left out, as in a
+        scan, and so are deleted conversations.
+
+        """
+
+        if self.root.is_symlink():
+            raise ValueError("The traces folder must not be a link.")
+        for _, item, record in self._saved_files({}):
+            yield item, record.get("turns", [])
+
     def discovery_errors(self) -> dict[Path, str]:
         """Return validation errors for paths excluded by the last scan.
 
@@ -798,6 +829,33 @@ class ConversationStore:
         self._items.clear()
         self._paths.clear()
         self._discovery_errors = {}
+        for path, item, _ in self._saved_files(self._discovery_errors):
+            self._items[item.conversation_id] = item
+            self._paths[item.conversation_id] = path
+        for path, message in self._discovery_errors.items():
+            if previous_errors.get(path) != message:
+                _LOGGER.warning("Skipping conversation %s: %s",
+                                path.name, message)
+
+    def _saved_files(
+        self, errors: dict[Path, str],
+    ) -> Iterator[tuple[Path, ConversationInfo, dict[str, object]]]:
+        """Read and validate the conversation files, one after the other.
+
+        Parameters
+        ----------
+        errors: dict[pathlib.Path, str]
+            Gets the files that are left out because they are invalid, with
+            the reasons.
+
+        Yields
+        ------
+        tuple[pathlib.Path, ConversationInfo, dict[str, object]]
+            Path, metadata and complete saved state.
+
+        """
+
+        seen: set[str] = set()
         for path in sorted(self.root.glob("conversation_*.json")):
             if path.is_symlink() or not path.is_file():
                 continue
@@ -809,19 +867,15 @@ class ConversationStore:
                     # A valid core-only record has no named registration.
                     continue
                 item = _validated_metadata(record)
-                if item.conversation_id in self._items:
+                if item.conversation_id in seen:
                     raise ValueError(
                         "The saved conversation ID duplicates another file."
                     )
             except (KeyError, TypeError, ValueError) as error:
-                message = str(error)
-                self._discovery_errors[path] = message
-                if previous_errors.get(path) != message:
-                    _LOGGER.warning("Skipping conversation %s: %s",
-                                    path.name, message)
+                errors[path] = str(error)
                 continue
-            self._items[item.conversation_id] = item
-            self._paths[item.conversation_id] = path
+            seen.add(item.conversation_id)
+            yield path, item, record
 
     def _registered_state(
         self, item: ConversationInfo,
