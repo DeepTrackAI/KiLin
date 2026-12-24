@@ -232,6 +232,14 @@ sampled call, `generation.seed` is the seed of that call and the source of
 the turn started from the seed that is set for the model. `gui.question.saved`
 contains the seed as well, so that a replay can hand it over.
 
+A question [about the chat](answering_pipeline.md#questions-about-the-chat) adds
+`turn.about_chat.recognized` before the routing: `kind`, `where` and `formatted` tell what
+was recognized, `answered` whether the saved turns could answer it, and `references` how
+many of them the answer shows; content traces also have the `topic`. If they answer it,
+`intent.classification.decided` has the intent `about_the_chat` and a `shortcut` such as
+`about_chat:topic`, and there is no routing, retrieval or generation. `turn.started` has
+`from_documents` if the documents were asked for instead.
+
 A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) adds:
 
 | Event | When and what |

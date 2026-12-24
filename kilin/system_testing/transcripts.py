@@ -793,7 +793,8 @@ _OPERATIONS = {
 }
 _DETAIL_ROWS = (
     ("before", "Before this turn"), ("context", "Earlier turns in context"),
-    ("reused", "Evidence from earlier turns"), ("memory", "Memory"),
+    ("reused", "Evidence from earlier turns"),
+    ("quoted", "Questions quoted or listed"), ("memory", "Memory"),
     ("routing", "Routing"), ("retrieval", "Retrieval"),
     ("coverage", "Coverage"), ("unfinished", "Unfinished parts"),
     ("versions", "Source versions"), ("tool", "Tool results"),
@@ -1001,6 +1002,10 @@ def _detail_cells(turn: dict | None, index: _TurnIndex,
         reused.append(f"{count} related passage{'s' if count != 1 else ''}"
                       f" from {related}")
     cells["reused"] = "; ".join(reused)
+    cells["quoted"] = _turn_list(
+        index.numbers[item["turn_uuid"]]
+        for item in p.get("chat_references") or ()
+        if item.get("turn_uuid") in index.numbers)
     memory = []
     for item in p.get("memory_references") or ():
         if not isinstance(item, dict) or not item.get("label"):
@@ -1020,6 +1025,13 @@ def _detail_cells(turn: dict | None, index: _TurnIndex,
         routing.append("standalone question")
     if p.get("historical_lookup"):
         routing.append("searched past chats")
+    about = p.get("about_chat")
+    if isinstance(about, dict):
+        routing.append("answered from " + {
+            "chat": "the chat itself", "other_chats": "other chats",
+            "project": "all chats"}.get(about.get("where"), "saved turns"))
+    if p.get("from_documents"):
+        routing.append("from the documents, not from the chat")
     cells["routing"] = " · ".join(routing)
     retrieval = []
     if p.get("retrieval_mode"):

@@ -306,7 +306,8 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
                 new_preview), "Applied semantic preview differs.")
         return
     if kind in QUESTION_KINDS:
-        keys = ("question", "title_question", "retrieval_count", "effort")
+        keys = ("question", "title_question", "retrieval_count", "effort",
+                "from_documents")
         _check(all(first.get(k) == second.get(k) for k in keys),
                "Question or effort settings differ.")
         _check(_overrides(first, second, "explicit_generation_settings",
