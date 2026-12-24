@@ -485,6 +485,9 @@ button:disabled { opacity: .62; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .answer-phase-detail { color: var(--muted); background: none; animation: none; } }
 .answer-message.typing::after, .answer-message.streaming::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 3px; vertical-align: -2px; background: var(--control); animation: typing-caret .8s steps(1) infinite; }
 .turn.failed .answer-message { color: #9c3936; }
+/* What an answer had written before Stop. It is not saved. */
+.turn.stopped > .answer-message { margin-bottom: 4px; color: var(--muted); }
+.stopped-note { margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
 @keyframes typing-caret { 50% { opacity: 0; } }
 .message-actions { display: flex; align-items: center; gap: 6px; min-height: 26px; margin-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
 .message-actions.feedback-selected { opacity: 1; }

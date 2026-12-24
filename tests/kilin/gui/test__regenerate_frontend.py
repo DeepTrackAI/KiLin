@@ -352,6 +352,8 @@ pendingTurn.answer.textContent = "Half";
 keepStoppedTurn(pendingTurn); pendingTurn = null;
 assert.deepEqual(page(), [...before,
   ["turn stopped", "4", "", [], "Half"]]);
+assert.equal(conversation.children.at(-1).querySelector(
+  ".stopped-note").textContent, "Interrupted, not saved");
 assert.equal(lastSavedTurn().dataset.turnIndex, "3");
 assert.equal(savedTurnCount(), 4);
 // It goes with the next attempt. A stopped question stays.

@@ -268,8 +268,9 @@ the page reloads settings and can resume the prior conversation, not the
 interrupted generation. The [Stop and restart protocol](gui_protocol.md#errors-stop-and-restart)
 owns the command, terminal events, grace period and exact resume-ID behavior.
 
-The UI may show a remembered partial answer after Stop, but such display
-state does not imply a committed `ConversationTurn`. Normal desktop window
+The UI may show a remembered partial answer after Stop, in gray and with the
+line "Interrupted, not saved" below it, but such display state does not imply
+a committed `ConversationTurn`. Normal desktop window
 closure or application exit ends the child's command input and allows the
 engine to close its active project and trace loggers. An unresponsive child
 is still killed after a bounded wait; closure is not a separate multi-file

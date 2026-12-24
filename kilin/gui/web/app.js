@@ -6986,8 +6986,8 @@ function askKilin(title, message, action, other = "") {
 /**
  * Keep the text an answer had generated when the user pressed Stop.
  *
- * A stopped answer is never saved; it stays on screen, marked as stopped,
- * until the user opens another chat.
+ * A stopped answer is never saved; it stays on screen, in gray and marked as
+ * interrupted, until the user opens another chat.
  *
  * @param current The pending turn that was stopped.
  */
@@ -7009,6 +7009,11 @@ function keepStoppedTurn(current) {
   current.item.classList.remove("pending");
   current.item.classList.add("stopped");
   current.answer.classList.remove("answer-phase", "streaming");
+  // The text looks like an answer and can end anywhere: say what it is there.
+  const note = document.createElement("p");
+  note.className = "stopped-note";
+  note.textContent = "Interrupted, not saved";
+  current.answer.after(note);
   // Keep the steps it went through, ending with the Stop, like "Took …".
   const record = {
     elapsed_ms: elapsed,

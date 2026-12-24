@@ -180,7 +180,23 @@ console.log("question lifecycle passed");
         self.assertIn("renderTimeline(record,", kept)
         self.assertIn('stop.textContent = "Stopped at your request";', kept)
         self.assertIn("`Stopped after ${formatDuration(elapsed)}`", kept)
-        self.assertNotIn("not saved", kept)
+
+    def test_a_stopped_answer_cannot_be_taken_for_a_saved_one(self):
+        """Its text is gray, and the line below it says why it ends there."""
+
+        source = _APP.read_text(encoding="utf-8")
+        kept = _function(source, "keepStoppedTurn")
+        self.assertIn('note.textContent = "Interrupted, not saved";', kept)
+        self.assertIn("current.answer.after(note);", kept)
+        # Nothing was written yet: the turn goes, and there is no line.
+        self.assertLess(
+            kept.index("current.item.remove();"), kept.index("stopped-note"),
+        )
+        styles = _APP.with_name("styles.css").read_text(encoding="utf-8")
+        self.assertRegex(
+            styles, r"\.turn\.stopped > \.answer-message \{[^}]*"
+            r"color: var\(--muted\);",
+        )
 
     def test_a_stopped_first_answer_is_not_replaced_by_the_welcome(self):
         """Reopening shows the stopped answer, not the empty-chat screen."""
