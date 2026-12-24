@@ -397,7 +397,14 @@ def code_search(
         ]
         if not candidates:
             continue
-        entity, distance = min(candidates, key=lambda item: item[1])
+        # Several names can be equally near, such as a MATLAB function and
+        # its file of the same name. The more specific one is taken, as in
+        # the order below, and then the first in the alphabet: distances
+        # come from sets, whose order differs between Python processes.
+        entity, distance = min(
+            candidates,
+            key=lambda item: (item[1], -item[0].count("."), item[0]),
+        )
         results.append(
             CodeResult(
                 score=1.0 / (distance + 1),
