@@ -2408,7 +2408,8 @@ function createBehaviorEditor(scope, record, id = "") {
     advancedHeading.textContent = "Advanced routing patterns";
     advanced.append(advancedHeading);
     for (const [field, title] of [["shortcuts", "Shortcuts"],
-      ["cues", "Cues"], ["requires", "Requirements"]]) {
+      ["cues", "Cues"], ["requires", "Requirements"],
+      ["needs_text", "Texts to work on"]]) {
       advanced.append(behaviorField(field, `${title} (one regex per line)`,
         values[field], "lines"));
     }

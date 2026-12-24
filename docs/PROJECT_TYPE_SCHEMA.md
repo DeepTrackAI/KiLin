@@ -197,6 +197,7 @@ citation mapping and validation remain core-owned.
 | `shortcuts` | List of regular expressions matching entire questions; skips model routing. |
 | `cues` | List of patterns searched in a question after history routing. |
 | `requires` | List of patterns, at least one of which a question must match for this route to stand. |
+| `needs_text` | List of patterns that name the [texts this intent works on](#intents-that-work-on-a-text). |
 | `thinking` | Boolean or null (default null, inherit); tools require null or omission. |
 | `memory.indexing` | `automatic` (default), `explicit`, or `never`. |
 | `memory.read` | Boolean, defaults to true. |
@@ -206,6 +207,38 @@ citation mapping and validation remain core-owned.
 Patterns are compiled case-insensitively. Missing pattern lists are empty.
 Write distinguishing descriptions and narrowly scoped patterns; do not make
 all intents match the same broad question.
+
+### Intents that work on a text
+
+Some intents only rework what the user supplied: `writing` does not search the
+documents. Without a text, such an intent has nothing to go by, and a model
+invents something. `needs_text` lists what these texts are called in the
+subject of the project type, and the requests for a new one:
+
+```text
+{
+  "needs_text": [
+    "\\b(?:titles?|abstracts?|introductions?|paragraphs?)\\b",
+    "\\b(?:draft|write|compose|suggest)\\b"
+  ]
+}
+```
+
+If a request matches one of the patterns and there is no text, the default
+intent of the project type answers it instead. KíLín decides whether there is
+one, in the same way for every project type:
+
+- **in the message:** a quotation, words behind a colon, a further sentence or
+  line;
+- **in the conversation:** the request points back ("make it shorter", "the last
+  sentence"), or an earlier turn is about the part that it names ("shorten the
+  introduction"). Only turns count whose message brought a text, or which this
+  intent or the default intent answered.
+
+Statements ("We use the 532 nm laser."), questions and lasting wishes are no
+requests; the router's choice stands for them, and in every doubtful case. No
+model is called for this rule, and the router does not see it. Choose a default
+intent that searches the documents, and give this field to other intents only.
 
 ### Conditional instructions
 

@@ -514,6 +514,12 @@ class Intent:
         Case-insensitive patterns of which a question must match one for
         the router's choice of this intent to stand (a reference check
         needs words such as "references" or "cite"). Empty: no condition.
+    needs_text: tuple[re.Pattern[str], ...]
+        Case-insensitive patterns that name the texts this intent works on
+        ("abstract", "paragraph") and the requests for one ("draft"). A
+        matching request without a text, neither in the message nor in the
+        conversation, is answered by the project type's default intent.
+        Empty: the intent needs no text.
     include_related_evidence: bool
         When searching, also supply the evidence cited by the earlier turns
         the router marked as related, so follow-ups keep their sources.
@@ -574,6 +580,7 @@ class Intent:
     shortcuts: tuple[re.Pattern[str], ...] = ()
     cues: tuple[re.Pattern[str], ...] = ()
     requires: tuple[re.Pattern[str], ...] = ()
+    needs_text: tuple[re.Pattern[str], ...] = ()
     include_related_evidence: bool = False
     prefer_source_code: bool = False
     max_tokens: int = DOCUMENT_MAX_TOKENS
@@ -1152,6 +1159,7 @@ def _parse_intent(
             "shortcuts",
             "cues",
             "requires",
+            "needs_text",
             "tool",
             "thinking",
             "memory",
@@ -1345,6 +1353,7 @@ def _parse_intent(
         shortcuts=shortcuts,
         cues=_patterns(where, data, "cues"),
         requires=_patterns(where, data, "requires"),
+        needs_text=_patterns(where, data, "needs_text"),
         include_related_evidence=related,
         prefer_source_code=prefer_source,
         max_tokens=max_tokens,

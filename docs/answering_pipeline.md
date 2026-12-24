@@ -280,6 +280,13 @@ history fields needed repair. The initial history judgement remains in use
 for wording-based rerouting; choosing "Try another way" instead uses the
 alternative route's checked history.
 
+Finally, an intent with `needs_text` patterns works on a text of the user. If a
+matching request has none, neither in the message nor in the conversation, the
+default intent takes its place without another model call: "Suggest three titles
+for the paper." in an empty chat is `grounded_writing`, which reads the
+documents, and not `writing`, which would have to invent a paper. See
+[Intents that work on a text](PROJECT_TYPE_SCHEMA.md#intents-that-work-on-a-text).
+
 Before routing, tools with a `routing` callback add cues and descriptions
 built from the project's own files (`with_project_routing`):
 `templated_report` is cued by the names of the report templates in the

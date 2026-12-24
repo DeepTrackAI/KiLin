@@ -500,7 +500,7 @@ class TestRouting(unittest.TestCase):
         cases = (
             (
                 '{"intent": "writing", "standalone": true}',
-                "Help me improve my draft", "writing",
+                "Help me improve my draft: The beads was slow.", "writing",
             ),
             (
                 "invalid router output",
