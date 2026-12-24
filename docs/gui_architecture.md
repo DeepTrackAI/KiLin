@@ -257,6 +257,7 @@ turns; `gui/web/outline_panel.js` only draws it:
 - The first question of a topic is its title. Only the topic of the selected answer
   shows its other questions, unless the user opened or closed a topic. Selecting an
   answer marks its line and scrolls the section to it; scrolling the chat does not.
+  The heading of the section stays in view.
 - A click on a line goes to its question and selects the answer, as the page already
   does for a remembered message.
 - The section is hidden for fewer than three questions.

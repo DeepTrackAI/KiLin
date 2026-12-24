@@ -293,7 +293,9 @@ class OutlinePanel {
     const line = panel.querySelector(".outline-line.here");
     if (!line) return;
     const place = line.getBoundingClientRect(), view = panel.getBoundingClientRect();
-    if (place.top < view.top) panel.scrollTop -= view.top - place.top + 8;
+    // The heading of the section stays at its top, above the lines.
+    const top = Math.max(view.top, this.element("outline-title").getBoundingClientRect().bottom);
+    if (place.top < top) panel.scrollTop -= top - place.top + 8;
     else if (place.bottom > view.bottom) panel.scrollTop += place.bottom - view.bottom + 8;
   }
 
