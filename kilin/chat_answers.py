@@ -1,17 +1,23 @@
 """Answer questions about the chat and the project from the saved turns.
 
-"What have we discussed?", "What is still open?" and "Summarize this chat." are
-answered with the outline. No model is called, so nothing can be added or mixed
-up, and the documents are not searched. Every answer says so.
+"What did we decide about the laser?" is answered with the turns themselves:
+the user's words, and the sentence that KíLín saved with its answer. "What have
+we discussed?", "What is still open?" and "Summarize this chat." are answered
+with the outline. No model is called, so nothing can be added or mixed up, and
+the documents are not searched. Every answer says so.
 
 Key Features
 ------------
+- The user's own words come first and as they are. Only a very long message is
+  shortened.
 - "We" means the chat in which the question is asked. The other chats of the
-  project are used if the question names them, or if this one has no questions
-  yet. The answer tells which ones it shows.
-- A chat that the user keeps out of the project overview is not listed.
-- Turns that the user rejected, and earlier questions about the chat, are not
-  listed either.
+  project are used if the question names them, if this chat does not mention
+  the topic, or if it has no questions yet. The answer tells which ones it
+  shows.
+- A chat that the user keeps out of the project overview is quoted only in
+  itself.
+- Turns that the user rejected, and earlier questions about the chat, are
+  neither listed nor quoted.
 - Each line of an answer has a reference to its saved turn, so that a user
   interface can link it.
 
@@ -38,15 +44,24 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from typing import Final
 
 from kilin.about_chat import (
-    COVERED, OPEN, OTHER_CHATS, PROJECT, SUMMARY, THIS_CHAT, ChatQuestion,
+    COVERED, DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY,
+    THIS_CHAT, TOPIC, ChatQuestion, about_chat,
 )
-from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_format import _parse_utc_timestamp
+from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
+from kilin.conversation_memory.recall import recall_topic
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.conversation_outline import (
     NOT_FOUND, UNANSWERED, ConversationOutline, OutlineEntry,
     outline_conversation,
+)
+from kilin.conversations import ConversationStore
+from kilin.topic_turns import (
+    SavedChat, SavedTurn, choose_turns, passage_about,
 )
 from kilin.project_overview import OverviewChat, outline_project
 from kilin.project_type import (
@@ -73,6 +88,9 @@ ABOUT_THE_CHAT: Final[Intent] = Intent(
 # the history of the next question.
 _MOST_LINES: Final[int] = 60
 _NOT_SEARCHED: Final[str] = "The documents were not searched."
+# "What do you remember about the laser?" does not say anything about it.
+_RECALLS: Final[re.Pattern[str]] = re.compile(
+    r"\byou (?:still )?(?:remember|recall)\b", re.I)
 _TITLES: Final[dict[str, str]] = {
     COVERED: "Topics in {place}",
     OPEN: "Not answered in {place}",
@@ -87,7 +105,7 @@ _PLACES: Final[dict[str, str]] = {
 
 @dataclass(frozen=True, slots=True)
 class ChatReference:
-    """The saved turn behind one line of an answer.
+    """The saved turn behind one line or quote of an answer.
 
     Attributes
     ----------
@@ -97,12 +115,15 @@ class ChatReference:
         Identity of the turn. A branch keeps it.
     number: int
         One-based position of the turn in this chat.
+    timestamp: str
+        UTC time at which the turn was saved, for a quote. Otherwise empty.
 
     """
 
     conversation_id: str
     turn_uuid: str
     number: int
+    timestamp: str = ""
 
     def record(self) -> dict[str, object]:
         """Write the reference as it is saved with an answer.
@@ -110,7 +131,7 @@ class ChatReference:
         Returns
         -------
         dict[str, object]
-            Its fields.
+            Its fields, without an empty time.
 
         """
 
@@ -118,6 +139,7 @@ class ChatReference:
             "conversation_id": self.conversation_id,
             "turn_uuid": self.turn_uuid,
             "number": self.number,
+            **({"timestamp": self.timestamp} if self.timestamp else {}),
         }
 
 
@@ -136,7 +158,7 @@ class ChatAnswer:
     summary: str
         The answer in one sentence, for later routing.
     references: tuple[ChatReference, ...]
-        One for each list item, in their order.
+        One for each list item, or for each quote, in their order.
     numbers: tuple[int, ...]
         Positions of the turns of this chat among them, in ascending order.
 
@@ -160,6 +182,8 @@ class ChatAnswer:
 
         """
 
+        if self.question.kind == TOPIC:
+            return f"Quoting {_counted(len(self.references), 'question')}"
         return f"Reading the outline of {_PLACES[self.where]}"
 
     def record(self) -> dict[str, object]:
@@ -168,11 +192,15 @@ class ChatAnswer:
         Returns
         -------
         dict[str, object]
-            Kind of the question, and what the answer shows.
+            Kind of the question, what the answer shows, and the topic.
 
         """
 
-        return {"kind": self.question.kind, "where": self.where}
+        return {
+            "kind": self.question.kind,
+            "where": self.where,
+            "topic": self.question.phrase,
+        }
 
 
 def _counted(number: int, name: str) -> str:
@@ -193,6 +221,154 @@ def _counted(number: int, name: str) -> str:
     """
 
     return f"{number} {name}{'' if number == 1 else 's'}"
+
+
+def _saved_chat(
+    conversation_id: str, name: str, turns: Sequence[object],
+    project: ProjectType, ratings: FeedbackSnapshot,
+) -> SavedChat:
+    """Collect the turns of a chat that can be quoted.
+
+    Parameters
+    ----------
+    conversation_id: str
+        Identity of the chat, or an empty text.
+    name: str
+        Its name.
+    turns: Sequence[object]
+        All its turns, as saved records or as loaded turns.
+    project: ProjectType
+        Effective project type.
+    ratings: FeedbackSnapshot
+        The user's marks.
+
+    Returns
+    -------
+    SavedChat
+        The turns of the outline, except questions about the chat that were
+        answered in another way.
+
+    """
+
+    outline = outline_conversation(turns, project, ratings)
+    quotable = []
+    for topic in outline.topics:
+        for entry in topic.entries:
+            if (about_chat(entry.question) is not None
+                    or recall_topic(entry.question) is not None
+                    or _RECALLS.search(entry.question)):
+                continue
+            saved = turns[entry.number - 1]
+            turn = saved if isinstance(saved, dict) else {
+                name: getattr(saved, name)
+                for name in ("answer", "parameters", "timestamp")
+            }
+            quotable.append(SavedTurn(
+                entry.number, entry.turn_uuid, entry.question,
+                answer=turn["answer"], result=entry.result,
+                complete=entry.status != UNANSWERED,
+                related=tuple(turn["parameters"].get(
+                    "related_turn_ids") or ()),
+                timestamp=turn["timestamp"],
+            ))
+    return SavedChat(conversation_id, name, tuple(sorted(
+        quotable, key=lambda turn: turn.number)))
+
+
+def _other_chats(
+    project_directory: str | Path, conversation_id: str,
+    project: ProjectType, ratings: FeedbackSnapshot,
+) -> list[SavedChat]:
+    """Read the other chats of a project.
+
+    Parameters
+    ----------
+    project_directory: str | pathlib.Path
+        Root of the KíLín workspace.
+    conversation_id: str
+        The chat that is not wanted.
+    project: ProjectType
+        Effective project type.
+    ratings: FeedbackSnapshot
+        The user's marks.
+
+    Returns
+    -------
+    list[SavedChat]
+        Chats that are neither deleted nor kept out of the overview, oldest
+        first.
+
+    """
+
+    kept_out = RememberedStore(project_directory).load().kept_out
+    saved = sorted((
+        (info, turns)
+        for info, turns in ConversationStore(project_directory).saved_turns()
+        if info.conversation_id != conversation_id
+        and info.conversation_id not in kept_out
+    ), key=lambda item: (_parse_utc_timestamp(item[0].created_at_utc),
+                         item[0].conversation_id))
+    return [_saved_chat(info.conversation_id, info.name, turns, project,
+                          ratings) for info, turns in saved]
+
+
+def _quoted(
+    question: ChatQuestion, chat: SavedChat,
+    found: Sequence[tuple[SavedChat, SavedTurn]],
+) -> ChatAnswer:
+    """Quote the turns that concern a topic.
+
+    Parameters
+    ----------
+    question: ChatQuestion
+        Question about the topic.
+    chat: SavedChat
+        Chat in which it is asked.
+    found: Sequence[tuple[SavedChat, SavedTurn]]
+        Turns with their chats, in the order of the answer.
+
+    Returns
+    -------
+    ChatAnswer
+        For each turn its place, the user's words as a quote, and what KíLín
+        saved about its answer.
+
+    """
+
+    here = sum(origin is chat for origin, _ in found)
+    where = (THIS_CHAT if here == len(found) else
+             PROJECT if here else OTHER_CHATS)
+    parts = [f"**What was said about \u201c{question.phrase}\u201d**"]
+    for origin, turn in found:
+        place = f"question {turn.number}"
+        if where != THIS_CHAT:
+            name = "This chat" if origin is chat else origin.name
+            place = f"{name}, {place}"
+        words = passage_about(turn.question, question.topic)
+        parts += [
+            f"**{place[0].upper()}{place[1:]}**",
+            "\n".join(f"> {line}".rstrip() for line in words.splitlines()),
+        ]
+        said = turn.result if turn.complete else "No complete answer."
+        if said:
+            parts.append(said)
+    source = {
+        THIS_CHAT: "These are quotes from this chat.",
+        PROJECT: "These are quotes from the chats of this project.",
+        OTHER_CHATS: "These are quotes from other chats of this project.",
+    }[where]
+    if where == OTHER_CHATS and question.where == THIS_CHAT:
+        source = ("This chat does not mention it, so these are quotes from "
+                  "other chats of this project.")
+    parts.append(f"*{source} {_NOT_SEARCHED}*")
+    return ChatAnswer(
+        question, where, "\n\n".join(parts),
+        f"Earlier questions about \u201c{question.phrase}\u201d were quoted.",
+        tuple(ChatReference(origin.conversation_id, turn.turn_uuid,
+                            turn.number, turn.timestamp)
+              for origin, turn in found),
+        tuple(turn.number for origin, turn in found if origin is chat),
+    )
 
 
 def _lines(
@@ -218,11 +394,13 @@ def _lines(
     if kind == SUMMARY:
         return outline.lines()
     if kind == OPEN:
+        # What was said earlier is no open question, whatever answered it.
         return tuple(
             (f"- {entry.line()}", entry) for entry in sorted(
                 (*outline.with_status(NOT_FOUND),
                  *outline.with_status(UNANSWERED)),
-                key=lambda entry: entry.number))
+                key=lambda entry: entry.number)
+            if about_chat(entry.question) is None)
     return tuple(
         (f"- {topic.entries[0].line(title=True)}" + (
             f" (and {_counted(len(topic.entries) - 1, 'more question')})"
@@ -348,10 +526,10 @@ def answer_from_chats(
     Returns
     -------
     ChatAnswer | None
-        The answer. None if there are no questions to list, and for what the
-        outline does not tell: what was said about a topic, the decisions,
-        what KíLín should remember, and a text of a wanted length or form.
-        Such a question is answered like any other.
+        The answer. None if nothing was said about the topic, if there are no
+        questions to list, and for what the saved turns do not tell: the
+        decisions, what KíLín should remember, and a text of a wanted length
+        or form. Such a question is answered like any other.
 
     Raises
     ------
@@ -362,12 +540,19 @@ def answer_from_chats(
 
     """
 
-    if question.formatted or question.kind not in _TITLES:
+    if question.formatted or question.kind in (DECIDED, REMEMBERED):
         return None
+    ratings = FeedbackStore(project_directory).load()
+    if question.kind == TOPIC:
+        chat = _saved_chat(conversation_id, "", turns, project, ratings)
+        found = choose_turns(
+            chat, lambda: _other_chats(
+                project_directory, conversation_id, project, ratings),
+            question.topic, where=question.where)
+        return _quoted(question, chat, found) if found else None
     where = question.where
     if where == THIS_CHAT:
-        outline = outline_conversation(
-            turns, project, FeedbackStore(project_directory).load())
+        outline = outline_conversation(turns, project, ratings)
         if outline.questions:
             return _listed(question, where, (OverviewChat(
                 conversation_id, "", "", outline),),

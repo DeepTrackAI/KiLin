@@ -342,7 +342,8 @@ bounded, saved routing representation. Neither memory notes nor generated
 summaries are independent source `Evidence`.
 When no memory hits or compact excerpts are supplied, the ordinary
 answer prompt is unchanged. For explicit conversation-history
-questions (such as *"Did we discuss optical tweezers?"*), the core selects a
+questions (such as *"Did we discuss optical tweezers?"*) that the saved turns do
+not [answer themselves](#questions-about-the-chat), the core selects a
 non-tool, memory-reading default intent when the routed intent cannot read
 memory, and skips documentary retrieval. It checks eligible indexed saved
 messages lexically, including recent turns that already appear in chat
@@ -1088,10 +1089,10 @@ for chat in overview.chats:
 
 ### Questions about the chat
 
-"What have we discussed?", "What is still open?" and "Summarize this conversation."
-ask for what was said, not for what the documents say. `ask()` answers them from the
-[outline](#outline-of-a-conversation), before the routing: **without a model, without a
-document search, and with a last line that says so.**
+"What did we decide about the laser?", "What have we discussed?", "What is still
+open?" and "Summarize this conversation." ask for what was said, not for what the
+documents say. `ask()` answers them with the saved turns, before the routing:
+**without a model, without a document search, and with a last line that says so.**
 
 - **Recognized by the wording**, in English: `about_chat()` in `kilin/about_chat.py`
   needs "we", "I" or "you" with a verb of talking or deciding, a word for the talk
@@ -1099,27 +1100,36 @@ document search, and with a last line that says so.**
   the authors or a measurement stay ordinary ones. So does a message that also asks
   for something else, and one that an intent of the project type recognizes by a
   shortcut or cue.
+- **A topic:** the turns in which it came up are quoted, at most six, oldest first. The
+  user's words come first and in full (from 600 characters on, their beginning and the
+  part about the topic), then the sentence that KíLín saved with its answer.
+  `choose_turns()` in `kilin/topic_turns.py` finds them by the words of the topic, by
+  the relations that the routing saved, and by values that the user went on with.
 - **"What have we discussed?"** lists the topics of the outline, **"What is still
   open?"** the questions without an answer, and **"Summarize this conversation."** the
   whole outline. An answer has at most 60 lines, the latest ones.
-- **Which chats:** "we" means the chat in which the question is asked. The other chats
-  are used if the question names them or the project, or if this chat has no questions
-  yet. The answer says which ones it shows. Chats that are kept out of the overview are
-  not among them.
-- **Answered like any other question** are those about one topic ("What did we decide
-  about the laser?"), about the decisions as a whole ("What have we decided?") and about
-  what KíLín should remember, and those that want a length or form ("in two sentences").
+- **Which chats:** "we" means the chat in which the question is asked. Other chats are
+  used if the question names them or the project, if this chat does not mention the
+  topic, or if it has no questions yet. The answer says which ones it shows. Chats that
+  are kept out of the overview are only used in themselves.
+- **Answered like any other question** are those about a topic that nobody mentioned,
+  about the decisions as a whole ("What have we decided?") and about what KíLín should
+  remember, and those that want a length or form ("in two sentences").
+
+`ask(question, from_documents=True)` answers such a question from the documents
+instead, as a turn of its own. The quotes do not count as an earlier answer to it.
 
 The turn is saved with the intent `about_the_chat`, which no project type has, and with
 
-- `about_chat`: the `kind` of the question, and `where` the answer looked (`chat`,
-  `other_chats` or `project`);
-- `chat_references`: for each list item, in order, the `conversation_id`, `turn_uuid`
-  and `number` of its turn. The text itself has no dates.
+- `about_chat`: the `kind` of the question, `where` the answer looked (`chat`,
+  `other_chats` or `project`), and the `topic`;
+- `chat_references`: for each quote or list item, in order, the `conversation_id`,
+  `turn_uuid` and `number` of its turn, and for a quote its `timestamp`. The text itself
+  has no dates.
 
-Such a turn is neither listed in outlines nor kept in the conversation memory, and
-regenerating it would give the same answer. The next question sees it like any other
-turn.
+Such a turn is neither listed in outlines nor quoted again nor kept in the conversation
+memory, and regenerating it would give the same answer. The next question sees it like
+any other turn ("And why?").
 
 ## Instrumentation and failure boundaries
 

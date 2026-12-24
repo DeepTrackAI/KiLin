@@ -206,7 +206,7 @@ from kilin.defaults import (
     require_default_nonnegative_int,
     require_default_number,
 )
-from kilin.about_chat import about_chat
+from kilin.about_chat import TOPIC, about_chat
 from kilin.answering import (
     MACHINE_STATE_ANSWERING,
     RouteDecision,
@@ -1922,6 +1922,7 @@ class RAGSession:
         ) = None,
         seed: int | None = None,
         replaces: str | None = None,
+        from_documents: bool = False,
     ) -> str:
         """Retrieve evidence, generate an answer, and save the turn.
 
@@ -1937,9 +1938,11 @@ class RAGSession:
         earlier turns, or skipped. An intent with a tool lets the tool write
         the answer instead of the answering model.
 
-        A question about the chat or the project itself, such as "What have
-        we discussed?", is recognized before the routing and answered from
-        the outline, without a model; see ``kilin.chat_answers``.
+        A question about the chat or the project itself, such as "What did we
+        decide about the laser?", is recognized before the routing and
+        answered with the saved turns, without a model; see
+        ``kilin.chat_answers``. If they do not tell anything about it, it is
+        answered like any other question.
 
         Parameters
         ----------
@@ -2026,6 +2029,11 @@ class RAGSession:
             Identity of the last turn, if this answer takes its place; see
             ``regenerate``. The question has to be the same. Defaults to
             ``None``.
+        from_documents: bool, optional
+            Answer a question about the chat like any other question, from
+            the documents, instead of with the saved turns. An answer that
+            was given with them does not count as an earlier one. Saved with
+            the turn. Defaults to ``False``.
 
         Returns
         -------
@@ -2091,6 +2099,8 @@ class RAGSession:
             raise ValueError("reuse_evidence must be True or False.")
         if reuse_evidence and not self.turns:
             raise ValueError("There is no previous answer to reuse.")
+        if type(from_documents) is not bool:
+            raise ValueError("from_documents must be True or False.")
 
         if (on_sources_synchronized is not None
                 and not callable(on_sources_synchronized)):
@@ -2237,6 +2247,7 @@ class RAGSession:
             "choice_callback_available": choice_callback is not None,
             "pdf_writer_available": pdf_writer is not None,
             "replaces_turn_uuid": replaces,
+            **({"from_documents": True} if from_documents else {}),
             "conversation_state": conversation_state,
         }
         if trace.include_content:
@@ -2315,31 +2326,39 @@ class RAGSession:
             # Machine state "answering": route, select history, retrieve,
             # then answer. Configuration, not the router, decides behavior.
             config = self._behavior_config()
-            told = (
-                None if reuse_evidence or retrieval_query is not None
-                else self._answer_from_chats(question, config, turn_id)
-            )
+            told = None if (
+                from_documents or reuse_evidence
+                or retrieval_query is not None
+            ) else self._answer_from_chats(question, config, turn_id)
             historical_topic = (
-                recall_topic(question) if told is None else None
+                None if from_documents or told is not None
+                else recall_topic(question)
             )
             replaced = replaced_turns(turn.parameters for turn in self.turns)
             if replaces is not None:
                 # It counts until the new answer is saved, but not here.
                 replaced |= {len(self.turns)}
-            excluded_turn_ids = replaced | self._excluded_history_turns(
-                self.turns, config=config
+            # Quotes are no earlier answer from the documents.
+            told_before = frozenset(
+                number for number, turn in enumerate(self.turns, 1)
+                if turn.question == question
+                and "about_chat" in turn.parameters
+            ) if from_documents else frozenset()
+            excluded_turn_ids = (
+                replaced | told_before
+                | self._excluded_history_turns(self.turns, config=config)
             )
             route_options: dict[str, object] = (
                 {"excluded_turn_ids": excluded_turn_ids}
                 if excluded_turn_ids
                 else {}
             )
-            if replaces is not None:
+            if replaces is not None or told_before:
                 # What the router reads ends where it ended before, or a
                 # question asked twice in a row is not recognized as such.
                 route_options["turn_count"] = next(
                     (number for number in range(len(self.turns), 0, -1)
-                     if number not in replaced), 0,
+                     if number not in replaced | told_before), 0,
                 )
             if choice_callback is not None:
                 # Only the user knows why a question was asked twice. The
@@ -2412,6 +2431,7 @@ class RAGSession:
                     dropped_turns=(
                         *decision.dropped_turns,
                         *((number, "answer replaced" if number in replaced
+                           else "quotes" if number in told_before
                            else "answer disliked") for number in rejected),
                     ),
                 )
@@ -2611,6 +2631,8 @@ class RAGSession:
             }
             if intent.tool is not None:
                 routed_details["tool_name"] = intent.tool.name
+            if from_documents:
+                effective["from_documents"] = True
             if told is not None:
                 routed_details["message"] = told.activity
                 effective["about_chat"] = told.record()
@@ -3793,7 +3815,7 @@ class RAGSession:
                     token_callback(remainder)
             # Only citation formatting is corrected here; never modify or
             # retry the answer when the model cites unavailable evidence.
-            # What the user wrote stays as it is.
+            # Quotes of the user stay as they are.
             if told is None:
                 answer = _numbered_citations(answer)
                 invalid = _invalid_citations(answer, evidence)
@@ -4078,6 +4100,8 @@ class RAGSession:
             retrieval_count=retrieval_count,
             generation_settings=generation_settings,
             replaces=state.turn_uuid,
+            from_documents=self.turns[-1].parameters.get(
+                "from_documents") is True,
             **options,
         )
 
@@ -9142,6 +9166,7 @@ class RAGSession:
                 "formatted": asked.formatted,
                 "answered": told is not None,
                 "references": len(told.references) if told else 0,
+                **({"topic": asked.topic} if trace.include_content else {}),
             },
             turn_id=turn_id,
         )
@@ -9162,12 +9187,14 @@ class RAGSession:
         Returns
         -------
         RouteDecision
-            Its intent.
+            Its intent, and the quoted turns of this chat as related ones.
 
         """
 
+        related = told.numbers if told.question.kind == TOPIC else ()
         decision = RouteDecision(
-            ABOUT_THE_CHAT.intent_id, standalone=True,
+            ABOUT_THE_CHAT.intent_id, standalone=not related,
+            related_turn_ids=related, refers_back=bool(related),
             shortcut=f"about_chat:{told.question.kind}",
         )
         self._trace_route(decision, ABOUT_THE_CHAT, 0.0, turn_id)

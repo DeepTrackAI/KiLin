@@ -1,0 +1,191 @@
+"""Choose the earlier turns that concern a topic.
+
+The chats are short versions of those with which the choice was measured: the
+user decides, changes a decision, and goes on without naming the topic again.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from __future__ import annotations
+
+import unittest
+
+from kilin.about_chat import OTHER_CHATS, PROJECT
+from kilin.topic_turns import (
+    SavedChat, SavedTurn, choose_turns, passage_about,
+)
+
+
+def _chat(name, *turns, day=1):
+    """Build a chat from questions, answers and related positions."""
+    return SavedChat(name, name, tuple(
+        SavedTurn(number, f"{name}-{number}", question, answer,
+                    related=tuple(related),
+                    timestamp=f"2026-12-{day:02d}T12:{number:02d}:00Z")
+        for number, (question, answer, *related) in enumerate(turns, 1)))
+
+
+def _others(*chats):
+    return lambda: chats
+
+
+def _not_read():
+    raise AssertionError("The other chats are not needed.")
+
+
+class TestTurnsOfOneChat(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.chat = _chat(
+            "Study",
+            ("Which lasers are available?", "488 nm, 532 nm and 561 nm."),
+            ("We will use the 532 nm laser.", "The dye absorbs at 529 nm."),
+            ("How long can the exposure be?", "At most 25 ms."),
+            ("With 25 ms, how many frames do we get?", "4,000 frames."),
+            ("How many samples are planned?", "Twelve samples."),
+            ("Let's make it fifteen.", "The plan has twelve.", 5),
+            ("And why fifteen?", "For the statistics.", 6),
+        )
+
+    def _numbers(self, topic, **options):
+        return [turn.number for _, turn in choose_turns(
+            self.chat, _not_read, topic, **options)]
+
+    def test_words_of_the_topic(self) -> None:
+        self.assertEqual(self._numbers("laser"), [1, 2])
+        # Another ending, and a word that only the user has.
+        self.assertEqual(self._numbers("lasers"), [1, 2])
+        self.assertEqual(self._numbers("frame"), [4])
+
+    def test_statement_that_goes_on_with_a_turn(self) -> None:
+        self.assertEqual(self._numbers("samples"), [5, 6])
+
+    def test_value_that_the_user_goes_on_with(self) -> None:
+        self.assertEqual(self._numbers("exposure"), [3, 4])
+
+    def test_units_and_small_words_do_not_count(self) -> None:
+        self.assertEqual(self._numbers("561 nm laser"), [1, 2])
+        self.assertEqual(self._numbers("532 nm"), [1, 2])
+
+    def test_at_most_the_best_ones(self) -> None:
+        self.assertEqual(self._numbers("laser", most=1), [2])
+        chat = _chat("Long", *(
+            (f"Laser {number}?", "Yes.") for number in range(1, 10)))
+        self.assertEqual(
+            [turn.number for _, turn in choose_turns(
+                chat, _not_read, "laser")], [4, 5, 6, 7, 8, 9])
+
+    def test_topic_that_does_not_come_up(self) -> None:
+        self.assertEqual(
+            choose_turns(self.chat, _others(), "coffee machine"), ())
+        self.assertEqual(choose_turns(self.chat, _others(), ""), ())
+
+
+class TestTurnsOfAProject(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.first = _chat(
+            "First", ("We use an exposure of 25 ms.", "Noted."),
+            ("Which camera?", "It is not stated."), day=1)
+        self.second = _chat(
+            "Second", ("We use an exposure of 10 ms.", "Noted."), day=2)
+        self.mentioned = _chat(
+            "Mentioned", ("What is planned?", "An exposure of 50 ms."),
+            day=3)
+
+    def _found(self, chat, topic, *others, **options):
+        return [(origin.name, turn.number) for origin, turn in choose_turns(
+            chat, _others(*others), topic, **options)]
+
+    def test_other_chats_only_if_this_one_does_not_mention_it(self) -> None:
+        self.assertEqual(
+            self._found(self.second, "exposure", self.first),
+            [("Second", 1)])
+        empty = _chat("New")
+        self.assertEqual(
+            self._found(empty, "exposure", self.first, self.second),
+            [("First", 1), ("Second", 1)])
+
+    def test_words_of_the_user_go_before_those_of_kilin(self) -> None:
+        self.assertEqual(
+            self._found(self.mentioned, "exposure", self.first,
+                        self.second),
+            [("First", 1), ("Second", 1)])
+        self.assertEqual(self._found(self.mentioned, "exposure"),
+                         [("Mentioned", 1)])
+        self.assertEqual(
+            self._found(_chat("New"), "exposure", self.mentioned),
+            [("Mentioned", 1)])
+
+    def test_question_that_names_the_project(self) -> None:
+        self.assertEqual(
+            self._found(self.second, "exposure", self.first, where=PROJECT),
+            [("First", 1), ("Second", 1)])
+        self.assertEqual(
+            self._found(self.second, "exposure", self.first,
+                        where=OTHER_CHATS), [("First", 1)])
+        self.assertEqual(
+            self._found(self.second, "exposure", where=OTHER_CHATS), [])
+
+    def test_shared_turn_counts_once(self) -> None:
+        branch = SavedChat("Branch", "Branch", (
+            *self.first.turns,
+            SavedTurn(3, "own", "Then we take 30 ms.", related=(1,),
+                        timestamp="2026-12-04T12:00:00Z")))
+        self.assertEqual(
+            self._found(_chat("New"), "exposure", self.first, branch),
+            [("First", 1), ("Branch", 3)])
+        self.assertEqual(
+            self._found(self.first, "exposure", branch, where=PROJECT),
+            [("First", 1), ("Branch", 3)])
+        # It is in the other chat, too.
+        self.assertEqual(
+            self._found(self.first, "exposure", branch, where=OTHER_CHATS),
+            [("Branch", 1), ("Branch", 3)])
+
+    def test_best_ones_of_all_chats(self) -> None:
+        long = _chat("Long", *(
+            (f"Exposure {number}?", "Yes.") for number in range(1, 7)),
+            day=5)
+        found = self._found(_chat("New"), "exposure", self.first, long)
+        self.assertEqual(len(found), 6)
+        self.assertEqual(found, sorted(found, key=lambda item: item[1]))
+
+
+class TestLongMessage(unittest.TestCase):
+
+    def test_message_that_fits_stays_as_it_is(self) -> None:
+        text = "We take the\n561 nm laser."
+        self.assertEqual(passage_about(f" {text} ", "laser"), text)
+        self.assertEqual(passage_about("a" * 600, "laser"), "a" * 600)
+
+    def test_beginning_and_what_concerns_the_topic(self) -> None:
+        before, after = "Nothing special here. " * 60, " More remarks." * 60
+        found = passage_about(
+            f"{before}We take the 561 nm laser.{after}", "laser")
+        self.assertLessEqual(len(found), 610)
+        self.assertTrue(found.startswith("Nothing special here. "))
+        self.assertIn(" \u2026 ", found)
+        self.assertIn("We take the 561 nm laser.", found)
+        self.assertTrue(found.endswith(" \u2026"))
+
+    def test_beginning_is_enough(self) -> None:
+        found = passage_about("The laser is new. " + "Remarks. " * 100,
+                              "laser")
+        self.assertEqual(found.count("\u2026"), 1)
+        self.assertLessEqual(len(found), 602)
+        # Also without the topic, which KíLín's answer names.
+        self.assertEqual(
+            passage_about("Remarks. " * 100, "laser").count("\u2026"), 1)
+
+    def test_topic_at_the_very_end(self) -> None:
+        found = passage_about("Remarks. " * 100 + "We take the laser.",
+                              "laser")
+        self.assertTrue(found.endswith("We take the laser."))
+
+
+if __name__ == "__main__":
+    unittest.main()

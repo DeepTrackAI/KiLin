@@ -490,9 +490,15 @@ class TestDirectCompactContext(unittest.TestCase):
                 )
 
     def test_question_about_the_chat_without_conversation_memory(self):
-        """Nothing else can tell the model what was said earlier."""
+        """Nothing else can tell the model what was said earlier.
 
-        for question in ("What did we decide about the configuration?",
+        It answers what the saved turns do not: a wanted length, and a topic
+        that nobody mentioned.
+
+        """
+
+        for question in ("What did we decide about the configuration? "
+                         "Answer in one sentence.",
                          "Have we ever discussed foldons?"):
             with self.subTest(question=question):
                 result = self._run(question=question)

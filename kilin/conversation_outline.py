@@ -480,20 +480,21 @@ def outline_conversation(
     before = None
     for number, turn in enumerate(saved, 1):
         parameters = turn.parameters
-        if (_ignores_conversation(turn, project)
-                or _tool(parameters) == TOOL_ASSISTANT_GUIDE
-                or "about_chat" in parameters):
-            left_out.append(number)
-            continue
         related = [item for item in parameters.get("related_turn_ids") or ()
                    if item in topic]
+        about_chat = "about_chat" in parameters
+        if (_ignores_conversation(turn, project)
+                or _tool(parameters) == TOOL_ASSISTANT_GUIDE
+                or about_chat and not related):
+            left_out.append(number)
+            continue
         origin = max(related) if related else (
             before if refers_back(turn.question) else None)
         topic[number] = number if origin is None else topic[origin]
         before = number
         marks = [ratings.get(turn.conversation_turn_uuid, role)
                  for role in (USER_ROLE, ASSISTANT_ROLE)]
-        if number in replaced or any(
+        if about_chat or number in replaced or any(
                 mark.excluded or mark.reaction == "disliked"
                 for mark in marks):
             left_out.append(number)
