@@ -4311,6 +4311,7 @@ class ChatEngine:
         generation_settings: dict[str, object] | None = None,
         effort: dict[str, int] | str | None = None,
         seed: int | str | None = None,
+        from_documents: bool = False,
     ) -> None:
         """Ask the loaded project and emit its saved answer and evidence.
 
@@ -4338,6 +4339,10 @@ class ChatEngine:
             that is set for the model. None or blank text leaves the choice
             to the core. The page sends a typed seed as ``_seed`` among the
             generation settings. Defaults to ``None``.
+        from_documents: bool, optional
+            Whether to answer a question about the chat from the documents
+            instead. The page sends ``_from_documents`` among the generation
+            settings. Defaults to ``False``.
 
         Notes
         -----
@@ -4350,6 +4355,7 @@ class ChatEngine:
 
         self._answer(
             question, retrieval_count, generation_settings, effort, seed,
+            from_documents=from_documents,
         )
 
     def regenerate(
@@ -4520,6 +4526,7 @@ class ChatEngine:
         *,
         replaces: str | None = None,
         check: bool = True,
+        from_documents: bool = False,
     ) -> None:
         """Ask a new question, or the last one again, and send its answer.
 
@@ -4540,6 +4547,8 @@ class ChatEngine:
             Defaults to ``None``.
         check: bool, optional
             See ``regenerate``. Defaults to ``True``.
+        from_documents: bool, optional
+            See ``ask``. Defaults to ``False``.
 
         """
 
@@ -4557,6 +4566,8 @@ class ChatEngine:
                 generation_settings.pop("_title_question", question)
             )
             seed = parse_seed(generation_settings.pop("_seed", seed))
+            from_documents = generation_settings.pop(
+                "_from_documents", from_documents) is True
             profile = self.session.project.profile
             requested = {
                 "question": question,
@@ -4584,6 +4595,7 @@ class ChatEngine:
                 ),
                 **({} if replaces is None
                    else {"replaces_turn_uuid": replaces}),
+                **({"from_documents": True} if from_documents else {}),
             }
             if self.active_trace.enabled:
                 try:
@@ -4729,6 +4741,8 @@ class ChatEngine:
                 options["stop_requested"] = self._answer_stop.is_set
                 if seed is not None:
                     options["seed"] = seed
+                if from_documents and replaces is None:
+                    options["from_documents"] = True
                 try:
                     with self._live_usage():
                         if replaces is None:

@@ -803,6 +803,15 @@ outline as text. It comes from the saved turns, without calling a model:
 the [core](../../docs/answering_pipeline.md#outline-of-a-conversation) tells what
 belongs to it. Answers that you dislike leave it at once.
 
+Questions about the chat, such as *"Which laser did we choose?"*, *"What is still
+open?"* or *"Summarize this conversation."*, are answered from the chat itself, at once
+and without a model. For a topic, KíLín quotes what you wrote about it, with a short
+note on each answer. Click a quote or a line to go to that question. If the chat does
+not mention the topic, or if you ask about the project, the other chats are quoted too.
+**Answer from the documents instead**, below such an answer, asks the same question as
+an ordinary one. The [core](../../docs/answering_pipeline.md#questions-about-the-chat)
+tells which questions it recognizes.
+
 The list icon next to **Conversations** opens the overview of the project in place of
 the chat. It shows every chat as in the list, with the day of its last question. Open a
 chat there to see its topics and results, and click a question to go to it. A branch

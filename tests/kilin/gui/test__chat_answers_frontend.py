@@ -1,0 +1,220 @@
+"""Verify how the desktop page shows answers that come from the chat itself.
+
+These Node.js tests render the core's text with the page's own Markdown and
+execute the production class with a small DOM. The core writes the answer; the
+page links its quotes and lines, adds the days, and offers to answer from the
+documents instead. The layout is covered only by manual checks.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from pathlib import Path
+import re
+import shutil
+import unittest
+
+from tests.kilin.gui._frontend_support import (
+    PAGE_DOM,
+    extract_function,
+    run_node,
+)
+
+_WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
+
+_ANSWERS = r"""
+let idle = true;
+const opened = [], asked = [], shown = [];
+const answers = new globalThis.ChatAnswers({
+  open: (reference) => opened.push(reference.number),
+  day: (time) => (time ? `day ${time}` : ""),
+  ask: (item) => asked.push(item), idle: () => idle, turns: () => shown,
+});
+const show = (text, about, numbers, question = "Which laser?") => {
+  const item = new Node("article"), answer = new Node("div");
+  const body = new Node("div");
+  renderMarkdown(body, text); answer.append(body); item.append(answer);
+  const turn = { question, answer: text, parameters: { ...about && {
+    about_chat: { kind: about }, chat_references: numbers.map((number) => ({
+      conversation_id: "chat", turn_uuid: `t${number}`, number,
+      timestamp: about === "topic" ? number : undefined })) } } };
+  answers.show(answer, body, item, turn);
+  shown.push({ element: item, turn });
+  return { item, answer, body, button: item.querySelector(
+    ".chat-answer-documents") };
+};
+// Text of an element with that of everything in it.
+const text = (node) => (node.children.length
+  ? node.children.map(text).join("") : node.textContent);
+const quotes = [
+  "**What was said about \u201claser\u201d**",
+  "**Question 2**", "> We use `532` nm.\n>\n> - *Really*, 2 * 3 * 4",
+  "The laser is chosen.",
+  "**This chat, question 7**", "> The laser is new.",
+  "*These are quotes from this chat. The documents were not searched.*",
+].join("\n\n");
+"""
+
+
+class TestAnswersFromTheChat(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.source = (_WEB / "app.js").read_text(encoding="utf-8")
+        patterns = re.findall(r"(?m)^const MARKDOWN_\w+ = .+;$", cls.source)
+        cls.markdown = "\n".join(patterns) + "".join(
+            extract_function(cls.source, name) for name in (
+                "isMarkdownTableStart", "isMarkdownBlockStart",
+                "renderMarkdown", "appendInlineMarkdown"))
+        cls.module = (_WEB / "chat_answers.js").read_text(encoding="utf-8")
+
+    def _run(self, script: str) -> None:
+        if not shutil.which("node"):
+            self.skipTest("Node.js is not available")
+        result = run_node(PAGE_DOM + self.markdown + self.module
+                          + _ANSWERS + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_quotes_are_linked_and_have_a_day(self) -> None:
+        self._run(r"""
+const { body } = show(quotes, "topic", [2, 7]);
+assert.ok(body.classList.contains("chat-answer"));
+const places = body.querySelectorAll(".chat-answer-place");
+assert.deepEqual(places.map(text),
+  ["Question 2day 2", "This chat, question 7day 7"]);
+places.forEach((place) => place.querySelector(".chat-answer-link").click());
+assert.deepEqual(opened, [2, 7]);
+// The user's words as they were written, not as Markdown shows them.
+assert.deepEqual(body.querySelectorAll("blockquote").map(
+  (quote) => quote.textContent),
+  ["We use `532` nm.\n\n- *Really*, 2 * 3 * 4", "The laser is new."]);
+// Only what came out of a question is smaller, not the heading, the places
+// and the last line. The second question has nothing.
+assert.deepEqual(body.querySelectorAll(".chat-answer-said").map(text),
+  ["The laser is chosen."]);
+""")
+
+    def test_lines_are_linked(self) -> None:
+        self._run(r"""
+const list = ["**Outline of this chat**", [
+  "- **Which laser?** \u2192 The 532 nm laser.",
+  "  - Why this one? \u2192 It fits \u2192 best.",
+  "- **We use it.**"].join("\n"), "**Not found in the documents**",
+  "- At which temperature?", "*The documents were not searched.*",
+].join("\n\n");
+const { body } = show(list, "summary", [1, 4, 5, 3]);
+const lines = body.querySelectorAll("li");
+assert.deepEqual(lines.map((line) => line.querySelectorAll(
+  ".chat-answer-outcome").map(text)),
+  [["The 532 nm laser."], ["It fits \u2192 best."], [], []]);
+assert.deepEqual(lines.map((line) => text(line).replace(
+  text(line.querySelector(".chat-answer-outcome") ?? new Node("#text")), "")),
+  ["Which laser?", "Why this one?", "We use it.", "At which temperature?"]);
+// Below the first question of their topic.
+assert.deepEqual(lines.map((line) => line.classList.contains(
+  "chat-answer-further")), [false, true, false, true]);
+lines.forEach((line) => line.querySelector(".chat-answer-link").click());
+assert.deepEqual(opened, [1, 4, 5, 3]);
+// The heading of the answer is none of a list.
+assert.deepEqual(body.querySelectorAll(".chat-answer-heading").map(text),
+  ["Not found in the documents"]);
+// A list of open questions has no topics.
+const open = show("- Why? \u2192 No complete answer", "open", [8]).body;
+assert.ok(!open.querySelector(".chat-answer-further"));
+""")
+
+    def test_documents_can_be_asked_instead(self) -> None:
+        self._run(r"""
+const first = show(quotes, "topic", [2, 7]);
+assert.equal(first.button.textContent, "Answer from the documents instead");
+first.button.click(); assert.deepEqual(asked, [first.item]);
+idle = false; first.button.click(); assert.equal(asked.length, 1);
+const list = show("Every question in this chat was answered.", "open", [],
+  "What is still open?");
+assert.equal(list.button.disabled, true);
+// Not under other answers. The documents have answered one question.
+const other = show("An answer.\n\n> A quote.", null, []);
+assert.equal(other.button, null);
+assert.ok(!other.body.classList.contains("chat-answer"));
+assert.ok(!first.button.classList.contains("hidden"));
+answers.show(new Node("div"), new Node("div"), new Node("article"), {
+  question: "Which laser?", parameters: { from_documents: true } });
+assert.ok(first.button.classList.contains("hidden"));
+assert.ok(!list.button.classList.contains("hidden"));
+""")
+
+    def test_reference_opens_the_chat_on_screen_first(self) -> None:
+        """A branch keeps the turns that it was made from."""
+
+        if not shutil.which("node"):
+            self.skipTest("Node.js is not available")
+        result = run_node(PAGE_DOM + r"""
+let reading = null, activeConversationId = "branch";
+const shownTurns = new Map(), opened = [];
+const lastConversationData = { conversations: [
+  { conversation_id: "branch" }, { conversation_id: "first" }] };
+const openMemoryOrigin = (origin, select) => opened.push(
+  [origin.conversation_id, origin.turn_number, select]);
+error.classList.add("hidden");
+for (const [index, uuid] of ["a", "b"].entries()) {
+  const item = new Node("article"); item.className = "turn";
+  shownTurns.set(item, { index, turn: { conversation_turn_uuid: uuid } });
+  conversation.append(item);
+}
+""" + extract_function(self.source, "openChatReference") + r"""
+const open = (conversation_id, turn_uuid, number) => openChatReference(
+  { conversation_id, turn_uuid, number });
+open("first", "b", 2); open("first", "c", 3);
+assert.deepEqual(opened, [["branch", 2, true], ["first", 3, true]]);
+assert.ok(error.classList.contains("hidden"));
+open("deleted", "d", 1); assert.equal(opened.length, 2);
+assert.match(error.textContent, /no longer in the project/);
+assert.ok(!error.classList.contains("hidden"));
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_same_question_goes_to_the_documents(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("Node.js is not available")
+        result = run_node(PAGE_DOM + r"""
+let unansweredQuestion = "?", unansweredSeed = "", ready = true;
+let answeringConversationId = "", activeConversationId = "chat";
+let chosen = { effort: { model: 1 }, settings: { temperature: 0.5 },
+  seed: "7" };
+const question = "Which laser?\n\nAttached files:\n- sources/a.md";
+const item = {}, done = [];
+const shownTurns = new Map([[item, { turn: { question } }]]);
+const questionSettings = () => chosen;
+const addPendingTurn = (text) => done.push(["pending", text]);
+const setQuestionSeed = (text) => done.push(["seed", text]);
+const setBusy = (value) => done.push(["busy", value]);
+const splitAttached = (text) => ({ question: text.split("\n")[0] });
+const bridge = { askQuestion: (text, effort, settings) => done.push(
+  ["ask", text, effort, JSON.parse(settings)]) };
+""" + extract_function(self.source, "askTheDocuments") + r"""
+askTheDocuments(item);
+assert.deepEqual(done, [["pending", question], ["seed", ""], ["busy", true],
+  ["ask", question, { model: 1 }, { temperature: 0.5, _from_documents: true,
+    _title_question: "Which laser?", _seed: "7" }]]);
+// Stop must not put this question in place of a draft.
+assert.equal(unansweredQuestion, "");
+assert.equal(answeringConversationId, "chat");
+chosen = null; done.length = 0; askTheDocuments(item);
+assert.deepEqual(done, []);
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_page_uses_it(self) -> None:
+        page = (_WEB / "index.html").read_text(encoding="utf-8")
+        self.assertLess(page.index('src="chat_answers.js"'),
+                        page.index('src="app.js"'))
+        self.assertIn("kilinChatAnswers?.show(answer, body, item, turn);",
+                      extract_function(self.source, "renderAnswer"))
+        self.assertIn(".message-branch, .chat-answer-documents",
+                      extract_function(self.source, "setBusy"))
+
+
+if __name__ == "__main__":
+    unittest.main()

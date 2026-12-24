@@ -4945,7 +4945,7 @@ function setBusy(value, message = "") {
   // While an answer runs, other chats can still be read, not changed.
   document.querySelectorAll(".conversation-item").forEach((item) => { item.disabled = (value && !answering) || !ready; });
   syncGeneratingConversations();
-  document.querySelectorAll(".conversation-delete, .project-item, .project-settings, .message-branch").forEach((item) => { item.disabled = value || !ready; });
+  document.querySelectorAll(".conversation-delete, .project-item, .project-settings, .message-branch, .chat-answer-documents").forEach((item) => { item.disabled = value || !ready; });
   refreshFeedbackControls();
   requestRegeneration();
   globalThis.kilinOutlinePanel?.request();
@@ -5394,6 +5394,7 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
     return superscript;
   });
   answer.append(body);
+  globalThis.kilinChatAnswers?.show(answer, body, item, turn);
   if (turn.parameters?.finish_reason === "length") {
     const notice = document.createElement("p");
     notice.className = "answer-limit-notice";
@@ -5455,6 +5456,30 @@ function openMemoryOrigin(origin, select = false) {
   } else {
     memoryNavigation = null;
   }
+}
+
+/**
+ * Go to the earlier question behind a quote or a list item of an answer.
+ *
+ * A branch keeps the turns before it, with their identities. The page stays
+ * in the chat on screen if the question is also in this one.
+ *
+ * @param reference Saved chat, turn identity and position, from 1.
+ */
+function openChatReference(reference) {
+  const here = [...conversation.querySelectorAll(".turn")].find((item) =>
+    shownTurns.get(item)?.turn.conversation_turn_uuid === reference.turn_uuid);
+  const origin = here ? {
+    conversation_id: reading?.id || activeConversationId,
+    turn_number: shownTurns.get(here).index + 1,
+  } : { conversation_id: reference.conversation_id, turn_number: reference.number };
+  if (!lastConversationData?.conversations?.some((item) =>
+    item.conversation_id === origin.conversation_id)) {
+    error.textContent = "The chat with this question is no longer in the project.";
+    error.classList.remove("hidden");
+    return;
+  }
+  openMemoryOrigin(origin, true);
 }
 
 /**
@@ -6596,7 +6621,9 @@ function refreshRegenerate() {
   button.title = usable
     ? `Regenerate with the current settings: ${byId("effort-button").textContent}`
     : known && regeneration.reason === "same_answer"
-      ? "The answer would be the same. Change a setting below to get another one."
+      ? shownTurns.get(last).turn.parameters?.about_chat
+        ? "The answer would be the same: it comes from the chat itself."
+        : "The answer would be the same. Change a setting below to get another one."
       : "Regenerate";
 }
 
@@ -6656,6 +6683,29 @@ function regenerateAnswer(item) {
   bridge.regenerateAnswer(turn.conversation_turn_uuid, chosen.effort, JSON.stringify({
     ...chosen.settings, _title_question: turn.question,
     ...(chosen.seed ? { _seed: chosen.seed } : {}),
+  }));
+}
+
+/**
+ * Ask the question of a turn once more, as an ordinary one: the answer comes
+ * from the documents and not from the chat. The earlier answer stays.
+ *
+ * @param item Conversation article of the answer from the chat.
+ */
+function askTheDocuments(item) {
+  const { turn } = shownTurns.get(item);
+  const chosen = questionSettings();
+  if (!bridge || !chosen) return;
+  // The question box may hold the next question already.
+  unansweredQuestion = "";
+  unansweredSeed = chosen.seed;
+  answeringConversationId = activeConversationId;
+  addPendingTurn(turn.question);
+  setQuestionSeed("");
+  setBusy(true, "Finding evidence and answering…");
+  bridge.askQuestion(turn.question, chosen.effort, JSON.stringify({
+    ...chosen.settings, _title_question: splitAttached(turn.question).question,
+    _from_documents: true, ...(chosen.seed ? { _seed: chosen.seed } : {}),
   }));
 }
 
@@ -9787,6 +9837,17 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
       day: messageDay,
       open: (id, number) => openMemoryOrigin({ conversation_id: id, turn_number: number }, true),
       copy: copyToClipboard,
+    });
+  }
+  if (globalThis.ChatAnswers) {
+    globalThis.kilinChatAnswers = new globalThis.ChatAnswers({
+      open: openChatReference,
+      day: messageDay,
+      ask: askTheDocuments,
+      idle: () => ready && !busy && !reading,
+      turns: () => [...conversation.querySelectorAll(".turn")].filter(
+        (element) => shownTurns.has(element)).map(
+        (element) => ({ element, turn: shownTurns.get(element).turn })),
     });
   }
   if (globalThis.SourceOrganizationPanel) {

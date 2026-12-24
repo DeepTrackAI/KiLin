@@ -184,6 +184,12 @@ assert.deepEqual(shown(), [
 reply({ turn_uuid: "d", reason: "same_answer" });
 assert.deepEqual(shown(), ["true", "The answer would be the same. "
   + "Change a setting below to get another one."]);
+// No setting changes what an earlier question said.
+const { turn: last } = shownTurns.get(lastSavedTurn());
+last.parameters.about_chat = { kind: "topic" }; refreshRegenerate();
+assert.deepEqual(shown(), ["true",
+  "The answer would be the same: it comes from the chat itself."]);
+delete last.parameters.about_chat;
 // An answer about another turn does not count.
 reply({ turn_uuid: "c" });
 assert.deepEqual(shown(), ["true", "Regenerate"]);

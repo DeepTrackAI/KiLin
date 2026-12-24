@@ -276,6 +276,19 @@ next to "Conversations" opens it, and showing any chat closes it. The
 - The switch "In the overview" sends `change_remembered` to the engine, which records it
   as an operation of the user. It is locked during an answer, like the other marks.
 
+**Answers from the chat itself** ([quotes and lists](answering_pipeline.md#questions-about-the-chat))
+are ordinary answers whose text the core has written. `gui/web/chat_answers.js`
+completes them with the references that are saved with the turn:
+
+- Each quote and each list item is a link to its question. In a branch, the page stays
+  in the branch if the question is there, too. For a chat that was deleted meanwhile it
+  says so.
+- The day of a quote comes from its reference, because the text has no dates. The user's
+  words are shown as they were written, not as Markdown.
+- "Answer from the documents instead" sends the same question once more, with
+  `_from_documents` among its settings and with those of the question box. The answer
+  is a turn of its own, and the button disappears. A draft in the question box stays.
+
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends
 `conversation_viewed`, and the page shows it read-only, keeping the running

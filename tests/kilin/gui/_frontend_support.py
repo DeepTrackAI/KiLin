@@ -32,6 +32,10 @@ class Node {
       toggle: (name, on) => this.classList[on ? "add" : "remove"](name),
     };
   }
+  get nodeName() {
+    return this.tag === "#text" ? this.tag : this.tag.toUpperCase();
+  }
+  get childNodes() { return this.children; }
   setAttribute(name, value) { this.attributes[name] = value; }
   getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
@@ -78,7 +82,9 @@ class Node {
       const excluded = [...one.matchAll(/:not\(\.([\w-]+)\)/g)];
       const simple = one.replace(/:not\(.*?\)/g, "");
       const index = simple.match(/\[data-turn-index="(\d+)"\]/);
+      const tag = simple.match(/^[a-z]\w*/);
       return !excluded.some(([, name]) => has(name))
+        && (!tag || tag[0] === this.tag)
         && [...simple.matchAll(/\.([\w-]+)/g)].every(([, x]) => has(x))
         && (!index || this.dataset.turnIndex === index[1]);
     });

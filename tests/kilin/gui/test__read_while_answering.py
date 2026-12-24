@@ -121,7 +121,7 @@ class TestReadWhileAnsweringFrontend(unittest.TestCase):
         )
         self.assertIn(
             '".conversation-delete, .project-item, .project-settings, '
-            '.message-branch"',
+            '.message-branch, .chat-answer-documents"',
             busy,
         )
 
