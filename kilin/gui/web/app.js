@@ -167,6 +167,11 @@ let memorySummarySequence = 0;
 const memorySummaryPending = new Map();
 let askingConversation = null;
 let pendingTurn = null;
+// What each saved turn on screen shows: the turn, its position in the saved
+// chat, and the earlier answers that it replaced, oldest first.
+const shownTurns = new WeakMap();
+// The core's latest word on whether the last answer can be regenerated.
+const regeneration = { requestId: 0, timer: null, turnUuid: "", reason: null };
 // A stopped answer's partial text, shown again after the engine restarts.
 let stoppedTurn = null;
 // The question put back in the message box once a branch or new chat opens.
@@ -4441,6 +4446,8 @@ function restoreUnansweredQuestion() {
   const seed = unansweredSeed;
   unansweredQuestion = "";
   unansweredSeed = "";
+  // A regenerated answer has no question to put back, only a typed seed.
+  if (!question && seed) setQuestionSeed(seed);
   if (question && !byId("question").value.trim()) {
     setQuestionDraft(question);
     if (seed) setQuestionSeed(seed);
@@ -4461,8 +4468,12 @@ function showError(message, tracePath = "") {
   stopPhaseAnimation();
   resetAnswerStages();
   if (pendingTurn) {
-    pendingTurn.answer.textContent = "Could not complete this answer.";
-    pendingTurn.item.classList.add("failed");
+    if (pendingTurn.replaced) {
+      restoreReplacedTurn(pendingTurn);
+    } else {
+      pendingTurn.answer.textContent = "Could not complete this answer.";
+      pendingTurn.item.classList.add("failed");
+    }
     pendingTurn = null;
     restoreUnansweredQuestion();
   }
@@ -4931,6 +4942,7 @@ function setBusy(value, message = "") {
   syncGeneratingConversations();
   document.querySelectorAll(".conversation-delete, .project-item, .project-settings, .message-branch").forEach((item) => { item.disabled = value || !ready; });
   refreshFeedbackControls();
+  requestRegeneration();
   showMemoryPolicy();
   byId("home-logo").disabled = value;
   byId("new-project").disabled = value;
@@ -5389,9 +5401,11 @@ function highlightMemoryOrigin() {
   if (!memoryNavigation) return;
   const shown = reading?.id || activeConversationId;
   if (shown !== memoryNavigation.conversationId) return;
-  const target = [...conversation.querySelectorAll(".turn:not(.pending)")]
-    [memoryNavigation.turnNumber - 1];
+  const place = `[data-turn-index="${memoryNavigation.turnNumber - 1}"]`;
+  const target = conversation.querySelector(
+    `.turn:not(.pending):not(.stopped)${place}, .earlier-answer${place}`);
   if (target) {
+    if (target.matches(".earlier-answer")) target.open = true;
     conversation.querySelectorAll(".memory-origin-highlight").forEach(
       (item) => item.classList.remove("memory-origin-highlight"));
     target.classList.add("memory-origin-highlight");
@@ -6380,8 +6394,9 @@ function appendFeedbackActions(row, turn, role) {
  * @param turn Saved question and answer.
  */
 function addMessageActions(item, turn) {
-  const question = item.querySelector(".user-message");
-  const answer = item.querySelector(".answer-message");
+  // Not the answers of earlier ones that are folded in between.
+  const question = item.querySelector(":scope > .user-message");
+  const answer = item.querySelector(":scope > .answer-message");
   const asked = splitAttached(turn.question).question;
   if (question) {
     const row = messageActions(asked, turn.timestamp, "question", () => branchFromMessage(item, false, asked));
@@ -6428,18 +6443,187 @@ function openEmptyChat(draft) {
 function branchFromMessage(item, withAnswer, draft) {
   // A chat being read is not the one the engine has open.
   if (busy || reading) return;
-  // Count saved turns only: a stopped answer on screen was never saved.
-  const saved = [...conversation.querySelectorAll(".turn:not(.pending):not(.stopped)")];
-  const index = saved.indexOf(item);
-  if (index < 0) return;
-  if (index === 0 && !withAnswer) {
+  const shown = shownTurns.get(item);
+  // A stopped answer on screen was never saved.
+  if (!shown) return;
+  // A branch from the question leaves out every answer that it has had.
+  const kept = withAnswer ? shown.index + 1 : shown.index - shown.earlier.length;
+  if (kept === 0) {
     // Nothing to keep before the first question: an empty chat will do.
     openEmptyChat(draft);
     return;
   }
   branchDraft = draft;
   setBusy(true, "Branching this conversation…");
-  bridge.branchConversation(withAnswer ? index + 1 : index);
+  bridge.branchConversation(kept);
+}
+
+/**
+ * Count the saved turns on screen, with the replaced ones. The next turn is
+ * saved at this position.
+ *
+ * @returns Number of saved turns.
+ */
+function savedTurnCount() {
+  return conversation.querySelectorAll(
+    ".turn:not(.pending):not(.stopped), .earlier-answer").length;
+}
+
+/**
+ * Find the last answer that is saved and in use.
+ *
+ * @returns Its conversation article, or undefined in an empty chat.
+ */
+function lastSavedTurn() {
+  return [...conversation.querySelectorAll(
+    ".turn:not(.pending):not(.stopped)")].at(-1);
+}
+
+/**
+ * List a turn and the answers it replaced, for the turn that replaces it.
+ *
+ * @param item Conversation article of a saved turn.
+ * @returns Turns with their saved positions, oldest first.
+ */
+function turnWithEarlier(item) {
+  const { turn, index, earlier } = shownTurns.get(item);
+  return [...earlier, { turn, index }];
+}
+
+/**
+ * Show an answer that was replaced by a newer one as one folded line.
+ *
+ * It can be opened, copied and branched from. It has no Save, Like or
+ * Dislike, because no later answer uses it.
+ *
+ * @param turn Saved turn that was replaced.
+ * @param index Its position in the saved chat.
+ * @returns New element for the article of the answer in use.
+ */
+function earlierAnswer(turn, index) {
+  const item = document.createElement("details");
+  item.className = "earlier-answer";
+  item.dataset.turnIndex = String(index);
+  item.dataset.conversationId = reading?.id || activeConversationId;
+  shownTurns.set(item, { turn, index, earlier: [] });
+  const line = document.createElement("summary");
+  line.textContent = ["Earlier answer", messageTime(turn.timestamp)].filter(Boolean).join(" · ");
+  line.title = "Replaced by a newer answer. Later answers do not use it.";
+  const answer = document.createElement("div");
+  answer.className = "answer-message";
+  bindAnswerSelection(answer, item, turn);
+  renderAnswer(answer, turn, item);
+  const row = messageActions(answerCopyText(turn), turn.timestamp, "earlier answer",
+    () => branchFromMessage(item, true, ""));
+  appendMemoryProvenance(row, turn);
+  item.append(...[line, renderTimeline(turn.timeline || null, turn), answer, row].filter(Boolean));
+  return item;
+}
+
+/**
+ * Put the answer that was to be replaced back in place of a pending one.
+ *
+ * @param pending The pending turn that was stopped or failed.
+ */
+function restoreReplacedTurn(pending) {
+  const swap = (node) => (node === pending.item ? pending.replaced : node);
+  if (reading?.live) reading.live = reading.live.map(swap);
+  else pending.item.replaceWith(pending.replaced);
+}
+
+/**
+ * Put Regenerate under the last answer only, and show whether it can be
+ * used now. The core decides; the page shows its answer. While another
+ * answer is generated there is none.
+ */
+function refreshRegenerate() {
+  const last = reading || pendingTurn ? null : lastSavedTurn();
+  for (const button of conversation.querySelectorAll(".message-regenerate")) {
+    if (!last?.contains(button)) button.remove();
+  }
+  if (!last) return;
+  let button = last.querySelector(".message-regenerate");
+  if (!button) {
+    button = document.createElement("button");
+    button.type = "button";
+    button.className = "message-action message-regenerate";
+    button.setAttribute("aria-label", "Regenerate this answer");
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.3L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4.3l2.7-2.8M21 20v-5.5h-5.5"/></svg>';
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      regenerateAnswer(last);
+    });
+    [...last.children].find((row) => row.matches(".message-actions:not(.user-actions)"))
+      .querySelector(".message-branch").after(button);
+  }
+  const known = regeneration.turnUuid === shownTurns.get(last).turn.conversation_turn_uuid;
+  const usable = known && !regeneration.reason && ready && !busy;
+  // Unlike a disabled button, this one can still be focused and explained.
+  button.setAttribute("aria-disabled", String(!usable));
+  button.title = usable
+    ? `Regenerate with the current settings: ${byId("effort-button").textContent}`
+    : known && regeneration.reason === "same_answer"
+      ? "The answer would be the same. Change a setting below to get another one."
+      : "Regenerate";
+}
+
+/**
+ * Ask the core whether the last answer can be regenerated with the settings
+ * of the question box. Several changes in a row are asked about once.
+ */
+function requestRegeneration() {
+  clearTimeout(regeneration.timer);
+  refreshRegenerate();
+  if (!bridge || !ready || busy || reading || !lastSavedTurn()) return;
+  regeneration.timer = setTimeout(() => {
+    if (!ready || busy) return;
+    bridge.requestRegeneration(JSON.stringify({
+      project: openProjectPath, conversation_id: activeConversationId,
+      effort: { model: selectedModelLevel, search_depth: selectedDepthStep },
+      request_id: ++regeneration.requestId,
+    }));
+  }, 100);
+}
+
+/**
+ * Accept the core's answer to the latest request for the open chat.
+ *
+ * @param data The ``regeneration`` event.
+ */
+function receiveRegeneration(data) {
+  if (data.request_id !== regeneration.requestId || data.project !== openProjectPath
+      || data.conversation_id !== activeConversationId) return;
+  regeneration.turnUuid = data.turn_uuid || "";
+  regeneration.reason = data.reason ?? null;
+  refreshRegenerate();
+}
+
+/**
+ * Answer the last question again, with the settings of the question box, and
+ * fold the answer that it replaces.
+ *
+ * @param item Conversation article of the last answer.
+ */
+function regenerateAnswer(item) {
+  const { turn } = shownTurns.get(item);
+  const button = item.querySelector(".message-regenerate");
+  if (!bridge || button.getAttribute("aria-disabled") === "true") return;
+  const chosen = questionSettings();
+  if (!chosen) return;
+  unansweredQuestion = "";
+  unansweredSeed = chosen.seed;
+  answeringConversationId = activeConversationId;
+  // What an earlier attempt wrote before its Stop goes with the next one.
+  for (const left of conversation.querySelectorAll(".turn.stopped")) {
+    if (!left.querySelector(".user-message")) left.remove();
+  }
+  addPendingTurn(turn.question, item);
+  setQuestionSeed("");
+  setBusy(true, "Answering again…");
+  bridge.regenerateAnswer(turn.conversation_turn_uuid, chosen.effort, JSON.stringify({
+    ...chosen.settings, _title_question: turn.question,
+    ...(chosen.seed ? { _seed: chosen.seed } : {}),
+  }));
 }
 
 // The list KíLín adds under a question with managed source attachments.
@@ -6523,14 +6707,40 @@ function revealWorkspacePath(path) {
 }
 
 /**
+ * Show the turns of a saved chat, each replaced answer folded above the one
+ * that is in use.
+ *
+ * @param turns All saved turns, in their order.
+ * @returns Number of answers in use.
+ */
+function addTurns(turns) {
+  const replaced = new Set(turns.map((turn) => turn.parameters?.replaces_turn_uuid).filter(Boolean));
+  let earlier = [];
+  let used = 0;
+  turns.forEach((turn, index) => {
+    if (replaced.has(turn.conversation_turn_uuid)) {
+      earlier.push({ turn, index });
+      return;
+    }
+    addTurn(turn, index, earlier);
+    earlier = [];
+    used += 1;
+  });
+  return used;
+}
+
+/**
  * Append a completed turn and enable its answer/reference interactions.
  *
  * @param turn Saved question, answer, and evidence data.
+ * @param index Its position in the saved chat.
+ * @param earlier Turns that it replaced, with their positions.
  */
-function addTurn(turn) {
+function addTurn(turn, index = savedTurnCount(), earlier = []) {
   const item = document.createElement("article");
   item.className = "turn";
-  item.dataset.turnIndex = String(conversation.children.length);
+  item.dataset.turnIndex = String(index);
+  shownTurns.set(item, { turn, index, earlier });
   item.dataset.conversationId = reading?.id || activeConversationId;
   item.dataset.intentId = turn.parameters?.intent || "";
   const question = document.createElement("div");
@@ -6542,7 +6752,8 @@ function addTurn(turn) {
   renderAnswer(answer, turn, item);
   // A saved answer shows the timing and tokens it showed when it arrived.
   const timeline = renderTimeline(turn.timeline || null, turn);
-  item.append(...[question, timeline, answer].filter(Boolean));
+  const folded = earlier.map((entry) => earlierAnswer(entry.turn, entry.index));
+  item.append(...[question, ...folded, timeline, answer].filter(Boolean));
   addMessageActions(item, turn);
   conversation.append(item);
   refreshFeedbackControls();
@@ -6706,8 +6917,9 @@ function showReadConversation(turns) {
   }
   conversation.replaceChildren();
   clearReferences();
+  let used = 0;
   if (turns) {
-    turns.forEach(addTurn);
+    used = addTurns(turns);
   } else {
     const note = document.createElement("p");
     note.className = "reading-failed";
@@ -6716,7 +6928,7 @@ function showReadConversation(turns) {
   }
   renderConversations(lastConversationData);
   highlightMemoryOrigin();
-  updateChatSummary(turns?.length || 0);
+  updateChatSummary(used);
   updateSendButton();
 }
 
@@ -6736,6 +6948,7 @@ function returnToAnswer() {
   unreadConversations.delete(activeConversationId);
   renderConversations(lastConversationData);
   updateSendButton();
+  requestRegeneration();
 }
 
 /**
@@ -6780,6 +6993,13 @@ function askKilin(title, message, action, other = "") {
 function keepStoppedTurn(current) {
   stoppedTurn = null;
   if (!current) return;
+  if (current.replaced) {
+    // The earlier answer counts again; what was written stays below it.
+    restoreReplacedTurn(current);
+    current.replaced.after(current.item);
+    current.item.querySelectorAll(".user-message, .earlier-answer").forEach(
+      (part) => part.remove());
+  }
   if (!current.streaming || !current.body?.textContent.trim()) {
     current.item.remove();
     return;
@@ -7083,6 +7303,8 @@ function renderEffortPicker() {
     `${levels[selectedModelLevel].name} · ${depth[selectedDepthStep]}${seed ? " · seed" : ""}`;
   byId("effort-button").title =
     `${levels[selectedModelLevel].name}: ${levels[selectedModelLevel].model.split("/").pop()} · search depth ${depth[selectedDepthStep]} passages${seed ? ` · seed ${seed} for the next question` : ""}`;
+  // Another setting can make another answer possible.
+  requestRegeneration();
 }
 
 /**
@@ -7477,14 +7699,17 @@ function paintPendingTurn() {
  * Append a pending question and begin its retrieval-phase indicator.
  *
  * @param question Validated question text submitted by the user.
+ * @param replaced Article of the answer that is regenerated. It leaves the
+ *   page until the new answer is saved, and comes back if there is none.
  */
-function addPendingTurn(question) {
+function addPendingTurn(question, replaced = null) {
   resetAnswerStages();
   activity.classList.add("answer-progress");
   if (conversation.querySelector(".conversation-empty")) conversation.replaceChildren();
   const item = document.createElement("article");
   item.className = "turn pending";
-  item.dataset.turnIndex = String(conversation.children.length);
+  item.dataset.turnIndex = String(savedTurnCount());
+  const earlier = replaced ? turnWithEarlier(replaced) : [];
   const questionNode = document.createElement("div");
   questionNode.className = "user-message";
   fillQuestion(questionNode, question);
@@ -7506,12 +7731,14 @@ function addPendingTurn(question) {
   const steps = document.createElement("ol");
   steps.className = "answer-timeline";
   durationLine.append(timer, steps);
-  item.append(questionNode, durationLine, answer);
-  conversation.append(item);
+  const folded = earlier.map((entry) => earlierAnswer(entry.turn, entry.index));
+  item.append(questionNode, ...folded, durationLine, answer);
+  if (replaced) replaced.replaceWith(item);
+  else conversation.append(item);
   pendingTurn = {
     item, answer, label: phaseLabel, timer, steps, durationLine, detail: phaseDetail,
     phase: "Generating", started: performance.now(), elapsedMs: null,
-    timeline: [],
+    timeline: [], replaced, earlier,
   };
   // One ticker drives both the cycling dots and the elapsed time.
   stopPhaseAnimation();
@@ -7694,14 +7921,15 @@ function bindAnswerSelection(answer, item, turn) {
 function completePendingTurn(turn) {
   stopPhaseAnimation();
   resetAnswerStages();
+  const current = pendingTurn;
+  const added = current?.replaced ? 0 : 1;
   if (reading?.live) {
     // Finished while another chat is read: mark the answering chat unread.
-    reading.count += 1;
+    reading.count += added;
     unreadConversations.add(activeConversationId);
   } else {
-    updateChatSummary(currentTurnCount + 1);
+    updateChatSummary(currentTurnCount + added);
   }
-  const current = pendingTurn;
   if (!current) {
     addTurn(turn);
     setBusy(false);
@@ -7709,6 +7937,9 @@ function completePendingTurn(turn) {
   }
   pendingTurn = null;
   current.item.classList.remove("pending");
+  shownTurns.set(current.item, {
+    turn, index: Number(current.item.dataset.turnIndex), earlier: current.earlier,
+  });
   current.item.dataset.conversationId = activeConversationId;
   current.item.dataset.intentId = turn.parameters?.intent || "";
   // A completed answer uses only the timeline committed by the core.
@@ -8294,7 +8525,7 @@ function onEvent(raw) {
     conversation.replaceChildren();
     clearReferences();
     renderConversations(data);
-    data.turns.forEach(addTurn);
+    const used = addTurns(data.turns);
     restoreStoppedTurn();
     // A stopped first answer stays on screen instead of the welcome.
     if (!conversation.children.length) renderConversationEmpty();
@@ -8312,7 +8543,7 @@ function onEvent(raw) {
     if (!keepPendingAnswers) resetAnswerSettings(data);
     // The open project now owns its Answers settings.
     answerSettingsEdited = false;
-    updateChatSummary(data.turns.length);
+    updateChatSummary(used);
     updateFloatingHeader();
     setBusy(false);
     requestMemoryState();
@@ -8351,14 +8582,14 @@ function onEvent(raw) {
     clearReferences();
     renderConversations(data);
     if (data.workspace_files) renderWorkspace(data.workspace_files);
-    data.turns.forEach(addTurn);
+    const used = addTurns(data.turns);
     restoreStoppedTurn();
     // A stopped first answer stays on screen instead of the welcome.
     if (!conversation.children.length) renderConversationEmpty();
     if (!answerSettingsSave.pending) resetAnswerSettings(data);
     // The open project now owns its Answers settings.
     answerSettingsEdited = false;
-    updateChatSummary(data.turns.length);
+    updateChatSummary(used);
     updateFloatingHeader();
     setBusy(false);
     highlightMemoryOrigin();
@@ -8409,7 +8640,11 @@ function onEvent(raw) {
     completeAfterAnswerStages(data.turn);
     renderUsage();
     if (data.workspace_files) renderWorkspace(data.workspace_files);
-    bridge?.requestMemoryStatus(openProjectPath);
+    // The core copied the marks of a question that was answered again.
+    if (data.turn.parameters?.replaces_turn_uuid) requestMemoryState();
+    else bridge?.requestMemoryStatus(openProjectPath);
+  } else if (data.event === "regeneration") {
+    receiveRegeneration(data);
   } else if (data.event === "project_behavior") {
     renderProjectBehavior(data);
   } else if (data.event === "conversation_feedback") {
@@ -8867,30 +9102,41 @@ byId("project-form").addEventListener("submit", (event) => {
     JSON.stringify(selected), JSON.stringify(collectSettings()),
   );
 });
-byId("question-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const question = byId("question").value.trim();
-  if (!question || busy || !ready) return;
+/**
+ * Check the settings of the question box before they are used for an answer.
+ *
+ * Settings that are not saved yet are saved first, and nothing is asked.
+ *
+ * @returns The project's confirmed answer settings (``settings``), the chosen
+ *   level and search depth (``effort``) and the typed ``seed``; or null after
+ *   explaining what is missing.
+ */
+function questionSettings() {
   if (answerSettingsSave.pending || answerSettingsSave.uncertain) {
     error.textContent = answerSettingsSave.uncertain
       ? "Reopen the project to verify its answer settings before asking."
-      : "Answer settings are still saving. Send after they are confirmed.";
+      : "Answer settings are still saving. Try again after they are confirmed.";
     error.classList.remove("hidden");
-    return;
+    return null;
   }
   error.classList.add("hidden");
   const temperature = Number(byId("temperature").value);
   if (!byId("temperature").value.trim() || !Number.isFinite(temperature)
       || temperature < 0 || temperature > 2) {
-    return showError("Choose a temperature between zero and two.");
+    showError("Choose a temperature between zero and two.");
+    return null;
   }
   const answerTokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = answerTokens ? Number(answerTokens) : null;
   if (answerTokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)) {
-    return showError("Choose a positive answer-token limit or leave it blank.");
+    showError("Choose a positive answer-token limit or leave it blank.");
+    return null;
   }
   const seed = byId("effort-seed").value.trim();
-  if (seedProblem(seed)) return showError(seedProblem(seed));
+  if (seedProblem(seed)) {
+    showError(seedProblem(seed));
+    return null;
+  }
   const thinking = byId("thinking").checked;
   const answerSettings = {
     ...confirmedAnswerSettings(), temperature, max_new_tokens: maxNewTokens, thinking,
@@ -8900,21 +9146,32 @@ byId("question-form").addEventListener("submit", (event) => {
   // Never let ask() persist that draft as a side effect of answering.
   if (!sameAnswerSettings(answerSettings, confirmedAnswerSettings())) {
     queueAnswerSettings(answerSettings);
-    error.textContent = "Saving answer settings. Send after confirmation.";
+    error.textContent = "Saving answer settings. Try again after confirmation.";
     error.classList.remove("hidden");
-    return;
+    return null;
   }
+  const settings = confirmedAnswerSettings();
+  // The project's seed is no setting of the question.
+  delete settings.seed;
+  return {
+    settings, seed,
+    effort: JSON.stringify({ model: selectedModelLevel, search_depth: selectedDepthStep }),
+  };
+}
+
+byId("question-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const question = byId("question").value.trim();
+  if (!question || busy || !ready) return;
+  const chosen = questionSettings();
+  if (!chosen) return;
   setQuestionDraft("");
   setQuestionSeed("");
   // A question goes to the chat the engine has open.
   returnToAnswer();
   const ask = {
-    question, attachments: messageAttachments, files: [], leftOut: [],
-    effort: JSON.stringify({ model: selectedModelLevel, search_depth: selectedDepthStep }),
-    settings: confirmedAnswerSettings(), seed,
+    question, attachments: messageAttachments, files: [], leftOut: [], ...chosen,
   };
-  // The project's seed is no setting of the question.
-  delete ask.settings.seed;
   messageAttachments = [];
   renderAttachments();
   if (!ask.attachments.length) return sendQuestion(ask);

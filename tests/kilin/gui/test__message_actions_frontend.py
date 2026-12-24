@@ -95,16 +95,14 @@ const setBusy = (value, message) => {
   busy = value;
   busyCalls.push(message);
 };
-const turn = (classes) => ({ classes });
-const first = turn("turn");
-const stopped = turn("turn stopped");
-const second = turn("turn");
+const first = {}, stopped = {}, second = {}, replaced = {}, third = {};
+const shownTurns = new WeakMap([
+  [first, { index: 0, earlier: [] }], [second, { index: 1, earlier: [] }],
+  [replaced, { index: 2, earlier: [] }],
+  [third, { index: 3, earlier: [{ index: 2 }] }],
+]);
 let shown = [first, stopped, second];
 const conversation = {
-  querySelectorAll(selector) {
-    assert.equal(selector, ".turn:not(.pending):not(.stopped)");
-    return shown.filter((item) => item !== stopped);
-  },
   querySelector(selector) {
     assert.equal(selector, ".turn");
     return shown[0] || null;
@@ -139,6 +137,16 @@ busy = false;
 // A stopped answer was never saved and cannot be branched from.
 branchFromMessage(stopped, true, "");
 assert.deepEqual(sent, [2, 1, "new"]);
+// After a replaced answer: it is the last one of the branch.
+branchFromMessage(replaced, true, "");
+busy = false;
+// After the answer that replaced it: both are kept.
+branchFromMessage(third, true, "");
+busy = false;
+// From their question: without either of them.
+branchFromMessage(third, false, "Which?");
+busy = false;
+assert.deepEqual(sent.splice(3), [3, 4, 2]);
 // New chat on a chat with no turns stays there: no new file.
 shown = [];
 openEmptyChat("Again");

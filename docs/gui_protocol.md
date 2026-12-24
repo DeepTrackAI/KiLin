@@ -133,7 +133,9 @@ paths and source paths remain subject to downstream core validation.
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
 | `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. |
-| `cancel_answer` | None | **Special:** applied by the input thread as soon as it arrives, so it stops a running `ask` at the model's next token; ends a wait for a tool plan or option; otherwise ignored |
+| `regenerate` | `turn_uuid` | Answer the last question again and replace this answer, which has to be the last one. The other fields are those of `ask`: the settings of this request count, not those of the earlier answer. |
+| `regeneration` | `request` | Ask whether the last answer can be regenerated: `project`, `conversation_id`, `effort` as for `ask`, and `request_id`. No model is loaded or called. |
+| `cancel_answer` | None | **Special:** applied by the input thread as soon as it arrives, so it stops a running `ask` or `regenerate` at the model's next token; ends a wait for a tool plan or option; otherwise ignored |
 | `new_conversation` | None | Create an empty conversation or reuse an unused empty one |
 | `branch_conversation` | None | Create a branch of the active conversation; optional `turn_count` keeps only its first turns (default: all) |
 | `select_conversation` | `conversation_id` | Switch to a saved conversation |
@@ -709,7 +711,7 @@ can accompany an event.
 | Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, `source_organization`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (project, request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (project, request ID, `summaries` or error); `memory_exclusion` (project, request ID, turn UUID/role, revision/entries or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
 | Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
-| Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`); `answer_cancelled` (`usage`); `progress` (core progress record) |
+| Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`); `answer_cancelled` (`usage`); `regeneration` (`project`, `conversation_id`, `request_id`; `turn_uuid` of the last answer, the `reason` why it cannot be regenerated or null, and the names of the settings that would differ in `changes`; or an `error`); `progress` (core progress record) |
 | Evidence (Qt worker) | `reference_preview` (`project`, `conversation_id`, `turn_uuid`, `turn_index`, `citation`, `request_id`, `path`, `page`, `start_line`, `end_line`, `location`, `note`, `lines`); `reference_error` (same request identity and `message`) |
 | Creation conflict | `workspace_conflict` (`workspace`, `existing_project`, `message`); current session remains active and destination is unchanged |
 | Diagnostics | `trace_ready` (`trace_path`, `scope`, `conversation_id`); `error` (`message`, optionally `trace_path`, `pending_choice`; `resume_released` for saved-project opening failures); `backend_failed` (`message`) |
@@ -911,6 +913,13 @@ and retrieval paths**. `answer_delta` reports batched model text; the
 browser's further character-by-character reveal is a presentation effect.
 An error may terminate the answer path without `answered`; a `cancel_answer`
 ends it with `answer_cancelled` instead.
+
+`regenerate` sends the same events. Its `answered.turn` names the turn that it
+replaces in `parameters.replaces_turn_uuid`. Lists of turns contain replaced
+turns at their saved positions, so an index into `turns` is always the position
+in the saved conversation. The page groups them; the
+[core](answering_pipeline.md#regenerating-the-last-answer) decides which ones
+are replaced and whether an answer can be regenerated.
 
 `opened` establishes an active project and the initial conversation state;
 `conversation_opened` switches the visible saved conversation. Catalog

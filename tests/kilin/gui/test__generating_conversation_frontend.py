@@ -90,6 +90,7 @@ const syncSourceDropTarget = () => {};
 const updateSendButton = () => {};
 const showNativeSourceDrag = () => {};
 const refreshFeedbackControls = () => {};
+const requestRegeneration = () => {};
 const showMemoryPolicy = () => {};
 const renderModelsPanel = () => {};
 const focusComposer = () => {};

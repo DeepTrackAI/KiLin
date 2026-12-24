@@ -336,6 +336,10 @@ class ChatBridge(QObject):
 
     askQuestion(question, effort, settings_json)
         Request one answer with the current conversation settings.
+    regenerateAnswer(turn_uuid, effort, settings_json)
+        Request another answer to the last question, in place of this one.
+    requestRegeneration(request_json)
+        Ask the core whether the last answer can be regenerated.
     choosePlan(choice)
         Answer a tool plan that waits for the user's choice.
     previewReference(conversation_id, turn_uuid, turn_index, citation,
@@ -937,6 +941,54 @@ class ChatBridge(QObject):
                 "generation_settings": json.loads(settings_json),
             }
         )
+
+    @Slot(str, str, str)
+    def regenerateAnswer(
+        self, turn_uuid: str, effort: str, settings_json: str
+    ) -> None:
+        """Request another answer to the last question of the open chat.
+
+        Parameters
+        ----------
+        turn_uuid: str
+            Identity of the answer that is replaced.
+        effort: str
+            Effort chosen in the question box, as for ``askQuestion``.
+        settings_json: str
+            JSON-encoded answer settings, as for ``askQuestion``.
+
+        Raises
+        ------
+        json.JSONDecodeError
+            If the settings cannot be decoded.
+
+        """
+
+        self.commandRequested.emit(
+            {
+                "action": "regenerate",
+                "turn_uuid": turn_uuid,
+                "effort": effort,
+                "generation_settings": json.loads(settings_json),
+            }
+        )
+
+    @Slot(str)
+    def requestRegeneration(self, request_json: str) -> None:
+        """Ask the core whether the last answer can be regenerated.
+
+        Parameters
+        ----------
+        request_json: str
+            Serialized project and chat identity, chosen effort and request
+            number.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "regeneration",
+            "request": json.loads(request_json),
+        })
 
     @Slot()
     def useInstalledModels(self) -> None:
