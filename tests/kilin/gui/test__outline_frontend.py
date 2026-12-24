@@ -74,6 +74,12 @@ const seen = () => topics().map((box) => lines(box).map((line) => [
 ]));
 const toggle = (index) => topics()[index].querySelector(".outline-toggle");
 const hidden = () => panelElement.classList.contains("hidden");
+globalThis.window = { innerWidth: 1280, innerHeight: 800 };
+document.body = new Node("body");
+let scrolled;
+document.addEventListener = (name, handler) => { scrolled = handler; };
+const hover = () => document.body.querySelector(".outline-hover");
+const shownBox = () => !hover().classList.contains("hidden");
 """
 
 
@@ -114,8 +120,6 @@ assert.deepEqual(seen(), [
 ]);
 const number = part(lines(topics()[0])[1], "number");
 assert.equal(number.textContent, "3");
-assert.equal(lines(topics()[0])[0].title,
-  "What do they measure?\nDiffusion.");
 panel.select(0);
 assert.deepEqual(seen().map((x) => x.length), [1, 1, 1]);
 """)
@@ -142,7 +146,42 @@ reply({ topics: [[entry(1, text, "")]], not_found: [] });
 const shown = seen()[0][0][0];
 assert.ok(shown.startsWith("Correct this: Lasers") && shown.endsWith("…"));
 assert.ok(shown.length <= 301);
-assert.equal(lines(topics()[0])[0].title, shown);
+outlineHover.show(lines(topics()[0])[0], entry(1, text, ""), shown, "");
+assert.equal(hover().children[1].textContent, shown);
+""")
+
+    def test_box_shows_the_whole_line_under_the_pointer(self) -> None:
+        self._run(r"""
+reply();
+const line = () => lines(topics()[0])[0];
+line().box = { left: 1000, top: 700, bottom: 740, width: 280, height: 40 };
+const size = { width: 280, height: 200 };
+line().handlers.pointerenter();
+assert.equal(hover(), null);
+outlineHover.make(); hover().box = size;
+waiting.at(-1)();
+assert.deepEqual(hover().children.map((x) => x.textContent),
+  ["Question 1", "What do they measure?", "Diffusion."]);
+assert.equal(shownBox(), true);
+// To the left of the column, and not below the end of the window.
+assert.deepEqual({ ...hover().style }, { left: "712px", top: "588px" });
+line().handlers.pointerleave(); assert.equal(shownBox(), false);
+// Below a line of the overview, or above it where there is no room.
+outlineHover.show(Object.assign(new Node("button"), {
+  box: { left: 300, top: 100, bottom: 130 } }), entry(3, "", ""), "Why?", "");
+assert.deepEqual({ ...hover().style }, { left: "300px", top: "138px" });
+assert.deepEqual(hover().children.map((x) => x.textContent),
+  ["Question 3", "Why?"]);
+outlineHover.show(Object.assign(new Node("button"), {
+  box: { left: 300, top: 700, bottom: 730 } }), entry(3, "", ""), "Why?", "");
+assert.deepEqual({ ...hover().style }, { left: "300px", top: "492px" });
+// A click, scrolling, and a new outline close it.
+line().click(); assert.equal(shownBox(), false);
+outlineHover.show(line(), entry(1, "", ""), "Which?", "");
+scrolled(); assert.equal(shownBox(), false);
+outlineHover.show(line(), entry(1, "", ""), "Which?", "");
+reply(); assert.equal(shownBox(), false);
+assert.equal(document.body.children.length, 1);
 """)
 
     def test_sign_opens_a_topic_and_a_line_goes_to_its_answer(self) -> None:

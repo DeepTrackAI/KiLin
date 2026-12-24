@@ -448,6 +448,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .outline-toggle::before { content: "\25B8"; }
 .open .outline-toggle::before { content: "\25BE"; }
 .outline-toggle:hover, .outline-toggle:focus-visible { color: var(--text); background: var(--hover); }
+/* The whole text of the line under the pointer. The page places it. */
+.outline-hover { position: fixed; z-index: 50; top: 0; left: 0; box-sizing: border-box; width: max-content; max-width: min(280px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); box-shadow: 0 3px 12px rgb(0 0 0 / 18%); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; pointer-events: none; }
+.outline-hover p { display: -webkit-box; overflow: hidden; margin: 0; -webkit-box-orient: vertical; -webkit-line-clamp: 12; }
+.outline-hover p + p { margin-top: 4px; }
+.outline-hover-number, .outline-hover-outcome { color: var(--muted); }
+.outline-hover-question { font-weight: 650; }
 .outline-missing p { margin: 16px 0 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
 /* The overview of the project stands in place of the chat. Outline and
    References belong to a chat, so only Workspace stays beside it. */

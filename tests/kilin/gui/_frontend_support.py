@@ -21,7 +21,8 @@ class Node {
   constructor(tag) {
     Object.assign(this, {
       tag, children: [], parent: null, dataset: {}, textContent: "",
-      className: "", title: "", attributes: {}, handlers: {}, open: false,
+      className: "", title: "", attributes: {}, handlers: {}, style: {},
+      open: false,
     });
     const names = () => this.className.split(" ").filter(Boolean);
     const set = (list) => { this.className = list.join(" "); };
