@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 from kilin.tools._contract import EarlierTurn, ToolRequest
 from kilin._instructions import InstructionContext
 from kilin.tools import registered_tools
+from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools.find_passages import tool as passages
 from kilin.tools.generate_paper_summary import tool as summary
 from kilin.tools.paper_overview import tool as overview
@@ -110,7 +111,7 @@ class TestProductionBudgets(unittest.TestCase):
         )
         content, repairs = summary._write_section(
             template, section, "paper.pdf", notes, [],
-            summary.SummarySettings(), context,
+            summary.SummarySettings(), context, DocumentNumbers([]),
         )
         self.assertEqual(content, valid)
         self.assertEqual(len(repairs), 1)

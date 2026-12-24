@@ -25,9 +25,10 @@ of re-implementing them.
    assembles the headings, so sections cannot go missing or out of order.
    The citation and the reference items are copied by code: the model
    only chooses which reference entries fit, by number.
-5. Check each piece against its limit (``section_problem``) and ask the
-   model to fix exactly that problem; a rewrite that is too long is cut
-   back to its limit. Then check the whole report (``check_report``).
+5. Check each piece against its limit (``section_problem``) and its numbers
+   against the document (``numbers_problem``), and ask the model to fix
+   exactly that problem; a rewrite that is too long is cut back to its
+   limit. Then check the whole report (``check_report``).
 6. Save it to ``outputs/<paper>_summary.md`` (never overwriting a file),
    where it is never indexed, and to a PDF next to it when the caller
    provides a PDF writer.
@@ -35,14 +36,14 @@ of re-implementing them.
 A template or paper that cannot be read gives an answer saying so, without
 model calls. Problems that remain after the allowed fixes are recorded in
 the result summary and the trace. With complete reading coverage and
-successful synthesis, a report with length violations or explicitly marked
-unavailable reference sections may be saved with user approval and visible
-warnings.
-The checks verify structure and length, not truth: the model can still misstate
-what the paper says. The citation uses PDF or Word metadata and the opening
-passages; without a metadata title it names the file. Reference entries are
-found with layout rules, so an unusual layout can split or join entries
-wrongly, but every entry is the paper's own text.
+successful synthesis, a report with length violations, numbers that the
+document does not contain, or explicitly marked unavailable reference sections
+may be saved with user approval and visible warnings.
+Except for the numbers, the checks verify structure and length, not truth: the
+model can still misstate what the paper says. The citation uses PDF or Word
+metadata and the opening passages; without a metadata title it names the file.
+Reference entries are found with layout rules, so an unusual layout can split
+or join entries wrongly, but every entry is the paper's own text.
 
 Key Features
 ------------
@@ -60,6 +61,12 @@ Key Features
 
     Each piece gets a fixed number of targeted fixes; there is no
     open-ended loop.
+
+- **No numbers from elsewhere**
+
+    A section with a number that the document does not contain is sent for
+    fixing. If the number stays, the user is asked before the report is
+    saved, and the report names it.
 
 - **Planned before running**
 
@@ -118,7 +125,11 @@ Module Structure
 
 - ``fix_prompt``
 
-    Return the prompts that fix one section's length or form.
+    Return the prompts that fix one section's length, form or numbers.
+
+- ``numbers_problem``
+
+    Name the numbers of a section that the document does not contain.
 
 - ``summary_file_text``
 
@@ -262,6 +273,7 @@ from kilin.tools._shared.report_templates import (
     SCOPE_DOCUMENT, without_request,
 )
 from kilin.tools._shared.report_headlines import generate_headline
+from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools._shared.report_selection import (
     CHECK_TEMPLATE,
     LIST_TEMPLATES,
@@ -297,6 +309,7 @@ __all__ = [
     "choose_template",
     "fix_prompt",
     "headline_prompt",
+    "numbers_problem",
     "paper_beginning",
     "paper_citation",
     "parse_settings",
@@ -360,6 +373,9 @@ _DEFAULT_REFERENCE_ITEMS: Final[tuple[int, int]] = DEFAULT_REFERENCE_ITEMS
 _COMMON_WORDS: Final[tuple[str, ...]] = COMMON_WORDS
 
 # Prompt rule shared by the writing and the fixing prompts.
+# Unknown numbers named in one problem; the rest are only counted.
+_NUMBERS_SHOWN: Final[int] = 8
+
 _NO_PLACEHOLDERS: Final[str] = (
     "Never write placeholders such as 'Author, A.', 'Title', 'Journal', "
     "'volume', 'pages', or '(year)'; leave out any detail the notes do not "
@@ -1358,8 +1374,10 @@ def fix_prompt(
     content: str,
     problem: str,
     notes: list[tuple[int, list[str]]] | None = None,
+    *,
+    unknown_numbers: bool = False,
 ) -> tuple[str, str]:
-    """Return the prompts that fix one section's length or form.
+    """Return the prompts that fix one section's length, form or numbers.
 
     Parameters
     ----------
@@ -1368,10 +1386,13 @@ def fix_prompt(
     content: str
         Its current content.
     problem: str
-        What is wrong, from ``section_problem``.
+        What is wrong, from ``section_problem`` and ``numbers_problem``.
     notes: list[tuple[int, list[str]]] | None, optional
         Reading notes, so a section that is too short can be extended with
         real content rather than padding. Defaults to ``None``.
+    unknown_numbers: bool, optional
+        The problem names numbers that the document does not contain: what
+        depends on them has to go. Defaults to ``False``.
 
     Returns
     -------
@@ -1384,12 +1405,17 @@ def fix_prompt(
         "You revise one section of a summary for KíLín. You keep its facts "
         "and citations and change only what the problem requires."
     )
+    numbers = """
+The numbers named above are not in the document, so they are not facts.
+Remove every statement that gives one of them and every conclusion drawn
+from it, and put no other numbers in their place. If the reading notes
+report no results, say so plainly.""" if unknown_numbers else ""
     user = f"""Problem: {problem}
 
 Rewrite the "{section.name}" section so it has {_length(section)}. Keep
 its facts and passage citations. To make it longer, add relevant details
 from the reading notes below, never filler; to make it shorter, keep the
-most important points. Add nothing the notes do not support.
+most important points. Add nothing the notes do not support.{numbers}
 {_NO_PLACEHOLDERS} Reply with the section's content only, without its
 heading.
 
@@ -1403,6 +1429,41 @@ Reading notes:
 
 {_notes_block(notes)}"""
     return system, user
+
+
+def numbers_problem(
+    part: str, content: str, known: DocumentNumbers, name: str
+) -> str | None:
+    """Describe numbers of a report that its document does not contain.
+
+    Parameters
+    ----------
+    part: str
+        The section's name, or ``The headline``.
+    content: str
+        Its text.
+    known: DocumentNumbers
+        The numbers of the document.
+    name: str
+        The document's file name.
+
+    Returns
+    -------
+    str | None
+        For example "Findings names numbers that plan.md does not contain:
+        1.2, 0.6."; None when the document has them all.
+
+    """
+
+    missing = known.missing(content)
+    if not missing:
+        return None
+    more = len(missing) - _NUMBERS_SHOWN
+    return (
+        f"{part} names numbers that {name} does not contain: "
+        + ", ".join(missing[:_NUMBERS_SHOWN])
+        + (f" and {more} more." if more > 0 else ".")
+    )
 
 
 def _length(section: TemplateSection) -> str:
@@ -1743,6 +1804,13 @@ def run(
             for line in lines
         ]) for n, lines in notes]
 
+    # A template asks for findings, also of a document that has none. What
+    # the model then invents are mostly measured values.
+    known = DocumentNumbers([
+        path.name, *(" ".join(filter(None, (c.section, c.symbol, c.text)))
+                     for c in passages),
+    ])
+
     # Python owns the structure: the model writes the headline and each
     # section separately, and each piece is checked against its limit.
     try:
@@ -1792,7 +1860,7 @@ def run(
             else:
                 content, section_fixes = _write_section(
                     template, section, path.name, notes, accepted, settings,
-                    context, incomplete_reading=reading_incomplete,
+                    context, known, incomplete_reading=reading_incomplete,
                 )
                 fixes.extend(section_fixes)
             if section.source == SECTION_SOURCE_NOTES:
@@ -1838,8 +1906,20 @@ def run(
 
     context.progress("Checking the template")
     check = check_report(draft, template)
+    from_notes = {
+        section.name for section in template.sections
+        if section.source == SECTION_SOURCE_NOTES
+    }
+    unknown_numbers = [problem for problem in (
+        numbers_problem(part, content, known, path.name)
+        for part, content in (("The headline", headline), *(
+            item for item in accepted if item[0] in from_notes
+        ))
+    ) if problem]
     repairs = len(fixes)
-    checks = [fixes, check.problems(), reference_omissions]
+    checks = [
+        fixes, check.problems(), reference_omissions, unknown_numbers,
+    ]
     trace.emit(
         "tool.generate_paper_summary.checked",
         component="tool",
@@ -1847,7 +1927,7 @@ def run(
         turn_id=context.trace_turn_id,
     )
 
-    problems = check.problems() + reference_omissions
+    problems = check.problems() + reference_omissions + unknown_numbers
     # A missing bibliography can be disclosed without losing useful
     # synthesis. Never approve a bibliography-only omission, structural
     # errors, failed model calls, invalid citations or incomplete reading.
@@ -1875,7 +1955,10 @@ def run(
     if can_approve:
         summary["validation_override"] = validation_override
 
-    if (not check.valid or reference_omissions or failures) and not (
+    # A partial report names the numbers itself, without asking.
+    if (not check.valid or reference_omissions or failures or (
+        unknown_numbers and not reading_incomplete
+    )) and not (
         (failures and accepted) or validation_override
     ):
         summary.update({
@@ -1936,6 +2019,7 @@ def run(
         file_text = (
             "> **Partial report:** incomplete items are marked below. "
             "Do not treat omissions as negative evidence.\n\n"
+            + "".join(f"> {problem}\n\n" for problem in unknown_numbers)
             + file_text + (incomplete_notice(failures) if failures else "")
             + "\n"
         )
@@ -1989,7 +2073,8 @@ def run(
         {
             "passages_read": read,
             "notes": sum(len(lines) for _, lines in notes),
-            "valid": (check.valid and not reference_omissions and not failures
+            "valid": (check.valid and not reference_omissions
+                      and not unknown_numbers and not failures
                       and not reading_incomplete),
             "reading_complete": not reading_incomplete,
             "problems": problems,
@@ -2117,6 +2202,7 @@ def _write_section(
     written: list[tuple[str, str]],
     settings: SummarySettings,
     context: ToolContext,
+    known: DocumentNumbers,
     *,
     incomplete_reading: bool = False,
 ) -> tuple[str, list[str]]:
@@ -2138,6 +2224,9 @@ def _write_section(
         The intent's repair-attempt setting.
     context: ToolContext
         KíLín's services.
+    known: DocumentNumbers
+        The numbers of the document. A section with others is sent for
+        fixing, too.
     incomplete_reading: bool, optional
         Warn that failed reading parts are not evidence of absence.
 
@@ -2145,8 +2234,9 @@ def _write_section(
     -------
     tuple[str, list[str]]
         The content and the problems that were sent for fixing. Each fix
-        names the exact problem; a section that is too short also gets the
-        notes, so it can grow with real content. A rewrite that is too long
+        names the exact problem; a section that is too short, or that has
+        numbers from elsewhere, also gets the notes, so it can be filled
+        with real content. A rewrite that is too long
         loses whole trailing sentences instead of being sent again, and so
         does a draft that is too long when no fix is allowed.
 
@@ -2189,19 +2279,22 @@ def _write_section(
         ), section
     )
     problem = section_problem(section, content)
+    unknown = numbers_problem(section.name, content, known, name)
 
     fixes: list[str] = []
     for _ in range(settings.repair_attempts):
-        if problem is None:
+        if problem is None and unknown is None:
             break
 
-        context.progress(f"Fixing: {problem}")
-        fixes.append(problem)
+        described = " ".join(filter(None, (problem, unknown)))
+        context.progress(f"Fixing: {described}")
+        fixes.append(described)
         short = bool(
             section.words and count_words(content) < section.words[0]
         )
         system, prompt = fix_prompt(
-            section, content, problem, notes if short else None
+            section, content, described, notes if short or unknown else None,
+            unknown_numbers=unknown is not None,
         )
         # A longer rewrite often overshoots, with the added text at its end.
         # Asked to shorten it, Qwen3-8B nearly always repeats it unchanged.
@@ -2211,6 +2304,7 @@ def _write_section(
             ), section
         ))
         problem = section_problem(section, content)
+        unknown = numbers_problem(section.name, content, known, name)
 
     return fitted(content), fixes
 

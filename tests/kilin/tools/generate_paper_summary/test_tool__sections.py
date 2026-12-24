@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools.generate_paper_summary import tool
 
 # 120 Q5: "Write a report of study_a.txt using the experimental_protocol
@@ -73,8 +74,13 @@ class SectionFixture(unittest.TestCase):
     def write(
         self, name: str, replies: list[str], attempts: int = 0,
         written: list[tuple[str, str]] | None = None,
+        document: str | None = None,
     ) -> tuple[str, list[str], list[str]]:
-        """Return the section, its fixes and the user prompts sent."""
+        """Return the section, its fixes and the user prompts sent.
+
+        Without a document, it has all numbers that the replies have.
+
+        """
 
         template = tool.load_template(
             "experimental_protocol", tool.SHIPPED_TEMPLATES_DIR
@@ -87,6 +93,7 @@ class SectionFixture(unittest.TestCase):
         content, fixes = tool._write_section(
             template, section, "study_a.txt", NOTES, written or [],
             tool.SummarySettings(repair_attempts=attempts), context,
+            DocumentNumbers(replies if document is None else [document]),
         )
         prompts = [c.args[1] for c in context.ask_model.call_args_list]
         return content, fixes, prompts
@@ -209,6 +216,82 @@ class TestSectionTooLong(SectionFixture):
         self.assertEqual(content, LONGER_SCOPE)
         self.assertEqual(len(fixes), 2)
         self.assertNotIn("really", prompts[2])
+
+
+class TestUnknownNumbers(SectionFixture):
+    """A section with numbers from elsewhere is sent for fixing."""
+
+    # 216 Q9, "Write a research briefing of study_plan.md.": the plan has no
+    # results, and the template asks for findings.
+    PLAN = (
+        "Fluorescent polystyrene particles with a diameter of 200 nm are "
+        "followed in three solutions: water, water with 20 % glycerol, and "
+        "water with 10 % of the polymer Ficoll 70. A difference of 10 % "
+        "between two solutions should be detectable."
+    )
+    INVENTED = (
+        "In water, the diffusion coefficient was measured at 1.2 \u00d7 "
+        "10\u207b\u2079 m\u00b2/s, while in 20% glycerol, it dropped to "
+        "0.6 \u00d7 10\u207b\u2079 m\u00b2/s, and in 10% Ficoll 70, it was "
+        "0.8 \u00d7 10\u207b\u2079 m\u00b2/s [5]. "
+    )
+    # As many words as "Measurements and Analysis" of the protocol may have.
+    PLANNED = "The plan reports no results yet. " * 30
+    PROBLEM = (
+        "Measurements and Analysis names numbers that study_a.txt does not "
+        "contain: 1.2, 0.6, 0.8."
+    )
+
+    def test_recorded_invention_is_sent_back_with_the_notes(self):
+        content, fixes, prompts = self.write(
+            "Measurements and Analysis",
+            [self.PLANNED + self.INVENTED, self.PLANNED],
+            attempts=1, document=self.PLAN,
+        )
+        self.assertEqual(content, self.PLANNED.strip())
+        self.assertEqual(fixes, [self.PROBLEM])
+        self.assertTrue(prompts[1].startswith(f"Problem: {self.PROBLEM}\n"))
+        self.assertIn("put no other numbers in their place", prompts[1])
+        self.assertIn("Reading notes:", prompts[1])
+
+    def test_numbers_that_stay_are_fixed_within_the_allowed_attempts(self):
+        invented = self.PLANNED + self.INVENTED
+        content, fixes, prompts = self.write(
+            "Measurements and Analysis", [invented] * 3, attempts=2,
+            document=self.PLAN,
+        )
+        self.assertEqual(content, invented.strip())
+        self.assertEqual(fixes, [self.PROBLEM] * 2)
+        self.assertEqual(len(prompts), 3)
+
+    def test_length_and_numbers_are_one_problem(self):
+        _, fixes, prompts = self.write(
+            "Measurements and Analysis", [self.INVENTED, self.PLANNED],
+            attempts=1, document=self.PLAN,
+        )
+        self.assertEqual(len(fixes), 1)
+        self.assertRegex(fixes[0], r"^Measurements and Analysis has \d+ words")
+        self.assertTrue(fixes[0].endswith(self.PROBLEM))
+        self.assertIn(fixes[0], prompts[1])
+
+    def test_other_problems_keep_their_prompt(self):
+        _, _, prompts = self.write(
+            "Measurements and Analysis", ["Too short.", self.PLANNED],
+            attempts=1,
+        )
+        self.assertIn("Add nothing the notes do not support.\nNever write",
+                      prompts[1])
+        self.assertNotIn("numbers named above", prompts[1])
+
+    def test_many_numbers_are_counted(self):
+        numbers = [f"{n}.5" for n in range(20, 31)]
+        problem = tool.numbers_problem(
+            "The headline", " ".join(numbers), DocumentNumbers([]), "plan.md"
+        )
+        self.assertEqual(
+            problem, "The headline names numbers that plan.md does not "
+            f"contain: {', '.join(numbers[:8])} and 3 more.",
+        )
 
 
 class TestReportTooLong(unittest.TestCase):
