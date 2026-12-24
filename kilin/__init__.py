@@ -62,6 +62,12 @@ else:
 from .chat import ASSISTANT_ROLE, SYSTEM_ROLE, USER_ROLE, ChatSession
 from .answer_timeline import AnswerTimeline, AnswerTimelineStep
 from .chunking import Chunk, chunk_source_units
+from .conversation_outline import (
+    ConversationOutline,
+    OutlineEntry,
+    OutlineTopic,
+    outline_conversation,
+)
 from .embeddings import EmbeddingSession
 from .llm import (
     GenerationParameter,
@@ -403,6 +409,7 @@ __all__ = [
     "CodeGraph",
     "CodeRelation",
     "CodeResult",
+    "ConversationOutline",
     "ConversationTurn",
     "DEFAULT_CHAT_MODEL_MLX",
     "DEFAULT_CHAT_MODEL_TORCH",
@@ -507,6 +514,7 @@ __all__ = [
     "load_indexes",
     "model_is_available",
     "open_project",
+    "outline_conversation",
     "plan_context_expansion",
     "read_document",
     "SourceCardGenerationSettings",
@@ -595,6 +603,8 @@ __all__ = [
     "SOURCE_ORGANIZATION_FORMAT",
     "SourceRoot",
     "OrganizationIdentity",
+    "OutlineEntry",
+    "OutlineTopic",
     "AcceptedOrganization",
     "SourceRole",
     "RelationKey",
