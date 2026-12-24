@@ -63,6 +63,11 @@ _SETTINGS: Final[tuple[str, ...]] = (
     "chat_model", "retrieval_count", "thinking", "temperature",
     "max_new_tokens", "project_behavior_revision", "source_index_generation",
 )
+# Intents of the answers that KíLín writes without a model, whatever the
+# settings are: from saved turns, and to confirm what it remembers.
+_WITHOUT_MODEL: Final[frozenset[str]] = frozenset((
+    "about_the_chat", "remembering",
+))
 
 _REASONS: Final[dict[str, str]] = {
     "no_answer": "There is no answer to regenerate.",
@@ -240,8 +245,7 @@ def compare_answer_settings(
 
     """
 
-    if "about_chat" in saved:
-        # It consists of saved turns, whatever the settings are.
+    if saved.get("intent") in _WITHOUT_MODEL:
         return Regeneration(turn_uuid)
     changes = [
         SettingChange(name, saved.get(name), current.get(name))

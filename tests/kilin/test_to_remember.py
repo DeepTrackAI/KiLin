@@ -1,0 +1,152 @@
+"""Recognize what a message asks KíLín to remember.
+
+The messages are in ``tests/fixtures/messages``. They were written to measure
+the rule, most of them before it was extended. What it takes by mistake or
+misses is listed here, so that every change of the rule shows.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from __future__ import annotations
+
+from pathlib import Path
+import unittest
+
+from kilin.conversation_memory.remembered import LONGEST_ENTRY
+from kilin.to_remember import Entry, to_remember
+
+_MESSAGES = Path(__file__).parents[1] / "fixtures" / "messages"
+_MISSED = (
+    "For now and later: we only use data that Lena has checked.",
+    "Until then, treat the results as preliminary.",
+)
+_TAKEN_BY_MISTAKE = (
+    "We decided on the wrong lens last year, I'm afraid.",
+    "In this project we have three data sets. Which one is the largest?",
+    "From now on the text describes the second experiment.",
+    "Describe the protocol that is used from now on.",
+    "Remember to breathe!",
+    "Let's always hope so.",
+)
+
+
+def _messages(name):
+    """Read the messages of one file, without its comments."""
+    return [line for line in (_MESSAGES / name).read_text(
+        encoding="utf-8").splitlines() if line and line[0] != "#"]
+
+
+class TestToRemember(unittest.TestCase):
+
+    def _entries(self, message):
+        """Return the words of the entries, which must exist."""
+        found = to_remember(message)
+        self.assertIsNotNone(found, message)
+        return [entry.text for entry in found.entries]
+
+    def test_messages_that_ask_for_it(self) -> None:
+        messages = _messages("to_remember.txt")
+        self.assertEqual(len(messages), 218)
+        self.assertEqual(
+            [text for text in messages if to_remember(text) is None], [])
+        for message in _MISSED:
+            self.assertIsNone(to_remember(message), message)
+
+    def test_other_messages(self) -> None:
+        messages = _messages("not_to_remember.txt")
+        self.assertEqual(len(messages), 318)
+        self.assertEqual(
+            [text for text in messages if to_remember(text)], [])
+        for message in _TAKEN_BY_MISTAKE:
+            self.assertIsNotNone(to_remember(message), message)
+
+    def test_whether_it_also_asks_for_something(self) -> None:
+        for message, asks in (
+            ("From now on, please answer in Swedish.", False),
+            ("Always answer in German. What is the aim?", True),
+            ("What is the aim? From now on, answer in German.", True),
+            ("From now on, answer in German. Summarize paper_a.pdf.", True),
+            # An explanation, or thanks, is no request.
+            ("We've decided against it. It takes too long.", False),
+            ("From now on, no headings. Otherwise it gets too long.", False),
+            ("Thanks! From now on a bit shorter, please.", False),
+            ("Could you please always answer in English?", False),
+        ):
+            with self.subTest(message=message):
+                self.assertIs(to_remember(message).asks, asks)
+
+    def test_words_are_kept_with_what_explains_them(self) -> None:
+        for message, entries in (
+            ("OK, we agreed to submit in May. From now on call that the "
+             "deadline.", ["OK, we agreed to submit in May.",
+                           "From now on call that the deadline."]),
+            ("We've decided against it. It takes too long.",
+             ["We've decided against it. It takes too long."]),
+            ("The laser is broken. From now on we use the red one.",
+             ["The laser is broken. From now on we use the red one."]),
+            # Next to a question, what stands in front can belong to it.
+            ("The laser is broken. From now on we use the red one. Which "
+             "filter fits it?", ["From now on we use the red one."]),
+            ("Hi! From now on we use the red one. It is stronger. Which "
+             "filter fits it?",
+             ["From now on we use the red one. It is stronger."]),
+            ("Our camera is the Zyla. Remember that. Which lens fits it?",
+             ["Our camera is the Zyla. Remember that."]),
+            ("From now on we use the red one. Please remember that.",
+             ["From now on we use the red one. Please remember that."]),
+            ("From now on use metres.\nHow deep is the lake?",
+             ["From now on use metres."]),
+            ("From now on:\n- use metres\n- answer in German",
+             ["From now on: - use metres - answer in German"]),
+            ("From now on we write to Dr. Smith. Is he at the lake?",
+             ["From now on we write to Dr. Smith."]),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self._entries(message), entries)
+
+    def test_part_of_a_request_is_not_remembered(self) -> None:
+        for message in (
+            "Write the abstract. Don't forget to name the funding.",
+            "Note that the table has two parts. Compare them.",
+            "Remember that.",
+            "Never do that.",
+            "Translate this: From now on we use metres.",
+            "Correct my text:\n\nWe decided to use a green laser.",
+            "What does 'from now on' mean in the plan?",
+        ):
+            with self.subTest(message=message):
+                self.assertIsNone(to_remember(message))
+        # Alone they are meant for later.
+        for message in ("Don't forget to name the funding.",
+                        "Note that the table has two parts."):
+            self.assertEqual(self._entries(message), [message])
+
+    def test_project_or_chat(self) -> None:
+        for message, project in (
+            ("In this project, all depths are in metres.", True),
+            ("From now on we use metres. This holds for the whole project.",
+             True),
+            ("From now on, all depths are in metres.", False),
+            ("In this chat, all depths are in metres.", False),
+            ("Remember that 'project' means the hedge study.", False),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(to_remember(message).entries,
+                                 (Entry(message, project),))
+        self.assertEqual(
+            [entry.project for entry in to_remember(
+                "In this project, depths are in metres. Always answer in "
+                "German.").entries], [True, False])
+
+    def test_long_message_is_a_text_to_work_on(self) -> None:
+        message = "From now on we use metres. "
+        message += "x" * (LONGEST_ENTRY - len(message))
+        self.assertIsNotNone(to_remember(message))
+        self.assertIsNone(to_remember(message + "x"))
+
+
+if __name__ == "__main__":
+    unittest.main()

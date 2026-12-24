@@ -45,6 +45,7 @@ ask(question, options)
    |
    +-- validate request, mark usage, start trace
    +-- resolve effective settings and eligible history
+   +-- something to remember -> confirm it, if the message asks nothing else
    +-- question about the chat itself -> answer from the saved turns
    +-- resolve intent: shortcut, router model or configured default
    +-- settle the turn's seed; every sampled call of the turn uses it
@@ -1054,6 +1055,8 @@ that was saved with the answer for the router.
   questions about KíLín or [about the chat](#questions-about-the-chat) itself.
   `left_out` has their numbers. A turn that the user
   rejected still connects its topic, and the next question becomes the title.
+- **`confirmed`** has the turns in which KíLín only confirmed
+  [what it remembers](#what-is-remembered). They belong to no topic.
 - **`not_found`:** the answer says that the documents do not state it. The usual
   English wordings are recognized in the first sentence and in the saved one, for
   direct answers, `find_fact` and `batch_review`, if the message asks something.
@@ -1136,6 +1139,40 @@ The turn is saved with the intent `about_the_chat`, which no project type has, a
 Such a turn is neither listed in outlines nor quoted again nor kept in the conversation
 memory, and regenerating it would give the same answer. The next question sees it like
 any other turn ("And why?").
+
+### What is remembered
+
+"From now on, all lengths are in micrometres.", "Remember that the boat is in Vadstena."
+and "In this project, a pass means three calls." are meant for more than one answer.
+KíLín keeps such sentences, word for word, for the chat or the project.
+
+- **Recognized by the wording**, in English: `to_remember()` in `kilin/to_remember.py`
+  finds sentences with "remember", "from now on", "always" or "never" at their beginning,
+  "in this chat" or "in this project" with a statement or a wish, "we decided", and wishes
+  about all answers ("Keep every answer below 40 words."). A statement alone ("We use the
+  532 nm laser.") is not enough. Questions, requests, words in quotation marks and
+  messages of more than 500 characters are left alone, and so is a message that an intent
+  of the project type recognizes by a shortcut or cue.
+- **The message asks for nothing else:** `ask()` answers with a fixed text, such as "I'll
+  remember this for this chat: “…”". No model is called and nothing is searched. The turn
+  has the intent `remembering`, which no project type has.
+- **It also asks for something:** it is answered as before, and its sentence is
+  remembered next to that.
+- **Where an entry holds:** in the chat, or in the whole project if its words name the
+  project. It is saved in [`memory/remembered.json`](conversation_memory.md#what-the-user-asked-to-remember)
+  after the turn. A branch keeps the entries of the turns that it keeps.
+- **At most 40 entries** hold in a chat, those of the project included. A further one is
+  not remembered, and the answer says so.
+- **Regenerating** the answer changes nothing: the entry stays with the first turn, and
+  one that the user removed does not come back.
+
+`parameters["remembered"]["made"]` of the turn has the `text` of each entry and whether it
+holds for the `project`. `ask(message, from_documents=True)` answers such a message like
+any other one and remembers nothing.
+
+The next question sees a confirmation like any other turn. Once its entry is removed, no
+model reads it any more. It is not kept in the conversation memory, but "What did we
+decide about the laser?" quotes it as long as the entry exists.
 
 ## Instrumentation and failure boundaries
 

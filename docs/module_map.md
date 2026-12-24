@@ -102,6 +102,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/plugins/_versioning.py`](../kilin/plugins/_versioning.py) | Validate independent semantic versions without initializing plugin catalogs. | [Plugin API](PLUGIN_API.md) | [Plugin versioning tests](../tests/kilin/test__plugin_versioning.py) |
 | [`kilin/project.py`](../kilin/project.py) | Create and open project workspaces independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/project_files.py`](../kilin/project_files.py) | Manage project-owned outputs and templates independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
+| [`kilin/remembering.py`](../kilin/remembering.py) | Confirm what the user asked KíLín to remember. | [Answering pipeline](answering_pipeline.md#what-is-remembered) | [Confirmation tests](../tests/kilin/test_remembering.py), [Session tests](../tests/kilin/test_rag__remembering.py) |
 | [`kilin/settings_info.py`](../kilin/settings_info.py) | Read and validate shared and tool-owned setting descriptions without GUI dependencies. | [Configuration](configuration.md) | [Metadata tests](../tests/kilin/test_settings_info.py) |
 | [`kilin/project_behavior.py`](../kilin/project_behavior.py) | Resolve and edit validated project-local behavior. | [Configuration](configuration.md) | [Core tests](../tests/kilin/test_project_behavior.py) |
 | [`kilin/project_layout.py`](../kilin/project_layout.py) | Plan and materialize a project's core folders and tool resources. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
@@ -270,6 +271,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/writing_check/_review.py`](../kilin/tools/writing_check/_review.py) | Check the grammar and style of one paragraph with the model. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/_scope.py`](../kilin/tools/writing_check/_scope.py) | Choose the part of a document a question asks to check. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/tool.py`](../kilin/tools/writing_check/tool.py) | Tool ``writing_check``: check the grammar and style of a document. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/to_remember.py`](../kilin/to_remember.py) | Recognize what a message asks KíLín to remember, by its wording. | [Answering pipeline](answering_pipeline.md#what-is-remembered) | [Recognition tests](../tests/kilin/test_to_remember.py) |
 | [`kilin/tool_settings.py`](../kilin/tool_settings.py) | List and change the tool settings of one KíLín project. | [Configuration](configuration.md) | [Core tests](../tests/kilin/) |
 | [`kilin/system_testing/__init__.py`](../kilin/system_testing/__init__.py) | Expose experiment inspection, validation, replay, and comparison records. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/experiment.py`](../kilin/system_testing/experiment.py) | Represent, inspect, replay, and compare recorded workspaces. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -314,7 +316,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 
 | Owner | Modules |
 | --- | ---: |
-| Answering pipeline | 16 |
+| Answering pipeline | 18 |
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 4 |
@@ -335,7 +337,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 287.**
+**Total production Python modules: 289.**
 
 ## Non-Python resources and UI assets
 

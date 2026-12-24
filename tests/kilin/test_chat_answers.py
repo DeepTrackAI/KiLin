@@ -139,6 +139,28 @@ class TestQuotes(ChatAnswerFixture):
         self.assertIn("Every question in this chat was answered.",
                       self._answer("What is still open?", "Laser").text)
 
+    def test_what_kilin_confirmed(self) -> None:
+        told = "We decided to use the 532 nm laser."
+        self._save("Laser", [self.laser[0], _turn(
+            2, told, f"I'll remember this for this chat: \u201c{told}\u201d",
+            "KíLín remembers it for this chat.", intent="remembering")])
+        question = "Which laser did we decide to use?"
+        store = RememberedStore(self.root)
+        for name in ("Laser", "New"):
+            # Without an entry it is not quoted.
+            self.assertNotIn(told, self._answer(question, name).text)
+        store.remember("conversation_Laser", _uuid(2), "user",
+                       [(told, False)])
+        for name in ("Laser", "New"):
+            with self.subTest(chat=name):
+                self.assertIn(f"> {told}\n\n*Th",
+                              self._answer(question, name).text)
+        # It is no topic of its own, and nothing that is still open.
+        answer = self._answer("What have we discussed?", "Laser")
+        self.assertEqual(answer.numbers, (1,))
+        store.forget(_uuid(2), "user")
+        self.assertNotIn(told, self._answer(question, "Laser").text)
+
     def test_other_chats(self) -> None:
         self._save("Laser", self.laser)
         self._save("Plan", [

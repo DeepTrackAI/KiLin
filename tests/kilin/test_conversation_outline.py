@@ -137,6 +137,32 @@ class TestConversationOutline(unittest.TestCase):
         ]
         self.assertEqual(self._numbers(turns), ([[3, 5]], [1, 2, 4]))
 
+    def test_confirmations_belong_to_no_topic(self) -> None:
+        quiet = {"intent": "remembering", "intent_retrieval_mode": "none"}
+        turns = [
+            _turn(1, "Which lasers are there?"),
+            _turn(2, "Remember that we use 25 ms.", "I'll remember this for "
+                  "this chat: \u201cRemember that we use 25 ms.\u201d",
+                  **quiet),
+            # It goes on with the question before.
+            _turn(3, "And for the camera?"),
+            _turn(4, "Always answer in German.", **quiet),
+            _turn(5, "Always answer in German.", **quiet, **{
+                REPLACES_FIELD: _uuid(4)}),
+        ]
+        self.assertEqual(self._numbers(turns), ([[1, 3]], [2, 4, 5]))
+        outline = self._outline(turns)
+        self.assertEqual(
+            [(entry.number, entry.line()) for entry in outline.confirmed],
+            [(2, "Remember that we use 25 ms."),
+             (5, "Always answer in German.")])
+        self.assertNotIn("25 ms", outline.markdown())
+        for role in ("user", "assistant"):
+            outline = self._outline(
+                turns, {(2, role): {"reaction": "disliked"}})
+            self.assertEqual([entry.number for entry in outline.confirmed],
+                             [5])
+
     def test_questions_that_the_documents_do_not_answer(self) -> None:
         question = "At which temperature are the samples measured?"
         for answer in (

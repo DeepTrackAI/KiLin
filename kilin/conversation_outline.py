@@ -14,6 +14,8 @@ Key Features
 - Turns that the user rejected are left out at once: a disliked or excluded
   message, or an answer that was replaced. So are small talk and questions
   about KíLín or the chat itself.
+- What the user only asked KíLín to remember belongs to no topic. It is listed
+  by itself.
 - Questions that the documents do not answer, and answers that were not
   completed, can be listed by themselves. What the user only states ("We use
   the 532 nm laser.") is never among them.
@@ -63,6 +65,7 @@ from kilin.chat import ASSISTANT_ROLE, USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackSnapshot
 from kilin.project_type import ProjectType
 from kilin.regeneration import replaced_turns
+from kilin.remembering import REMEMBERING
 from kilin.tools._registry import (
     TOOL_ASSISTANT_GUIDE, TOOL_BATCH_REVIEW, TOOL_FIND_FACT,
 )
@@ -249,12 +252,16 @@ class ConversationOutline:
     topics: tuple[OutlineTopic, ...]
         Topics in the order of their first questions.
     left_out: tuple[int, ...]
-        Positions of the turns that are not part of the outline.
+        Positions of the turns that are not part of the topics.
+    confirmed: tuple[OutlineEntry, ...]
+        Those among them that KíLín only confirmed, because the user asked to
+        remember something. They have no result.
 
     """
 
     topics: tuple[OutlineTopic, ...] = ()
     left_out: tuple[int, ...] = ()
+    confirmed: tuple[OutlineEntry, ...] = ()
 
     def with_status(self, status: str) -> tuple[OutlineEntry, ...]:
         """List the questions with one status, over all topics.
@@ -485,7 +492,8 @@ def outline_conversation(
     Returns
     -------
     ConversationOutline
-        Topics with their questions, and the turns that were left out.
+        Topics with their questions, the turns that were left out, and what
+        KíLín only confirmed.
 
     Notes
     -----
@@ -507,12 +515,23 @@ def outline_conversation(
     topic: dict[int, int] = {}
     entries: dict[int, list[OutlineEntry]] = {}
     left_out: list[int] = []
+    confirmed: list[OutlineEntry] = []
     before = None
     for number, turn in enumerate(saved, 1):
         parameters = turn.parameters
         related = [item for item in parameters.get("related_turn_ids") or ()
                    if item in topic]
         about_chat = "about_chat" in parameters
+        marks = [ratings.get(turn.conversation_turn_uuid, role)
+                 for role in (USER_ROLE, ASSISTANT_ROLE)]
+        rejected = number in replaced or any(
+            mark.excluded or mark.reaction == "disliked" for mark in marks)
+        if parameters.get("intent") == REMEMBERING.intent_id:
+            left_out.append(number)
+            if not rejected:
+                confirmed.append(OutlineEntry(
+                    number, turn.conversation_turn_uuid, turn.question, ""))
+            continue
         if (_ignores_conversation(turn, project)
                 or _tool(parameters) == TOOL_ASSISTANT_GUIDE
                 or about_chat and not related):
@@ -522,11 +541,7 @@ def outline_conversation(
             before if refers_back(turn.question) else None)
         topic[number] = number if origin is None else topic[origin]
         before = number
-        marks = [ratings.get(turn.conversation_turn_uuid, role)
-                 for role in (USER_ROLE, ASSISTANT_ROLE)]
-        if about_chat or number in replaced or any(
-                mark.excluded or mark.reaction == "disliked"
-                for mark in marks):
+        if about_chat or rejected:
             left_out.append(number)
             continue
         result = _result(turn)
@@ -537,5 +552,5 @@ def outline_conversation(
     return ConversationOutline(
         tuple(OutlineTopic(tuple(group)) for group in sorted(
             entries.values(), key=lambda group: group[0].number)),
-        tuple(left_out),
+        tuple(left_out), tuple(confirmed),
     )
