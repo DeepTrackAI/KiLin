@@ -98,6 +98,34 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
                     (found.kind, found.where, found.topic, found.phrase),
                     (TOPIC, THIS_CHAT, topic, phrase))
 
+    def test_what_kilin_remembers_about_a_topic(self) -> None:
+        for message, phrase in (
+            ("What do you remember about ORCHID-17?", "ORCHID-17"),
+            ("What do you still remember about the laser?", "laser"),
+            ("What have you remembered about the poles?", "poles"),
+            ("Do you remember anything about the laser?", "laser"),
+            ("Tell me everything you remember about the laser.", "laser"),
+            ("What is in your memory about the camera?", "camera"),
+            ("What did I ask you to remember about the samples?", "samples"),
+            ("Do you remember what we decided about the laser?", "laser"),
+            ('What do you remember about "drift"?', "drift"),
+        ):
+            with self.subTest(message=message):
+                found = about_chat(message)
+                self.assertEqual((found.kind, found.phrase, found.remembers),
+                                 (TOPIC, phrase, True))
+        self.assertFalse(about_chat(
+            "What did we decide about the laser?").remembers)
+        # A text, other people, and another request next to it.
+        for message in (
+            "What do you remember of the paper?",
+            "What do people remember about the laser?",
+            "What must one keep in mind about the laser?",
+            "What do you remember about the laser? What does the paper say?",
+        ):
+            with self.subTest(message=message):
+                self.assertIsNone(about_chat(message))
+
     def test_topic_in_other_chats(self) -> None:
         for message, where in {
             "Which titles for the talk did we discuss in the other chats?":

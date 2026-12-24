@@ -310,7 +310,7 @@ completes them with the references that are saved with the turn:
 
 - Each quote and each list item is a link to its question. In a branch, the page stays
   in the branch if the question is there, too. For a chat that was deleted meanwhile it
-  says so.
+  says so. Something that KíLín remembers is no link if its chat is not listed any more.
 - The day of a quote comes from its reference, because the text has no dates. The user's
   words are shown as they were written, not as Markdown.
 - "Answer from the documents instead" sends the same question once more, with

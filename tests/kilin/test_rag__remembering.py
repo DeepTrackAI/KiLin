@@ -279,6 +279,37 @@ class TestRemembering(RememberingFixture):
         self.assertNotIn("asked you to remember",
                          self.model.call_args.args[0])
 
+    def test_questions_about_what_is_remembered(self):
+        self._ask(_BOAT)
+        self._ask(_METRES)
+        calls = self.model.call_count
+        for question, entries in (
+            ("What have we decided?", [_BOAT, _METRES]),
+            ("What did I ask you to remember?", [_BOAT, _METRES]),
+            ("What do you remember about the boat?", [_BOAT]),
+        ):
+            with self.subTest(question=question):
+                turn = self._ask(question)
+                self.assertEqual(turn.parameters["intent"], "about_the_chat")
+                self.assertEqual(
+                    [line[2:].removesuffix(" *(whole project)*")
+                     for line in turn.answer.splitlines()
+                     if line.startswith("- ")], entries)
+                self.assertEqual(
+                    [(item["number"], item["remembered"])
+                     for item in turn.parameters["chat_references"]],
+                    [(number, True)
+                     for number in range(1, len(entries) + 1)])
+                self.assertNotIn("remembered", turn.parameters)
+        self.assertEqual(self.model.call_count, calls)
+        # Without an entry, the model answers from the chat, as before.
+        self.store.forget(self.session.turns[0].conversation_turn_uuid,
+                          "user")
+        self.store.forget(self.session.turns[1].conversation_turn_uuid,
+                          "user")
+        self.assertNotIn("about_chat", self._ask(
+            "What have we decided?").parameters)
+
     def test_changed_list_is_a_reason_to_regenerate(self):
         states = []
 

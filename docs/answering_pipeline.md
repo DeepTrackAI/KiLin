@@ -1124,13 +1124,18 @@ documents say. `ask()` answers them with the saved turns, before the routing:
 - **"What have we discussed?"** lists the topics of the outline, **"What is still
   open?"** the questions without an answer, and **"Summarize this conversation."** the
   whole outline. An answer has at most 60 lines, the latest ones.
+- **"What have we decided?"** and **"What did I ask you to remember?"** list
+  [what KíLín always remembers](#what-is-remembered) there, in the user's words.
+  **"What do you remember about the laser?"** gives the entries about the laser, then the
+  quotes. A summary begins with the entries.
 - **Which chats:** "we" means the chat in which the question is asked. Other chats are
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that
   are kept out of the overview are only used in themselves.
 - **Answered like any other question** are those about a topic that nobody mentioned,
-  about the decisions as a whole ("What have we decided?") and about what KíLín should
-  remember, and those that want a length or form ("in two sentences").
+  and those that want a length or form ("in two sentences"). So is "What have we decided?"
+  if KíLín remembers nothing there but wishes about its answers: a decision that was only
+  mentioned stands in the chat, and the model reads it there.
 
 `ask(question, from_documents=True)` answers such a question from the documents
 instead, as a turn of its own. The quotes do not count as an earlier answer to it.
@@ -1141,7 +1146,8 @@ The turn is saved with the intent `about_the_chat`, which no project type has, a
   `other_chats` or `project`), and the `topic`;
 - `chat_references`: for each quote or list item, in order, the `conversation_id`,
   `turn_uuid` and `number` of its turn, and for a quote its `timestamp`. The text itself
-  has no dates.
+  has no dates. What KíLín always remembers has `remembered`, and no chat and position if
+  its chat is deleted or kept out.
 
 Such a turn is neither listed in outlines nor quoted again nor kept in the conversation
 memory, and regenerating it would give the same answer. The next question sees it like

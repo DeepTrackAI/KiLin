@@ -829,6 +829,8 @@ open?"* or *"Summarize this conversation."*, are answered from the chat itself, 
 and without a model. For a topic, KíLín quotes what you wrote about it, with a short
 note on each answer. Click a quote or a line to go to that question. If the chat does
 not mention the topic, or if you ask about the project, the other chats are quoted too.
+*"What have we decided?"* lists what you asked KíLín to remember, and *"What do you
+remember about the laser?"* gives this for one topic, together with the quotes.
 **Answer from the documents instead**, below such an answer, asks the same question as
 an ordinary one. The [core](../../docs/answering_pipeline.md#questions-about-the-chat)
 tells which questions it recognizes.
