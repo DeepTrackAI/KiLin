@@ -13,7 +13,8 @@ are those of the recording. No recorded reply is reused.
 
 Key Features
 ------------
-- One question, or all questions of a recording.
+- One question, or all questions of a recording. A regenerated answer is a
+  question of its own.
 - Each one is reported as the same, different, refused or failed, with the
   first observed difference, also when the answer is the same.
 - The recording is only read. It does not matter what happened after the
@@ -62,6 +63,7 @@ from typing import TYPE_CHECKING
 
 from kilin._trace_configuration import CONFIGURATION_EVENT
 from kilin.atomic_writes import atomic_write_text
+from kilin.chat import USER_ROLE
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY, new_conversation_session,
     validate_conversation_state,
@@ -76,7 +78,9 @@ from ._comparison_metrics import EmbeddingEvaluator, model_calls
 from ._replay_interactions import validate_interaction_policy
 from .comparison import _operation, _saved_turns
 from .replay import _Runner
-from .timeline import TimelineOperation, build_timeline, one
+from .timeline import (
+    QUESTION_KINDS, TimelineOperation, build_timeline, one,
+)
 from .traces import Recording, read_recording
 from .validation import validate_recording
 
@@ -190,7 +194,8 @@ def _read(root: Path) -> _Reference:
     recording = read_recording(root)
     report = validate_recording(recording)
     report.raise_for_errors()
-    questions = tuple(op for op in report.operations if op.kind == "ask")
+    questions = tuple(op for op in report.operations
+                      if op.kind in QUESTION_KINDS)
     saved = {}
     for op in questions:
         event = one(op.events, "gui.question.saved")
@@ -436,10 +441,15 @@ def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
     (copy / "memory").mkdir()
     ratings = {}
     for event in reference.recording.events:
-        if (event.event_type in _RATINGS
-                and event.sequence < op.start_sequence):
-            details = event.details
+        details = event.details
+        if event.sequence > op.start_sequence:
+            continue
+        if event.event_type in _RATINGS:
             ratings[details["turn_uuid"], details["role"]] = details["rating"]
+        elif event.event_type == "turn.regeneration.completed":
+            # The new turn took over the marks of its question.
+            ratings[details["conversation_turn_uuid"], USER_ROLE] = details[
+                "question_marks"]
     store = FeedbackStore(copy)
     for (uuid, role), rating in ratings.items():
         # Ratings in a deleted chat have no effect.

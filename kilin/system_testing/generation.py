@@ -28,6 +28,7 @@ from kilin.llm import read_llm_overrides, write_llm_overrides
 
 from .experiment import Experiment
 from .reference import publish_receipt, receipt_path
+from .timeline import QUESTION_KINDS
 from .traces import safe_path
 
 __all__ = ["Recorder", "generate_reference", "check_output",
@@ -235,7 +236,7 @@ class Recorder:
 
     def ask(self, label, question, *, terms=(), source_names=(),
             intent=None, plans=None, options=None, require=(),
-            expected_completion=None, **kwargs):
+            expected_completion=None, replaces=None, **kwargs):
         """Save a question and collect nonjudgmental review hints.
 
         Parameters
@@ -260,6 +261,9 @@ class Recorder:
             Require a committed incomplete or partial outcome, or
             ``"complete"`` (no reported incompletion). Defaults to None,
             which records the observed outcome without an assertion.
+        replaces: str or None, optional
+            Identity of the last answer, if this one takes its place; see
+            ``regenerate``. Defaults to None.
         **kwargs: object
             Question-specific settings forwarded to the engine.
 
@@ -283,9 +287,12 @@ class Recorder:
         expected_temperature = generation.get(
             "temperature", generation.get(key, profile.temperature_for(mode))
         )
-        print(f"\n{label}: {question}")
+        print(f"\n{label}: {question}"
+              + (" (regenerated)" if replaces is not None else ""))
+        command = ((self.engine.ask, question) if replaces is None
+                   else (self.engine.regenerate, replaces))
         try:
-            self.call(self.engine.ask, question, expected="answered", **kwargs)
+            self.call(*command, expected="answered", **kwargs)
         finally:
             self.plans.clear()
             self.options.clear()
@@ -324,6 +331,26 @@ class Recorder:
             "responses": list(self.responses),
         })
         return turn
+
+    def regenerate(self, label, **options):
+        """Regenerate the last answer of the active chat.
+
+        Parameters
+        ----------
+        label: str
+            Human-readable label of the new answer.
+        **options: object
+            Options of ``ask``.
+
+        Returns
+        -------
+        object
+            Newly committed conversation turn.
+
+        """
+        last = self.engine.session.turns[-1]
+        return self.ask(label, last.question,
+                        replaces=last.conversation_turn_uuid, **options)
 
     def rename(self):
         """Exercise the recorded project-folder relocation command."""
@@ -430,7 +457,7 @@ def generate_reference(root: Path, experiment: str, project_type: str,
             f"Unexpected command history:\n{actual_operations}\n"
             f"Expected:\n{expected_operations}"
         )
-    asks = [op for op in report.operations if op.kind == "ask"]
+    asks = [op for op in report.operations if op.kind in QUESTION_KINDS]
     if [op.request["question"] for op in asks] != [
             row["question"] for row in recorder.results]:
         raise RuntimeError(

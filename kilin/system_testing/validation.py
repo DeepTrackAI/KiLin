@@ -42,6 +42,7 @@ from kilin.conversation_memory.models import (
     require_turn_uuid,
 )
 from kilin.project import _read_project
+from kilin.regeneration import REPLACES_FIELD
 from kilin.llm import read_llm_settings
 from kilin.llm._preferences import (
     LLM_SETTINGS_FILE, _validate_document, override_revision,
@@ -54,7 +55,8 @@ from ._filesystem import is_incidental_metadata
 from ._plugin_provenance import plugin_observations
 from ._semantic_replay import validate_semantic_history
 from .timeline import (
-    TimelineOperation, _historical_directory, build_timeline, one,
+    QUESTION_KINDS, TimelineOperation, _historical_directory, build_timeline,
+    one,
 )
 from .traces import (
     Recording, TraceEvent, ValidationIssue, read_json, safe_path,
@@ -696,7 +698,7 @@ class _ConversationHistory:
                 _require(request.get("conversation_id") == self.active,
                          "Close refers to the wrong conversation.")
                 self.active = None
-            elif kind == "ask":
+            elif kind in QUESTION_KINDS:
                 self._question(op)
             elif kind in ("create_conversation", "reset_conversation"):
                 _require(request.get("previous_conversation_id") == previous,
@@ -902,7 +904,7 @@ class _ConversationHistory:
                  isinstance(request.get("explicit_generation_settings"), dict)
                  and isinstance(request.get("profile_generation_settings"),
                                 dict), "Missing question settings provenance.")
-        start = one(op.events, "gui.question.request.started")
+        start = op.events[0]
         resolved = one(op.events, "gui.question.settings.resolved")
         core = one(op.events, "turn.started")
         effective = one(op.events, "turn.settings.snapshot")
@@ -954,11 +956,54 @@ class _ConversationHistory:
                  stored[0]["parameters"].get("seed"),
                  "Recorded seed differs from the saved turn.")
         _question_completion(op, core, committed, stored[0]["parameters"])
+        self._replacement(op, item, uid, stored[0]["parameters"])
         self.questions[uid] = question
         self.checkpoints.add(checkpoint)
         item.turns.append(uid)
         item.checkpoint = checkpoint
         _interactions(op, core)
+
+    def _replacement(self, op: TimelineOperation, item: _Conversation,
+                     uid: str, parameters: dict) -> None:
+        """Check what a regenerated answer replaces and takes over.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Question or regenerate command.
+        item: _Conversation
+            Its conversation, before the new turn.
+        uid: str
+            Identity of the new turn.
+        parameters: dict
+            Saved parameters of the new turn.
+
+        """
+        replaced = op.request.get("replaces_turn_uuid")
+        core = one(op.events, "turn.started").details
+        _require(core.get(REPLACES_FIELD) == replaced and
+                 parameters.get(REPLACES_FIELD) == replaced and
+                 (op.kind == "regenerate") == (replaced is not None),
+                 "The replaced answer is not recorded consistently.")
+        if replaced is None:
+            return
+        _require(bool(item.turns) and item.turns[-1] == replaced and
+                 self.questions[replaced] == op.request["question"].strip(),
+                 "Only the last answer can be regenerated.")
+        started = one(op.events, "turn.regeneration.started").details
+        completed = one(op.events, "turn.regeneration.completed").details
+        marks = self.ratings.get((replaced, "user"), MessageFeedback())
+        _require(started.get("replaced_turn_uuid") == replaced and
+                 started.get("replaced_turn_number") == len(item.turns) and
+                 started.get("seed") == parameters.get("seed") and
+                 completed.get("replaced_turn_uuid") == replaced and
+                 completed.get("conversation_turn_uuid") == uid,
+                 "Regeneration records disagree with the saved turn.")
+        _require(completed.get("question_marks") == asdict(marks),
+                 "The marks of the question were not kept.")
+        if marks != MessageFeedback():
+            self.ratings[uid, "user"] = marks
+            self.feedback_revision = _text(completed.get("feedback_revision"))
 
     def _feedback(self, op: TimelineOperation) -> None:
         """Check feedback mutations against the referenced committed turn.
@@ -1317,7 +1362,7 @@ def _operation_checks(op: TimelineOperation) -> None:
                                  "workspace.sync.completed"):
             _require(event.sequence < first.sequence,
                      "Indexing precedes completion of source import.")
-    if kind == "ask":
+    if kind in QUESTION_KINDS:
         request = op.request
         explicit = request.get("explicit_generation_settings")
         settings = request.get("generation_settings")
@@ -1490,7 +1535,7 @@ def _configuration_checks(recording: Recording,
                 profile = data["effective"]
             elif kind in ("project.configuration.requested",
                           "project.settings.changed"):
-                _require(any(op.kind == "ask" and op.start_sequence <
+                _require(any(op.kind in QUESTION_KINDS and op.start_sequence <
                              event.sequence < op.end_sequence
                              for op in operations),
                          "Persistent setting change outside a question.")
@@ -1743,7 +1788,7 @@ def validate_recording(recording: Recording) -> ValidationReport:
         generated = 0
         while title is not None and title.sequence < next_start:
             try:
-                _require(op.kind == "ask" and
+                _require(op.kind in QUESTION_KINDS and
                          op.start_sequence < title.sequence and generated == 0,
                          "Unmatched generated title.")
                 history.generated_title(title)

@@ -20,6 +20,8 @@ Key Features
   paths are left out, so a diff of two pages shows changed behavior only.
 - Saved conversations are read with KíLín's own validating reader. Neither
   the reference nor the replay is modified. Deleted chats are included.
+- An answer that was regenerated is shown with all its earlier versions. Each
+  one says which turn it replaces and which one replaced it.
 - The reports next to the workspaces add both KíLín versions, how the replay
   ended and the review findings at the question that they concern.
 - Reviewers' comments are shown at the original question and answer, and
@@ -76,7 +78,9 @@ import re
 from kilin.conversation_format import (
     read_conversation_json, validate_conversation_payload,
 )
+from kilin.regeneration import REPLACES_FIELD
 
+from .timeline import QUESTION_KINDS
 from .transcript_comments import Target, load_reviews, review_targets
 
 __all__ = [
@@ -495,7 +499,8 @@ def _titles(ordered: Sequence[dict], labels: Mapping[str, list[str]], *,
         queue = pending.get(turn["question"])
         if numbered:
             shown[uuid] = f"Q{number:02d}"
-        elif queue:
+        # A regenerated answer repeats a question that has its label already.
+        elif queue and REPLACES_FIELD not in turn["parameters"]:
             shown[uuid] = queue.pop(0)
 
     def title(uuid: str) -> str:
@@ -516,6 +521,39 @@ def _titles(ordered: Sequence[dict], labels: Mapping[str, list[str]], *,
         return f"Turn {numbers[uuid]}" + (f" · {label}" if label else "")
 
     return title
+
+
+def _replacement_note(turn: dict, chat: Chat,
+                      title: Callable[[str], str]) -> str:
+    """Say which answer a turn replaces and which one replaced it.
+
+    Parameters
+    ----------
+    turn: dict
+        Saved turn.
+    chat: Chat
+        Chat that shows it. A branch made before an answer was regenerated
+        still uses the earlier one.
+    title: Callable[[str], str]
+        Title of a turn by its identifier, from ``_titles``.
+
+    Returns
+    -------
+    str
+        Italic sentence, or "" for an ordinary turn.
+
+    """
+
+    parts = []
+    replaced = turn["parameters"].get(REPLACES_FIELD)
+    if replaced is not None:
+        parts.append(f"Regenerated answer, replaces {title(replaced)}.")
+    for later in chat.turns:
+        if later["parameters"].get(REPLACES_FIELD) == (
+                turn["conversation_turn_uuid"]):
+            parts.append("Replaced by "
+                         f"{title(later['conversation_turn_uuid'])}.")
+    return f"*{' '.join(parts)}*" if parts else ""
 
 
 def _cell(text: str) -> str:
@@ -1103,12 +1141,12 @@ def _operations_by_turn(operations: Sequence[dict],
 
     """
 
-    asks = [op for op in operations if op.get("kind") == "ask"]
+    asks = [op for op in operations if op.get("kind") in QUESTION_KINDS]
     if sum(op.get("status") == "completed" for op in asks) != turns:
         return None
     before, pending = [], []
     for op in operations:
-        if op.get("kind") == "ask":
+        if op.get("kind") in QUESTION_KINDS:
             if op.get("status") == "completed":
                 before.append(_describe_operations(pending))
                 pending = []
@@ -1427,7 +1465,7 @@ def _run_info(workspaces: Path, stem: str, reference: _TurnIndex,
     if replay is not None:
         failed = [n for n, op in enumerate(
             [op for op in replayed.get("operations") or ()
-             if op.get("kind") == "ask"], 1)
+             if op.get("kind") in QUESTION_KINDS], 1)
             if op.get("status") != "completed"]
         if result.get("replay_error"):
             outcome = "stopped: " + str(result["replay_error"])
@@ -1545,7 +1583,7 @@ def _temperature_label(reference: dict, replay: dict) -> str:
 def _compare_turn(reference: dict, replay: dict | None, title: str,
                   replayed: bool, details: tuple[dict, dict],
                   findings: Sequence[str] = (), comments: str = "—",
-                  ) -> tuple[list[str], str, list[str]]:
+                  note: str = "") -> tuple[list[str], str, list[str]]:
     """Render one reference turn beside its repeat execution.
 
     Parameters
@@ -1564,6 +1602,9 @@ def _compare_turn(reference: dict, replay: dict | None, title: str,
         Review findings for this question. Defaults to ().
     comments: str, optional
         Formatted reviewer annotations for the original turn.
+    note: str, optional
+        Sentence below the status, from ``_replacement_note``. Defaults
+        to "".
 
     Returns
     -------
@@ -1596,6 +1637,7 @@ def _compare_turn(reference: dict, replay: dict | None, title: str,
     if differing:
         text += " · differs in: " + ", ".join(differing)
     lines = [f"### {title}", "", f"**{text}**", "",
+             *((note, "") if note else ()),
              _quote(reference["question"]), ""]
     for finding in findings:
         lines.extend([f"🔎 **Review:** {_cell(finding)}", ""])
@@ -1759,6 +1801,8 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
                          + ", shown above.*", ""]
         if not chat.turns:
             sections += ["*No turns.*", ""]
+        replaced = {turn["parameters"].get(REPLACES_FIELD)
+                    for turn in chat.turns}
         for turn in chat.turns:
             uuid = turn["conversation_turn_uuid"]
             if uuid in rendered:
@@ -1786,13 +1830,16 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
             body, status, differing = _compare_turn(
                 turn, other, title(uuid), replay is not None, details,
                 findings, _comment_cell(reviews, comment_keys[at],
-                                        targets[comment_keys[at]]))
+                                        targets[comment_keys[at]]),
+                _replacement_note(turn, chat, title))
             sections += body
             counts[status] += 1
             counts["facts"] += bool(differing)
             counts["review"] += bool(findings)
             note = _STATUS_TEXT[status] + (
                 " · " + ", ".join(differing) if differing else "")
+            if uuid in replaced:
+                note += " · replaced"
             if findings:
                 note += " · 🔎 review"
             overview.append(f"| {title(uuid)} | {note} | "

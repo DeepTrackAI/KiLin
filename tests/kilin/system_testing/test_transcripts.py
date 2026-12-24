@@ -13,6 +13,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from kilin.conversations import ConversationStore
+from kilin.regeneration import REPLACES_FIELD
 from kilin.system_testing import transcripts
 from kilin.system_testing.transcript_comments import (
     review_targets, save_review, update_comments,
@@ -22,7 +24,7 @@ from kilin.system_testing.transcripts import (
     render_transcript,
 )
 from tests.kilin.system_testing._transcript_support import (
-    STEM, TranscriptRepository, evidence, turn,
+    STEM, TranscriptRepository, evidence, save, turn,
 )
 
 
@@ -103,11 +105,39 @@ class TestReferenceOnly(TranscriptRepository):
         ]}), encoding="utf-8")
         self.assertEqual(transcripts._recipe_labels(self.recipe, {}),
                          {"Again?": ["Q07", "Q08"]})
-        title = transcripts._titles(
-            [{"conversation_turn_uuid": n, "question": "Again?"}
-             for n in range(3)], {"Again?": ["Q07", "Q08"]})
+        turns = [{"conversation_turn_uuid": n, "question": "Again?",
+                  "parameters": {}} for n in range(3)]
+        labels = {"Again?": ["Q07", "Q08"]}
+        title = transcripts._titles(turns, labels)
         self.assertEqual([title(n) for n in range(3)],
                          ["Turn 1 · Q07", "Turn 2 · Q08", "Turn 3"])
+        # A regenerated answer does not take the label of a later question.
+        turns[1]["parameters"][REPLACES_FIELD] = 0
+        title = transcripts._titles(turns, labels)
+        self.assertEqual([title(n) for n in range(3)],
+                         ["Turn 1 · Q07", "Turn 2", "Turn 3 · Q08"])
+
+    def test_regenerated_answers_name_each_other(self):
+        store = ConversationStore(self.original)
+        first = turn(10, "Once more?", "One.")
+        second = turn(11, "Once more?", "Two.", **{
+            REPLACES_FIELD: first.conversation_turn_uuid})
+        third = turn(12, "Once more?", "Three.", **{
+            REPLACES_FIELD: second.conversation_turn_uuid})
+        main = store.create()
+        save(store, main, [first, second])
+        # The third answer exists in the branch only.
+        branch = store.create(branch_from=main.conversation_id)
+        save(store, branch, [first, second, third])
+        page = render_transcript(self.original)
+        self.assertEqual([line.split(" | ")[1] for line in page.split("\n")
+                          if line.startswith("| Turn ")][-3:], [
+            "reference only · replaced", "reference only", "reference only"])
+        sections = page.split("\n### ")[-3:]
+        self.assertEqual([section.split("\n")[4] for section in sections], [
+            "*Replaced by Turn 6.*",
+            "*Regenerated answer, replaces Turn 5.*",
+            "*Regenerated answer, replaces Turn 6.*"])
 
     def test_missing_recipe_has_no_labels(self):
         self.recipe.unlink()

@@ -28,7 +28,7 @@ from copy import deepcopy
 import json
 import re
 
-from .timeline import TimelineOperation
+from .timeline import QUESTION_KINDS, TimelineOperation
 from .traces import Recording, TraceEvent
 from .validation import ValidationReport
 
@@ -464,7 +464,7 @@ def independent_questions(recording: Recording,
                      if isinstance(e.details.get("conversation_turn_uuid"),
                                    str))
     operations = {event.sequence: op for op in report.operations
-                  if op.kind == "ask" for event in op.matching(
+                  if op.kind in QUESTION_KINDS for event in op.matching(
                       "gui.question.saved")}
     rows = []
     for event in events:
