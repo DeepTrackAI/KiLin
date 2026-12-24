@@ -13,9 +13,15 @@ Key Features
   included, and no other file fits almost as well.
 - Leave code, tables, headings, questions and unmatched statements alone.
 - Correct a cited passage only if it lacks the statement and another has it.
+- Remove a list of all passages from the end of an answer. It does not tell
+  which statement comes from which passage.
 
 Module Structure
 ----------------
+- ``remove_passage_list``
+
+    The answer without a list of all passages at its end.
+
 - ``citation_start``
 
     First character that may be cited, or None if nothing is to be added.
@@ -59,7 +65,10 @@ from kilin._citation_text import _citation_spans, _prose_blocks
 from kilin.answering import _content_terms
 from kilin.tools._shared.sentences import _ABBREVIATIONS
 
-__all__ = ["add_missing_citations", "citation_start", "matching_passages"]
+__all__ = [
+    "add_missing_citations", "citation_start", "matching_passages",
+    "remove_passage_list",
+]
 
 # Words and numbers that a statement must have to be compared.
 _MIN_TERMS: Final[int] = 3
@@ -72,6 +81,11 @@ _HOLDS: Final[float] = 0.5
 _GAIN: Final[float] = 0.25
 # Passages this close to the best one are equally good. Passages overlap.
 _TIE: Final[float] = 0.05
+# Passages that a list at the end of an answer must name. With fewer ones, all
+# of them can really have been used.
+_LIST_OF_ALL: Final[int] = 5
+# What stands between the numbers of such a list, and before the first one.
+_LIST_SIGNS: Final[str] = " \t\r\n,;.&*+-\u2022"
 # A word divided at the end of a line, as in the text of many PDFs.
 _DIVIDED: Final[re.Pattern[str]] = re.compile(r"(\w)-[ \t]*\n\s*(\w)")
 
@@ -127,6 +141,49 @@ class _Passage(Protocol):
     symbol: str | None
     section: str | None
     text: str
+
+
+def remove_passage_list(answer: str, evidence: Sequence[_Passage]) -> str:
+    """Remove a list of all passages from the end of an answer.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+    evidence: Sequence[_Passage]
+        Passages shown for this answer.
+
+    Returns
+    -------
+    str
+        The answer without the lines at its end that hold nothing but the
+        numbers of all passages. Unchanged if there are no such lines, if
+        they name only some of the passages, or if there are few passages.
+
+    Notes
+    -----
+    A list below a title such as "References:" stays, so that no title is left
+    without its list.
+
+    """
+
+    if len(evidence) < _LIST_OF_ALL:
+        return answer
+    spans = list(_citation_spans(answer))
+    text = answer
+    for begin, end in spans:
+        text = text[:begin] + " " * (end - begin) + text[end:]
+    # The first line without any words after the last one with some.
+    start = text.find("\n", len(text.rstrip(_LIST_SIGNS)))
+    kept = answer[:max(start, 0)].rstrip()
+    listed = {
+        number for begin, end in spans if begin >= start
+        for number in re.findall(r"\d+", answer[begin:end])
+    }
+    if (_PUNCTUATION.search(kept)
+            and {str(item.citation) for item in evidence} <= listed):
+        return kept
+    return answer
 
 
 def citation_start(answer: str, instructions: str = "") -> int | None:

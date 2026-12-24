@@ -906,6 +906,11 @@ tool, or the project type sets `evidence_available` to `false`. Where the
 instructions ask for "Evidence notes", as `grounded_writing` does, citations
 are added in that section only, and an answer without it is left alone.
 
+Some answers end with the numbers of all their passages, one below the other. This
+does not tell what comes from where. If there are five passages or more, such a list
+is removed, and the answer is compared like one without citations. A list of only some
+passages stays.
+
 A match shows where the words of a statement come from, not that it is right:
 a statement that turns a finding around still repeats its words. Paraphrases
 and answers in another language than their evidence stay uncited. Citations are

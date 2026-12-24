@@ -233,7 +233,9 @@ from kilin.chat_answers import (
     ABOUT_THE_CHAT, ChatAnswer, answer_from_chats,
 )
 from kilin.chunking import Chunk, chunk_source_units
-from kilin._citation_matching import add_missing_citations, citation_start
+from kilin._citation_matching import (
+    add_missing_citations, citation_start, remove_passage_list,
+)
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
     _html_as_code, _located_text,
@@ -9456,6 +9458,9 @@ class RAGSession:
     ) -> tuple[str, int | None]:
         """Cite the passages that an answer without citations repeats.
 
+        A list of all passages at the end of the answer is no citation. It is
+        removed.
+
         Parameters
         ----------
         answer: str
@@ -9471,17 +9476,18 @@ class RAGSession:
         Returns
         -------
         tuple[str, int | None]
-            The answer, changed only by added citations, and how many were
-            added. None if the answer was left alone, because it has a
-            citation or no place for one.
+            The answer, without such a list and with the added citations, and
+            how many were added. None if there was no place for one, because
+            the answer has a citation or lacks its evidence notes.
 
         """
 
         answer = _numbered_citations(answer)
         thinking, tag, text = answer.rpartition("</think>")
+        text = remove_passage_list(text, evidence)
         start = citation_start(text, instructions)
         if start is None or not evidence or not _CITATION_MIN_MATCH:
-            return answer, None
+            return thinking + tag + text, None
         text, added = add_missing_citations(
             text, evidence, start=start, min_match=_CITATION_MIN_MATCH,
         )

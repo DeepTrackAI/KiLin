@@ -16,6 +16,7 @@ import unittest
 
 from kilin._citation_matching import (
     add_missing_citations, citation_start, matching_passages,
+    remove_passage_list,
 )
 from kilin._citation_text import remove_history_citations
 from kilin.rag import Evidence
@@ -106,6 +107,55 @@ WRITING = (
     "Output a \"Manuscript draft\" first, followed by separate "
     "\"Evidence notes\"."
 )
+
+
+class TestRemovePassageList(unittest.TestCase):
+    """A list of all passages at the end says nothing about any of them."""
+
+    ANSWER = "The material does not state anything about the coffee machine."
+
+    def _removed(self, answer: str, passages: int = 10) -> bool:
+        """Tell whether the list goes; the rest has to stay as it is."""
+
+        kept = remove_passage_list(answer, [
+            _passage(number, "plan.md", "Text.")
+            for number in range(1, passages + 1)])
+        self.assertIn(kept, (answer, self.ANSWER))
+        return kept != answer
+
+    def test_list_of_all_passages(self) -> None:
+        numbers = [f"[{number}]" for number in range(1, 11)]
+        for text in (
+            # 290 Q10.
+            "  \n\n" + "  \n".join(numbers),
+            "\n" + " ".join(numbers) + "\n",
+            "\n\n" + "".join(reversed(numbers)) + ".",
+            "\n\n- " + "\n- ".join(numbers),
+            "\n\n" + ", ".join(numbers),
+            "\n\n[1, 2, 3, 4, 5]\n\n[6, 7, 8, 9, 10]",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(self._removed(self.ANSWER + text))
+
+    def test_other_citations_stay(self) -> None:
+        numbers = "[1] [2] [3] [4] [5]"
+        for text, passages in (
+            # 130 Q4: the model has chosen them.
+            (f"\n\n{numbers}", 6),
+            (f"\n\n{numbers[:-4]}", 4),
+            (f" {numbers}", 5),
+            (f"\n\nSee also {numbers}", 5),
+            (f"\n\n**References:**\n\n{numbers}", 5),
+            (f"\n\n{numbers}\n\nAsk the lab.", 5),
+            (f"\n\n```\n{numbers}\n```", 5),
+            ("", 5),
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self._removed(self.ANSWER + text, passages))
+        self.assertEqual(remove_passage_list(numbers, [
+            _passage(number, "plan.md", "Text.") for number in range(1, 6)
+        ]), numbers)
+        self.assertEqual(remove_passage_list(self.ANSWER, ()), self.ANSWER)
 
 
 class TestCitationStart(unittest.TestCase):
