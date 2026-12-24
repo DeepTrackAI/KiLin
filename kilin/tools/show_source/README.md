@@ -50,4 +50,6 @@ explanation. Source selection and routing are unchanged.
 ## Behavioral instructions
 
 The generated source explanation opts into project and intent instructions;
-the original quoted source text is unchanged.
+the original quoted source text is unchanged. After the question it gets the
+user's wishes about the answers, but not what the user has settled: the
+explanation says what the source says.

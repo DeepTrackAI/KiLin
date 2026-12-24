@@ -236,6 +236,7 @@ from kilin.chat_answers import ChatAnswer, answer_from_chats
 from kilin.chunking import Chunk, chunk_source_units
 from kilin._citation_matching import (
     add_missing_citations, citation_start, remove_passage_list,
+    remove_settled_citations,
 )
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
@@ -305,7 +306,8 @@ from kilin.repository import (
     scan_repository,
 )
 from kilin.remembering import (
-    REMEMBERING, Confirmation, forgotten_turns,
+    REMEMBERING, Confirmation, PromptList, concerning, forgotten_turns,
+    in_words,
 )
 from kilin.regeneration import (
     REPLACES_FIELD,
@@ -2336,8 +2338,11 @@ class RAGSession:
             config = self._behavior_config()
             searches = (from_documents or reuse_evidence
                         or retrieval_query is not None)
+            holds = RememberedStore(self.project.root).load().for_chat(
+                {turn.conversation_turn_uuid for turn in self.turns})
             confirmation = None if searches else self._confirm(
-                question, config, turn_id, again=replaces is not None)
+                question, config, turn_id, there=len(holds),
+                again=replaces is not None)
             told: Confirmation | ChatAnswer | None = None
             if confirmation is not None and not confirmation.asks:
                 told = confirmation
@@ -2476,8 +2481,22 @@ class RAGSession:
                     )
                     decision = replace(decision, intent=fallback.intent_id)
                     intent = fallback
+            # What a message asks to remember applies to its own answer too.
+            remembered = PromptList.for_intent(in_words((*holds, *(
+                confirmation.entries if confirmation is not None
+                and not confirmation.refused and replaces is None else ()
+            ))), intent) if told is None else PromptList()
+            uses: dict[str, object] = {}
+            if confirmation is not None and not confirmation.refused:
+                uses["made"] = [
+                    entry._asdict() for entry in confirmation.entries]
+            if remembered.given:
+                uses["given"] = list(remembered.given)
+            if uses:
+                effective["remembered"] = uses
             instructions = InstructionContext(
-                config.system_prompt, intent.system_prompt,
+                config.system_prompt, "\n\n".join(filter(None, (
+                    intent.system_prompt, remembered.instructions))),
                 tuple(dict((*config.conditional_prompts,
                             *intent.conditional_prompts)).items()),
                 tuple(dict((*config.conditional_answer_guidance,
@@ -2655,9 +2674,6 @@ class RAGSession:
             if told is not None:
                 routed_details["message"] = told.activity
                 effective.update(told.parameters())
-            if confirmation is not None and not confirmation.refused:
-                effective["remembered"] = {"made": [
-                    entry._asdict() for entry in confirmation.entries]}
             report_phase(ANSWER_PHASE_ROUTED, **routed_details)
             trace.emit(
                 "retrieval.plan",
@@ -3402,6 +3418,7 @@ class RAGSession:
                         stream_token if token_callback is not None else None
                     ),
                     answer_guidance=resolved_guidance,
+                    remembered=remembered,
                     instructions=instructions,
                     incomplete_thoughts=incomplete_thoughts,
                     incomplete_answers=incomplete_answers,
@@ -3440,6 +3457,8 @@ class RAGSession:
                     }
                 if token_callback is not None and not result.streamed:
                     stream_token(answer)
+                answer = self._without_settled_citations(
+                    answer, evidence, remembered, uses)
             else:
                 # Citation IDs belong only to the material actually sent,
                 # after source authorization, selection and renumbering.
@@ -3502,7 +3521,10 @@ class RAGSession:
                     conditional_guidance=frozenset(
                         name for name, _ in instructions.conditional
                     ),
-                    final_guidance=tuple(text for _, text in active_guidance),
+                    final_guidance=(
+                        *(text for _, text in active_guidance),
+                        *filter(None, (remembered.question,)),
+                    ),
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
                 prompt = prepare_prompt()
@@ -3804,6 +3826,8 @@ class RAGSession:
                 # An incomplete answer keeps no evidence, and a project type
                 # can switch the citation instruction off: both are left
                 # alone.
+                answer = self._without_settled_citations(
+                    answer, evidence, remembered, uses)
                 conditions = dict((*active, *active_guidance))
                 if "evidence_available" in conditions or (
                     "evidence_available" not in dict(instructions.conditional)
@@ -3814,6 +3838,7 @@ class RAGSession:
                             system_prompt, resolved_guidance,
                             *(text for _, text in active_guidance),
                         ))),
+                        settled=remembered.settled,
                         trace_turn_id=turn_id,
                     )
                     if added is not None:
@@ -3854,6 +3879,18 @@ class RAGSession:
                     effective["unresolved_citation_placeholders"] = (
                         placeholders
                     )
+
+            if stop_answer is not None:
+                uses.pop("given", None)
+            elif "completion" not in effective:
+                # Below the answer, the user's own words tell what comes
+                # from the user, whatever the model wrote.
+                uses["shown"] = list(concerning(
+                    remembered.entries, question, strip_thinking(answer)))
+            effective["remembered"] = {
+                name: value for name, value in uses.items() if value}
+            if not effective["remembered"]:
+                del effective["remembered"]
 
             # The core owns this human-readable summary so all clients
             # display the generation settings from the same saved turn.
@@ -3949,7 +3986,7 @@ class RAGSession:
                 raise
             if replaces is not None:
                 self._keep_question_marks(turn, turn_id)
-            elif "remembered" in effective:
+            elif "made" in uses:
                 self._remember(turn, confirmation, turn_id)
         # Completion notifications are observers, not part of the committed
         # turn. Close the successful turn span before invoking the callback so
@@ -4030,6 +4067,13 @@ class RAGSession:
         }
         if getattr(self, "_source_snapshot", None) is not None:
             current["source_index_generation"] = self._index_generation()
+        intent = self._behavior_config().intents.get(
+            turn.parameters.get("intent"))
+        if intent is not None:
+            current["remembered"] = {"given": PromptList.for_intent(
+                in_words(RememberedStore(self.project.root).load().for_chat(
+                    {item.conversation_turn_uuid for item in self.turns})),
+                intent).given}
         if chat_model is not None:
             current["chat_model"] = chat_model
         configured = self.chat_session.project_generation_settings
@@ -7862,6 +7906,7 @@ class RAGSession:
         ) = None,
         token_callback: Callable[[str], None] | None = None,
         answer_guidance: str | None = None,
+        remembered: PromptList = PromptList(),
         instructions: InstructionContext = InstructionContext(),
         excluded_turn_ids: frozenset[int] = frozenset(),
         incomplete_thoughts: list[str] | None = None,
@@ -7897,6 +7942,9 @@ class RAGSession:
             generated. Defaults to ``None``.
         answer_guidance: str | None, optional
             Answer guidance for model-written answers. Defaults to ``None``.
+        remembered: PromptList, optional
+            What the user asked to remember, for this tool. Defaults to an
+            empty list.
         instructions: InstructionContext, optional
             Resolved project and intent prompts for this request. Direct
             callers without a resolved intent use empty instructions.
@@ -8188,10 +8236,13 @@ class RAGSession:
                 decision,
                 excluded_turn_ids=excluded_turn_ids,
             ),
-            guidance=answer_guidance,
+            guidance="\n\n".join(filter(None, (
+                answer_guidance, remembered.question,
+            ))) if remembered.question else answer_guidance,
             earlier=self._earlier_turns(
                 decision, excluded_turn_ids=excluded_turn_ids
             ),
+            wishes=remembered.wishes,
         )
         # Every tool run is recorded: the tool, the settings it ran with,
         # its own fixed values, how long it took, and whether it completed
@@ -9157,7 +9208,7 @@ class RAGSession:
 
     def _confirm(
         self: RAGSession, question: str, config: ProjectType, turn_id: str,
-        *, again: bool,
+        *, there: int, again: bool,
     ) -> Confirmation | None:
         """Find what a message asks to remember.
 
@@ -9169,6 +9220,8 @@ class RAGSession:
             Effective project type.
         turn_id: str
             Turn for the trace.
+        there: int
+            Entries that hold in the chat already.
         again: bool
             Whether the message is answered once more. It then has its
             entries already.
@@ -9184,11 +9237,9 @@ class RAGSession:
         found = to_remember(question)
         if found is None or _recognized_by_intent(config, question):
             return None
-        there = RememberedStore(self.project.root).load().for_chat(
-            {turn.conversation_turn_uuid for turn in self.turns})
         confirmation = Confirmation(
             found.entries, asks=found.asks, refused=not again
-            and len(there) + len(found.entries) > MOST_ENTRIES)
+            and there + len(found.entries) > MOST_ENTRIES)
         getattr(self, "trace", NullTraceLogger()).emit(
             "turn.to_remember.recognized",
             component="rag",
@@ -9201,6 +9252,42 @@ class RAGSession:
             turn_id=turn_id,
         )
         return confirmation
+
+    def _without_settled_citations(
+        self: RAGSession, answer: str, evidence: tuple[Evidence, ...],
+        remembered: PromptList, uses: dict[str, object],
+    ) -> str:
+        """Remove citations behind what comes from the user.
+
+        Parameters
+        ----------
+        answer: str
+            Complete answer, possibly with thinking.
+        evidence: tuple[Evidence, ...]
+            Evidence shown for this answer.
+        remembered: PromptList
+            What the answer was given.
+        uses: dict[str, object]
+            Record that gets the number of removed citations as
+            ``uncited``, if there are any.
+
+        Returns
+        -------
+        str
+            The answer without them.
+
+        """
+
+        if not remembered.settled:
+            return answer
+        thinking, tag, text = _numbered_citations(answer).rpartition(
+            "</think>")
+        text, removed = remove_settled_citations(
+            text, evidence, remembered.settled)
+        if not removed:
+            return answer
+        uses["uncited"] = removed
+        return thinking + tag + text
 
     def _remember(
         self: RAGSession, turn: ConversationTurn, confirmation: Confirmation,
@@ -9570,6 +9657,7 @@ class RAGSession:
         evidence: tuple[Evidence, ...],
         *,
         instructions: str,
+        settled: tuple[str, ...] = (),
         trace_turn_id: str | None,
     ) -> tuple[str, int | None]:
         """Cite the passages that an answer without citations repeats.
@@ -9586,6 +9674,9 @@ class RAGSession:
         instructions: str
             Instructions of the answer, which can ask for its citations in
             separate evidence notes.
+        settled: tuple[str, ...], optional
+            What the user has settled. A statement that repeats it gets no
+            citation. Defaults to an empty tuple.
         trace_turn_id: str | None
             Turn identifier for the trace event.
 
@@ -9606,6 +9697,7 @@ class RAGSession:
             return thinking + tag + text, None
         text, added = add_missing_citations(
             text, evidence, start=start, min_match=_CITATION_MIN_MATCH,
+            settled=settled,
         )
         if added:
             getattr(self, "trace", NullTraceLogger()).emit(

@@ -178,7 +178,7 @@ def parse_settings(data: dict, where: str) -> SourceSettings:
 
 
 def explain_prompt(
-    question: str, windows: Sequence[tuple[int, str, str]]
+    question: str, windows: Sequence[tuple[int, str, str]], wishes: str = "",
 ) -> tuple[str, str]:
     """Return the prompts that explain the shown source text.
 
@@ -189,6 +189,9 @@ def explain_prompt(
     windows: Sequence[tuple[int, str, str]]
         Per passage: its citation number, its file name, and its text with
         the cited sentence between ``>>`` and ``<<``.
+    wishes: str, optional
+        The user's wishes about the answers, placed after the question.
+        Defaults to ``""``.
 
     Returns
     -------
@@ -215,7 +218,7 @@ around it. Keep it short unless the question asks for a length or format;
 then follow it exactly.
 
 Question: {question}"""
-    return system, user
+    return system, "\n\n".join(filter(None, (user, wishes)))
 
 
 def run(
@@ -371,7 +374,8 @@ def run(
         f"{'passage' if len(items) == 1 else 'passages'}",
         evidence_count=len(evidence),
     )
-    system, prompt = explain_prompt(request.question, windows)
+    system, prompt = explain_prompt(
+        request.question, windows, request.wishes)
     if focus_windows:
         prompt += (
             "\n\nSelected sentence windows (focus between >> and <<):\n"

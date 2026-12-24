@@ -145,7 +145,8 @@ class SettingChange:
     ----------
     setting: str
         Its name in the parameters of a saved turn. ``model_settings`` stands
-        for the settings of the answering model in the project.
+        for the settings of the answering model in the project, and
+        ``remembered`` for what the user asked to remember.
     before: object
         Value of the saved answer, or None if it has none.
     after: object
@@ -258,6 +259,13 @@ def compare_answer_settings(
     )
     if models[0] != models[1]:
         changes.append(SettingChange("model_settings", *models))
+    # So does what the user asked to remember, as far as it was given.
+    given = tuple(
+        list((values.get("remembered") or {}).get("given") or ())
+        for values in (saved, current)
+    )
+    if given[0] != given[1]:
+        changes.append(SettingChange("remembered", *given))
     return Regeneration(
         turn_uuid,
         random=bool(

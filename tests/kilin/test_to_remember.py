@@ -16,7 +16,7 @@ from pathlib import Path
 import unittest
 
 from kilin.conversation_memory.remembered import LONGEST_ENTRY
-from kilin.to_remember import Entry, to_remember
+from kilin.to_remember import Entry, is_wish, to_remember
 
 _MESSAGES = Path(__file__).parents[1] / "fixtures" / "messages"
 _MISSED = (
@@ -146,6 +146,42 @@ class TestToRemember(unittest.TestCase):
         message += "x" * (LONGEST_ENTRY - len(message))
         self.assertIsNotNone(to_remember(message))
         self.assertIsNone(to_remember(message + "x"))
+
+
+class TestWishes(unittest.TestCase):
+
+    def test_wishes_about_the_answers(self) -> None:
+        for entry in (
+            "Always answer in German.", "From now on, use British spelling.",
+            "Never use the word 'bloom', say 'algal peak' instead.",
+            "Keep every answer below 40 words.",
+            "In all answers, write N/mm\u00b2 instead of MPa.",
+            "I want short answers in this project, at most two sentences.",
+            "Please remember to give all distances in kilometres.",
+            "Whenever I ask for a table, give me LaTeX.",
+            "Could you please always answer in English?",
+            "From now on, no answer longer than one sentence.",
+            "I\u2019d like you to name the file that a number comes from.",
+        ):
+            with self.subTest(entry=entry):
+                self.assertTrue(is_wish(entry))
+
+    def test_what_the_user_has_settled(self) -> None:
+        for entry in (
+            "We decided to survey twelve sites, six of each kind.",
+            "Remember that the poles are in the garage of the forester now.",
+            "From now on, the sites are called H1 to H6.",
+            "In this project, all depths are given in metres.",
+            "In this project we call the big vessel 'tank 1'.",
+            "Make a note: the lamp has to be replaced in May.",
+            "For the whole project: distances in micrometres.",
+            "Just so you remember it: the old files are in archive_2.",
+            "Decision: no animals.",
+            # Another language is not read.
+            "Skriv alltid datum som 2027-03-01.",
+        ):
+            with self.subTest(entry=entry):
+                self.assertFalse(is_wish(entry))
 
 
 if __name__ == "__main__":

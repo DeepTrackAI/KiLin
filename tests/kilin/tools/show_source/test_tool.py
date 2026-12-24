@@ -88,6 +88,14 @@ class TestShowSource(unittest.TestCase):
         self.assertIn("paper.md", prompt)
         self.assertIn(">>Important<<", prompt)
 
+    def test_wishes_stand_after_the_question(self) -> None:
+        passage = [(1, "paper.md", ">>Important<<")]
+        system, prompt = tool.explain_prompt("Explain this", passage)
+        self.assertTrue(prompt.endswith("Question: Explain this"))
+        self.assertEqual(
+            tool.explain_prompt("Explain this", passage, "In German."),
+            (system, prompt + "\n\nIn German."))
+
 
 if __name__ == "__main__":
     unittest.main()

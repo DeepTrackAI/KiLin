@@ -31,7 +31,7 @@ from kilin.conversations import ConversationStore
 from kilin.regeneration import RegenerationRefused
 from kilin.trace_logging import NullTraceLogger
 from tests.kilin._rag_support import (
-    _answer_patches, _intent, _session, _type_config,
+    _answer_patches, _evidence, _intent, _session, _type_config,
 )
 
 _BOAT = "Please remember that the boat is in the harbour of Vadstena."
@@ -70,12 +70,15 @@ class RememberingFixture(unittest.TestCase):
         self.intent = _intent()
         self.model = session.chat_session.reply
         self.store = RememberedStore(self.root)
+        self.evidence = ()
 
     def _call(self, method, *arguments, decision=None, **options):
         """Run one question, up to the saved conversation file."""
         with _answer_patches(self.session, self.intent, decision) as mocks:
             mocks.save.side_effect = lambda **values: (
                 rag.RAGSession._save_conversation(self.session, **values))
+            if self.evidence:
+                mocks.retrieve.return_value = self.evidence
             self.mocks = mocks
             method(*arguments, **options)
         return self.session.turns[-1]
@@ -137,8 +140,12 @@ class TestRemembering(RememberingFixture):
         self.assertIn(f"{_METRES} {_DEPTH}", self.model.call_args.args[0])
         self.assertEqual(turn.answer, "model answer")
         self.assertEqual(turn.parameters["intent"], self.intent.intent_id)
-        self.assertEqual(turn.parameters["remembered"], {"made": [
-            {"text": _METRES, "project": True}]})
+        # It holds for this answer already.
+        self.assertEqual(turn.parameters["remembered"], {
+            "made": [{"text": _METRES, "project": True}],
+            "given": [_METRES]})
+        self.assertIn(f"in these words:\n- {_METRES}\n",
+                      self.model.call_args.args[0])
         self.assertEqual(self._entries(), [(_METRES, True)])
 
     def test_other_messages_are_answered_as_before(self):
@@ -251,9 +258,73 @@ class TestRemembering(RememberingFixture):
         config = _type_config(intent)
         with patch.object(rag, "project_type", return_value=config):
             self.assertIsNone(self.session._confirm(
-                _BOAT, config, "turn-1", again=False))
+                _BOAT, config, "turn-1", there=0, again=False))
         self.assertNotIn("turn.to_remember.recognized",
                          self.session.trace.events)
+
+    def test_later_answer_gets_what_holds(self):
+        self._ask(_BOAT)
+        self._ask(_METRES)
+        turn = self._ask(_DEPTH)
+        self.assertEqual(turn.parameters["remembered"],
+                         {"given": [_BOAT, _METRES]})
+        prompt = self.model.call_args.args[0]
+        self.assertEqual(prompt.count(f"- {_BOAT}\n- {_METRES}\n"), 1)
+        self.store.forget(self.session.turns[0].conversation_turn_uuid,
+                          "user")
+        self.store.forget(self.session.turns[1].conversation_turn_uuid,
+                          "user")
+        turn = self._ask(_DEPTH)
+        self.assertNotIn("remembered", turn.parameters)
+        self.assertNotIn("asked you to remember",
+                         self.model.call_args.args[0])
+
+    def test_changed_list_is_a_reason_to_regenerate(self):
+        states = []
+
+        def changes():
+            """Compare the last answer with one that would be made now."""
+            self._call(lambda: states.append(self.session.regeneration()))
+            return [(item.setting, item.before, item.after)
+                    for item in states[-1].changes]
+
+        self._ask(_METRES)
+        self._ask(_DEPTH)
+        self.assertEqual(changes(), [])
+        self.assertEqual(states[-1].reason, "same_answer")
+        self.store.forget(self.session.turns[0].conversation_turn_uuid,
+                          "user")
+        self.assertEqual(changes(), [("remembered", [_METRES], [])])
+        self.assertIsNone(states[-1].reason)
+        # A confirmation stays what it is.
+        turn = self._ask(_BOAT)
+        self.store.forget(turn.conversation_turn_uuid, "user")
+        self.assertEqual(changes(), [])
+
+    def test_words_of_the_user_get_no_citation(self):
+        evidence = (_evidence(1, path="plan.md", text=(
+            "The water sample is taken at a depth of 50 cm. The boat is in "
+            "the harbour of Motala and carries four people.")),)
+        self._ask(_BOAT)
+        for reply, answer, uncited in (
+            ("The boat is in the harbour of Vadstena, as you told me [1]. "
+             "The plan names Motala [1].",
+             "The boat is in the harbour of Vadstena, as you told me. "
+             "The plan names Motala [1].", 1),
+            # Nothing is added behind them either.
+            ("The boat is in the harbour of Vadstena.",
+             "The boat is in the harbour of Vadstena.", None),
+            ("The boat carries four people in the harbour [1].",
+             "The boat carries four people in the harbour [1].", None),
+        ):
+            with self.subTest(reply=reply):
+                self.model.return_value = reply
+                self.evidence = evidence
+                turn = self._ask("Where is the boat?")
+                self.assertEqual(turn.answer, answer)
+                uses = turn.parameters["remembered"]
+                self.assertEqual(uses.get("uncited"), uncited)
+                self.assertEqual(uses["shown"], [_BOAT])
 
     def test_saved_chat_and_branch(self):
         """The turns are read back as another session does."""

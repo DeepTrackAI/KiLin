@@ -898,7 +898,8 @@ the passage
 A statement that names one of the files is compared with that file only.
 Sentences that follow each other and repeat the same passage share one
 citation, after the last of them. Headings, tables, code and questions are
-left alone.
+left alone. So is a statement that has as many words in common with something that
+[the user has settled](#in-later-answers) as with any passage.
 
 The turn parameter `added_citations` holds how many citations were added; `0`
 means that no statement matched. It is absent if the answer was not compared:
@@ -1017,8 +1018,8 @@ earlier answer has it as an ordinary answer again; this is the way back.
   something at random, if the answer depended on a plan or a choice of the
   user, or if one of these differs: the answering model and its settings in the
   project, search depth, thinking, temperature, answer length, the project's
-  own instructions, or the index of the sources. Otherwise
-  `RegenerationRefused` says why.
+  own instructions, [what the answer gets of the remembered list](#in-later-answers),
+  or the index of the sources. Otherwise `RegenerationRefused` says why.
 - **Marks of the question are kept.** Save, Like, Dislike and an exclusion from
   the memory belong to the question and are copied to the new turn. Those of
   the earlier answer stay with it, without effect.
@@ -1173,6 +1174,43 @@ any other one and remembers nothing.
 The next question sees a confirmation like any other turn. Once its entry is removed, no
 model reads it any more. It is not kept in the conversation memory, but "What did we
 decide about the laser?" quotes it as long as the entry exists.
+
+#### In later answers
+
+An answer that a model writes gets the entries that hold in its chat as a list: once, in
+the user's words, and with a short text on how to use them (`PromptList` in
+`kilin/remembering.py`). It says that wishes about the answers apply unless the question
+asks for something else, that what the user settled counts more than the documents and is
+no statement of theirs, and that the later of two contradicting entries is valid. An
+entry applies at once, also to the message that contains it.
+
+| Answer | What it gets | Where |
+| --- | --- | --- |
+| Direct answers and texts; `find_fact`, `batch_review`, `paper_overview`; plugins that use `ToolRequest.guidance` | All entries | Next to the question |
+| `show_source` | Only wishes about the answers | Next to the question |
+| `generate_paper_summary`, `project_summary`, `writing_check` when it rewrites a line; small talk | Only wishes about the answers | In the instructions |
+| Other tools, and answers without a model | Nothing | |
+
+Reports and rewritten lines say what a document says, so what the user settled must not
+stand there. `is_wish()` in `kilin/to_remember.py` tells wishes ("Always answer in
+German.") from the rest by their wording, in English. The list is never in calls that
+find something: routing, reading notes, checks, saved sentences and titles. **Without
+entries every prompt is exactly the one from before.**
+
+A model does not always keep apart what the user settled and what a document says. Two
+rules in code help, without a model:
+
+- **Citations:** a citation behind a statement that comes from an entry is removed if the
+  cited passage does not say it (`remove_settled_citations()` in
+  `kilin/_citation_matching.py`). Numbers and what they count decide, otherwise the words
+  that only the entry has. None is [added](#missing-citations) to such a statement either.
+- **Below the answer,** the app shows the entries that the question is about or that the
+  answer repeats, word for word (`concerning()`). Also below a report, but not in its file.
+
+`parameters["remembered"]` of a turn has, as far as there is something to tell: `made`,
+the entries of its own message; `given`, the words in its prompt; `shown`, those below the
+answer; and `uncited`, how many citations were removed. If `given` would be different
+now, the last answer can be regenerated.
 
 ## Instrumentation and failure boundaries
 

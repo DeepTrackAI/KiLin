@@ -23,6 +23,8 @@ Key Features
   to them.
 - Tells whether the message also asks for something.
 - Recognizes a sentence that names the project.
+- Tells a wish about the answers ("Always answer in German.") from what the
+  user has settled ("We decided to survey twelve sites.").
 
 Module Structure
 ----------------
@@ -34,15 +36,21 @@ Module Structure
 
     What was found.
 
+- ``is_wish``
+
+    Tell whether an entry is about KíLín's answers.
+
 Examples
 --------
->>> from kilin.to_remember import to_remember
+>>> from kilin.to_remember import is_wish, to_remember
 >>> to_remember("In this project, depths are in metres.").entries[0]
 Entry(text='In this project, depths are in metres.', project=True)
 >>> to_remember("Remember that it is broken. Which one do we take?").asks
 True
 >>> to_remember("Which laser should we use from now on?") is None
 True
+>>> is_wish("Always answer in German."), is_wish("We decided to use metres.")
+(True, False)
 
 """
 
@@ -57,7 +65,7 @@ from kilin.answering import states_something
 from kilin.conversation_memory.remembered import LONGEST_ENTRY
 from kilin.tools._shared.sentences import _ABBREVIATIONS
 
-__all__ = ["Entry", "ToRemember", "to_remember"]
+__all__ = ["Entry", "ToRemember", "is_wish", "to_remember"]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
 _SENTENCE: Final[re.Pattern[str]] = re.compile(
@@ -226,6 +234,38 @@ _WORKS_ON: Final[re.Pattern[str]] = re.compile(
     r"|proofread|rephrase|rewrite|shorten|summari[sz]e|translate)\b"
     r"[^.!?\n]{0,80}:", _I)
 
+# What can stand in front of an instruction about the answers: "From now on,
+# please ...", "In this chat, always ...", "Whenever I ask for a table, ...".
+_BEFORE: Final[str] = (
+    rf"{_LEAD}(?:(?:i want|i'd like|i would like) you to |you (?:should|must"
+    r"|have to|may|can) |(?:can|could|would) you |let's )?(?:please )?"
+    r"(?:(?:remember|don't forget|do not forget) (?:to )?"
+    r"|(?:remember|note|important|rule)(?: for later)?: ?)?"
+    r"(?:(?:from (?:now|here|today|this (?:point|moment)) on(?:wards?)?"
+    r"|starting now|going forward|henceforth|as of (?:now|today)"
+    r"|in (?:the )?future|as a (?:general )?rule)[,:]? "
+    r"|(?:in|for|during|throughout|across|within) (?:this|our|the|all|every"
+    r"|each|any|my|your|the rest of|all my|all your|all the|the whole)"
+    r"(?: this| the)? (?:chats?|conversations?|projects?|discussions?"
+    r"|answers?|repl(?:y|ies)|responses?|texts?)[,:]? "
+    r"|(?:whenever|every time|each time|when|if|as long as|until) [^,]+, )*"
+    r"(?:(?:please|always|never|only|ever|do not|don't|let's|also) )*")
+_ABOUT_ANSWERS: Final[re.Pattern[str]] = re.compile(
+    rf"^{_BEFORE}(?:abbreviate|act|add|answer|ask|avoid|be|begin|call|change"
+    r"|check|cite|convert|correct|describe|end|explain|focus|format|give"
+    r"|guess|highlight|ignore|include|keep (?:your|the(?! following)|all|it"
+    r"|every|each|using|to)|leave|list|make(?! a note)|mark|mention|name"
+    r"|number|omit|pretend|put|quote|repeat|reply|respond|round|say|show|skip"
+    r"|sort|speak|spell|start|state|stick|stop|suggest|summari[sz]e|talk|tell"
+    r"|translate|treat|use|warn|write)\b(?! (?:is|are|was|were|means?|has"
+    r"|have)\b)"
+    r"|\b(?:your|every|each|all|any|no|short|long|shorter|the) (?:answers?"
+    r"|repl(?:y|ies)|responses?)\b"
+    r"|\banswers? (?:with|in|based|that|should|must)\b"
+    r"|, so (?:please )?(?:always|never)\b"
+    r"|\byou (?:may|should|must|can|are|have to|need to)\b"
+    r"(?! (?:to )?(?:remember|keep in mind|know))", _I)
+
 
 class Entry(NamedTuple):
     """Something to remember, in the user's words.
@@ -374,3 +414,23 @@ def to_remember(message: str) -> ToRemember | None:
               is not None)
         for text in map(" ".join, entries)
     ), bool(asked))
+
+
+def is_wish(entry: str) -> bool:
+    """Tell whether an entry is about KíLín's answers.
+
+    Parameters
+    ----------
+    entry: str
+        Something that the user asked to remember.
+
+    Returns
+    -------
+    bool
+        True for a wish about the language, length, form or words of the
+        answers. False for everything that the user has settled, and for a
+        text in another language than English.
+
+    """
+
+    return _ABOUT_ANSWERS.search(entry.replace("\u2019", "'")) is not None

@@ -131,6 +131,22 @@ class TestAnotherAnswer(unittest.TestCase):
             saved={"llm_settings": None}, current={"llm_settings": {}},
         ).changes, ())
 
+    def test_what_is_remembered_counts(self):
+        def remembers(*words, **other):
+            return {"remembered": {"given": list(words), **other}}
+
+        self.assertEqual(
+            self._compare(remembers("a", "b"), remembers("b")).changes,
+            (SettingChange("remembered", ["a", "b"], ["b"]),))
+        self.assertEqual(self._compare(current=remembers("a")).changes,
+                         (SettingChange("remembered", [], ["a"]),))
+        for saved, current in (
+            (remembers("a", shown=["a"], uncited=2), remembers("a")),
+            ({}, remembers()), ({"remembered": None}, {}),
+        ):
+            with self.subTest(saved=saved, current=current):
+                self.assertEqual(self._compare(saved, current).changes, ())
+
     def test_reasons_are_explained(self):
         self.assertEqual(Regeneration(None).reason, "no_answer")
         for reason, words in (("no_answer", "no answer"),
