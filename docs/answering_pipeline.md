@@ -384,9 +384,12 @@ Future semantic conversation summaries are a separate feature.
   framing, provenance and other incremental composition overhead. Compact
   excerpts remain explicitly labeled historical data, not project-owned
   behavioral instructions, citable evidence or verified facts.
-- Do not use excerpts for exact/output-only revisions, explicit historical
-  verification, tool-owned answers, routing, query reformulation, or
-  existing summary calls. The current request is placed last when the
+- Do not use excerpts for exact/output-only revisions, for a question about
+  earlier messages that the conversation memory looks up, tool-owned answers,
+  routing, query reformulation, or existing summary calls. With the
+  conversation memory off, such a question gets the excerpts like any other,
+  because nothing else tells the model what was said. The current request is
+  placed last when the
   optional section is present, after final conditional guidance.
 
 Global History settings enable compact context by default with a 512-token

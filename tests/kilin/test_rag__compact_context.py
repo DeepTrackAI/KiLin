@@ -489,6 +489,20 @@ class TestDirectCompactContext(unittest.TestCase):
                     result.event["compact_context"]["turn_ids"], []
                 )
 
+    def test_question_about_the_chat_without_conversation_memory(self):
+        """Nothing else can tell the model what was said earlier."""
+
+        for question in ("What did we decide about the configuration?",
+                         "Have we ever discussed foldons?"):
+            with self.subTest(question=question):
+                result = self._run(question=question)
+                context = result.event["compact_context"]
+                self.assertEqual((context["reason"], context["turn_ids"]),
+                                 ("accepted", [1]))
+                self.assertIn("Keep the configuration local.",
+                              result.messages[-1]["content"])
+                result.search.assert_not_called()
+
     def test_no_preflight_for_ineligible_paths(self):
         for options, reason in (
             ({"enabled": False}, "disabled"),
@@ -497,7 +511,8 @@ class TestDirectCompactContext(unittest.TestCase):
             ({"policy": "recent"}, "no_eligible_turns"),
             ({"question": "Make it shorter."}, "output_only"),
             (
-                {"question": "Have we ever discussed foldons?"},
+                {"question": "Have we ever discussed foldons?",
+                 "memory": True},
                 "historical_lookup",
             ),
             ({"budget": 1}, "budget_exhausted"),

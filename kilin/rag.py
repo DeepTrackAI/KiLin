@@ -3444,8 +3444,9 @@ class RAGSession:
                 preflight = _CompactContextPreflight("not_attempted")
                 settings = config.compact_context
                 # Relevant can reach older committed turns. Recent never
-                # extends the exact window; revision and explicit historical
-                # lookup need original wording rather than excerpts.
+                # extends the exact window; a revision needs the original
+                # wording rather than excerpts, and so does a question that
+                # is looked up in the conversation memory.
                 if not settings.enabled:
                     compact_reason = "disabled"
                 elif settings.max_tokens == 0:
@@ -3458,7 +3459,7 @@ class RAGSession:
                     == "output_only"
                 ):
                     compact_reason = "output_only"
-                elif historical_topic is not None:
+                elif effective.get("historical_lookup"):
                     compact_reason = "historical_lookup"
                 elif not self.turns:
                     compact_reason = "no_candidates"
