@@ -8704,7 +8704,8 @@ function onEvent(raw) {
   } else if (data.event === "conversations") {
     renderConversations(data);
     if (data.workspace_files) renderWorkspace(data.workspace_files);
-    setBusy(false);
+    // The title of a new chat can arrive after the next question was sent.
+    if (!pendingTurn) setBusy(false);
     bridge?.requestMemoryStatus(openProjectPath);
   } else if (data.event === "reference_preview") {
     renderSourcePreview(data);

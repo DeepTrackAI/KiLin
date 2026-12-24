@@ -197,5 +197,26 @@ console.log("sidebar generating indicator passed");
         )
 
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_title_of_a_new_chat_does_not_end_the_next_answer(self):
+        """The list of chats arrives once more when the title is ready."""
+
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        start = source.index('data.event === "conversations"')
+        branch = source[start : source.index("data.event ===", start + 1)]
+        result = run_node(r"""
+const assert = require("node:assert/strict");
+const states = [], bridge = { requestMemoryStatus() {} };
+const openProjectPath = "/project", renderWorkspace = () => {};
+const renderConversations = () => {}, setBusy = (x) => states.push(x);
+let pendingTurn = { item: {} };
+const receive = (data) => { if (""" + branch + r"""false) {} };
+receive({ event: "conversations" }); assert.deepEqual(states, []);
+pendingTurn = null;
+receive({ event: "conversations" }); assert.deepEqual(states, [false]);
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
