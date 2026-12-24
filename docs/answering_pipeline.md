@@ -1052,7 +1052,8 @@ that was saved with the answer for the router.
 - **`not_found`:** the answer says that the documents do not state it. The usual
   English wordings are recognized in the first sentence and in the saved one, for
   direct answers, `find_fact` and `batch_review`, if the message asks something.
-- **`unanswered`:** the answer was not completed.
+- **`unanswered`:** the answer was not completed. What the user only states ("We use
+  the 532 nm laser.") is never open: it stands there without a result.
 
 The numbers are positions in the saved conversation, so a branch has the same
 numbers and identities for the turns that it shares.

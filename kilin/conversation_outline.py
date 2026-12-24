@@ -15,7 +15,8 @@ Key Features
   message, or an answer that was replaced. So are small talk and questions
   about KíLín or the chat itself.
 - Questions that the documents do not answer, and answers that were not
-  completed, can be listed by themselves.
+  completed, can be listed by themselves. What the user only states ("We use
+  the 532 nm laser.") is never among them.
 - The outline can be written as a text to copy.
 
 Module Structure
@@ -56,7 +57,7 @@ from typing import Final
 from kilin.answering import (
     _REPRESENTATION_MAX_CHARACTERS,
     _ignores_conversation, _repeat_key, _stored_representation, refers_back,
-    strip_thinking,
+    states_something, strip_thinking,
 )
 from kilin.chat import ASSISTANT_ROLE, USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackSnapshot
@@ -82,6 +83,9 @@ _OUTCOMES: Final[dict[str, str]] = {
 # Characters of a question in the written outline. A message can hold a whole
 # text to work on.
 _WRITTEN_QUESTION: Final[int] = 200
+# Characters of a message that can be a statement. A longer one is a text to
+# work on.
+_STATEMENT: Final[int] = 500
 # Markdown in the beginning of an answer, where no model wrote the sentence.
 _EMPHASIS: Final[re.Pattern[str]] = re.compile(
     r"(?P<mark>\*\*\*|\*\*|~~)(?=\S)(?P<text>.+?)(?<=\S)(?P=mark)"
@@ -144,10 +148,12 @@ class OutlineEntry:
     result: str
         The sentence saved with the answer, without Markdown; an ellipsis
         marks one that was saved in part. Empty if it only repeats the
-        question, as for "We use the 532 nm laser.".
+        question, as for "We use the 532 nm laser.", or if such a statement
+        got no complete answer.
     status: "answered" | "not_found" | "unanswered"
         ``not_found`` if the answer says that the documents do not state it,
-        ``unanswered`` if there is no complete answer.
+        ``unanswered`` if there is no complete answer. A statement of the user
+        is always ``answered``, because it leaves nothing open.
 
     """
 
@@ -374,6 +380,27 @@ def _tool(parameters: Mapping[str, object]) -> object:
     return tool.get("name") if isinstance(tool, Mapping) else None
 
 
+def _states_only(message: str) -> bool:
+    """Tell whether a message only states something.
+
+    Parameters
+    ----------
+    message: str
+        Message of the user.
+
+    Returns
+    -------
+    bool
+        True if every sentence is recognized as one that tells something.
+        False for a question, a request and a long text, and if in doubt.
+
+    """
+
+    return len(message) <= _STATEMENT and "?" not in message and all(
+        states_something(sentence)
+        for sentence in _SENTENCE_END.split(message.strip()))
+
+
 def _result(turn: SimpleNamespace) -> str:
     """Return the sentence that was saved with an answer.
 
@@ -386,10 +413,13 @@ def _result(turn: SimpleNamespace) -> str:
     -------
     str
         Complete sentence, or the saved part with an ellipsis, without
-        Markdown. Empty if it only repeats the question.
+        Markdown. Empty if it only repeats the question, and for a statement
+        without a complete answer.
 
     """
 
+    if turn.parameters.get("completion") and _states_only(turn.question):
+        return ""
     saved = _stored_representation(turn, 1)
     complete = saved.get("full_summary")
     if isinstance(complete, str) and complete.strip():
@@ -422,7 +452,7 @@ def _status(turn: SimpleNamespace, result: str) -> str:
     """
 
     parameters = turn.parameters
-    if parameters.get("completion"):
+    if parameters.get("completion") and not _states_only(turn.question):
         return UNANSWERED
     tool = _tool(parameters)
     if (tool is None or tool in _ANSWERING_TOOLS) and _ASKS.search(

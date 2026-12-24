@@ -129,6 +129,16 @@ class TestQuotes(ChatAnswerFixture):
                                       "Laser")
                 self.assertIn(f"\n\n{said}\n\n*These", answer.text)
 
+    def test_statement_without_a_complete_answer(self) -> None:
+        self._save("Laser", [self.laser[0], _turn(
+            2, "We use the 532 nm laser with 25 ms.", "The statement is",
+            "The statement is", completion={"status": "partial"})])
+        answer = self._answer("Which laser did we choose?", "Laser")
+        self.assertIn("> We use the 532 nm laser with 25 ms.\n\n*These",
+                      answer.text)
+        self.assertIn("Every question in this chat was answered.",
+                      self._answer("What is still open?", "Laser").text)
+
     def test_other_chats(self) -> None:
         self._save("Laser", self.laser)
         self._save("Plan", [

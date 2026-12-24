@@ -190,6 +190,46 @@ class TestConversationOutline(unittest.TestCase):
         self.assertEqual([e.number for e in outline.with_status(UNANSWERED)],
                          [1, 3])
 
+    def test_statements_leave_nothing_open(self) -> None:
+        answers = {"completion": {"status": "partial"},
+                   "summary": "The statement is supported by"}
+        for message in (
+            # 290 Q2, and other decisions and remarks of a user.
+            "We use the 532 nm laser with an exposure of 25 ms.",
+            "The 532 nm laser is broken, so we take the 561 nm one.",
+            "We've decided against it. It takes too long.",
+            "OK, I have not read the paper yet.",
+            "Our control and the second sample were mixed up.",
+        ):
+            with self.subTest(message=message):
+                outline = self._outline([_turn(1, message, **answers)])
+                entry = outline.topics[0].entries[0]
+                self.assertEqual((entry.status, entry.result, entry.line()),
+                                 (ANSWERED, "", message))
+        # A complete answer still tells what came out.
+        entry = self._outline([_turn(
+            1, "We take a 40x objective.", summary="It resolves more.")
+        ]).topics[0].entries[0]
+        self.assertEqual((entry.status, entry.result),
+                         (ANSWERED, "It resolves more."))
+        for message in (
+            "We need a table of the lasers.",
+            "I'd like a summary.",
+            "I have a question about the dye.",
+            "I always forget how to cite a thesis.",
+            "We should compare both papers.",
+            "The same for calibration.txt.",
+            "The lasers that are used with 25 ms.",
+            "The laser is broken. Which one do we take?",
+            "The laser is broken. Write that into the plan.",
+            "Correct my text: The laser is broken.",
+            "The laser is broken. " * 30,
+        ):
+            with self.subTest(message=message[:60]):
+                outline = self._outline([_turn(1, message, **answers)])
+                self.assertEqual(outline.topics[0].entries[0].status,
+                                 UNANSWERED)
+
     def test_results_are_quoted_as_far_as_they_were_saved(self) -> None:
         long = "The first laser " + "is very bright and " * 20 + "red."
         self.assertGreater(len(long), 200)
