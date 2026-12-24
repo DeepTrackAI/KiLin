@@ -103,6 +103,7 @@ from kilin.source_card_policy import (
     write_source_card_policy,
 )
 from kilin.atomic_writes import atomic_write_text
+from kilin.gui._outline import outline_data
 from kilin.gui._paths import (
     default_workspace_directory,
     gui_install_command,
@@ -460,6 +461,8 @@ class ChatEngine:
         Answer the last question again and replace its answer.
     regeneration(request)
         Tell the page whether the last answer can be regenerated.
+    outline(request)
+        Send the page the outline of the open conversation.
     cancel_answer()
         Stop the running answer at its next generated token.
 
@@ -4388,6 +4391,40 @@ class ChatEngine:
         except Exception as error:
             self._send("regeneration", **reply, error=str(error))
 
+    def outline(self, request: object) -> None:
+        """Send the page the outline of the open conversation.
+
+        Parameters
+        ----------
+        request: object
+            ``project``, ``conversation_id`` and a ``request_id``.
+
+        Notes
+        -----
+        Sends ``outline`` with the data of ``outline_data``, or with an
+        ``error``. The core makes it from the saved turns: no model is
+        loaded or called, and nothing is saved.
+
+        """
+
+        request = request if isinstance(request, dict) else {}
+        reply = {key: request.get(key) for key in (
+            "project", "conversation_id", "request_id",
+        )}
+        try:
+            if (
+                self.session is None or self.active_conversation is None
+                or reply["project"] != str(self.session.project.root)
+                or reply["conversation_id"]
+                != self.active_conversation.conversation_id
+            ):
+                raise ValueError("The chat is not open.")
+            self._send(
+                "outline", **reply, **outline_data(self.session.outline())
+            )
+        except Exception as error:
+            self._send("outline", **reply, error=str(error))
+
     def _effort_choice(self, indexes: tuple[int, int]) -> tuple[str, int]:
         """Read what an effort level and a search-depth step stand for.
 
@@ -6357,6 +6394,8 @@ def main() -> None:
                         )
                     elif action == "regeneration":
                         engine.regeneration(command.get("request"))
+                    elif action == "outline":
+                        engine.outline(command.get("request"))
                     elif action == "new_conversation":
                         engine.create_conversation()
                     elif action == "branch_conversation":

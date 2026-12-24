@@ -11,6 +11,7 @@
     <script src="version_panel.js" defer></script>
     <script src="source_organization_panel.js" defer></script>
     <script src="model_generation_panel.js" defer></script>
+    <script src="outline_panel.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -177,13 +178,24 @@
         </details>
       </aside>
       <div id="side-divider" class="side-divider" role="separator" aria-orientation="horizontal" title="Drag to resize; double-click to reset"></div>
-      <aside class="references-panel" aria-label="References for the selected answer">
-        <details id="references-section" open>
-          <summary>References</summary>
-          <p id="references-for" class="hint">Select an answer to see its sources.</p>
-          <div id="references-list"></div>
-        </details>
-      </aside>
+      <div id="side-lower" class="side-lower">
+        <aside id="outline-panel" class="outline-panel hidden" aria-label="Outline of this chat">
+          <details id="outline-section" open>
+            <summary>Outline</summary>
+            <div class="outline-heading"><p id="outline-count" class="hint"></p><button id="outline-copy" type="button">Copy outline</button></div>
+            <div id="outline-list"></div>
+            <div id="outline-missing" class="outline-missing"></div>
+          </details>
+        </aside>
+        <div id="outline-divider" class="side-divider" role="separator" aria-orientation="horizontal" title="Drag to resize; double-click to reset"></div>
+        <aside class="references-panel" aria-label="References for the selected answer">
+          <details id="references-section" open>
+            <summary>References</summary>
+            <p id="references-for" class="hint">Select an answer to see its sources.</p>
+            <div id="references-list"></div>
+          </details>
+        </aside>
+      </div>
     </div></div>
     <section id="models-panel" class="models-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="models-title">
       <div class="models-card">

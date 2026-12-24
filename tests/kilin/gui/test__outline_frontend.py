@@ -1,0 +1,320 @@
+"""Verify the outline of a chat in the desktop page.
+
+These Node.js tests execute the production panel class, and the functions of
+``app.js`` that connect it to the chat, with a small DOM. The core decides
+what belongs to an outline; the page only draws it, marks the selected answer
+and goes to an answer. The heights of the panels are covered only by manual
+checks.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from pathlib import Path
+import shutil
+import unittest
+
+from tests.kilin.gui._frontend_support import (
+    PAGE_DOM,
+    extract_function,
+    run_node,
+)
+
+_WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
+
+_PAGE = PAGE_DOM + r"""
+document.getElementById = byId;
+let waiting = [];
+globalThis.setTimeout = (task) => waiting.push(task);
+globalThis.clearTimeout = (id) => { if (id) waiting[id - 1] = null; };
+const later = () => {
+  const tasks = waiting;
+  waiting = []; panel.timer = null; tasks.forEach((task) => task?.());
+};
+const panelElement = byId("outline-panel");
+panelElement.scrollTop = 0;
+panelElement.append(byId("outline-list"), byId("outline-missing"));
+"""
+
+_PANEL = r"""
+let chat = { project: "/project", conversation_id: "chat" }, idle = true;
+const asked = [], opened = [], copied = [];
+const panel = new globalThis.OutlinePanel(
+  { requestOutline: (raw) => asked.push(JSON.parse(raw)) }, {
+    chat: () => chat, idle: () => idle, name: () => "My chat",
+    question: (text) => text.split("\n\nAttached files:")[0],
+    open: (entry) => opened.push(entry.number), copy: (x) => copied.push(x),
+  });
+const entry = (number, question, outcome, status = "answered") => ({
+  number, turn_uuid: `t${number}`, question, outcome, status,
+});
+const missing = entry(3, "At which\ntemperature?",
+  "Not found in the documents", "not_found");
+const outline = {
+  topics: [
+    [entry(1, "What do they measure?", "Diffusion."), missing],
+    [entry(2, "Which laser?\n\nAttached files:\n- sources/a.md", "532 nm."),
+      entry(5, "And the <b>dye</b>?", "Rhodamine.")],
+    [entry(6, "Which camera?", "")],
+  ],
+  not_found: [missing], questions: 5, markdown: "- **What?**",
+};
+const reply = (values = {}) => panel.receive({
+  request_id: panel.requestId, ...chat, ...outline, ...values });
+const part = (line, name) => line.querySelector(`.outline-${name}`);
+const lines = (box) => box.querySelectorAll(".outline-line").filter(
+  (line) => !line.classList.contains("hidden"));
+const topics = () => byId("outline-list").querySelectorAll(".outline-topic");
+// Question, what came out of it, and whether it is marked.
+const seen = () => topics().map((box) => lines(box).map((line) => [
+  part(line, "question").textContent, part(line, "outcome").textContent,
+  ...(line.getAttribute("aria-current") ? ["here"] : []),
+]));
+const toggle = (index) => topics()[index].querySelector(".outline-toggle");
+const hidden = () => panelElement.classList.contains("hidden");
+"""
+
+
+def _panel_source() -> str:
+    """Read the production class with its constant."""
+
+    return (_WEB / "outline_panel.js").read_text(encoding="utf-8").replace(
+        '"use strict";', "")
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+class TestOutlinePanel(unittest.TestCase):
+
+    def _run(self, script: str) -> None:
+        """Run a script with the production panel and a small page."""
+
+        result = run_node(_PAGE + _panel_source() + _PANEL + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_only_the_topic_that_is_read_shows_its_questions(self) -> None:
+        self._run(r"""
+panel.select(5); reply();
+assert.equal(hidden(), false);
+assert.equal(byId("outline-count").textContent, "3 topics · 5 questions");
+assert.deepEqual(seen(), [
+  [["What do they measure?", "2 questions"]],
+  [["Which laser?", "532 nm."], ["And the <b>dye</b>?", "Rhodamine.", "here"]],
+  [["Which camera?", ""]],
+]);
+assert.deepEqual([0, 1].map((x) => toggle(x).getAttribute("aria-expanded")),
+  ["false", "true"]);
+panel.select(1);
+assert.deepEqual(seen(), [
+  [["What do they measure?", "Diffusion.", "here"],
+    ["At which temperature?", "Not found in the documents"]],
+  [["Which laser?", "2 questions"]],
+  [["Which camera?", ""]],
+]);
+const number = part(lines(topics()[0])[1], "number");
+assert.equal(number.textContent, "3");
+assert.equal(lines(topics()[0])[0].title,
+  "What do they measure?\nDiffusion.");
+panel.select(0);
+assert.deepEqual(seen().map((x) => x.length), [1, 1, 1]);
+""")
+
+    def test_missing_answers_are_listed_at_the_end(self) -> None:
+        self._run(r"""
+reply();
+const [heading, line] = byId("outline-missing").children;
+assert.equal(heading.textContent, "Not found in the documents");
+assert.deepEqual([part(line, "question").textContent,
+  part(line, "outcome").textContent], ["At which temperature?", ""]);
+line.click(); assert.deepEqual(opened, [3]);
+// Only the line in its topic is marked.
+panel.select(3);
+assert.equal(panelElement.querySelectorAll(".here").length, 1);
+reply({ not_found: [] });
+assert.deepEqual(byId("outline-missing").children, []);
+""")
+
+    def test_long_messages_are_cut(self) -> None:
+        self._run(r"""
+const text = "Correct this: " + "Lasers are bright. ".repeat(100);
+reply({ topics: [[entry(1, text, "")]], not_found: [] });
+const shown = seen()[0][0][0];
+assert.ok(shown.startsWith("Correct this: Lasers") && shown.endsWith("…"));
+assert.ok(shown.length <= 301);
+assert.equal(lines(topics()[0])[0].title, shown);
+""")
+
+    def test_sign_opens_a_topic_and_a_line_goes_to_its_answer(self) -> None:
+        self._run(r"""
+panel.select(5); reply();
+const open = () => topics().map((x) => x.classList.contains("open"));
+toggle(0).click(); toggle(1).click();
+assert.deepEqual(open(), [true, false, false]);
+assert.deepEqual(opened, []);
+// What the user opened stays open when the outline is drawn again.
+reply(); assert.deepEqual(open(), [true, false, false]);
+lines(topics()[0])[1].click(); lines(topics()[1])[0].click();
+assert.deepEqual(opened, [3, 2]);
+// The topic that is read next opens, also if it was closed before.
+panel.select(6); panel.select(2);
+assert.deepEqual(open(), [true, true, false]);
+// Another chat starts anew.
+panel.opened(6); reply(); assert.deepEqual(open(), [false, true, false]);
+""")
+
+    def test_short_chats_have_no_outline(self) -> None:
+        self._run(r"""
+reply({ questions: 2 }); assert.equal(hidden(), true);
+reply({ questions: 3 }); assert.equal(hidden(), false);
+// The section waits for the outline of the next chat, unless it is short.
+panel.opened(3); assert.equal(hidden(), false);
+assert.deepEqual(byId("outline-list").children, []);
+panel.opened(2); assert.equal(hidden(), true);
+reply(); assert.equal(hidden(), false);
+reply({ error: "The chat is not open." }); assert.equal(hidden(), true);
+""")
+
+    def test_core_is_asked_once_about_several_changes(self) -> None:
+        self._run(r"""
+panel.request(); panel.request(); later();
+assert.deepEqual(asked, [{ ...chat, request_id: 1 }]);
+// A late answer to an earlier request, or about another chat, is ignored.
+panel.request(); later();
+for (const other of [
+  { request_id: 1 }, { project: "/other" }, { conversation_id: "x" },
+]) {
+  reply(other); assert.equal(topics().length, 0);
+}
+reply(); assert.equal(topics().length, 3);
+// Not while the engine is busy, also if it became busy in between.
+idle = false; panel.request(); later();
+idle = true; panel.request(); idle = false; later();
+assert.equal(asked.length, 2);
+""")
+
+    def test_other_chat_is_read_meanwhile(self) -> None:
+        self._run(r"""
+reply(); toggle(0).click();
+panel.show({ ...outline, topics: outline.topics.slice(0, 1), questions: 3 });
+assert.deepEqual(seen(), [[["What do they measure?", "2 questions"]]]);
+// The outline of the open chat does not take its place.
+reply(); assert.equal(topics().length, 1);
+panel.show(null); assert.equal(hidden(), true);
+// An answer may have been completed: ask once more.
+panel.returned(); assert.equal(topics().length, 3);
+assert.equal(hidden(), false);
+later(); assert.equal(asked.length, 1);
+""")
+
+    def test_outline_is_copied_with_the_name_of_the_chat(self) -> None:
+        self._run(r"""
+byId("outline-copy").click(); assert.deepEqual(copied, []);
+reply(); byId("outline-copy").click();
+assert.deepEqual(copied, ["# My chat\n\n- **What?**\n"]);
+assert.equal(byId("outline-copy").textContent, "Copied");
+later(); assert.equal(byId("outline-copy").textContent, "Copy outline");
+panel.show({ ...outline, markdown: "- read" }); byId("outline-copy").click();
+assert.equal(copied[1], "# My chat\n\n- read\n");
+""")
+
+    def test_section_scrolls_to_the_marked_line(self) -> None:
+        self._run(r"""
+reply(); panelElement.box = { top: 100, bottom: 300 };
+const place = (line, top) => { line.box = { top, bottom: top + 40 }; };
+panel.list.selected = 6;
+const [one, two] = lines(topics()[2]).concat(lines(topics()[0]));
+place(one, 280); panel.list.refresh(); panel.reveal();
+assert.equal(panelElement.scrollTop, 28);
+place(two, 60); panel.list.select(1); panel.reveal();
+assert.equal(panelElement.scrollTop, -20);
+place(two, 200); panel.reveal(); assert.equal(panelElement.scrollTop, -20);
+// A topic that closes above the next one does not move that one.
+topics()[1].getBoundingClientRect = () => ({
+  top: topics()[0].classList.contains("open") ? 200 : 120 });
+panel.select(2); assert.equal(panelElement.scrollTop, -100 - 108);
+""")
+
+
+class TestOutlineInThePage(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.source = (_WEB / "app.js").read_text(encoding="utf-8")
+
+    def _branch(self, event: str) -> str:
+        """Return the ``onEvent`` branch that handles an event."""
+
+        start = self.source.index(f'data.event === "{event}"')
+        return self.source[
+            start : self.source.index("data.event ===", start + 1)]
+
+    def test_outline_follows_what_changes_it(self) -> None:
+        ask = "globalThis.kilinOutlinePanel?.request();"
+        for name in ("setBusy", "receiveFeedbackSave",
+                     "receiveMemoryExclusion"):
+            with self.subTest(function=name):
+                self.assertIn(ask, extract_function(self.source, name))
+        for event in ("opened", "conversation_opened"):
+            with self.subTest(event=event):
+                self.assertIn(
+                    "kilinOutlinePanel?.opened(data.turns.length);",
+                    self._branch(event))
+        self.assertIn("showReadConversation(data.turns, data.outline)",
+                      self._branch("conversation_viewed"))
+        self.assertIn("kilinOutlinePanel?.returned();",
+                      extract_function(self.source, "returnToAnswer"))
+
+    def test_page_loads_the_panel_before_it_uses_it(self) -> None:
+        page = (_WEB / "index.html").read_text(encoding="utf-8")
+        self.assertLess(page.index('src="outline_panel.js"'),
+                        page.index('src="app.js"'))
+        section = page.index('id="outline-panel" class="outline-panel hidden"')
+        for earlier in ('class="workspace-panel"', 'id="side-divider"'):
+            self.assertLess(page.index(earlier), section)
+        for later in ('id="outline-divider"', 'class="references-panel"'):
+            self.assertLess(section, page.index(later))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_line_selects_its_answer_and_shows_its_question(self) -> None:
+        functions = "".join(
+            extract_function(self.source, name)
+            for name in ("openMemoryOrigin", "highlightMemoryOrigin"))
+        result = run_node(PAGE_DOM + r"""
+let memoryNavigation = null, reading = null, busy = false;
+let activeConversationId = "chat", answeringConversationId = "";
+const lastConversationData = { conversations: ["chat", "other"].map(
+  (conversation_id) => ({ conversation_id })) };
+const shownTurns = new WeakMap(), done = [], bridge = {
+  selectConversation: (id) => done.push(["open", id]) };
+const setBusy = (value) => { busy = value; };
+const readConversation = (item) => done.push(["read", item.conversation_id]);
+const selectTurn = (item, turn) => done.push(["select", turn]);
+for (const number of [1, 2]) {
+  const item = new Node("article"); item.className = "turn";
+  item.dataset.turnIndex = String(number - 1);
+  item.scrollIntoView = ({ block }) => done.push([block, number]);
+  shownTurns.set(item, { turn: `turn ${number}` }); conversation.append(item);
+}
+const took = () => done.splice(0);
+""" + functions + r"""
+const marked = () => conversation.children.map(
+  (x) => x.classList.contains("memory-origin-highlight"));
+openMemoryOrigin({ conversation_id: "chat", turn_number: 2 }, true);
+assert.deepEqual(took(), [["select", "turn 2"], ["start", 2]]);
+assert.deepEqual(marked(), [false, false]);
+// A remembered message is highlighted, as before.
+openMemoryOrigin({ conversation_id: "chat", turn_number: 1 });
+assert.deepEqual(took(), [["center", 1]]);
+assert.deepEqual(marked(), [true, false]);
+// Another chat opens first.
+openMemoryOrigin({ conversation_id: "other", turn_number: 1 }, true);
+assert.deepEqual(took(), [["open", "other"]]);
+activeConversationId = "other"; highlightMemoryOrigin();
+assert.deepEqual(took(), [["select", "turn 1"], ["start", 1]]);
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

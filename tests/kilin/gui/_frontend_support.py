@@ -1,9 +1,10 @@
 """Shared Node.js adapter for frontend unit tests.
 
 This private test utility extracts top-level ``app.js`` functions and runs
-small JavaScript harnesses without Qt or a browser. It intentionally retains
-the source delimiter used by the existing tests; it is not a JavaScript
-parser or a substitute for the native WebEngine smoke tests.
+small JavaScript harnesses without Qt or a browser. ``PAGE_DOM`` gives them
+elements to work on. It intentionally retains the source delimiter used by the
+existing tests; it is not a JavaScript parser or a substitute for the native
+WebEngine smoke tests.
 
 """
 
@@ -12,6 +13,89 @@ from __future__ import annotations
 import shutil
 import subprocess
 from typing import Mapping, Sequence
+
+# Elements with the few features and selectors that the tested functions use.
+PAGE_DOM = r"""
+const assert = require("node:assert/strict");
+class Node {
+  constructor(tag) {
+    Object.assign(this, {
+      tag, children: [], parent: null, dataset: {}, textContent: "",
+      className: "", title: "", attributes: {}, handlers: {}, open: false,
+    });
+    const names = () => this.className.split(" ").filter(Boolean);
+    const set = (list) => { this.className = list.join(" "); };
+    this.classList = {
+      add: (...added) => set([...new Set([...names(), ...added])]),
+      remove: (...gone) => set(names().filter((x) => !gone.includes(x))),
+      contains: (name) => names().includes(name),
+      toggle: (name, on) => this.classList[on ? "add" : "remove"](name),
+    };
+  }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  getBoundingClientRect() { return this.box ?? { top: 0, bottom: 0 }; }
+  addEventListener(name, handler) { this.handlers[name] = handler; }
+  click() { this.handlers.click({ stopPropagation() {} }); }
+  append(...items) {
+    for (const item of items) {
+      item.remove(); item.parent = this; this.children.push(item);
+    }
+  }
+  remove() {
+    const { parent } = this;
+    if (parent) parent.children = parent.children.filter((x) => x !== this);
+    this.parent = null;
+  }
+  place(items, offset) {
+    const { parent } = this;
+    items.forEach((x) => x.remove());
+    const index = parent.children.indexOf(this) + offset;
+    parent.children.splice(index, 0, ...items);
+    items.forEach((x) => { x.parent = parent; });
+  }
+  after(...items) { this.place(items, 1); }
+  replaceWith(...items) { this.place(items, 0); this.remove(); }
+  replaceChildren(...items) {
+    [...this.children].forEach((x) => x.remove());
+    this.append(...items);
+  }
+  contains(node) {
+    return node === this || this.children.some((x) => x.contains(node));
+  }
+  closest(selector) {
+    return this.matches(selector) ? this
+      : this.parent?.closest(selector) ?? null;
+  }
+  scrollIntoView() {}
+  all() { return this.children.flatMap((x) => [x, ...x.all()]); }
+  matches(selector) {
+    const has = (name) => this.classList.contains(name);
+    return selector.split(", ").some((one) => {
+      const excluded = [...one.matchAll(/:not\(\.([\w-]+)\)/g)];
+      const simple = one.replace(/:not\(.*?\)/g, "");
+      const index = simple.match(/\[data-turn-index="(\d+)"\]/);
+      return !excluded.some(([, name]) => has(name))
+        && [...simple.matchAll(/\.([\w-]+)/g)].every(([, x]) => has(x))
+        && (!index || this.dataset.turnIndex === index[1]);
+    });
+  }
+  querySelectorAll(selector) {
+    return selector.startsWith(":scope > ")
+      ? this.children.filter((x) => x.matches(selector.slice(9)))
+      : this.all().filter((x) => x.matches(selector));
+  }
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+const document = { createElement: (tag) => new Node(tag) };
+const fields = {};
+const byId = (id) => (fields[id] ||= new Node("div"));
+const conversation = new Node("div"), activity = new Node("div");
+const conversationScroll = {}, error = byId("error");
+"""
 
 
 def extract_function(source: str, name: str) -> str:

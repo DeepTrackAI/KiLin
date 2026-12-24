@@ -247,6 +247,20 @@ the page only starts and shows it:
   positions, such as in references, are those of the saved chat.
 - After Stop or an error, the earlier answer is shown as before.
 
+The **Outline** of a chat stands between Workspace and References. The
+[core](answering_pipeline.md#outline-of-a-conversation) makes it from the saved
+turns; `gui/web/outline_panel.js` only draws it:
+
+- The page asks for it with `outline` whenever the engine becomes idle or the user
+  marks a message, and `ChatBridge.viewConversation()` adds it to a chat that is only
+  read. `gui/_outline.py` writes both.
+- The first question of a topic is its title. Only the topic of the selected answer
+  shows its other questions, unless the user opened or closed a topic. Selecting an
+  answer marks its line and scrolls the section to it; scrolling the chat does not.
+- A click on a line goes to its question and selects the answer, as the page already
+  does for a remembered message.
+- The section is hidden for fewer than three questions.
+
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends
 `conversation_viewed`, and the page shows it read-only, keeping the running

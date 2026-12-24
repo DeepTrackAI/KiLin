@@ -106,6 +106,7 @@ from kilin.conversation_format import (
     read_conversation_json,
 )
 from kilin.plugins._lifecycle import _ensure_runtime
+from kilin.gui._outline import saved_outline
 from kilin.gui._paths import (
     default_workspace_directory,
     saved_workspace_folder,
@@ -340,6 +341,8 @@ class ChatBridge(QObject):
         Request another answer to the last question, in place of this one.
     requestRegeneration(request_json)
         Ask the core whether the last answer can be regenerated.
+    requestOutline(request_json)
+        Ask the core for the outline of the open conversation.
     choosePlan(choice)
         Answer a tool plan that waits for the user's choice.
     previewReference(conversation_id, turn_uuid, turn_index, citation,
@@ -990,6 +993,21 @@ class ChatBridge(QObject):
             "request": json.loads(request_json),
         })
 
+    @Slot(str)
+    def requestOutline(self, request_json: str) -> None:
+        """Ask the core for the outline of the open conversation.
+
+        Parameters
+        ----------
+        request_json: str
+            Serialized project and chat identity, and request number.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "outline", "request": json.loads(request_json),
+        })
+
     @Slot()
     def useInstalledModels(self) -> None:
         """Use installed models in place of missing preferred ones."""
@@ -1098,7 +1116,8 @@ class ChatBridge(QObject):
         -----
         The engine is busy answering, so the conversation file is read here,
         without the engine. Emits ``conversation_viewed`` with its saved
-        turns, or with ``turns`` None when it cannot be read.
+        turns and their outline, or with ``turns`` None when it cannot be
+        read.
 
         """
 
@@ -1119,6 +1138,10 @@ class ChatBridge(QObject):
                     "event": "conversation_viewed",
                     "conversation_id": conversation_id,
                     "turns": turns,
+                    "outline": (
+                        None if self.project_root is None
+                        else saved_outline(self.project_root, turns)
+                    ),
                 }
             )
         )

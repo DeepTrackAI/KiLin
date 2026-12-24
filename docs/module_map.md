@@ -63,6 +63,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/gui/__init__.py`](../kilin/gui/__init__.py) | Provide the optional KíLín graphical-interface package. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/__main__.py`](../kilin/gui/__main__.py) | Start the optional GUI when invoked as ``python -m kilin.gui``. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_activation.py`](../kilin/gui/_activation.py) | Ask for KíLín's passkey before the desktop window first opens. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
+| [`kilin/gui/_outline.py`](../kilin/gui/_outline.py) | Give the page the outline of a conversation. | [GUI architecture](gui_architecture.md) | [Outline event tests](../tests/kilin/gui/test__outline.py) |
 | [`kilin/gui/_paths.py`](../kilin/gui/_paths.py) | Resolve user-owned GUI data paths without importing Qt. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_plugin_management.py`](../kilin/gui/_plugin_management.py) | Translate application-level plugin management into correlated protocol replies. | [GUI architecture](gui_architecture.md) | [Plugin protocol tests](../tests/kilin/gui/test_engine__plugins.py) |
 | [`kilin/gui/_reference_preview.py`](../kilin/gui/_reference_preview.py) | Reuse verified extracted text for interactive reference previews. | [GUI architecture](gui_architecture.md) | [Reference preview tests](../tests/kilin/gui/test__reference_preview.py) |
@@ -313,7 +314,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Configuration | 7 |
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
-| GUI architecture | 14 |
+| GUI architecture | 15 |
 | Model management | 21 |
 | Per-tool README | 60 |
 | Plugin API | 9 |
@@ -329,7 +330,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 281.**
+**Total production Python modules: 282.**
 
 ## Non-Python resources and UI assets
 
