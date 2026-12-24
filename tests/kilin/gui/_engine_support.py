@@ -20,6 +20,7 @@ from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.answering import RouteDecision
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.gui.engine import ChatEngine
 from kilin.project import open_project
 from kilin.project_type import RETRIEVAL_MODE_NONE
@@ -298,6 +299,13 @@ class EngineRecordingFixture(unittest.TestCase):
             )
         } | {"excluded": True, "revision": rating.revision,
              "request_id": 2})
+        engine.change_remembered({
+            "project": str(self.workspace), "operation": "keep_out",
+            "conversation_id": branch.conversation_id, "request_id": 3,
+            "revision": RememberedStore(self.workspace).load().revision,
+        })
+        self.assertEqual(RememberedStore(self.workspace).load().kept_out,
+                         {branch.conversation_id})
         engine.sync_memory_index(str(self.workspace))
         self.assertTrue(FeedbackStore(self.workspace).load().get(
             uuid, "assistant"

@@ -54,7 +54,8 @@ class TestExperiment(ExperimentFixture):
         self.assertEqual([op.kind for op in operations], [
             "create_project", "ask", "create_conversation",
             "rename_conversation", "feedback", "memory_exclusion",
-            "sync_memory", "select_conversation", "select_conversation",
+            "remembered", "sync_memory", "select_conversation",
+            "select_conversation",
             "create_conversation", "select_conversation",
             "create_conversation", "reset_conversation",
             "delete_conversation", "select_conversation", "close_project",

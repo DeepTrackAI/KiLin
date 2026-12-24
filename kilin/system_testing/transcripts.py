@@ -782,6 +782,7 @@ _OPERATIONS = {
     "memory_exclusion": "excluded a message from memory",
     "open_project": "reopened the project",
     "regenerate_source_cards": "regenerated source cards",
+    "remembered": "kept a chat out of the overview, or took it back in",
     "rename_conversation": "renamed the chat",
     "reset_conversation": "reset the chat",
     "save_llm_settings": "saved model settings",

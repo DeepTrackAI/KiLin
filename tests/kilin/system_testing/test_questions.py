@@ -20,6 +20,7 @@ from unittest.mock import patch
 from kilin import rag
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.llm import read_llm_settings, write_llm_overrides
 from kilin.system_testing import InvalidRecordingError, questions
 from kilin.system_testing.questions import QuestionRepeat, repeat_report
@@ -54,6 +55,7 @@ class TestRepeatedQuestions(ReplayFixture):
                         FeedbackStore(root).load().entries.values())
                         for rating in roles.values()),
                         key=lambda rating: not rating["saved"]),
+                    "kept_out": RememberedStore(root).load().kept_out,
                     "profile": session.project.profile,
                     "models": read_llm_settings(root),
                     "model": session.chat_session.model_id,
@@ -158,6 +160,36 @@ class TestRepeatedQuestions(ReplayFixture):
         self.assertEqual([state["chats"] for state in found.values()], [
             [("Conversation 1", 0)],
             [("Conversation 1", 1), ("Conversation 2", 0)]])
+
+    def test_chats_kept_out_at_that_moment(self):
+        engine = self.engine
+
+        def decide(chat, operation):
+            root = engine.session.project.root
+            engine.change_remembered({
+                "project": str(root), "conversation_id": chat,
+                "operation": operation, "request_id": 1,
+                "revision": RememberedStore(root).load().revision})
+            self.assertFalse(self.fixture.events[-1].get("error"))
+
+        self.fixture._ask("First")
+        chat = engine.active_conversation.conversation_id
+        decide(chat, "keep_out")
+        engine.create_conversation()
+        self.fixture._ask("Second")
+        decide(chat, "include")
+        self.fixture._ask("Third")
+        decide(chat, "keep_out")
+        engine.delete_conversation(chat)
+        self.fixture._ask("Fourth")
+        engine.close()
+        before = _snapshot(self.experiment.workspace)
+        with self._noted() as found:
+            self._same(self.experiment.repeat_questions())
+        # A deleted chat is not there any more, so it cannot be kept out.
+        self.assertEqual([state["kept_out"] for state in found.values()],
+                         [set(), {chat}, set(), set()])
+        self.assertEqual(before, _snapshot(self.experiment.workspace))
 
     def test_later_settings_are_undone(self):
         root = self.experiment.workspace

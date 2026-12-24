@@ -42,6 +42,7 @@ _SPANS = {
     "gui.conversation.reset": "reset_conversation",
     "gui.conversation.feedback": "feedback",
     "gui.conversation.memory_exclusion": "memory_exclusion",
+    "gui.conversation.remembered": "remembered",
     "gui.conversation.memory.sync": "sync_memory",
     "project.source_cards.regenerate": "regenerate_source_cards",
 }

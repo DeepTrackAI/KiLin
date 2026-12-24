@@ -720,7 +720,7 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
             add("review", "files.difference", f"{directory}: files differ.")
     for item in data.get("final_state", {}).get("conversations", []):
         for field in ("name_equal", "lineage_equal", "archival_equal",
-                      "turn_prefix_equal"):
+                      "turn_prefix_equal", "kept_out_equal"):
             if item.get(field) is False:
                 origins = item.get("name_origin", {})
                 generated = (field == "name_equal" and

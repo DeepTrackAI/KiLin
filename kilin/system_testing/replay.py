@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.llm import read_llm_overrides, write_llm_overrides
 from kilin.llm._preferences import override_revision
 
@@ -468,7 +469,7 @@ class _Runner:
         if self.error is None and (
             kind in ("error", "workspace_conflict", "backend_failed",
                      "answer_cancelled", "memory_sync_failed")
-            or kind in ("message_feedback", "memory_exclusion",
+            or kind in ("message_feedback", "memory_exclusion", "remembered",
                         "memory_status") and event.get("error")
             or kind in ("source_organization",
                         "source_organization_lifecycle") and any(
@@ -818,6 +819,29 @@ class _Runner:
         _require(asdict(rating) == recorded,
                  "Feedback mutation differs from the recorded result.")
 
+    def _remembered(self, op: TimelineOperation) -> None:
+        """Repeat a decision about a chat with the identities of the replay.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Command that keeps a chat out or takes it back in.
+
+        """
+        store = RememberedStore(self.workspace)
+        self._call(self.engine.change_remembered, {
+            "project": str(self.workspace),
+            "conversation_id": self.conversations[
+                op.request["conversation_id"]],
+            "operation": op.request["operation"],
+            "revision": store.load().revision,
+            "request_id": op.start_sequence,
+        }, expected="remembered")
+        recorded = one(op.events, "gui.conversation.remembered.saved").details
+        _require(store.load().kept_out == {
+            self.conversations[item] for item in recorded["kept_out"]},
+            "The decision about the chat differs from the recorded one.")
+
     def _semantic_command(self, op: TimelineOperation) -> None:
         """Reissue explicit semantic decisions using live engine identities.
 
@@ -920,6 +944,8 @@ class _Runner:
             self._delete(op)
         elif kind in ("feedback", "memory_exclusion"):
             self._feedback(op)
+        elif kind == "remembered":
+            self._remembered(op)
         elif kind == "sync_memory":
             self._call(self.engine.sync_memory_index, str(self.workspace),
                        expected="memory_synced")
