@@ -177,7 +177,8 @@ def _activity_labels(
     details: Mapping[str, object]
         Phase-specific details already known to the RAG coordinator.
         Routed notifications include the intent identifier and optionally
-        the configured tool name for the user-facing description.
+        the configured tool name for the user-facing description. A message
+        replaces the description of the selected history.
 
     Returns
     -------
@@ -199,7 +200,8 @@ def _activity_labels(
         if isinstance(tool_name, str) and tool_name:
             identifier = f"{identifier} using {tool_name}"
         suffix = f" ({identifier})" if intent_id else ""
-        return (f"{name} identified{suffix}", _history_activity(details))
+        return (f"{name} identified{suffix}",
+                str(details.get("message") or _history_activity(details)))
     message = details.get("message")
     if isinstance(message, str) and message.strip():
         return (message.strip(),)

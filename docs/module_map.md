@@ -40,10 +40,12 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_source_manifest.py`](../kilin/_source_manifest.py) | Define the immutable semantic source-manifest format and its validator. | [Source manifest](source_manifest.md) | [Manifest tests](../tests/kilin/test_source_manifest.py) |
 | [`kilin/_source_ownership.py`](../kilin/_source_ownership.py) | Validate exclusive import or mirror ownership and mirror provenance. | [Project workspaces](project_workspaces.md) | [Ownership tests](../tests/kilin/test_workspace__ownership.py), [Mirror tests](../tests/kilin/test_project__mirror_ownership.py) |
 | [`kilin/_source_sync.py`](../kilin/_source_sync.py) | Capture physical source identity and verify accepted evidence bytes. | [Source pipeline](source_pipeline.md) | [Synchronization tests](../tests/kilin/test_rag__source_synchronization.py) |
+| [`kilin/about_chat.py`](../kilin/about_chat.py) | Recognize questions about the conversation itself, by their wording. | [Answering pipeline](answering_pipeline.md) | [Recognition tests](../tests/kilin/test_about_chat.py) |
 | [`kilin/answer_timeline.py`](../kilin/answer_timeline.py) | Record lightweight, persistent timing for an answered conversation turn. | [Answering pipeline](answering_pipeline.md) | [Timeline tests](../tests/kilin/test_answer_timeline.py) |
 | [`kilin/answering.py`](../kilin/answering.py) | Route questions by intent and select conversation history. | [Answering pipeline](answering_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/atomic_writes.py`](../kilin/atomic_writes.py) | Replace or exclusively publish text files atomically. | [Conversation ownership](conversation_ownership.md) | [Core tests](../tests/kilin/) |
 | [`kilin/chat.py`](../kilin/chat.py) | Keep independent conversation history and settings while borrowing an LLM. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/chat_answers.py`](../kilin/chat_answers.py) | Answer questions about the chat and the project from the saved turns. | [Answering pipeline](answering_pipeline.md) | [Answer tests](../tests/kilin/test_chat_answers.py), [Session tests](../tests/kilin/test_rag__about_chat.py) |
 | [`kilin/chunking.py`](../kilin/chunking.py) | Split source units into token-budgeted retrieval chunks. | [Source pipeline](source_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/cli.py`](../kilin/cli.py) | Launch KíLín's optional graphical interface from the command line. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
 | [`kilin/conversation_format.py`](../kilin/conversation_format.py) | Validate the canonical conversation envelope, lifecycle groups, turns, evidence, timing, and checkpoint consistency without models or GUI imports. | [Conversation ownership](conversation_ownership.md) | [Schema tests](../tests/kilin/test_conversation_format__schema.py) |
@@ -311,7 +313,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 
 | Owner | Modules |
 | --- | ---: |
-| Answering pipeline | 13 |
+| Answering pipeline | 15 |
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 4 |
@@ -332,7 +334,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 284.**
+**Total production Python modules: 286.**
 
 ## Non-Python resources and UI assets
 

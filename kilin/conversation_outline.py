@@ -13,7 +13,7 @@ Key Features
   it. Every other question opens a topic.
 - Turns that the user rejected are left out at once: a disliked or excluded
   message, or an answer that was replaced. So are small talk and questions
-  about KíLín itself.
+  about KíLín or the chat itself.
 - Questions that the documents do not answer, and answers that were not
   completed, can be listed by themselves.
 - The outline can be written as a text to copy.
@@ -188,6 +188,24 @@ class OutlineEntry:
         kept = text[:_WRITTEN_QUESTION].rsplit(" ", 1)[0]
         return kept.rstrip(" ,;:") + "\u2026"
 
+    def line(self, *, title: bool = False) -> str:
+        """Write the question and what came out of it on one line.
+
+        Parameters
+        ----------
+        title: bool, optional
+            Whether to emphasize the question. Defaults to False.
+
+        Returns
+        -------
+        str
+            Markdown text without a list mark.
+
+        """
+
+        question = f"**{self.written()}**" if title else self.written()
+        return question + (f" \u2192 {self.outcome}" if self.outcome else "")
+
 
 @dataclass(frozen=True, slots=True)
 class OutlineTopic:
@@ -266,6 +284,24 @@ class ConversationOutline:
 
         return sum(len(topic.entries) for topic in self.topics)
 
+    def lines(self) -> tuple[tuple[str, OutlineEntry], ...]:
+        """Write every question as a line of a Markdown list.
+
+        Returns
+        -------
+        tuple[tuple[str, OutlineEntry], ...]
+            Lines with their questions: the first question of each topic,
+            then the further ones, indented.
+
+        """
+
+        return tuple(
+            (("  - " if position else "- ") + entry.line(title=not position),
+             entry)
+            for topic in self.topics
+            for position, entry in enumerate(topic.entries)
+        )
+
     def markdown(self, *, missing: bool = True) -> str:
         """Write the outline as a Markdown list.
 
@@ -284,14 +320,7 @@ class ConversationOutline:
 
         """
 
-        lines = []
-        for topic in self.topics:
-            for position, entry in enumerate(topic.entries):
-                question = entry.written()
-                lines.append(
-                    ("  - " + question if position else f"- **{question}**")
-                    + (f" \u2192 {entry.outcome}" if entry.outcome else "")
-                )
+        lines = [line for line, _ in self.lines()]
         unknown = self.with_status(NOT_FOUND) if missing else ()
         if unknown:
             lines += ["", f"**{_OUTCOMES[NOT_FOUND]}**", ""]
@@ -452,7 +481,8 @@ def outline_conversation(
     for number, turn in enumerate(saved, 1):
         parameters = turn.parameters
         if (_ignores_conversation(turn, project)
-                or _tool(parameters) == TOOL_ASSISTANT_GUIDE):
+                or _tool(parameters) == TOOL_ASSISTANT_GUIDE
+                or "about_chat" in parameters):
             left_out.append(number)
             continue
         related = [item for item in parameters.get("related_turn_ids") or ()

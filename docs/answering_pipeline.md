@@ -45,6 +45,7 @@ ask(question, options)
    |
    +-- validate request, mark usage, start trace
    +-- resolve effective settings and eligible history
+   +-- question about the chat itself -> answer from the saved turns
    +-- resolve intent: shortcut, router model or configured default
    +-- settle the turn's seed; every sampled call of the turn uses it
    +-- select related turns, retrieval mode and search query
@@ -1044,7 +1045,8 @@ that was saved with the answer for the router.
   topic.
 - **Left out** are turns with a disliked message or one that is excluded from the
   memory, answers that were replaced by a regenerated one, small talk, and
-  questions about KíLín itself. `left_out` has their numbers. A turn that the user
+  questions about KíLín or [about the chat](#questions-about-the-chat) itself.
+  `left_out` has their numbers. A turn that the user
   rejected still connects its topic, and the next question becomes the title.
 - **`not_found`:** the answer says that the documents do not state it. The usual
   English wordings are recognized in the first sentence and in the saved one, for
@@ -1083,6 +1085,41 @@ for chat in overview.chats:
 - **`not_found()`** lists the questions that the documents do not answer, with their
   chats. `markdown()` writes the overview as a text to copy, without the chats that are
   kept out.
+
+### Questions about the chat
+
+"What have we discussed?", "What is still open?" and "Summarize this conversation."
+ask for what was said, not for what the documents say. `ask()` answers them from the
+[outline](#outline-of-a-conversation), before the routing: **without a model, without a
+document search, and with a last line that says so.**
+
+- **Recognized by the wording**, in English: `about_chat()` in `kilin/about_chat.py`
+  needs "we", "I" or "you" with a verb of talking or deciding, a word for the talk
+  itself ("our discussion", "this chat"), or a fixed wording. Questions about a text,
+  the authors or a measurement stay ordinary ones. So does a message that also asks
+  for something else, and one that an intent of the project type recognizes by a
+  shortcut or cue.
+- **"What have we discussed?"** lists the topics of the outline, **"What is still
+  open?"** the questions without an answer, and **"Summarize this conversation."** the
+  whole outline. An answer has at most 60 lines, the latest ones.
+- **Which chats:** "we" means the chat in which the question is asked. The other chats
+  are used if the question names them or the project, or if this chat has no questions
+  yet. The answer says which ones it shows. Chats that are kept out of the overview are
+  not among them.
+- **Answered like any other question** are those about one topic ("What did we decide
+  about the laser?"), about the decisions as a whole ("What have we decided?") and about
+  what KíLín should remember, and those that want a length or form ("in two sentences").
+
+The turn is saved with the intent `about_the_chat`, which no project type has, and with
+
+- `about_chat`: the `kind` of the question, and `where` the answer looked (`chat`,
+  `other_chats` or `project`);
+- `chat_references`: for each list item, in order, the `conversation_id`, `turn_uuid`
+  and `number` of its turn. The text itself has no dates.
+
+Such a turn is neither listed in outlines nor kept in the conversation memory, and
+regenerating it would give the same answer. The next question sees it like any other
+turn.
 
 ## Instrumentation and failure boundaries
 

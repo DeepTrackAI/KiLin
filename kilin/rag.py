@@ -206,6 +206,7 @@ from kilin.defaults import (
     require_default_nonnegative_int,
     require_default_number,
 )
+from kilin.about_chat import about_chat
 from kilin.answering import (
     MACHINE_STATE_ANSWERING,
     RouteDecision,
@@ -213,6 +214,7 @@ from kilin.answering import (
     extract_thinking,
     history_messages,
     _history_pairs,
+    _recognized_by_intent,
     route_question,
     search_text as answering_search_text,
     select_history,
@@ -226,6 +228,9 @@ from kilin.chat import (
     SYSTEM_ROLE,
     USER_ROLE,
     ChatSession,
+)
+from kilin.chat_answers import (
+    ABOUT_THE_CHAT, ChatAnswer, answer_from_chats,
 )
 from kilin.chunking import Chunk, chunk_source_units
 from kilin._citation_matching import add_missing_citations, citation_start
@@ -275,6 +280,7 @@ from kilin.project_type import (
     HISTORY_POLICY_NONE,
     Intent,
     HISTORY_POLICY_RECENT,
+    ProjectType,
     RETRIEVAL_MODE_DOCUMENT,
     RETRIEVAL_MODE_NONE,
     RETRIEVAL_MODE_REUSE,
@@ -1931,6 +1937,10 @@ class RAGSession:
         earlier turns, or skipped. An intent with a tool lets the tool write
         the answer instead of the answering model.
 
+        A question about the chat or the project itself, such as "What have
+        we discussed?", is recognized before the routing and answered from
+        the outline, without a model; see ``kilin.chat_answers``.
+
         Parameters
         ----------
         question: str
@@ -2305,7 +2315,13 @@ class RAGSession:
             # Machine state "answering": route, select history, retrieve,
             # then answer. Configuration, not the router, decides behavior.
             config = self._behavior_config()
-            historical_topic = recall_topic(question)
+            told = (
+                None if reuse_evidence or retrieval_query is not None
+                else self._answer_from_chats(question, config, turn_id)
+            )
+            historical_topic = (
+                recall_topic(question) if told is None else None
+            )
             replaced = replaced_turns(turn.parameters for turn in self.turns)
             if replaces is not None:
                 # It counts until the new answer is saved, but not here.
@@ -2375,7 +2391,7 @@ class RAGSession:
                 turn_id,
                 report_phase,
                 **route_options,
-            )
+            ) if told is None else self._route_to_chats(told, turn_id)
             # The boundary is enforced even if a custom router returns a
             # rejected turn. Router numbering remains the saved numbering.
             rejected = tuple(
@@ -2399,7 +2415,8 @@ class RAGSession:
                            else "answer disliked") for number in rejected),
                     ),
                 )
-            intent = config.intents[decision.intent]
+            intent = (config.intents[decision.intent] if told is None
+                      else ABOUT_THE_CHAT)
             if (
                 historical_topic is not None
                 and config.conversation_memory.enabled
@@ -2497,7 +2514,7 @@ class RAGSession:
                     config.recent_turns,
                     decision,
                     excluded_turn_ids=excluded_turn_ids,
-                )
+                ) if told is None else list(told.numbers)
             recent_ids = select_history(
                 len(self.turns),
                 HISTORY_POLICY_RECENT,
@@ -2519,7 +2536,8 @@ class RAGSession:
             )
 
             revision_only = (
-                intent.tool is None and historical_topic is None
+                told is None
+                and intent.tool is None and historical_topic is None
                 and is_output_revision(question)
             )
             if revision_only:
@@ -2593,6 +2611,12 @@ class RAGSession:
             }
             if intent.tool is not None:
                 routed_details["tool_name"] = intent.tool.name
+            if told is not None:
+                routed_details["message"] = told.activity
+                effective["about_chat"] = told.record()
+                effective["chat_references"] = [
+                    item.record() for item in told.references
+                ]
             report_phase(ANSWER_PHASE_ROUTED, **routed_details)
             trace.emit(
                 "retrieval.plan",
@@ -2619,7 +2643,8 @@ class RAGSession:
             live_workspace = isinstance(self.project, QAProject)
             stop_answer = (
                 "There is no earlier answer to revise."
-                if revision_only and not history_ids else None
+                if revision_only and not history_ids
+                else told.text if told is not None else None
             )
             resolution_scope = SourceScope()
             if intent.tool is None and mode in (
@@ -3768,17 +3793,22 @@ class RAGSession:
                     token_callback(remainder)
             # Only citation formatting is corrected here; never modify or
             # retry the answer when the model cites unavailable evidence.
-            answer = _numbered_citations(answer)
-            invalid = _invalid_citations(answer, evidence)
-            if invalid:
-                # The existing checkpoint records the flag in turn metadata;
-                # avoid an additional trace event on the answer path.
-                effective["invalid_citations"] = list(invalid)
-            placeholders = count_citation_placeholders(
-                strip_thinking(answer)
-            )
-            if placeholders:
-                effective["unresolved_citation_placeholders"] = placeholders
+            # What the user wrote stays as it is.
+            if told is None:
+                answer = _numbered_citations(answer)
+                invalid = _invalid_citations(answer, evidence)
+                if invalid:
+                    # The existing checkpoint records the flag in turn
+                    # metadata; avoid an additional trace event on the
+                    # answer path.
+                    effective["invalid_citations"] = list(invalid)
+                placeholders = count_citation_placeholders(
+                    strip_thinking(answer)
+                )
+                if placeholders:
+                    effective["unresolved_citation_placeholders"] = (
+                        placeholders
+                    )
 
             # The core owns this human-readable summary so all clients
             # display the generation settings from the same saved turn.
@@ -3835,7 +3865,8 @@ class RAGSession:
             )
             # A compact summary lets the router find this turn later.
             representation = turn_representation(
-                turn, len(self.turns) + 1, summary=summary
+                turn, len(self.turns) + 1,
+                summary=summary if told is None else told.summary,
             )
             if summary is not None:
                 representation["summary_model"] = self.router_model
@@ -9068,6 +9099,80 @@ class RAGSession:
 
         return self._behavior_config().system_prompt
 
+    def _answer_from_chats(
+        self: RAGSession, question: str, config: ProjectType, turn_id: str,
+    ) -> ChatAnswer | None:
+        """Answer a question about the chat or the project from saved turns.
+
+        Parameters
+        ----------
+        question: str
+            Question of the user.
+        config: ProjectType
+            Effective project type.
+        turn_id: str
+            Turn for the trace.
+
+        Returns
+        -------
+        ChatAnswer | None
+            The answer. None for any other question, if an intent of the
+            project type has a shortcut or a cue for it, and if the saved
+            turns do not tell anything about it.
+
+        """
+
+        asked = about_chat(question)
+        if asked is None or _recognized_by_intent(config, question):
+            return None
+        path = self.conversation_path
+        saved = conversation_state(read_conversation_json(
+            path.read_text(encoding="utf-8"))) if path.is_file() else {}
+        told = answer_from_chats(
+            asked, self.project.root, self.turns, config,
+            conversation_id=str(saved.get("conversation_id") or ""),
+        )
+        trace = getattr(self, "trace", NullTraceLogger())
+        trace.emit(
+            "turn.about_chat.recognized",
+            component="rag",
+            data={
+                "kind": asked.kind,
+                "where": asked.where,
+                "formatted": asked.formatted,
+                "answered": told is not None,
+                "references": len(told.references) if told else 0,
+            },
+            turn_id=turn_id,
+        )
+        return told
+
+    def _route_to_chats(
+        self: RAGSession, told: ChatAnswer, turn_id: str,
+    ) -> RouteDecision:
+        """Describe an answer from saved turns as a routing decision.
+
+        Parameters
+        ----------
+        told: ChatAnswer
+            The answer.
+        turn_id: str
+            Turn for the trace.
+
+        Returns
+        -------
+        RouteDecision
+            Its intent.
+
+        """
+
+        decision = RouteDecision(
+            ABOUT_THE_CHAT.intent_id, standalone=True,
+            shortcut=f"about_chat:{told.question.kind}",
+        )
+        self._trace_route(decision, ABOUT_THE_CHAT, 0.0, turn_id)
+        return decision
+
     def _route(
         self: RAGSession,
         question: str,
@@ -9159,7 +9264,32 @@ class RAGSession:
                     ),
                     **({"choose": choose} if choose is not None else {}),
                 )
-        intent = config.intents[decision.intent]
+        self._trace_route(
+            decision, config.intents[decision.intent],
+            perf_counter() - started, turn_id,
+        )
+        return decision
+
+    def _trace_route(
+        self: RAGSession, decision: RouteDecision, intent: Intent,
+        seconds: float, turn_id: str,
+    ) -> None:
+        """Record a routing decision.
+
+        Parameters
+        ----------
+        decision: RouteDecision
+            Chosen intent and history metadata.
+        intent: Intent
+            Settings of the intent.
+        seconds: float
+            Time that the decision took.
+        turn_id: str
+            Turn for the trace.
+
+        """
+
+        trace = getattr(self, "trace", NullTraceLogger())
         data: dict[str, object] = {
             "classification": {
                 "intent": decision.intent,
@@ -9179,7 +9309,7 @@ class RAGSession:
             "fallback": decision.fallback,
             "shortcut": decision.shortcut,
             "repeated_turn": decision.repeated_turn,
-            "duration_ms": round((perf_counter() - started) * 1000, 3),
+            "duration_ms": round(seconds * 1000, 3),
         }
         if trace.include_content:
             data["raw"] = decision.raw
@@ -9189,7 +9319,6 @@ class RAGSession:
             data=data,
             turn_id=turn_id,
         )
-        return decision
 
     def _model_sessions(self: RAGSession) -> list[ChatSession]:
         """The answer model's session and, when separate, the router's.

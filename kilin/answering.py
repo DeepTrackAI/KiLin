@@ -1024,7 +1024,7 @@ def route_question(
     unavailable = _history_exclusions(project, representations)
 
     # Obvious messages such as greetings skip the router model.
-    message = re.sub(r"[\s!?.,]+$", "", question.strip())
+    message = _shortcut_text(question)
     for intent_id, intent in project.intents.items():
         if intent_id in unavailable:
             continue
@@ -1460,6 +1460,49 @@ def _history_exclusions(
         if intent.retrieval_mode == RETRIEVAL_MODE_REUSE
         or (intent.tool is not None and tools[intent.tool.name].follows_up)
     }
+
+
+def _shortcut_text(question: str) -> str:
+    """Prepare a message for the shortcuts of the intents.
+
+    Parameters
+    ----------
+    question: str
+        Message of the user.
+
+    Returns
+    -------
+    str
+        The message without the signs at its end.
+
+    """
+
+    return re.sub(r"[\s!?.,]+$", "", question.strip())
+
+
+def _recognized_by_intent(project: ProjectType, question: str) -> bool:
+    """Tell whether a project type recognizes a message by its wording.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type with its intents.
+    question: str
+        Message of the user.
+
+    Returns
+    -------
+    bool
+        True if it matches a shortcut or a cue of an intent.
+
+    """
+
+    message = _shortcut_text(question)
+    return any(
+        any(pattern.fullmatch(message) for pattern in intent.shortcuts)
+        or any(pattern.search(question) for pattern in intent.cues)
+        for intent in project.intents.values()
+    )
 
 
 def _cued_intent(

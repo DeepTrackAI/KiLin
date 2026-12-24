@@ -1,0 +1,217 @@
+"""Answer questions about the chat and the project with their saved turns.
+
+The chats are real conversation files of a small project. The tests check what
+an answer lists, where it says that it comes from, and that every line has a
+reference to its turn.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from kilin.about_chat import about_chat
+from kilin.chat_answers import answer_from_chats
+from kilin.conversation_format import new_conversation_session
+from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
+from kilin.conversation_outline import outline_conversation
+from kilin.conversations import ConversationStore
+from kilin.project import initialize_project
+from kilin.project_behavior import effective_project_type
+from tests.kilin._conversation_support import (
+    conversation_metadata, resumable_state, saved_turn,
+)
+
+_NOT_SEARCHED = "The documents were not searched."
+
+
+def _uuid(number):
+    """Return a valid turn identity that shows its number."""
+    return f"{number:012x}40008000000000000000"
+
+
+def _turn(number, question, answer="An answer.", sentence=None, **values):
+    """Build a turn; its number in the project is its identity and day."""
+    parameters = {
+        "intent": "question_answering", "intent_history_policy": "relevant",
+        "intent_retrieval_mode": "search", "intent_tool_used": False,
+        **values}
+    if sentence is not None:
+        parameters["representation"] = {
+            "question": question, "sources": [], "summary": sentence}
+    return saved_turn(question, answer, turn_uuid=_uuid(number),
+                      timestamp=f"2026-12-{number % 28:02d}T12:00:00+00:00",
+                      parameters=parameters)
+
+
+class ChatAnswerFixture(unittest.TestCase):
+
+    def setUp(self) -> None:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = initialize_project(
+            Path(temporary.name).resolve() / "study", "literature").root
+        self.traces = self.root / "logs" / "traces"
+        self.traces.mkdir(parents=True, exist_ok=True)
+        self.laser = [
+            _turn(1, "Which lasers are there?", "488 nm and 532 nm.",
+                  "There are two lasers."),
+            _turn(2, "We use the 532 nm laser with 25 ms.", "Noted.",
+                  "We use the 532 nm laser with 25 ms.",
+                  related_turn_ids=[1]),
+            _turn(3, "At which temperature do we measure?",
+                  "The documents do not state the temperature.",
+                  "The documents do not state it."),
+            _turn(4, "How many samples are planned?", "It was",
+                  "It was", completion={"status": "incomplete"}),
+        ]
+
+    def _save(self, name, turns, *, created=1, updated=1):
+        """Write the file of one chat; its identity is its name."""
+        state = {
+            **conversation_metadata(
+                f"conversation_{name}", name,
+                created_at_utc=f"2026-12-01T{created:02d}:00:00Z",
+                updated_at_utc=f"2026-12-02T{updated:02d}:00:00Z"),
+            **resumable_state(turns)}
+        (self.traces / f"conversation_{name}.json").write_text(json.dumps({
+            "sessions": {"05_conversations": new_conversation_session(state)}
+        }), encoding="utf-8")
+
+    def _answer(self, message, name="New"):
+        """Ask in one of the saved chats, or in one that is not saved."""
+        turns, identity = [], ""
+        for info, saved in ConversationStore(self.root).saved_turns():
+            if info.name == name:
+                turns, identity = saved, info.conversation_id
+        return answer_from_chats(
+            about_chat(message), self.root, turns,
+            effective_project_type(self.root), conversation_id=identity)
+
+
+class TestLists(ChatAnswerFixture):
+
+    def test_topics_of_the_chat(self) -> None:
+        self._save("Laser", self.laser)
+        answer = self._answer("What have we discussed?", "Laser")
+        self.assertEqual(answer.text, "\n\n".join((
+            "**Topics in this chat**", "\n".join((
+                "- **Which lasers are there?** \u2192 There are two lasers. "
+                "(and 1 more question)",
+                "- **At which temperature do we measure?** \u2192 Not found "
+                "in the documents",
+                "- **How many samples are planned?** \u2192 No complete "
+                "answer")),
+            f"*This comes from the outline of this chat. {_NOT_SEARCHED}*")))
+        self.assertEqual([item.number for item in answer.references],
+                         [1, 3, 4])
+        self.assertEqual(answer.references[0].record(), {
+            "conversation_id": "conversation_Laser", "turn_uuid": _uuid(1),
+            "number": 1})
+        self.assertEqual(answer.numbers, (1, 3, 4))
+        self.assertEqual(answer.record(), {"kind": "covered", "where": "chat"})
+        self.assertEqual(answer.activity, "Reading the outline of this chat")
+
+    def test_open_questions(self) -> None:
+        self._save("Laser", self.laser)
+        answer = self._answer("What is still open?", "Laser")
+        self.assertIn("**Not answered in this chat**\n\n- At which",
+                      answer.text)
+        self.assertEqual([item.number for item in answer.references], [3, 4])
+        self._save("Fine", self.laser[:2])
+        answer = self._answer("What is still open?", "Fine")
+        self.assertIn("Every question in this chat was answered.",
+                      answer.text)
+        self.assertEqual(answer.references, ())
+
+    def test_summary_is_the_outline(self) -> None:
+        self._save("Laser", self.laser)
+        answer = self._answer("Summarize this conversation.", "Laser")
+        outline = outline_conversation(
+            self.laser, effective_project_type(self.root),
+            FeedbackStore(self.root).load())
+        self.assertIn(f"**Outline of this chat**\n\n{outline.markdown()}\n\n",
+                      answer.text)
+        # The question that the documents do not answer is listed twice.
+        self.assertEqual([item.number for item in answer.references],
+                         [1, 2, 3, 4, 3])
+        self.assertEqual(
+            sum(line.lstrip().startswith("- ")
+                for line in answer.text.splitlines()), 5)
+
+    def test_project(self) -> None:
+        self._save("Laser", self.laser)
+        self._save("Branch", [*self.laser[:2],
+                              _turn(5, "And the camera?", "New.", "New.")],
+                   created=2, updated=2)
+        self._save("Titles", [_turn(6, "Suggest a title.", "T.", "T.")],
+                   created=3, updated=3)
+        answer = self._answer("What have we discussed in this project?",
+                              "Laser")
+        self.assertTrue(answer.text.startswith(
+            "**Topics in this project**\n\n**Titles**\n\n- **Suggest a "
+            "title.** \u2192 T.\n\n**Branch** (continues *Laser* after "
+            "question 2)\n\n- **And the camera?** \u2192 New.\n\n**Laser**"
+            "\n\n- **Which"))
+        self.assertEqual(
+            [(item.conversation_id[13:], item.number)
+             for item in answer.references],
+            [("Titles", 1), ("Branch", 3), ("Laser", 1), ("Laser", 3),
+             ("Laser", 4)])
+        self.assertEqual((answer.where, answer.numbers), ("project", ()))
+        self.assertIn("*This comes from the overview of the project. ",
+                      answer.text)
+        others = self._answer("What have we discussed in the other chats?",
+                              "Laser")
+        self.assertNotIn("**Laser**", others.text)
+        self.assertIn("**Topics in the other chats**", others.text)
+        # Only chats with an open question are named.
+        still_open = self._answer("What is still open in this project?")
+        self.assertNotIn("Titles", still_open.text)
+        self.assertIn("**Laser**\n\n- At which", still_open.text)
+        RememberedStore(self.root).keep_out("conversation_Titles")
+        answer = self._answer("What have we discussed in this project?")
+        self.assertNotIn("Suggest a title.", answer.text)
+        self.assertIn("without 1 chat that you keep out of it.", answer.text)
+
+    def test_chat_without_questions_shows_the_project(self) -> None:
+        self.assertIsNone(self._answer("What have we discussed?"))
+        self._save("Laser", self.laser)
+        answer = self._answer("What have we discussed?")
+        self.assertEqual(answer.where, "project")
+        self.assertIn("*This chat has no questions yet, so this comes from "
+                      "the overview of the project. ", answer.text)
+
+    def test_long_list_ends_with_the_latest(self) -> None:
+        self._save("Old", [_turn(1, "An old question?")])
+        self._save("Long", [
+            _turn(number, f"What is known about subject {number}?")
+            for number in range(29, 99) if number % 28], updated=2)
+        chat = self._answer("What have we discussed?", "Long")
+        self.assertEqual(len(chat.references), 60)
+        self.assertIn("\n\nThis list begins with question 9.\n\n- **What "
+                      "is known about subject 37?**", chat.text)
+        project = self._answer("What have we discussed in this project?")
+        self.assertIn("1 more chat not listed here.", project.text)
+        self.assertNotIn("An old question?", project.text)
+
+    def test_what_the_outline_does_not_tell(self) -> None:
+        self._save("Laser", self.laser)
+        for message in ("Which laser did we choose?",
+                        "What have we decided so far?",
+                        "What did I ask you to remember?",
+                        "Summarize this chat in two sentences."):
+            with self.subTest(message=message):
+                self.assertIsNone(self._answer(message, "Laser"))
+
+
+if __name__ == "__main__":
+    unittest.main()
