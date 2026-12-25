@@ -130,6 +130,8 @@ def configure_environment(
         _install(plugins, {**os.environ, **variables})
     os.environ.update(variables)
     _configured = workspaces, plugins, variables
+    # From here on, a change of the code on disk is noticed.
+    kilin_source()
 
 
 def _install(plugins: tuple[Path, ...], environment: dict[str, str]) -> None:

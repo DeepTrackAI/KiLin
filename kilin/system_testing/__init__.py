@@ -26,6 +26,11 @@ Module Structure
 - ``transcripts``, ``transcript_comments``, ``source_identity``,
   ``run_bundle``: what a test suite needs to show, discuss and archive its
   runs, also imported explicitly.
+- ``suite``, ``suite_run``, ``isolation``, ``check``, ``clearing``,
+  ``transcript_review``: a whole suite, as its notebooks use it.
+- ``recipes``, ``recipe_support``, ``source_contracts``,
+  ``recorded_contracts``, ``baseline``: how references are recorded and what
+  must hold for them.
 
 Examples
 --------
