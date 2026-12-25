@@ -304,6 +304,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/suite.py`](../kilin/system_testing/suite.py) | Describe what is special to one test suite. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_suite.py) |
 | [`kilin/system_testing/recipes.py`](../kilin/system_testing/recipes.py) | Record the references of a suite with its recipes, and check them. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recipes.py) |
 | [`kilin/system_testing/check.py`](../kilin/system_testing/check.py) | Check the recipes and input files of a suite before a run. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_check.py) |
+| [`kilin/system_testing/clearing.py`](../kilin/system_testing/clearing.py) | Remove what a suite has recorded, replayed or written. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_clearing.py) |
 | [`kilin/system_testing/generation.py`](../kilin/system_testing/generation.py) | Record, validate and publish scripted reference experiments. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/batch.py`](../kilin/system_testing/batch.py) | Run managed experiments and execute independent report notebooks. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/analysis.py`](../kilin/system_testing/analysis.py) | Render saved comparison snapshots and diagnostics with verified local trace references. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -340,14 +341,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 29 |
-| System testing | 37 |
+| System testing | 38 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 299.**
+**Total production Python modules: 300.**
 
 ## Non-Python resources and UI assets
 
