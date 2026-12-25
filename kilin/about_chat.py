@@ -410,8 +410,8 @@ class ChatQuestion:
     formatted: bool
         Whether it wants a length or a form, such as "in two sentences".
     remembers: bool
-        Whether it asks what KíLín remembers about the topic, and not only
-        what was said.
+        For the kinds ``topic`` and ``remembered``: whether it asks what KíLín
+        remembers, and not only what was said or which rules it follows.
 
     """
 
@@ -715,6 +715,6 @@ def about_chat(message: str) -> ChatQuestion | None:
             first = ChatQuestion(
                 kind, where=where, topic=" ".join(words),
                 phrase=_phrase(whole, words), formatted=formatted,
-                remembers=kind == TOPIC
+                remembers=kind in (TOPIC, REMEMBERED)
                 and _REMEMBERS.search(part) is not None)
     return first

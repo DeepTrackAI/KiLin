@@ -107,6 +107,12 @@ _TITLES: Final[dict[str, str]] = {
     REMEMBERED: "Always remembered in {place}",
 }
 _ALWAYS: Final[str] = "Always remembered"
+_NOTHING: Final[str] = (
+    "You have not asked me to remember anything in {place} yet.\n\n"
+    "To do so, write it in a message, for example \u201cFrom now on, give "
+    "all lengths in micrometres.\u201d, or click **Remember this** below a "
+    "message or an answer."
+)
 _ASKED: Final[str] = "This is what you asked KíLín to remember."
 _PLACES: Final[dict[str, str]] = {
     THIS_CHAT: "this chat",
@@ -499,11 +505,18 @@ def _always_remembered(
     Returns
     -------
     ChatAnswer | None
-        The user's words. None without entries, and for a question about the
-        decisions if there are only wishes about the answers.
+        The user's words. Without any, that there are none yet if the
+        question asks what KíLín remembers, otherwise None: "Which rules do
+        you follow?" can be about something else. None also for a question
+        about the decisions if there are only wishes about the answers.
 
     """
 
+    if question.remembers and not any(entries for _, entries in groups):
+        return ChatAnswer(
+            question, question.where,
+            _NOTHING.format(place=_PLACES[question.where]),
+            "KíLín has nothing to remember yet.", (), ())
     if not any(question.kind == REMEMBERED or not is_wish(item.entry.text)
                for _, entries in groups for item in entries):
         return None

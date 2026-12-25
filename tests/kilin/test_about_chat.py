@@ -67,6 +67,19 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "What did I ask you to remember?": THIS_CHAT,
             "Which rules do you follow?": THIS_CHAT,
         })
+        # The second group can also be about something else.
+        for remembers, messages in (
+            (True, ("What did I ask you to remember?",
+                    "What do you remember?", "What is in your memory?",
+                    "What have I told you to keep in mind?")),
+            (False, ("Which rules do you follow?", "What should you avoid?",
+                     "Which instructions should you follow?")),
+        ):
+            for message in messages:
+                with self.subTest(message=message):
+                    found = about_chat(message)
+                    self.assertEqual((found.kind, found.remembers),
+                                     (REMEMBERED, remembers))
 
     def test_topic(self) -> None:
         for message, topic, phrase in (

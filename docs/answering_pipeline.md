@@ -1127,7 +1127,8 @@ documents say. `ask()` answers them with the saved turns, before the routing:
 - **"What have we decided?"** and **"What did I ask you to remember?"** list
   [what KíLín always remembers](#what-is-remembered) there, in the user's words.
   **"What do you remember about the laser?"** gives the entries about the laser, then the
-  quotes. A summary begins with the entries.
+  quotes. A summary begins with the entries. If nothing is remembered yet, the answer to
+  "What did I ask you to remember?" says so and how to do it.
 - **Which chats:** "we" means the chat in which the question is asked. Other chats are
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that
