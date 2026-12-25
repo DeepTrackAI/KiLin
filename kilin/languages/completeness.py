@@ -8,7 +8,7 @@ Key Features
 - Find names that a language lacks, and names that the code does not know.
 - Compare the forms: the named parts of a pattern, the places to fill in a
   text, the keys of a table.
-- Work for the languages of a tool or a plugin as well.
+- Work for the languages of a tool as well.
 
 Module Structure
 ----------------

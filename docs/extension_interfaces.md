@@ -311,7 +311,8 @@ Implement a distribution extension in this order:
 1. Create the package, validated settings/parser and `run()` implementation.
    Document every owned default and supported request in its README.
 2. Reuse private shared services where semantics match; do not import an
-   executable sibling tool to reuse its policy.
+   executable sibling tool to reuse its policy. Put words and texts into
+   [`languages/en.py`](languages.md).
 3. Export the descriptor as `PLUGIN` in the package initializer, then select
    the tool in an intended project-type intent. Discovery is automatic;
    registration and selection differ.

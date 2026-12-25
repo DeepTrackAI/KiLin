@@ -1,14 +1,17 @@
-"""Name types of files in English.
+"""Tell in English which files a project has.
 
 Key Features
 ------------
 - Words for a type of file in a message, and its name in the answer.
 - Questions for a list, and for files without readable text.
+- The answer: how many files there are, of which types, and in which folders.
 
 Module Structure
 ----------------
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them.
+Words in braces, such as ``{name}``, are filled in. A pair of texts is for one
+thing and for several.
 
 Examples
 --------

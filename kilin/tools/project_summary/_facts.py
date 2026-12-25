@@ -803,7 +803,7 @@ def topic_stems(text: str) -> set[str]:
     -------
     set[str]
         The first ``_STEM`` letters, in lower case, of its words of four or
-        more letters that are not in ``_PLAIN_WORDS``.
+        more letters that are not in ``PLAIN_WORDS``.
 
     """
 

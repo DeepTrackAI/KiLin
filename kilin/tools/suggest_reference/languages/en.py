@@ -1,14 +1,17 @@
-"""Recognize in English that a message asks for the paper of a thing.
+"""Recognize in English what needs a reference, and present the papers.
 
 Key Features
 ------------
 - "Which paper should I cite for BRAPH2?".
 - Words that belong to the name of a thing, and words that name nothing.
+- The answer: how many papers could be cited, and what the user has to check.
 
 Module Structure
 ----------------
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them.
+Words in braces, such as ``{name}``, are filled in. A pair of texts is for one
+thing and for several.
 
 Examples
 --------

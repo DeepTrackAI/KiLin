@@ -101,7 +101,7 @@ class TestLanguages(unittest.TestCase):
         with patch.object(languages, "DOCUMENT_LANGUAGE", "sv"):
             self.assertEqual(languages.of_documents(words), "svenska")
             self.assertEqual(languages.of_messages(words), "English")
-        # A plugin that does not have the language answers in English.
+        # A tool that does not have the language answers in English.
         with patch.object(languages, "MESSAGE_LANGUAGE", "de"):
             self.assertEqual(languages.of_messages(words), "English")
     def test_counted(self) -> None:

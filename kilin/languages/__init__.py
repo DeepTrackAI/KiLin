@@ -11,7 +11,7 @@ Key Features
 - Messages and documents each have their own language, because a user can ask
   in one language about papers in another one.
 - A file of a language has only words, patterns and texts, and no logic.
-- A tool or a plugin has its own words in its own folder, in the same form.
+- A tool has its own words in its own folder, in the same form.
 - One function writes how many there are of something.
 
 Module Structure

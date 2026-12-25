@@ -277,7 +277,7 @@ def _position_scope(
     Parameters
     ----------
     match: re.Match[str]
-        The position in the question (``_POSITION``).
+        The position in the question (``POSITION``).
     question: str
         The question, file names removed.
     document: Document

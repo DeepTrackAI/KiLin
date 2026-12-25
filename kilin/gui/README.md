@@ -823,7 +823,7 @@ in a message should come first, but a model does not always do that: with "Never
 lists", a request for a list can be answered without one. Then remove the entry. Below an
 answer that uses something you decided, KíLín shows your own words, so that you can tell
 them from what the documents say. Up to 40 entries hold in a chat. The sentences are
-recognized in English; for other languages use the icon.
+recognized in [English](../../docs/languages.md); for other languages use the icon.
 The [core](../../docs/answering_pipeline.md#what-is-remembered) tells more.
 
 Questions about the chat, such as *"Which laser did we choose?"*, *"What is still

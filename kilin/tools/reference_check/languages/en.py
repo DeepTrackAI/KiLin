@@ -1,4 +1,4 @@
-"""Recognize in English what a reference is cited for.
+"""Recognize in English what a reference is cited for, and report it.
 
 Key Features
 ------------
@@ -6,11 +6,14 @@ Key Features
 - Citations that are written out: "see Refs. 4-6".
 - The words that a reference is cited for, and sentences that only attribute.
 - Lists of other papers on the cover sheet of a publisher.
+- The answer and the report: the overview, titles, problems and claims.
 
 Module Structure
 ----------------
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them.
+Words in braces, such as ``{name}``, are filled in. A pair of texts is for one
+thing and for several.
 
 Examples
 --------

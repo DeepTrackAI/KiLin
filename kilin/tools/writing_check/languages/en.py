@@ -1,4 +1,4 @@
-"""Recognize in English what to check in a text, and what a text says.
+"""Recognize in English what to check in a text, and report it.
 
 Key Features
 ------------
@@ -6,11 +6,14 @@ Key Features
 - A request to rewrite a sentence that an earlier check listed.
 - Headings, captions and front matter of a paper.
 - Words that a suggestion may not change: negations, hedges and claims.
+- The answer and the report: the parts of a document, reasons, notes, titles.
 
 Module Structure
 ----------------
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them.
+Words in braces, such as ``{name}``, are filled in. A pair of texts is for one
+thing and for several.
 
 Examples
 --------

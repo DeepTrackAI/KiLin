@@ -1110,12 +1110,12 @@ open?" and "Summarize this conversation." ask for what was said, not for what th
 documents say. `ask()` answers them with the saved turns, before the routing:
 **without a model, without a document search, and with a last line that says so.**
 
-- **Recognized by the wording**, in English: `about_chat()` in `kilin/about_chat.py`
-  needs "we", "I" or "you" with a verb of talking or deciding, a word for the talk
-  itself ("our discussion", "this chat"), or a fixed wording. Questions about a text,
-  the authors or a measurement stay ordinary ones. So does a message that also asks
-  for something else, and one that an intent of the project type recognizes by a
-  shortcut or cue.
+- **Recognized by the wording**, in [English](languages.md): `about_chat()` in
+  `kilin/about_chat.py` needs "we", "I" or "you" with a verb of talking or deciding, a
+  word for the talk itself ("our discussion", "this chat"), or a fixed wording.
+  Questions about a text, the authors or a measurement stay ordinary ones. So does a
+  message that also asks for something else, and one that an intent of the project type
+  recognizes by a shortcut or cue.
 - **A topic:** the turns in which it came up are quoted, at most six, oldest first. The
   user's words come first and in full (from 600 characters on, their beginning and the
   part about the topic), then the sentence that KíLín saved with its answer.
@@ -1160,13 +1160,14 @@ any other turn ("And why?").
 and "In this project, a pass means three calls." are meant for more than one answer.
 KíLín keeps such sentences, word for word, for the chat or the project.
 
-- **Recognized by the wording**, in English: `to_remember()` in `kilin/to_remember.py`
-  finds sentences with "remember", "from now on", "always" or "never" at their beginning,
-  "in this chat" or "in this project" with a statement or a wish, "we decided", and wishes
-  about all answers ("Keep every answer below 40 words."). A statement alone ("We use the
-  532 nm laser.") is not enough. Questions, requests, words in quotation marks and
-  messages of more than 500 characters are left alone, and so is a message that an intent
-  of the project type recognizes by a shortcut or cue.
+- **Recognized by the wording**, in [English](languages.md): `to_remember()` in
+  `kilin/to_remember.py` finds sentences with "remember", "from now on", "always" or
+  "never" at their beginning, "in this chat" or "in this project" with a statement or a
+  wish, "we decided", and wishes about all answers ("Keep every answer below 40
+  words."). A statement alone ("We use the 532 nm laser.") is not enough. Questions,
+  requests, words in quotation marks and messages of more than 500 characters are left
+  alone, and so is a message that an intent of the project type recognizes by a shortcut
+  or cue.
 - **The message asks for nothing else:** `ask()` answers with a fixed text, such as "I'll
   remember this for this chat: “…”". No model is called and nothing is searched. The turn
   has the intent `remembering`, which no project type has.
@@ -1214,9 +1215,9 @@ entry applies at once, also to the message that contains it.
 
 Reports and rewritten lines say what a document says, so what the user settled must not
 stand there. `is_wish()` in `kilin/to_remember.py` tells wishes ("Always answer in
-German.") from the rest by their wording, in English. The list is never in calls that
-find something: routing, reading notes, checks, saved sentences and titles. **Without
-entries every prompt is exactly the one from before.**
+German.") from the rest by their wording, in [English](languages.md). The list is never
+in calls that find something: routing, reading notes, checks, saved sentences and
+titles. **Without entries every prompt is exactly the one from before.**
 
 A direct answer has the list in both places because it follows it much better then. In a
 test with invented projects, 102 direct questions at Lagom, Thorough and Deep followed the

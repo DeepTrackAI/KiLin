@@ -1,4 +1,4 @@
-"""Compare in English what a report and its documents say.
+"""Compare in English a report with its documents, and complete it.
 
 Key Features
 ------------
@@ -6,11 +6,14 @@ Key Features
 - Negations: an action that a document says it did not do.
 - Numbers with their units, written in different ways.
 - Words that turn a statement around, and sentences about agreement.
+- The parts of the report that need no model: counts, lists, coverage.
 
 Module Structure
 ----------------
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them.
+Words in braces, such as ``{name}``, are filled in. A pair of texts is for one
+thing and for several.
 
 Examples
 --------

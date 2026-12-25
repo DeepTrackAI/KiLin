@@ -1,15 +1,19 @@
-"""Recognize in English which paper and which report a message means.
+"""Choose a paper and a template in English, and present the report.
 
 Key Features
 ------------
 - The user's own paper, in contrast to one that was read.
 - Words around the name of a template.
 - The year and the authors of a paper on its first page.
+- What is missing in a request, and which templates there are.
+- The texts around a report: where it is saved, and what it lacks.
 
 Module Structure
 ----------------
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them.
+Words in braces, such as ``{name}``, are filled in. A pair of texts is for one
+thing and for several.
 
 Examples
 --------

@@ -1,13 +1,17 @@
-"""Recognize in English that a message asks for passages.
+"""Recognize in English a search for passages, and answer it.
 
 Key Features
 ------------
 - "All sentences that mention ...", in front of the topic.
+- The answer: how many sentences there are, how they were found, and what was
+  not read.
 
 Module Structure
 ----------------
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them.
+Words in braces, such as ``{name}``, are filled in. A pair of texts is for one
+thing and for several.
 
 Examples
 --------
