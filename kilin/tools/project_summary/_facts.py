@@ -67,6 +67,8 @@ import unicodedata
 
 from kilin._citation_matching import _DIVIDED, _sentences
 
+from .languages import DOCUMENTS as _PAPER
+
 __all__ = [
     "SourcePassage", "confirm", "plain_text", "source_passage", "topic_stems",
 ]
@@ -85,19 +87,6 @@ _TOPIC_WORD: Final[re.Pattern[str]] = re.compile(
     r"[^\W\d_]+(?:-[^\W\d_]+)*"
 )
 _STEM: Final[int] = 5
-# What a stem can have after a shorter word: "aims", "aimed" and "aiming" for
-# "aim", "sizes" for "size", but not "maintenance" for "main".
-_INFLECTIONS: Final[frozenset[str]] = frozenset({
-    "s", "es", "e", "ed", "i", "in",
-})
-_PLAIN_WORDS: Final[frozenset[str]] = frozenset({
-    "about", "across", "also", "along", "among", "based", "both", "each",
-    "from", "have", "into", "more", "most", "other", "such", "than",
-    "that", "their", "them", "these", "they", "this", "those", "through",
-    "using", "used", "when", "where", "which", "while", "with", "within",
-    "document", "documents", "paper", "papers", "study", "studies",
-    "focus", "focuses", "main", "different", "differences", "several",
-})
 # Signs and exponents are part of a number: -5%, +5%, and 5e-3 differ.
 _NUMBER_TEXT: Final[str] = (
     r"[+\-\u2212\u00b1\u2213]?(?:\d+(?:[.,]\d+)*|\.\d+)"
@@ -116,40 +105,12 @@ _QUANTITY: Final[re.Pattern[str]] = re.compile(
     rf"(?<!\w)({_NUMBER_TEXT})\s+([a-z][a-z0-9-]*)",
     re.IGNORECASE,
 )
-_UNIT_IGNORED: Final[frozenset[str]] = frozenset({
-    "a", "an", "and", "as", "at", "by", "for", "from", "in", "into",
-    "is", "of", "on", "or", "the", "to", "was", "were", "with",
-})
-# In a summary, these words after a number are no unit either.
-_NO_UNIT: Final[frozenset[str]] = _UNIT_IGNORED | _PLAIN_WORDS | {
-    "after", "are", "before", "between", "but", "compared", "during", "had",
-    "has", "per", "respectively", "then", "under", "versus", "vs", "without",
-}
 # Values with the words that follow: "1.8 micrometers", "240 image frames",
 # "3.6 and 1.8 micrometers".
 _VALUES: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![\w.])({_NUMBER_TEXT}(?:(?:,\s+(?:(?:and|or)\s+)?"
-    rf"|\s+(?:and|or|to)\s+|\s?[\u2013-]\s?){_NUMBER_TEXT})*)"
+    rf"(?<![\w.])({_NUMBER_TEXT}(?:(?:,\s+(?:(?:{_PAPER.AND_OR})\s+)?"
+    rf"|\s+(?:{_PAPER.AND_OR_TO})\s+|\s?[\u2013-]\s?){_NUMBER_TEXT})*)"
     r"((?:\s+\u00b0?[^\W\d_][\w-]*){1,3})"
-)
-# After a number, these change it like a unit does.
-_SCALES: Final[frozenset[str]] = frozenset({
-    "hundred", "thousand", "million", "billion", "trillion",
-})
-# Numbers in words, but not in "two-dimensional".
-_COUNTS: Final[dict[str, str]] = {
-    word: str(number) for number, word in enumerate(
-        "two three four five six seven eight nine ten eleven twelve".split(), 2
-    )
-}
-_COUNT: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:{'|'.join(_COUNTS)})\b(?!-)", re.IGNORECASE
-)
-_PERCENT: Final[re.Pattern[str]] = re.compile(
-    r"(?<=\d)\s*(?:percent|per cent)\b", re.IGNORECASE
-)
-_ORDINAL: Final[re.Pattern[str]] = re.compile(
-    r"\b(\d+)(?:st|nd|rd|th)\b", re.IGNORECASE
 )
 # The number of "GPT-4" or "cm-1" is part of the word.
 _IN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<=[^\W\d_])-(?=\d)")
@@ -158,42 +119,13 @@ _WORD: Final[re.Pattern[str]] = re.compile(
     r"[^\W_](?:[\w.+#-]*[^\W_])?"
 )
 _SENTENCE_STARTS: Final[str] = ".!?:;"
-# The text of PDFs has "29oC" for 29 degrees Celsius, and often "785nm".
-_TEMPERATURE: Final[re.Pattern[str]] = re.compile(
-    r"(?<=\d)\s*(?:(?:[\u00b0\u25e6]\s*|o)([CF])"
-    r"|degrees?\s+([CcFf])(?:elsius|ahrenheit)?)\b"
-)
 _ATTACHED_UNIT: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w.])(\d+(?:\.\d+)?)"
     r"(?=(?:[n\u03bcmck]?[msgLlWVAJ]|[kMG]?Hz|min|h)\b)"
 )
-# Units by name. The first letters of prefix and name give the symbol.
-_UNIT_NAME: Final[re.Pattern[str]] = re.compile(
-    r"(nano|micro|milli|centi|kilo)?"
-    r"(met(?:er|re)|sec(?:ond)?|min(?:ute)?|hour|day|week|month|year|gram|"
-    r"lit(?:er|re)|watt|volt|ampere|joule|hertz)s?", re.IGNORECASE
-)
-_UNIT_SYMBOLS: Final[dict[str, str]] = {
-    "nano": "n", "micro": "\u03bc", "milli": "m", "centi": "c", "kilo": "k",
-    "met": "m", "sec": "s", "min": "min", "hou": "h", "day": "d",
-    "wee": "wk", "mon": "mo", "yea": "yr", "gra": "g", "lit": "L",
-    "wat": "W", "vol": "V", "amp": "A", "jou": "J", "her": "Hz",
-}
-_CLAUSE: Final[re.Pattern[str]] = re.compile(
-    r"[,;:()]\s|\s(?:and|but|demonstrating|highlighting|indicating|showing|"
-    r"suggesting|that|thereby|thus|which|while|whereas)\s", re.IGNORECASE
-)
-# Words that can turn a statement around, by group, or any topic word. "No." is
-# an abbreviation.
+# One of them, or any topic word.
 _TURN: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:(?P<no>no(?!\.)|not|\w+n['\u2019]t|never|neither|nor|none|"
-    r"cannot|without|lack(?:s|ed|ing)?|absen(?:t|ce))"
-    r"|(?P<up>increas\w*|higher|greater|larger|rise|rising|elevat\w*)"
-    r"|(?P<down>decreas\w*|reduc\w*|lower\w*|smaller|fewer|declin\w*)"
-    r"|(?P<for>support\w*|confirm\w*|agree\w*|consistent)"
-    r"|(?P<against>contradict\w*|refut\w*|disagree\w*|inconsistent|reject\w*)"
-    r")\b|" + _TOPIC_WORD.pattern, re.IGNORECASE,
-)
+    rf"{_PAPER.TURNS}|{_TOPIC_WORD.pattern}", re.IGNORECASE)
 _OPPOSITE: Final[dict[str, str]] = {
     "up": "down", "down": "up", "for": "against", "against": "for",
 }
@@ -206,11 +138,6 @@ _ELLIPSIS: Final[re.Pattern[str]] = re.compile(r"\.{3}|\u2026")
 # Where the ending of a sentence can be left out, unless it restricts what
 # stands before it.
 _PART_END: Final[re.Pattern[str]] = re.compile(r"[,;](?=\s)")
-_RESTRICTION: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:although|but|cannot|despite|except|however|if|never|no|nor|not|"
-    r"only|though|unless|until|when|where|whereas|while|without|yet)\b|n't",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +288,7 @@ def _supported_beginning(
 
     ends = [match.start() for match in _PART_END.finditer(sentence)]
     for end in (len(sentence), *reversed(ends)):
-        if _RESTRICTION.search(sentence, end):
+        if _PAPER.RESTRICTION.search(sentence, end):
             break
         source = _source_of(sentence[:end], passages, ignored)
         if source is not None:
@@ -407,9 +334,9 @@ def _source_of(
         {
             stem for stem in topic_stems(part) - ignored
             if not any(stem.startswith(word) and stem[len(word):]
-                       in _INFLECTIONS for word in ignored)
+                       in _PAPER.INFLECTIONS for word in ignored)
         }
-        for part in (text, *_CLAUSE.split(text))
+        for part in (text, *_PAPER.CLAUSE.split(text))
     )
     facts = _facts(text)
     numbers = sum(len(fact) == 1 for fact in facts)
@@ -489,10 +416,10 @@ def _facts(text: str) -> set[tuple[str, ...]]:
     text = _IN_WORD.sub("_", text)
     return {
         (_number(value),) for value in
-        (*_FACT_NUMBER.findall(text), *_ORDINAL.findall(text))
+        (*_FACT_NUMBER.findall(text), *_PAPER.ORDINAL.findall(text))
     } | {
         ("", _unit(match[0])) for match in _WORD.finditer(text)
-        if _UNIT_NAME.fullmatch(match[0])
+        if _PAPER.UNIT_NAME.fullmatch(match[0])
     } | _comparisons(text)
 
 
@@ -515,7 +442,7 @@ def _quantities(text: str) -> Iterator[tuple[str, tuple[str, ...]]]:
 
     for listed, after in _VALUES.findall(_IN_WORD.sub("_", text)):
         things = tuple(map(_unit, takewhile(
-            lambda word: word.casefold() not in _NO_UNIT, after.split()
+            lambda word: word.casefold() not in _PAPER.NO_UNIT, after.split()
         )))
         for value in _FACT_NUMBER.findall(listed):
             if things and not value.endswith("%"):
@@ -547,7 +474,7 @@ def _has_quantity(
 
     """
 
-    if len(things[0]) < 4 or things[0] in _SCALES:
+    if len(things[0]) < 4 or things[0] in _PAPER.SCALES:
         things = things[:1]
     if any((number, thing) in passage.facts for thing in things):
         return True
@@ -572,7 +499,8 @@ def _digits(text: str) -> str:
 
     """
 
-    return _COUNT.sub(lambda match: _COUNTS[match[0].casefold()], text)
+    return _PAPER.COUNT.sub(
+        lambda match: _PAPER.COUNTS[match[0].casefold()], text)
 
 
 def _same_spelling(text: str) -> str:
@@ -592,11 +520,11 @@ def _same_spelling(text: str) -> str:
     """
 
     text = _DIVIDED.sub(r"\1\2", unicodedata.normalize("NFKC", text))
-    text = _TEMPERATURE.sub(
+    text = _PAPER.TEMPERATURE.sub(
         lambda match: f" \u00b0{(match[1] or match[2]).upper()}",
         text.replace("\u2212", "-"),
     )
-    return _ATTACHED_UNIT.sub(r"\1 ", _PERCENT.sub("%", text))
+    return _ATTACHED_UNIT.sub(r"\1 ", _PAPER.PERCENT.sub("%", text))
 
 
 def _unit(word: str) -> str:
@@ -616,11 +544,11 @@ def _unit(word: str) -> str:
 
     """
 
-    match = _UNIT_NAME.fullmatch(word)
+    match = _PAPER.UNIT_NAME.fullmatch(word)
     if match is not None:
         prefix, name = match.groups("")
-        word = (_UNIT_SYMBOLS.get(prefix.casefold(), "")
-                + _UNIT_SYMBOLS[name[:3].casefold()])
+        word = (_PAPER.UNIT_WORDS.get(prefix.casefold(), "")
+                + _PAPER.UNIT_WORDS[name[:3].casefold()])
     if len(word) > 3:
         word = word.removesuffix("s")
     return (word[0] if len(word) < 4 else word[0].casefold()
@@ -661,7 +589,7 @@ def _turns(
             if kind is not None:
                 found.append((kind, len(words)))
             # "not separately estimated" denies the estimate.
-            if kind != "no" and not match[0].endswith("ly"):
+            if kind != "no" and not match[0].endswith(_PAPER.ADVERB_END):
                 words.extend(topic_stems(match[0]))
         negated = {place for kind, place in found if kind == "no"}
         for place, word in enumerate(words):
@@ -791,7 +719,7 @@ def _names(text: str) -> Iterator[str]:
         word = match[0]
         before = text[:match.start()].rstrip(" \"'\u201c\u2018(*_[\u00b0")
         counted = _FACT_NUMBER.fullmatch((before.split() or [""])[-1])
-        if _ORDINAL.fullmatch(word) or counted and word[0].isalpha():
+        if _PAPER.ORDINAL.fullmatch(word) or counted and word[0].isalpha():
             continue
         if (
             any(char.isupper() for char in word[1:])
@@ -883,7 +811,7 @@ def topic_stems(text: str) -> set[str]:
         normalized[:_STEM]
         for word in _TOPIC_WORD.findall(text)
         if (normalized := word.casefold().replace("-", ""))
-        not in _PLAIN_WORDS and len(normalized) >= 4
+        not in _PAPER.PLAIN_WORDS and len(normalized) >= 4
     }
 
 

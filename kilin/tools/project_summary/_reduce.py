@@ -88,7 +88,6 @@ from ._documents import ProjectDocument
 from ._facts import (
     _FACT_NUMBER,
     _QUANTITY,
-    _UNIT_IGNORED,
     _comparisons,
     _number,
     topic_stems,
@@ -99,6 +98,7 @@ from ._mapping import (
     CHECK_YES,
     DocumentNotes,
 )
+from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
     "chosen_numbers",
@@ -160,24 +160,6 @@ _DOCUMENT_NAMES = re.compile(
     r"\[?\d+\]?)*)",
     re.IGNORECASE,
 )
-# Where the clause a citation supports starts, inside its phrase.
-_CLAUSE = re.compile(
-    r"[,;:(—–]|\s-\s|\b(?:such\s+as|including|like|e\.g\.)\s",
-    re.IGNORECASE,
-)
-# Sentences saying documents agree or disagree, which need two documents
-# in each citation.
-_AGREEMENT = re.compile(
-    r"\b(?:agree\w*|disagree\w*|concur\w*|consensus|conflict\w*|"
-    r"contradict\w*)\b",
-    re.IGNORECASE,
-)
-# Words a cut headline must not end with.
-_DANGLING = re.compile(
-    r"\s+(?:and|or|of|in|on|for|with|to|the|a|an|by|from|through|via|"
-    r"as|at)\s*$",
-    re.IGNORECASE,
-)
 # A cited phrase is checked when it has this many distinctive words; it
 # is flagged when another document shares this many of them.
 _SUPPORT_WORDS_MIN: Final[int] = 2
@@ -185,30 +167,6 @@ _NUMBERS = re.compile(r"\d+")
 # Break assertions at paragraph, list-item, sentence and semicolon boundaries.
 _STATEMENT_END = re.compile(r"(?<=[.!?])\s+(?=\S)|;\s*(?=\S)")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)")
-# Periods in common scientific abbreviations are not sentence boundaries.
-_ABBREVIATION = re.compile(
-    r"\b(?:e\.g|i\.e|et\s+al|vs|fig|dr|prof|etc)\.",
-    re.IGNORECASE,
-)
-# A grouped citation can attribute distinct list items to distinct papers.
-# Commas inside numerical literals are not list boundaries.
-_SHARED_SEPARATOR = re.compile(
-    r",\s+(?:(?:and|but|while|whereas)\s+)?"
-    r"|\s+(?:and|but|while|whereas)\s+",
-    re.IGNORECASE,
-)
-# Reporting verbs do not describe the scientific content of a claim.
-# Predicate words such as "cure" and "guarantee" are deliberately kept.
-_REPORTING_STEMS: Final[frozenset[str]] = frozenset({
-    "cover", "descr", "discu", "demon", "exami", "highl", "indic",
-    "liste", "prese", "repor", "show", "summa",
-})
-# Short labels are lost during word stemming, but distinguish studies
-# with different measurements in a shared citation ("Study A" vs "B").
-_STUDY_LABEL = re.compile(
-    r"\b(?i:Study|Paper|Source|Trial|Experiment|Cohort|Dataset|Group)"
-    r"\s+[A-Z]\b"
-)
 # Unclear documents named in a per-document section's count line.
 _UNCLEAR_NAMED: Final[int] = 10
 
@@ -671,7 +629,7 @@ def _statements(content: str) -> list[str]:
             current.append(line)
     result: list[str] = []
     for paragraph in paragraphs:
-        guarded = _ABBREVIATION.sub(
+        guarded = _PAPER.ABBREVIATION.sub(
             lambda match: match.group(0).replace(".", "\x00"), paragraph
         )
         result.extend(
@@ -814,7 +772,7 @@ def _shared_parts(phrase: str) -> list[str]:
 
     parts = [
         part.strip(" ,;:")
-        for part in _SHARED_SEPARATOR.split(phrase)
+        for part in _PAPER.SHARED_SEPARATOR.split(phrase)
         if part.strip(" ,;:")
     ]
     if len(parts) > 1 and all(_substantive(part) for part in parts):
@@ -845,7 +803,7 @@ def _source_supports_part(
 
     """
 
-    required = topic_stems(part) - _REPORTING_STEMS
+    required = topic_stems(part) - _PAPER.REPORTING_STEMS
     values = {_number(value) for value in _FACT_NUMBER.findall(part)}
     if not required and not values:
         return False
@@ -856,7 +814,7 @@ def _source_supports_part(
             rf"\b(?i:{re.escape(label[:-1])}){label[-1]}\b",
             source,
         ) is None
-        for label in _STUDY_LABEL.findall(part)
+        for label in _PAPER.STUDY_LABEL.findall(part)
     ):
         return False
     if not values:
@@ -869,7 +827,7 @@ def _source_supports_part(
     quantities = {
         (_number(value), unit.casefold())
         for value, unit in _QUANTITY.findall(part)
-        if unit.casefold() not in _UNIT_IGNORED
+        if unit.casefold() not in _PAPER.UNIT_IGNORED
     }
     found = {
         (_number(value), unit.casefold())
@@ -979,7 +937,7 @@ def support_problem(
                         f"“{shown}”. Check original source passages."
                     )
                 continue
-            clause = _CLAUSE.split(phrase)[-1]
+            clause = _PAPER.CITED_CLAUSE.split(phrase)[-1]
             threshold = 1 if strict else _SUPPORT_WORDS_MIN
             if len(topic_stems(clause) - common) >= threshold:
                 phrase = clause
@@ -1095,7 +1053,7 @@ def numeric_support_problem(
                             "passages. Check or remove the claim."
                         )
                 for value, unit in _QUANTITY.findall(clause):
-                    if unit.casefold() in _UNIT_IGNORED:
+                    if unit.casefold() in _PAPER.UNIT_IGNORED:
                         continue
                     normalized = (_number(value), unit.casefold())
                     if normalized not in source_quantities.get(number, set()):
@@ -1131,7 +1089,7 @@ def agreement_problem(
     """
 
     for sentence in re.split(r"(?<=[.!?])\s+", content):
-        if not _AGREEMENT.search(sentence):
+        if not _PAPER.AGREEMENT.search(sentence):
             continue
         for match in _BRACKETS.finditer(sentence):
             cited = re.findall(r"\d+", match.group(1))
@@ -1235,7 +1193,7 @@ def fitted_headline(text: str, limit: int) -> str:
     if not cut:
         return text
     while True:
-        shorter = _DANGLING.sub("", cut)
+        shorter = _PAPER.DANGLING.sub("", cut)
         if shorter == cut:
             break
         cut = shorter

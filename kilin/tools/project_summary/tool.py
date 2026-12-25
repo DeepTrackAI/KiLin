@@ -166,6 +166,7 @@ from ._reduce import (
     physical_marker,
     section_prompt,
 )
+from .languages import MESSAGES as _WORDS
 from kilin.workspace_resources import (
     WorkspaceResource,
     template_resource,
@@ -188,11 +189,6 @@ __all__ = [
 # Project templates shipped with KíLín.
 SHIPPED_TEMPLATES_DIR: Final[Path] = Path(__file__).parent / "templates"
 _TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
-_WRITE_WORDS: Final[str] = (
-    r"\b(?:write|prepare|make|generate|create|produce|draft|fill(?:\s+in)?|"
-    r"do|give\s+me|build)\b[^\n]{0,60}?"
-)
-_FOR_WORDS: Final[str] = r"\s+(?:of|for|on|from|about|across)\b"
 _ROUTED_DESCRIPTION: Final[int] = 120
 # Characters of a document's other notes standing in for a missing note in
 # a section covering all documents.
@@ -485,7 +481,7 @@ def routing(
     return report_routing(
         project_templates(templates_folder(root, TOOL_PROJECT_SUMMARY)),
         claimed,
-        write_words=_WRITE_WORDS, for_words=_FOR_WORDS,
+        write_words=_WORDS.WRITE_WORDS, for_words=_WORDS.FOR_WORDS,
         description_prefix="Project report templates in this project",
         description_limit=_ROUTED_DESCRIPTION,
     )

@@ -268,6 +268,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/project_summary/_mapping.py`](../kilin/tools/project_summary/_mapping.py) | Take one document's notes for a project report, and check them. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_reduce.py`](../kilin/tools/project_summary/_reduce.py) | Write a project report from every document's notes and checks. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/tool.py`](../kilin/tools/project_summary/tool.py) | Tool ``project_summary``: one report on all the documents of a project. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/project_summary/languages/__init__.py`](../kilin/tools/project_summary/languages/__init__.py) | Give the project summary its words in the chosen language. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/project_summary/languages/en.py`](../kilin/tools/project_summary/languages/en.py) | Compare in English what a report and its documents say. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/reference_check/__init__.py`](../kilin/tools/reference_check/__init__.py) | Expose the registered ``reference_check`` tool. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/reference_check/_citations.py`](../kilin/tools/reference_check/_citations.py) | Find a paper's numbered in-text citations and their citing sentences. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/reference_check/_configuration.py`](../kilin/tools/reference_check/_configuration.py) | Validate the defaults owned by the reference_check tool. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -368,7 +370,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 15 |
 | Languages | 16 |
 | Model management | 21 |
-| Per-tool README | 74 |
+| Per-tool README | 76 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
 | Project-type schema | 1 |
@@ -382,7 +384,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 333.**
+**Total production Python modules: 335.**
 
 ## Non-Python resources and UI assets
 

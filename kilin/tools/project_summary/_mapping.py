@@ -72,6 +72,7 @@ from kilin.tools._shared.report_templates import (
 )
 from ._documents import ProjectDocument
 from ._facts import confirm, plain_text, source_passage, topic_stems
+from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
     "CHECK_NO",
@@ -103,26 +104,6 @@ _UNCONFIRMED: Final[str] = "*not confirmed*"
 _NONE = re.compile(r"^(?:none|n/?a|-|—|not (?:reported|stated|mentioned))\.?$",
                    re.IGNORECASE)
 _LETTERS: Final[str] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-# Matching a topic word near "not" is not evidence that the topic was
-# negated. Only accept a simple, directly negated template action.
-_EQUIVOCAL_NEGATION = re.compile(
-    r"\bnot\s+(?:only|just|merely|solely|exclusively|necessarily|"
-    r"always|all|every|each|both|without|unlike|uncommon|"
-    r"fail(?:ed)?|avoid(?:ed)?|forget|neglect)\b|"
-    r"\bno\s+(?:less|more)\s+than\b",
-    re.IGNORECASE,
-)
-# Restrictions on *how, when, or which* activity occurred do not establish
-# absence of the activity itself ("not trained on labeled data").
-_RESTRICTED_NEGATIVE = re.compile(
-    r"\b(?:on|with|for|using|from|in|during|before|after|while|when|"
-    r"if|unless|except|under|within|that|which|whose|as|by)\b",
-    re.IGNORECASE,
-)
-_TOPIC_IGNORED: Final[frozenset[str]] = frozenset({
-    "this", "that", "with", "from", "into", "when", "where",
-    "document", "documents", "does", "have", "used", "uses",
-})
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,12 +445,11 @@ def _action_forms(condition: str) -> set[str]:
 
     """
 
-    match = re.search(r"\bdocuments?\s+([a-z]+)\b", condition,
-                      flags=re.IGNORECASE)
+    match = _PAPER.CONDITION_VERB.search(condition)
     if match is None:
         return set()
     verb = match.group(1).casefold()
-    if verb in {"is", "are", "was", "were", "has", "have", "does"}:
+    if verb in _PAPER.NO_ACTIONS:
         return set()
     base = (verb[:-3] + "y" if verb.endswith("ies") else
             verb[:-1] if verb.endswith("s") else verb)
@@ -499,7 +479,7 @@ def _action_topics(text: str, forms: set[str]) -> set[str]:
 
     return {
         word[:5] for word in re.findall(r"[a-z]{4,}", plain_text(text))
-        if word not in _TOPIC_IGNORED and word not in forms
+        if word not in _PAPER.TOPIC_IGNORED and word not in forms
     }
 
 
@@ -528,7 +508,7 @@ def _speaks_of(quote: str, condition: str) -> bool:
     if not _action_topics(quote, forms) & _action_topics(condition, forms):
         return False
     words = set(plain_text(quote).split())
-    return bool(words & forms) or bool(_EQUIVOCAL_NEGATION.search(quote))
+    return bool(words & forms) or bool(_PAPER.EQUIVOCAL_NEGATION.search(quote))
 
 
 def _explicit_negative(quote: str, condition: str) -> bool:
@@ -557,8 +537,7 @@ def _explicit_negative(quote: str, condition: str) -> bool:
     """
 
     # A single "not" cannot disprove a disjunction of different actions.
-    if re.search(r"\b(?:or|and|either|neither)\b|[,;]", condition,
-                 flags=re.IGNORECASE):
+    if _PAPER.SEVERAL_ACTIONS.search(condition):
         return False
     forms = _action_forms(condition)
     if not forms:
@@ -567,40 +546,26 @@ def _explicit_negative(quote: str, condition: str) -> bool:
     action = r"(?:" + "|".join(re.escape(word) for word in sorted(forms))
     action += r")"
     negative = re.compile(
-        rf"\b(?:(?:did|do|does|have|has|had)\s+not|"
-        rf"(?:didn|don|doesn|haven|hasn|hadn)['’]?t)"
-        rf"\s+{action}\b|"
-        rf"\b(?:we|the study|the authors|the researchers|the team)"
-        rf"\s+never\s+{action}\b|"
-        rf"\b{action}\s+no\s+|"
-        rf"\bno\s+(?:[\w-]+\s+){{1,8}}"
-        rf"(?:was|were)\s+{re.escape(past)}\b",
+        _PAPER.NEGATED_ACTION.replace("{action}", action).replace(
+            "{past}", re.escape(past)),
         re.IGNORECASE,
     )
 
     required = _action_topics(condition, forms)
     if not required:
         return False
-    clauses = re.split(
-        r"[,;.!?]|\b(?:and|but|however|although|whereas|though)\b",
-        quote,
-        flags=re.IGNORECASE,
-    )
+    clauses = _PAPER.CLAUSES.split(quote)
     justified = False
     for clause in clauses:
         candidate = negative.search(clause)
         if candidate:
-            if (_EQUIVOCAL_NEGATION.search(clause)
-                    or _RESTRICTED_NEGATIVE.search(clause)):
+            if (_PAPER.EQUIVOCAL_NEGATION.search(clause)
+                    or _PAPER.RESTRICTED_NEGATIVE.search(clause)):
                 continue
             # Negating only a specified model or a subset does not
             # establish the absence of *any* matching activity.
             remainder = clause[candidate.end():].strip()
-            if re.match(
-                r"(?:the|this|that|these|those|all|every|each|both|"
-                r"some|several|many|most|one|only)\b", remainder,
-                flags=re.IGNORECASE,
-            ):
+            if _PAPER.ONLY_SOME.match(remainder):
                 continue
             if _action_topics(clause, forms) & required:
                 justified = True
