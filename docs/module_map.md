@@ -299,6 +299,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/recipe_support.py`](../kilin/system_testing/recipe_support.py) | Steps and checks that the recipes of a suite have in common. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recipe_support.py) |
 | [`kilin/system_testing/source_contracts.py`](../kilin/system_testing/source_contracts.py) | Check in a recording which source files its answers were allowed to use. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_source_contracts.py) |
 | [`kilin/system_testing/recorded_contracts.py`](../kilin/system_testing/recorded_contracts.py) | Check in a recording what holds for its answers whatever a model writes. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recorded_contracts.py) |
+| [`kilin/system_testing/baseline.py`](../kilin/system_testing/baseline.py) | Certify that references were recorded by one particular KíLín. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_baseline.py) |
 | [`kilin/system_testing/generation.py`](../kilin/system_testing/generation.py) | Record, validate and publish scripted reference experiments. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/batch.py`](../kilin/system_testing/batch.py) | Run managed experiments and execute independent report notebooks. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/analysis.py`](../kilin/system_testing/analysis.py) | Render saved comparison snapshots and diagnostics with verified local trace references. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -335,14 +336,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 29 |
-| System testing | 32 |
+| System testing | 33 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 294.**
+**Total production Python modules: 295.**
 
 ## Non-Python resources and UI assets
 
