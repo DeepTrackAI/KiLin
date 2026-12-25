@@ -191,11 +191,12 @@ _ENTRY_YEAR: Final[tuple[re.Pattern[str], ...]] = (
 _INITIALS: Final[str] = r"(?:[A-Z][a-z]?\.(?:\s*-?\s*[A-Z][a-z]?\.)*)"
 # "Smith, J. A., Lee, B., & Wu, C." (APA, Harvard, Nature).
 _COMMA_AUTHOR: Final[re.Pattern[str]] = re.compile(
-    rf"\s*(?:,\s*)?(?:(?:and|&)\s+)?(?P<name>{_NAME_TWO}),\s+{_INITIALS}"
+    rf"\s*(?:,\s*)?(?:(?:{_COMMON.AND}|&)\s+)?(?P<name>{_NAME_TWO}),"
+    rf"\s+{_INITIALS}"
 )
 # "Smith JA, Lee B, Wu C." (Vancouver).
 _SPACE_AUTHOR: Final[re.Pattern[str]] = re.compile(
-    rf"\s*(?:,\s*)?(?:(?:and|&)\s+)?(?P<name>{_NAME_TWO})\s+"
+    rf"\s*(?:,\s*)?(?:(?:{_COMMON.AND}|&)\s+)?(?P<name>{_NAME_TWO})\s+"
     r"[A-Z]{1,3}(?:-[A-Z]{1,2})?(?=[,.\s])"
 )
 # An organisation before the year: "The pandas development team. 2020.".

@@ -27,7 +27,7 @@ from typing import Final
 
 __all__ = [
     "ADVERB_END", "AFTER_REFERENCES", "CAPTION", "CAPTION_AFTER_REFERENCES",
-    "CITED_THINGS", "CRITICAL_WORDS", "NAMED_HEADING", "NOT_NAMES",
+    "CITED_THINGS", "CRITICAL_WORDS", "NAMED_HEADING", "NOT_NAMES", "OF",
     "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS", "ORGANIZATION_WORDS",
     "PAGE_NUMBER", "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK",
     "REFERENCES_HEADING", "THE", "UNDATED",
@@ -155,3 +155,6 @@ CRITICAL_WORDS: Final[frozenset[str]] = frozenset((
     "improved", "worsened", "improves", "worsens", "faster", "slower",
     "only", "all", "every", "some", "most", "least", "at", "up", "down",
 ))
+
+# Between the number of a page and how many there are: "12 of 25".
+OF: Final[str] = "of"

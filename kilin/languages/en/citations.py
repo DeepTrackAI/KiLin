@@ -26,8 +26,8 @@ from typing import Final
 
 __all__ = [
     "BETWEEN", "CONTRAST", "EMPTY", "EMPTY_BEGIN", "GOES_ALONG", "IS",
-    "LEADS_TO", "NAMED_PLACE", "RANGE", "REMEMBERED", "SOURCE_WORD", "TELLS",
-    "USER", "WORDED_CITATION", "WORDED_NOTE",
+    "LEADS_TO", "NAMED_PLACE", "PAGES", "RANGE", "REMEMBERED", "SOURCE_WORD",
+    "TELLS", "USER", "WORDED_CITATION", "WORDED_NOTE",
 ]
 
 # Words of the user that tell how something is remembered, not what, in the
@@ -114,3 +114,6 @@ WORDED_NOTE: Final[re.Pattern[str]] = re.compile(
 NAMED_PLACE: Final[str] = (
     r"\b(?:passages?|citations?|notes?|parts?)\s+\d+"
     r"(?:\s*(?:,|and|to|[\u2013-])\s*\d+)*")
+
+# In front of a page that a reading note cites: "[Page 3]", "[p. 3]".
+PAGES: Final[str] = r"pages?|p\."

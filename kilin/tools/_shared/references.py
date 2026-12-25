@@ -163,7 +163,7 @@ _RIGHT_COLUMN_SHARE: Final[float] = 0.25
 # Running heads and footers: "PLOS ONE | https://...", "12 / 25".
 _FURNITURE: Final[re.Pattern[str]] = re.compile(
     r"\|\s*https?://|(?<![\w./])\d+\s*/\s*\d+\s*$"
-    r"|^\s*\d+\s+of\s+\d+(?!\d)"
+    rf"|^\s*\d+\s+{_PAPERS.OF}\s+\d+(?!\d)"
 )
 # Most a printed entry number may skip ahead of the previous one (a
 # missing or merged entry); a larger jump, or a number going back, is a
