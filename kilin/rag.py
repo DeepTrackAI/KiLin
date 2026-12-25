@@ -171,6 +171,7 @@ from typing import Final, Literal, TypeAlias
 from kilin._citation_text import count_citation_placeholders
 from kilin._chat_context import CompactChatContext, build_chat_context
 from kilin._instructions import InstructionContext, history_provenance
+from kilin.languages import MESSAGES
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -450,9 +451,6 @@ from kilin.tools import (
 from kilin.tools._registry import _tool_identity, registered_tools
 from kilin.tools._shared.model_results import incomplete_notice
 from kilin.tools._shared.planning import _record_choice
-from kilin.tools._shared.choose_document import (
-    _COMPARISON, _MULTIPLE_TARGETS,
-)
 from kilin.tools._shared.enough_evidence import passages_answer
 from kilin.to_remember import ToRemember, only_points, to_remember
 from kilin.tool_settings import with_project_settings
@@ -488,6 +486,9 @@ __all__ = [
     "RAGSession",
     "SourceMetadataRefresh",
 ]
+
+_ROUTING: Final = MESSAGES.routing
+_CHOICE: Final = MESSAGES.document_choice
 
 AnswerPhase: TypeAlias = Literal[
     "routing",
@@ -602,19 +603,6 @@ _CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
 _WORDED_CITATION: Final[re.Pattern[str]] = re.compile(
     r"\[\s*(?:sources?|src|citations?)\s*:?\s*"
     r"(\d+(?:\s*(?:,|and|&)\s*(?:(?:sources?|citations?)\s*)?\d+)*)\s*\]",
-    re.IGNORECASE,
-)
-
-# A question that wants the pages of what it asks for: "citing each physical
-# page", "on which page", "with page numbers". Not "from the scanned page" or
-# "how many pages".
-_ASKS_FOR_PAGES: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:which|what|with|by|cit\w+|giv\w+|nam\w+|includ\w+|stat\w+|"
-    r"add\w*|specif\w+|indicat\w+|mention\w*)\s+"
-    r"(?:(?:the|its|their|all|each|every|exact|physical|pdf|corresponding|"
-    r"relevant)\s+){0,3}"
-    r"pages?\b(?!\s+(?:\d|size|limit|count|length|layout))"
-    r"|\bpage\s+(?:numbers?|references?|citations?)\b",
     re.IGNORECASE,
 )
 
@@ -2826,8 +2814,8 @@ class RAGSession:
                         )
                 comparison = bool(
                     intent.intent_id == "compare_sources"
-                    or _COMPARISON.search(question)
-                    or _MULTIPLE_TARGETS.search(question)
+                    or _CHOICE.COMPARES.search(question)
+                    or _CHOICE.SEVERAL_DOCUMENTS.search(question)
                 )
                 scope = resolution_scope.paths
                 scope_mode = resolution_scope.mode
@@ -11080,7 +11068,7 @@ def _page_instruction(question: str, evidence: Sequence[Evidence]) -> str:
 
     """
 
-    if not _ASKS_FOR_PAGES.search(question) or all(
+    if not _ROUTING.ASKS_FOR_PAGES.search(question) or all(
         item.page is None for item in evidence
     ):
         return ""

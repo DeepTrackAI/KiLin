@@ -33,7 +33,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 import re
-from string import Formatter
 from types import ModuleType
 
 __all__ = ["differences"]
@@ -166,12 +165,8 @@ def _places(text: str) -> set[str]:
     Returns
     -------
     set[str]
-        Its names, and nothing for a text with other braces, such as a part
-        of a pattern.
+        Its names. The braces of a pattern, as in "[a-z]{2,}", are none.
 
     """
 
-    try:
-        return {name for _, name, _, _ in Formatter().parse(text) if name}
-    except ValueError:
-        return set()
+    return set(re.findall(r"\{([a-z_]+)[^{}]*\}", text))

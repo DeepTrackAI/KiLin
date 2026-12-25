@@ -37,8 +37,11 @@ from kilin.defaults import (
     load_defaults_section,
     require_default_lowercase_words,
 )
+from kilin.languages import MESSAGES
 
 __all__ = []
+
+_WORDS: Final = MESSAGES.answer_language
 
 # Curated Unicode 17.0 Han, kana, Hangul, and Bopomofo ranges. Deliberately
 # exclude general punctuation, fullwidth Latin, and unrelated Asian scripts.
@@ -60,35 +63,9 @@ _CJK_LANGUAGE = (
     r"(?:" + "|".join(map(re.escape, sorted(_CJK_REQUEST_WORDS))) + r")s?"
 )
 _CJK_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:in|into|using)\s+(?:(?:simplified|traditional|the)\s+)*"
-    + _CJK_LANGUAGE + r"\b|"
-    r"\b(?:use|include|show|write|print|quote|give|provide|output)\s+"
-    r"(?:(?:me|a|the|some|its|original|simplified|traditional)\s+)*"
-    + _CJK_LANGUAGE + r"\b|"
-    r"\b" + _CJK_LANGUAGE
-    + r"\s+(?:for|translation|equivalent|characters?|spelling|version)\b|"
-    r"^\s*" + _CJK_LANGUAGE + r"(?:,?\s+(?:please|only))?[.!?]?\s*$",
-    re.IGNORECASE,
-)
+    _WORDS.CJK_REQUEST.replace("{language}", _CJK_LANGUAGE), re.IGNORECASE)
 _CJK_NEGATIVE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:do\s+not|don['\u2019]t|never|avoid|without|no|exclude|stop)\b"
-    r"[^,.!?;\n]{0,80}\b" + _CJK_LANGUAGE + r"\b|"
-    r"\b" + _CJK_LANGUAGE
-    + r"(?:\s+\w+){0,3}\s+not\s+(?:needed|wanted|allowed|requested)\b",
-    re.IGNORECASE,
-)
-# Recognize common explicit switches away from CJK without treating every
-# occurrence of a language name as an instruction. This is not a parser.
-_LATIN_LANGUAGE = (
-    r"(?:english|french|german|spanish|italian|portuguese|swedish|"
-    r"norwegian|danish|dutch|finnish|icelandic|polish|czech|turkish|"
-    r"pinyin|romaji|romanized\s+\w+|latin(?:[- ]script|\s+letters)?)"
-)
-_NON_CJK_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:in|into|use|using)\s+(?:only\s+)?" + _LATIN_LANGUAGE
-    + r"\b|\b" + _LATIN_LANGUAGE + r"\s+(?:only|please)\b",
-    re.IGNORECASE,
-)
+    _WORDS.CJK_NEGATIVE.replace("{language}", _CJK_LANGUAGE), re.IGNORECASE)
 
 
 def _check_bool(value: bool, label: str) -> bool:
@@ -318,7 +295,8 @@ def _allows_cjk(user_messages: Sequence[str]) -> bool:
         negative = list(_CJK_NEGATIVE.finditer(text))
         decisions = [(match.end(), False) for match in negative]
         decisions.extend(
-            (match.end(), False) for match in _NON_CJK_REQUEST.finditer(text)
+            (match.end(), False)
+            for match in _WORDS.NON_CJK_REQUEST.finditer(text)
         )
         decisions.extend(
             (match.end(), True)

@@ -38,6 +38,7 @@ import re
 from typing import TYPE_CHECKING, Literal
 import unicodedata
 
+from kilin.languages import MESSAGES
 from kilin._paths import relative_posix_path
 from kilin.retrievals.document_reading import (
     _DOCUMENT_SUFFIXES, _MIN_STEM_LENGTH, _cites_author, _explicit_mentions,
@@ -46,6 +47,8 @@ from kilin.retrievals.document_reading import (
 from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
+
+_WORDS: Final = MESSAGES.document_choice
 
 if TYPE_CHECKING:
     from kilin.tools._contract import EarlierTurn, ToolRequest
@@ -57,126 +60,12 @@ _Status = Literal[
     "unavailable", "output_only",
 ]
 
-_COMPARISON = re.compile(
-    r"\b(?:compar\w*|contrast\w*|differ\w*|versus|vs\.?|between)\b",
-    re.I,
-)
-_REMAINDER = re.compile(
-    r"\b(?:with|against|to|versus|vs\.?|from|and)\s+"
-    r"(?:(?:the|all|any|each)\s+)*(?:others\b|(?:other|remaining)\s+"
-    r"(?:papers?|articles?|studies|documents?|sources?|candidates?|files?))",
-    re.I,
-)
-_PLURAL = re.compile(
-    r"\b(?:all|each|every|both|these|those|other|remaining|several|multiple)"
-    r"(?:\s+\w+){0,2}\s+(?:papers?|articles?|studies|documents?|sources?"
-    r"|pdfs?|candidates?|files?)\b|\ball of them\b|\bwhole project\b",
-    re.I,
-)
-# Explicit whole-project wording: "the project evidence", "summarize this
-# collection". After a preposition ("one paper in this collection") it only
-# locates something else and is not a request for the whole project.
-_PROJECT = re.compile(
-    r"\b(?:the|this|whole|entire)\s+(?:project|collection)\b"
-    r"|\bproject(?:'s)?\s+(?:evidence|sources|documents|files)\b",
-    re.I,
-)
-_LOCATIVE = re.compile(
-    r"\b(?:in|within|inside|from|of|across|throughout|among|for|about|on"
-    r"|to|into|at|by|with|than)\s+(?:the\s+)?$",
-    re.I,
-)
-_REFERENT = (
-    r"(?:it|(?:this|that|the (?:same|previous))\s+"
-    r"(?:paper|article|study|document|work|pdf|manuscript|publication|one))"
-)
-_BACK = re.compile(
-    rf"\b(?:{_REFERENT}|its|itself|the\s+(?:paper|study|article))\b",
-    re.I,
-)
-# A pronoun is not necessarily a reference to an earlier document.
-# In a standalone definition ("What is X, and how is it used?"), the
-# subject is present in the question itself. Only a clear orphaned
-# reference should demand an earlier documentary operand.
-_ORPHAN_BACK = re.compile(
-    r"\b(?:that|the (?:same|previous))\s+"
-    r"(?:paper|article|study|document|work|pdf|manuscript|publication|one)\b"
-    r"|^\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?"
-    r"(?:please\s+)?(?:it|its|itself|"
-    r"(?:explain|summari[sz]e|read|describe|review|analyse|analyze|evaluate)"
-    r"\s+(?:it|its)|(?:what|which|how|where|why|when|who)\s+"
-    r"(?:\w+\s+){0,3}(?:it|its))\b",
-    re.I,
-)
-# Documentary referents ("that paper", "the study") need an earlier
-# document. A bare pronoun can instead refer to something named in the
-# question itself ("the calibration procedure and its limits").
-_DOCUMENT_REFERENT = re.compile(
-    r"\b(?:(?:this|that|the (?:same|previous))\s+(?:paper|article|study"
-    r"|document|work|pdf|manuscript|publication|one)"
-    r"|the\s+(?:paper|study|article))\b",
-    re.I,
-)
-_COMPARE_BACK = re.compile(
-    rf"\b(?:with|against|to|versus|vs\.?|from|and)\s+{_REFERENT}\b"
-    rf"|\b{_REFERENT}\s+(?:compare\w*|differ\w*)\b"
-    rf"|\b(?:compare|contrast)\s+{_REFERENT}\b",
-    re.I,
-)
-# A reference to a prior result can concern several established operands,
-# unlike a reference to "that paper". Demonstrative plurals only inherit
-# a set when the caller supplied conversational antecedents.
-_RESULT_BACK = re.compile(
-    r"\b(?:this|that|the (?:same|previous|earlier|above|last|first)"
-    r"|our (?:first|earlier|previous|last))\s+"
-    r"(?:comparison|contrast)\b", re.I,
-)
-# "Our first comparison" is the earliest earlier comparison, not the
-# nearest one.
-_FIRST_RESULT = re.compile(
-    r"\b(?:the|our) first\s+(?:comparison|contrast)\b", re.I,
-)
-# Wording that adds named operands to an earlier set ("... too").
-_ADDITION = re.compile(
-    r"\b(?:too|also|as well|in addition|additionally|add(?:ed|ing)?|plus)\b",
-    re.I,
-)
-_SET_BACK = re.compile(
-    r"\b(both|these|those)\s+(?:papers|articles|studies|documents|sources"
-    r"|pdfs|files|candidates)\b", re.I,
-)
-# Universal plurals name the whole remaining set ("all three studies"),
-# unlike demonstratives ("these articles"), which need an established set.
-_UNIVERSAL = re.compile(
-    r"\b(?:all|every|each|other|remaining)(?:\s+\w+){0,2}\s+(?:papers?"
-    r"|articles?|studies|documents?|sources?|pdfs?|files?)\b", re.I,
-)
-_REVISION = re.compile(
-    r"^\s*(?:please\s+)?(?:make (?:it|that|the (?:answer|response)) "
-    r"(?:shorter|longer|more concise|clearer|simpler)|"
-    r"(?:shorten|expand|rewrite|revise|rephrase|translate|format) "
-    r"(?:it|that|(?:the |your )?(?:previous |last )?(?:answer|response))"
-    r"|(?:present|put|format) it as (?:a |an )?\w+)"
-    r"(?:[\s.!?]|$)", re.I,
-)
 # Unknown document filenames are a positive signal of an unresolved
 # operand, not license to search everything. Code prose can mention file
 # names that are not sources, so only document extensions are used here.
 _FILE = re.compile(
     r"(?<![\w./-])[\w./-]+\.(?:pdf|docx?|odt|rtf|tex|md|txt|bib|ipynb)"
     r"(?:[\w/-]+|\.+[\w/-]+)*(?![\w/-])", re.I,
-)
-# Unless the question itself presents the file as absent or hypothetical
-# ("a missing BibTeX file (si_additions.bib)"): then it is a topic, not a
-# document to read. "Read the missing file notes.pdf" still names one.
-_ABSENT = re.compile(
-    r"\b(?:an?\s+(?:missing|absent|non-?existent)|hypothetical)\s+"
-    r"(?:[\w-]+\s+){0,3}\(?\s*$",
-    re.I,
-)
-_OUTPUT_CLAUSE = re.compile(
-    r"\b(?:save|export|write)\s+(?:it|the (?:answer|report|result))"
-    r"\s+(?:as|to|in)\b", re.I,
 )
 
 
@@ -195,10 +84,10 @@ def has_document_antecedent(question: str) -> bool:
         rather than merely containing a topical pronoun.
 
     """
-    return bool(_RESULT_BACK.search(question)
-                or _ORPHAN_BACK.search(question)
-                or (_COMPARISON.search(question)
-                    and _COMPARE_BACK.search(question)))
+    return bool(_WORDS.RESULT_BACK.search(question)
+                or _WORDS.ORPHAN_BACK.search(question)
+                or (_WORDS.COMPARISON.search(question)
+                    and _WORDS.COMPARE_BACK.search(question)))
 
 
 def is_output_revision(question: str) -> bool:
@@ -215,7 +104,7 @@ def is_output_revision(question: str) -> bool:
         True for an output revision without a new filename operand.
 
     """
-    match = _REVISION.search(question)
+    match = _WORDS.REVISION.search(question)
     return bool(match and not _FILE.search(question)
                 and not question[match.end():].strip(" .!?"))
 
@@ -235,8 +124,8 @@ def _asks_for_project(text: str) -> bool:
         not for a locative "one paper in this collection".
 
     """
-    return any(not _LOCATIVE.search(text[:match.start()])
-               for match in _PROJECT.finditer(text))
+    return any(not _WORDS.LOCATIVE.search(text[:match.start()])
+               for match in _WORDS.PROJECT.finditer(text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,7 +314,7 @@ def _mentions(
 
     """
     text = _normalize(question)
-    output = _OUTPUT_CLAUSE.search(text)
+    output = _WORDS.OUTPUT_CLAUSE.search(text)
     if output:
         text = text[:output.start()]
     explicit = [(a, b, paths, "named")
@@ -459,10 +348,8 @@ def _mentions(
         phrase = text[a:b]
         # Generic references to software/frameworks are often topical,
         # not descriptions of a particular paper.
-        if (not paths and re.search(
-            r"\b(?:framework|software|toolbox|toolkit|work|version)$", phrase
-        ) and not re.search(r"\b(?:earlier|previous|older|newer|latest|"
-                            r"original|first|20\d\d|19\d\d)\b", phrase)):
+        if (not paths and _WORDS.TOPIC_NOUN.search(phrase)
+                and not _WORDS.WHICH_ONE.search(phrase)):
             continue
         if not overlaps(a, b):
             mentions.append((a, b, paths, "described"))
@@ -497,7 +384,8 @@ def _mentions(
             if paths:
                 mentions.append((*match.span(), paths, "named"))
     for match in _FILE.finditer(text):
-        if overlaps(*match.span()) or _ABSENT.search(text[:match.start()]):
+        if (overlaps(*match.span())
+                or _WORDS.ABSENT.search(text[:match.start()])):
             continue
         mentions.append((*match.span(), (), "named"))
     return text, sorted(mentions, key=lambda item: item[:2])
@@ -543,7 +431,7 @@ def _antecedent(
     turns = linked or list(request.earlier[:1])
     if comparison:
         compared = [turn for turn in turns
-                    if _COMPARISON.search(_normalize(turn.question))]
+                    if _WORDS.COMPARISON.search(_normalize(turn.question))]
         if compared:
             turns = compared[::-1] if first else compared
     for turn in turns:
@@ -637,7 +525,8 @@ def resolve_documents(
     ))
     reason = ("named in the question" if any(m[3] == "named" for m in matches)
               else "described in the question")
-    if (matches and _asks_for_project(text) and not _COMPARISON.search(text)
+    if (matches and _asks_for_project(text)
+            and not _WORDS.COMPARISON.search(text)
             and all(kind == "described" for _, _, _, kind in matches)):
         # "Summarize this collection. Distinguish ... the KíLín article":
         # descriptions name parts of the requested whole, matched or not,
@@ -689,39 +578,39 @@ def resolve_documents(
             )
         return decision
 
-    comparison = bool(_COMPARISON.search(text))
+    comparison = bool(_WORDS.COMPARISON.search(text))
     project_wide = (
-        _asks_for_project(text) or bool(_PLURAL.search(text))
+        _asks_for_project(text) or bool(_WORDS.PLURAL.search(text))
         or asks_for_all_sources(
             request.question, allow_implicit_documents=authors,
         )
     )
-    remainder = comparison and bool(_REMAINDER.search(text))
-    back = bool(_COMPARE_BACK.search(text)) if comparison else False
+    remainder = comparison and bool(_WORDS.REMAINDER.search(text))
+    back = bool(_WORDS.COMPARE_BACK.search(text)) if comparison else False
     # Explicit names and requests for the whole project retain precedence.
     # Remove retrospective phrases when checking for a separate wider
     # request, e.g. "that comparison across all papers".
-    result_back = bool(_RESULT_BACK.search(text))
-    plural_back = _SET_BACK.search(text) if request.earlier else None
-    remaining = _RESULT_BACK.sub(" ", text)
+    result_back = bool(_WORDS.RESULT_BACK.search(text))
+    plural_back = _WORDS.SET_BACK.search(text) if request.earlier else None
+    remaining = _WORDS.RESULT_BACK.sub(" ", text)
     if plural_back:
-        remaining = _SET_BACK.sub(" ", remaining)
+        remaining = _WORDS.SET_BACK.sub(" ", remaining)
     set_back = bool(
-        not paths and not back and not _ORPHAN_BACK.search(text)
+        not paths and not back and not _WORDS.ORPHAN_BACK.search(text)
         and (result_back or plural_back)
-        and not _PLURAL.search(remaining)
+        and not _WORDS.PLURAL.search(remaining)
         and not asks_for_all_sources(
             remaining, allow_implicit_documents=authors,
         )
     )
     antecedents = ()
-    first = bool(_FIRST_RESULT.search(text))
+    first = bool(_WORDS.FIRST_RESULT.search(text))
     # "Revisit our first comparison using study_c.txt too": that
     # comparison's operands plus the named addition. A single earlier
     # document is not taken for the comparison's set; then the comparison
     # rules below ask instead.
     if (result_back and paths and request.earlier and not back
-            and _ADDITION.search(_RESULT_BACK.sub(" ", text))):
+            and _WORDS.ADDITION.search(_WORDS.RESULT_BACK.sub(" ", text))):
         earlier = _antecedent(request, known, cards, authors, allow_set=True,
                               comparison=True, first=first)
         if earlier.resolved and len(earlier.paths) > 1:
@@ -731,11 +620,11 @@ def resolve_documents(
                 earlier.antecedents, spellings,
             ))
     pronoun = bool(
-        not paths and _BACK.search(text) and not project_wide
+        not paths and _WORDS.BACK.search(text) and not project_wide
         and (request.earlier or authors and has_document_antecedent(text))
     )
     if (pronoun and not set_back and not back
-            and not _DOCUMENT_REFERENT.search(text)
+            and not _WORDS.DOCUMENT_REFERENT.search(text)
             and not has_document_antecedent(text)
             and not _antecedent(request, known, cards, authors).resolved):
         # "Explain the calibration procedure and its limits" after turns
@@ -743,7 +632,7 @@ def resolve_documents(
         # question, and there is no earlier document to keep.
         pronoun = False
     if set_back or back or pronoun:
-        if not paths and allow_revision and _REVISION.search(text):
+        if not paths and allow_revision and _WORDS.REVISION.search(text):
             return DocumentResolution("output_only", reason="answer revision")
         earlier = _antecedent(
             request, known, cards, authors, allow_set=set_back,
@@ -760,9 +649,7 @@ def resolve_documents(
             )
         if not earlier.resolved:
             return earlier
-        if set_back and plural_back and comparison and re.match(
-            r"\s+(?:with|against|versus|vs\.?)\s+"
-            r"(?!respect to\b|(?:a )?focus on\b)",
+        if set_back and plural_back and comparison and _WORDS.ONE_MORE.match(
             text[plural_back.end():],
         ):
             return DocumentResolution(
@@ -772,7 +659,7 @@ def resolve_documents(
             )
         if set_back and plural_back and (
             len(earlier.paths) < 2 or (
-                plural_back.group(1).casefold() == "both"
+                plural_back.group(1).casefold() == _WORDS.BOTH
                 and len(earlier.paths) != 2
             )
         ):
@@ -791,19 +678,13 @@ def resolve_documents(
         # an additional operand unless it introduces a formatting action.
         tail = text[matches[-1][1]:] if matches else text
         if back:
-            tail = _COMPARE_BACK.sub(" ", tail, count=1)
-        external = comparison and bool(re.search(
-            r"^\s*(?:,\s*)?(?:(?:compar\w*|contrast\w*|differ\w*)\s+)?"
-            r"(?:with|against|versus|vs\.?|from|to|and)\s+"
-            r"(?!explain\b|describe\b|summari[sz]e\b|present\b|use\b"
-            r"|(?:the )?(?:same )?criteria\b|(?:an? )?emphasis\b"
-            r"|respect to\b|details\b|grade\b|rank\b)",
-            tail,
-        ))
+            tail = _WORDS.COMPARE_BACK.sub(" ", tail, count=1)
+        external = comparison and bool(_WORDS.ANOTHER.search(tail))
         single_vs_set = (len(paths) == 1 and comparison and project_wide
-                         and not re.search(r"\b(?:in|within|of)\s+", text))
+                         and not _WORDS.WITHIN.search(text))
         if (not remainder and not external and single_vs_set
-                and _UNIVERSAL.search(text) and not _SET_BACK.search(text)):
+                and _WORDS.UNIVERSAL.search(text)
+                and not _WORDS.SET_BACK.search(text)):
             # "How does study_c.txt change the comparison? ... across all
             # three fictional studies": the named file against the rest.
             return available(DocumentResolution(
@@ -818,13 +699,13 @@ def resolve_documents(
             "preferred" if remainder else "restricted", paths,
             reason, antecedents, spellings,
         ))
-    if allow_revision and request.earlier and _REVISION.search(text):
+    if allow_revision and request.earlier and _WORDS.REVISION.search(text):
         return DocumentResolution("output_only", reason="answer revision")
     if project_wide:
         return DocumentResolution("project", reason="project-wide request")
     if remainder:
         return DocumentResolution("project", reason="project-wide comparison")
-    if comparison and re.search(r"\b(?:with|against|versus|vs)\b", text):
+    if comparison and _WORDS.AGAINST.search(text):
         return DocumentResolution(
             "unresolved", reason="The comparison operands are unclear."
         )

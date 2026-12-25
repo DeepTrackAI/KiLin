@@ -171,6 +171,7 @@ import re
 from time import perf_counter
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
@@ -275,8 +276,6 @@ from kilin.tools._shared.report_templates import (
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools._shared.report_selection import (
-    CHECK_TEMPLATE,
-    LIST_TEMPLATES,
     ReportEntry,
     ReportSelectionMessages,
     TEMPLATE_CHOOSE,
@@ -321,6 +320,8 @@ __all__ = [
     "summary_file_text",
     "templates_answer",
 ]
+
+_REPORTS: Final = MESSAGES.reports
 
 # One or more passage citations, with separators: " [1], [3]", "[2][24]".
 # They are removed from the saved file, where passage numbers mean nothing.
@@ -1620,13 +1621,13 @@ def run(
             context.project_root, TOOL_GENERATE_PAPER_SUMMARY
         )
         action = without_report_references(request.question)
-        if LIST_TEMPLATES.search(action):
+        if _REPORTS.LIST_TEMPLATES.search(action):
             context.done("Listed the templates", evidence_count=0)
             summary["listed_templates"] = True
             return ToolResult(
                 templates_answer(folder, other=other), (), summary
             )
-        if CHECK_TEMPLATE.search(action):
+        if _REPORTS.CHECK_TEMPLATE.search(action):
             answer = _template_check(request.question, folder, other)
             context.done("Checked the template", evidence_count=0)
             summary["checked_template"] = True

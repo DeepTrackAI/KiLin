@@ -84,9 +84,15 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/languages/completeness.py`](../kilin/languages/completeness.py) | Compare a language with English, the reference. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/__init__.py`](../kilin/languages/en/__init__.py) | Hold the English words of KíLín, the reference for other languages. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/about_chat.py`](../kilin/languages/en/about_chat.py) | Recognize questions about the conversation in English. | [Languages](languages.md) | [Recognition tests](../tests/kilin/test_about_chat.py) |
+| [`kilin/languages/en/all_documents.py`](../kilin/languages/en/all_documents.py) | Recognize in English that a message is about several documents. | [Languages](languages.md) | [Coverage tests](../tests/kilin/retrievals/test_source_coverage.py) |
+| [`kilin/languages/en/answer_language.py`](../kilin/languages/en/answer_language.py) | Recognize in English which language an answer should have. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/chats.py`](../kilin/languages/en/chats.py) | Describe chats in English: their outline, and what was said in them. | [Languages](languages.md) | [Outline tests](../tests/kilin/test_conversation_outline.py) |
 | [`kilin/languages/en/common_words.py`](../kilin/languages/en/common_words.py) | Common words, abbreviations and endings of English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/document_choice.py`](../kilin/languages/en/document_choice.py) | Recognize in English which documents a message means. | [Languages](languages.md) | [Resolution tests](../tests/kilin/test__document_resolution.py) |
+| [`kilin/languages/en/document_names.py`](../kilin/languages/en/document_names.py) | Recognize in English how a message names a document. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/number_words.py`](../kilin/languages/en/number_words.py) | Numbers and dates that are written as words in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/reports.py`](../kilin/languages/en/reports.py) | Recognize in English what a message says about a report. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/routing.py`](../kilin/languages/en/routing.py) | Tell in English whether a message asks for something, and for what. | [Languages](languages.md) | [Core tests](../tests/kilin/) |
 | [`kilin/languages/en/to_remember.py`](../kilin/languages/en/to_remember.py) | Recognize in English what KíLín is asked to remember. | [Languages](languages.md) | [Recognition tests](../tests/kilin/test_to_remember.py) |
 | [`kilin/llm/__init__.py`](../kilin/llm/__init__.py) | Expose independent local LLM generation and metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
@@ -344,7 +350,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
-| Languages | 8 |
+| Languages | 14 |
 | Model management | 21 |
 | Per-tool README | 60 |
 | Plugin API | 9 |
@@ -360,7 +366,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 311.**
+**Total production Python modules: 317.**
 
 ## Non-Python resources and UI assets
 

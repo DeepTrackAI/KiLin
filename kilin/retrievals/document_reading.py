@@ -93,6 +93,7 @@ import re
 from typing import Final, Literal, TypeAlias
 import unicodedata
 
+from kilin.languages import MESSAGES
 from kilin.source_eligibility import bibliography_lookup, document_candidate
 from kilin.chunking import Chunk
 from kilin.defaults import load_defaults_section, require_default_int
@@ -118,6 +119,8 @@ __all__ = [
     "read_document",
 ]
 
+_WORDS: Final = MESSAGES.document_names
+
 # Why a document was chosen for reading.
 DocumentReason: TypeAlias = Literal[
     "named_function", "named_file", "search"
@@ -141,11 +144,6 @@ _CHARACTERS_PER_TOKEN: Final[int] = require_default_int(
 _MIN_STEM_LENGTH: Final[int] = require_default_int(
     _RETRIEVAL_DEFAULTS, "MIN_DOCUMENT_STEM_LENGTH", "RETRIEVAL"
 )
-# Nouns that mark the word before them as an author ("smith paper").
-_DOCUMENT_NOUNS: Final[str] = (
-    r"(?:paper|article|study|review|preprint|book|thesis|report|chapter|"
-    r"manuscript|work)s?(?![a-z])"
-)
 # Nouns that mark a plain-word stem as the name of a file, by the kind of
 # file: "the hinton paper" names ``hinton.pdf`` and "the chat module" names
 # ``chat.py``, but "the configuration file" names neither, because "file"
@@ -154,11 +152,6 @@ _DOCUMENT_SUFFIXES: Final[frozenset[str]] = frozenset(
     {".pdf", ".md", ".txt", ".tex", ".rst", ".docx", ".doc", ".odt",
      ".html", ".htm", ".epub"}
 )
-_DOCUMENT_MARKERS: Final[str] = (
-    rf"(?:{_DOCUMENT_NOUNS}|documents?(?![a-z]))"
-)
-_NOTEBOOK_MARKERS: Final[str] = r"notebooks?(?![a-z])"
-_CODE_MARKERS: Final[str] = r"(?:module|script)s?(?![a-z])"
 
 
 @dataclass(frozen=True, slots=True)
@@ -559,11 +552,11 @@ def _names_stem(text: str, path: Path) -> bool:
         return True
     suffix = path.suffix.casefold()
     if suffix in _DOCUMENT_SUFFIXES:
-        markers = _DOCUMENT_MARKERS
+        markers = _WORDS.DOCUMENT_MARKERS
     elif suffix == ".ipynb":
-        markers = _NOTEBOOK_MARKERS
+        markers = _WORDS.NOTEBOOK_MARKERS
     else:
-        markers = _CODE_MARKERS
+        markers = _WORDS.CODE_MARKERS
     name = rf"(?<![\w./-]){re.escape(stem)}(?![\w/-])"
     return bool(re.search(rf"{name}\s+{markers}", text))
 
@@ -594,21 +587,21 @@ def _cites_author(text: str, word: str, question: str = "") -> bool:
 
     if any(character.isdigit() for character in word):
         return True
-    possessive = r"(?:'s|\u2019s)"
     name = rf"(?<![\w./-]){re.escape(word)}(?![\w/-]|\.+[\w/-])"
     # Inspect the original token instead of constructing a particular
     # spelling of the author name (for example, McDonald or SMITH).
     if any(
         match.group(0)[0].isupper()
         for match in re.finditer(
-            rf"{name}{possessive}(?!\w|\.\w)", question, re.IGNORECASE
+            rf"{name}{_WORDS.POSSESSIVE}(?!\w|\.\w)", question,
+            re.IGNORECASE
         )
     ):
         return True
     return bool(
         re.search(
-            rf"{name}(?:{possessive}|\s+et\s+al\.?)?\s+"
-            rf"{_DOCUMENT_NOUNS}(?!\w|\.\w)",
+            rf"{name}(?:{_WORDS.POSSESSIVE}|{_WORDS.AND_OTHERS})?\s+"
+            rf"{_WORDS.DOCUMENT_NOUNS}(?!\w|\.\w)",
             text,
         )
     )

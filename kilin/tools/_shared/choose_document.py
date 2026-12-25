@@ -38,7 +38,6 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
-import re
 from typing import TYPE_CHECKING, Final
 
 from kilin._document_resolution import (
@@ -66,19 +65,6 @@ __all__ = [
     "earlier_file",
 ]
 
-# One matched paper is not a complete scope for a comparison whose other
-# target may be unresolved. Do not spend an additional router model call.
-_COMPARISON: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:compar(?:e|es|ed|ing|ison|isons)|contrast(?:s|ed)?"
-    r"|differ(?:s|ent|ences)?|versus|vs\.?|between)\b",
-    re.IGNORECASE,
-)
-_MULTIPLE_TARGETS: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:all|each|every|both|these|those|other|several|multiple)\b"
-    r"(?:\W+\w+){0,2}\W+(?:papers?|articles?|studies|documents?"
-    r"|sources?|pdfs?)\b",
-    re.IGNORECASE,
-)
 # Most files offered in a choice list. The list is ranked, so the likeliest
 # files are shown; any other file can still be named in the question.
 _MAX_CHOICES: Final[int] = 4

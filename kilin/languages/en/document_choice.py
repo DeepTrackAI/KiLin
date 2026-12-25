@@ -1,0 +1,217 @@
+"""Recognize in English which documents a message means.
+
+Key Features
+------------
+- Comparisons, and what is compared.
+- Documents that were named before: "it", "this paper", "both studies".
+- The whole project, and all other documents.
+- Papers in contrast to a bibliography.
+
+Module Structure
+----------------
+The comment above a constant tells what it is for. The code uses the names in
+``__all__``. Names with an underscore are parts of the patterns below them.
+
+Examples
+--------
+>>> from kilin.languages.en.document_choice import SET_BACK
+>>> SET_BACK.search("How do these papers differ?")[0]
+'these papers'
+
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+__all__ = [
+    "ABSENT", "ADDITION", "AGAINST", "ANOTHER", "BACK", "BIBLIOGRAPHY_WORDS",
+    "BOTH", "COMPARES", "COMPARE_BACK", "COMPARISON", "DOCUMENT_REFERENT",
+    "FIRST_RESULT", "LOCATIVE", "LOOKUP_WORDS", "ONE_MORE", "ORPHAN_BACK",
+    "OUTPUT_CLAUSE", "PAPER_WORDS", "PLURAL", "PROJECT", "REMAINDER",
+    "RESULT_BACK", "REVISION", "SET_BACK", "SEVERAL_DOCUMENTS", "TOPIC_NOUN",
+    "UNIVERSAL", "WHICH_ONE", "WITHIN",
+]
+
+# "Compare A with B", "How do they differ?".
+COMPARISON: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:compar\w*|contrast\w*|differ\w*|versus|vs\.?|between)\b",
+    re.I,
+)
+# All others: "Compare A with the other papers".
+REMAINDER: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:with|against|to|versus|vs\.?|from|and)\s+"
+    r"(?:(?:the|all|any|each)\s+)*(?:others\b|(?:other|remaining)\s+"
+    r"(?:papers?|articles?|studies|documents?|sources?|candidates?|files?))",
+    re.I,
+)
+# Several documents: "all papers", "both studies".
+PLURAL: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:all|each|every|both|these|those|other|remaining|several|multiple)"
+    r"(?:\s+\w+){0,2}\s+(?:papers?|articles?|studies|documents?|sources?"
+    r"|pdfs?|candidates?|files?)\b|\ball of them\b|\bwhole project\b",
+    re.I,
+)
+# Explicit whole-project wording: "the project evidence", "summarize this
+# collection". After a preposition ("one paper in this collection") it only
+# locates something else and is not a request for the whole project.
+PROJECT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:the|this|whole|entire)\s+(?:project|collection)\b"
+    r"|\bproject(?:'s)?\s+(?:evidence|sources|documents|files)\b",
+    re.I,
+)
+# In front of "the project", which is then a place: "one paper in this
+# project".
+LOCATIVE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:in|within|inside|from|of|across|throughout|among|for|about|on"
+    r"|to|into|at|by|with|than)\s+(?:the\s+)?$",
+    re.I,
+)
+_REFERENT: Final[str] = (
+    r"(?:it|(?:this|that|the (?:same|previous))\s+"
+    r"(?:paper|article|study|document|work|pdf|manuscript|publication|one))"
+)
+# A document that was named before: "What is its aim?".
+BACK: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:{_REFERENT}|its|itself|the\s+(?:paper|study|article))\b",
+    re.I,
+)
+# A pronoun is not necessarily a reference to an earlier document.
+# In a standalone definition ("What is X, and how is it used?"), the
+# subject is present in the question itself. Only a clear orphaned
+# reference should demand an earlier documentary operand.
+ORPHAN_BACK: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:that|the (?:same|previous))\s+"
+    r"(?:paper|article|study|document|work|pdf|manuscript|publication|one)\b"
+    r"|^\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?"
+    r"(?:please\s+)?(?:it|its|itself|"
+    r"(?:explain|summari[sz]e|read|describe|review|analyse|analyze|evaluate)"
+    r"\s+(?:it|its)|(?:what|which|how|where|why|when|who)\s+"
+    r"(?:\w+\s+){0,3}(?:it|its))\b",
+    re.I,
+)
+# Documentary referents ("that paper", "the study") need an earlier
+# document. A bare pronoun can instead refer to something named in the
+# question itself ("the calibration procedure and its limits").
+DOCUMENT_REFERENT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:(?:this|that|the (?:same|previous))\s+(?:paper|article|study"
+    r"|document|work|pdf|manuscript|publication|one)"
+    r"|the\s+(?:paper|study|article))\b",
+    re.I,
+)
+# The same in a comparison: "Compare it with B".
+COMPARE_BACK: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:with|against|to|versus|vs\.?|from|and)\s+{_REFERENT}\b"
+    rf"|\b{_REFERENT}\s+(?:compare\w*|differ\w*)\b"
+    rf"|\b(?:compare|contrast)\s+{_REFERENT}\b",
+    re.I,
+)
+# A reference to a prior result can concern several established operands,
+# unlike a reference to "that paper". Demonstrative plurals only inherit
+# a set when the caller supplied conversational antecedents.
+RESULT_BACK: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:this|that|the (?:same|previous|earlier|above|last|first)"
+    r"|our (?:first|earlier|previous|last))\s+"
+    r"(?:comparison|contrast)\b", re.I,
+)
+# "Our first comparison" is the earliest earlier comparison, not the
+# nearest one.
+FIRST_RESULT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:the|our) first\s+(?:comparison|contrast)\b", re.I,
+)
+# Wording that adds named operands to an earlier set ("... too").
+ADDITION: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:too|also|as well|in addition|additionally|add(?:ed|ing)?|plus)\b",
+    re.I,
+)
+# Several documents that were named before: "both papers".
+SET_BACK: Final[re.Pattern[str]] = re.compile(
+    r"\b(both|these|those)\s+(?:papers|articles|studies|documents|sources"
+    r"|pdfs|files|candidates)\b", re.I,
+)
+# Universal plurals name the whole remaining set ("all three studies"),
+# unlike demonstratives ("these articles"), which need an established set.
+UNIVERSAL: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:all|every|each|other|remaining)(?:\s+\w+){0,2}\s+(?:papers?"
+    r"|articles?|studies|documents?|sources?|pdfs?|files?)\b", re.I,
+)
+# "Make it shorter" is about the last answer and needs no document.
+REVISION: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:please\s+)?(?:make (?:it|that|the (?:answer|response)) "
+    r"(?:shorter|longer|more concise|clearer|simpler)|"
+    r"(?:shorten|expand|rewrite|revise|rephrase|translate|format) "
+    r"(?:it|that|(?:the |your )?(?:previous |last )?(?:answer|response))"
+    r"|(?:present|put|format) it as (?:a |an )?\w+)"
+    r"(?:[\s.!?]|$)", re.I,
+)
+# Unless the question itself presents the file as absent or hypothetical
+# ("a missing BibTeX file (si_additions.bib)"): then it is a topic, not a
+# document to read. "Read the missing file notes.pdf" still names one.
+ABSENT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:an?\s+(?:missing|absent|non-?existent)|hypothetical)\s+"
+    r"(?:[\w-]+\s+){0,3}\(?\s*$",
+    re.I,
+)
+# "The deep learning framework" is a topic, "the earlier framework" a paper.
+TOPIC_NOUN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:framework|software|toolbox|toolkit|work|version)$")
+# What makes it one paper after all.
+WHICH_ONE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:earlier|previous|older|newer|latest|"
+    r"original|first|20\d\d|19\d\d)\b")
+# Behind "compare both": another document, but not "with respect to ...".
+ONE_MORE: Final[re.Pattern[str]] = re.compile(
+    r"\s+(?:with|against|versus|vs\.?)\s+"
+    r"(?!respect to\b|(?:a )?focus on\b)")
+# With this word there are exactly two.
+BOTH: Final[str] = "both"
+# Behind the named document: another one, but not what to do with it.
+ANOTHER: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:,\s*)?(?:(?:compar\w*|contrast\w*|differ\w*)\s+)?"
+    r"(?:with|against|versus|vs\.?|from|to|and)\s+"
+    r"(?!explain\b|describe\b|summari[sz]e\b|present\b|use\b"
+    r"|(?:the )?(?:same )?criteria\b|(?:an? )?emphasis\b"
+    r"|respect to\b|details\b|grade\b|rank\b)")
+# "Compare the methods within A" has one document.
+WITHIN: Final[re.Pattern[str]] = re.compile(r"\b(?:in|within|of)\s+")
+# "Compare A with ..." has two.
+AGAINST: Final[re.Pattern[str]] = re.compile(r"\b(?:with|against|versus|vs)\b")
+# "Save it as notes.md" names no document to read.
+OUTPUT_CLAUSE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:save|export|write)\s+(?:it|the (?:answer|report|result))"
+    r"\s+(?:as|to|in)\b", re.I,
+)
+
+# One matched paper is not a complete scope for a comparison whose other
+# target may be unresolved. Do not spend an additional router model call.
+COMPARES: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:compar(?:e|es|ed|ing|ison|isons)|contrast(?:s|ed)?"
+    r"|differ(?:s|ent|ences)?|versus|vs\.?|between)\b",
+    re.IGNORECASE,
+)
+# "All papers", "each of the two studies": no single document has to be chosen.
+SEVERAL_DOCUMENTS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:all|each|every|both|these|those|other|several|multiple)\b"
+    r"(?:\W+\w+){0,2}\W+(?:papers?|articles?|studies|documents?"
+    r"|sources?|pdfs?)\b",
+    re.IGNORECASE,
+)
+
+# The message is about papers. A BibTeX file is none.
+PAPER_WORDS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:papers?|articles?|stud(?:y|ies)|publications?|preprints?|"
+    r"manuscripts?)\b", re.IGNORECASE,
+)
+# It is about a bibliography.
+BIBLIOGRAPHY_WORDS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:bibliograph(?:y|ies|ic)|bibtex|citation keys?|bib entries)\b",
+    re.IGNORECASE,
+)
+# It looks something up there: "Which citation keys ...".
+LOOKUP_WORDS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:bibliograph(?:y|ic)|bibtex)\s+(?:keys?|entries|entry|"
+    r"database|files?|metadata)\b|\bcitation keys?\b|"
+    r"\b(?:in|from)\s+(?:(?:the|a|my|our)\s+)?"
+    r"(?:bibliography|bibtex)\b", re.IGNORECASE,
+)

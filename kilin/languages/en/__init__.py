@@ -12,6 +12,14 @@ Module Structure
 
     Recognize questions about the conversation in English.
 
+- ``all_documents``
+
+    Recognize in English that a message is about several documents.
+
+- ``answer_language``
+
+    Recognize in English which language an answer should have.
+
 - ``chats``
 
     Describe chats in English: their outline, and what was said in them.
@@ -20,9 +28,25 @@ Module Structure
 
     Common words, abbreviations and endings of English.
 
+- ``document_choice``
+
+    Recognize in English which documents a message means.
+
+- ``document_names``
+
+    Recognize in English how a message names a document.
+
 - ``number_words``
 
     Numbers and dates that are written as words in English.
+
+- ``reports``
+
+    Recognize in English what a message says about a report.
+
+- ``routing``
+
+    Tell in English whether a message asks for something, and for what.
 
 - ``to_remember``
 
@@ -37,9 +61,13 @@ Examples
 """
 
 from kilin.languages.en import (
-    about_chat, chats, common_words, number_words, to_remember,
+    about_chat, all_documents, answer_language, chats, common_words,
+    document_choice, document_names, number_words, reports, routing,
+    to_remember,
 )
 
 __all__ = [
-    "about_chat", "chats", "common_words", "number_words", "to_remember",
+    "about_chat", "all_documents", "answer_language", "chats",
+    "common_words", "document_choice", "document_names", "number_words",
+    "reports", "routing", "to_remember",
 ]
