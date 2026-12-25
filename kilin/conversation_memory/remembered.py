@@ -74,6 +74,7 @@ from kilin.conversation_ownership import (
     ConversationFileLock, ConversationLockedError,
 )
 from kilin.conversations import ConversationStore
+from kilin.languages import MESSAGES
 
 __all__ = [
     "LONGEST_ENTRY",
@@ -84,6 +85,8 @@ __all__ = [
     "RememberedSnapshot",
     "RememberedStore",
 ]
+
+_TEXTS: Final = MESSAGES.chat_answers
 
 # Entries of one chat, those of the project included, and characters of one.
 MOST_ENTRIES: Final[int] = 40
@@ -108,10 +111,7 @@ class RememberedLimitError(ValueError):
         """Tell the limit and what the user can do."""
 
         super().__init__(
-            f"KíLín can remember {MOST_ENTRIES} things for one "
-            "chat, those for the whole project included. Remove one of them "
-            "first."
-        )
+            _TEXTS.TOO_MANY.format(number=MOST_ENTRIES))
 
 
 @dataclass(frozen=True, slots=True)

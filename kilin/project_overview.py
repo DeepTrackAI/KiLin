@@ -50,12 +50,15 @@ from kilin.conversation_outline import (
 )
 from kilin.conversation_format import _parse_utc_timestamp
 from kilin.conversations import ConversationInfo, ConversationStore
+from kilin.languages import MESSAGES, counted
 from kilin.project_behavior import effective_project_type
 from kilin.remembering import ListedEntry
 
 __all__ = [
     "Continuation", "OverviewChat", "ProjectOverview", "outline_project",
 ]
+
+_TEXTS: Final = MESSAGES.chat_answers
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,46 +178,27 @@ class ProjectOverview:
         """
 
         parts = [f"# {self.name}", ", ".join((
-            _counted(len(self.chats), "chat"),
-            _counted(self.questions, "question")))]
+            counted(len(self.chats), _TEXTS.CHATS),
+            counted(self.questions, _TEXTS.QUESTIONS)))]
         if self.remembered:
-            parts += ["## Always remembered", "\n".join(
+            parts += [f"## {_TEXTS.ALWAYS_REMEMBERED}", "\n".join(
                 remembered_lines(self.remembered, project=False))]
         for chat in self.chats:
             day = _local_day(chat.last_question)
             parts.append(f"## {chat.name}" + (f" ({day})" if day else ""))
             if chat.continues is not None:
-                parts.append(f"Continues *{chat.continues.name}* after "
-                             f"question {chat.continues.number}.")
+                text = _TEXTS.CONTINUES.format(
+                    chat=chat.continues.name, number=chat.continues.number)
+                parts.append(f"{text[0].upper()}{text[1:]}.")
             topics = chat.outline.markdown(missing=False)
             if topics:
                 parts.append(topics)
         missing = self.not_found()
         if missing:
-            parts += ["## Not found in the documents", "\n".join(
+            parts += [f"## {_TEXTS.OUTCOMES[NOT_FOUND]}", "\n".join(
                 f"- {entry.written()} (*{chat.name}*)"
                 for chat, entry in missing)]
         return "\n\n".join(parts)
-
-
-def _counted(number: int, name: str) -> str:
-    """Count things in words.
-
-    Parameters
-    ----------
-    number: int
-        How many there are.
-    name: str
-        Name of one of them.
-
-    Returns
-    -------
-    str
-        Such as ``1 chat`` or ``3 chats``.
-
-    """
-
-    return f"{number} {name}{'' if number == 1 else 's'}"
 
 
 def _local_day(saved: str) -> str:

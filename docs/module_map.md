@@ -368,7 +368,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
-| Languages | 16 |
+| Languages | 17 |
 | Model management | 21 |
 | Per-tool README | 76 |
 | Plugin API | 9 |
@@ -384,7 +384,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 335.**
+**Total production Python modules: 336.**
 
 ## Non-Python resources and UI assets
 
@@ -398,6 +398,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/gui/web/`](../kilin/gui/web/) | HTML layout, styling and JavaScript state/events | [GUI architecture](gui_architecture.md), [GUI protocol](gui_protocol.md) |
 | [`kilin/gui/icons/`](../kilin/gui/icons/) | Packaged native GUI icon assets | [GUI architecture](gui_architecture.md) |
 | [`kilin/tools/`](../kilin/tools/) | Registered tools' READMEs, `defaults.json`, `settings_info.json` and templates | [Tool packages](tool_packages.md), [Extension interfaces](extension_interfaces.md) |
+| [`kilin/languages/en/chat_answers.py`](../kilin/languages/en/chat_answers.py) | Write the answers about the chat in English. | [Languages](languages.md) | [Answer tests](../tests/kilin/test_chat_answers.py) |
 | [`tutorials/`](../tutorials/) | Numbered learning notebooks, supporting data and reference diagrams | [Development](development.md) |
 | [`assets/`](../assets/) | Maintenance, benchmark and notebook-validation assets | [Development](development.md), [Performance](performance.md) |
 | [`pyproject.toml`](../pyproject.toml) | Python requirements, dependency extras, package data, tooling | [Development](development.md) |

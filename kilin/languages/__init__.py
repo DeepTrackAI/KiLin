@@ -12,6 +12,7 @@ Key Features
   in one language about papers in another one.
 - A file of a language has only words, patterns and texts, and no logic.
 - A tool or a plugin has its own words in its own folder, in the same form.
+- One function writes how many there are of something.
 
 Module Structure
 ----------------
@@ -30,6 +31,10 @@ Module Structure
 - ``of_messages``, ``of_documents``
 
     The words of a package that has languages of its own.
+
+- ``counted``
+
+    A number with its word, such as "3 chats".
 
 - ``completeness``
 
@@ -58,7 +63,7 @@ from kilin.languages import en
 
 __all__ = [
     "DOCUMENTS", "DOCUMENT_LANGUAGE", "MESSAGES", "MESSAGE_LANGUAGE",
-    "of_documents", "of_messages",
+    "counted", "of_documents", "of_messages",
 ]
 
 MESSAGE_LANGUAGE: Final[str] = "en"
@@ -105,6 +110,27 @@ def of_documents(languages: Mapping[str, _Words]) -> _Words:
     """
 
     return languages.get(DOCUMENT_LANGUAGE, languages[_REFERENCE])
+
+
+def counted(number: int, forms: tuple[str, str]) -> str:
+    """Write how many there are of something.
+
+    Parameters
+    ----------
+    number: int
+        How many there are.
+    forms: tuple[str, str]
+        The text for one, and the text for any other number, such as
+        ``("{number} chat", "{number} chats")``.
+
+    Returns
+    -------
+    str
+        "1 chat", "0 chats" or "3 chats".
+
+    """
+
+    return forms[number != 1].format(number=number)
 
 
 _LANGUAGES: Final = {"en": en}

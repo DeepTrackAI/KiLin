@@ -122,6 +122,12 @@ def _compared(
     elif isinstance(value, str):
         if _places(value) != _places(other):
             yield "has other places to fill in."
+    elif isinstance(value, tuple) and _places(str(value)):
+        # The texts for one thing and for several.
+        if len(value) != len(other):
+            yield "has another number of texts."
+        for one, another in zip(value, other):
+            yield from _compared(one, another)
     elif isinstance(value, Mapping):
         yield from _compared_tables(value, other, words)
 

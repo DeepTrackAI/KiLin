@@ -86,15 +86,11 @@ __all__ = [
 ]
 
 _WORDS: Final = MESSAGES.chats
+_TEXTS: Final = MESSAGES.chat_answers
 
 ANSWERED: Final[str] = "answered"
 NOT_FOUND: Final[str] = "not_found"
 UNANSWERED: Final[str] = "unanswered"
-# What stands in place of the saved sentence.
-_OUTCOMES: Final[dict[str, str]] = {
-    NOT_FOUND: "Not found in the documents",
-    UNANSWERED: "No complete answer",
-}
 # Characters of a question in the written outline. A message can hold a whole
 # text to work on.
 _WRITTEN_QUESTION: Final[int] = 200
@@ -162,7 +158,7 @@ class OutlineEntry:
 
         """
 
-        return _OUTCOMES.get(self.status, self.result)
+        return _TEXTS.OUTCOMES.get(self.status, self.result)
 
     def written(self) -> str:
         """Write the question on one line, for a text to copy.
@@ -329,12 +325,13 @@ class ConversationOutline:
 
         lines = [line for line, _ in self.lines()]
         if self.remembered:
-            lines = ["**Always remembered**", "",
+            lines = [f"**{_TEXTS.ALWAYS_REMEMBERED}**", "",
                      *remembered_lines(self.remembered),
-                     *(("", "**Topics**", "") if lines else ()), *lines]
+                     *(("", f"**{_TEXTS.TOPICS}**", "") if lines else ()),
+                     *lines]
         unknown = self.with_status(NOT_FOUND) if missing else ()
         if unknown:
-            lines += ["", f"**{_OUTCOMES[NOT_FOUND]}**", ""]
+            lines += ["", f"**{_TEXTS.OUTCOMES[NOT_FOUND]}**", ""]
             lines += [f"- {entry.written()}" for entry in unknown]
         return "\n".join(lines)
 
@@ -361,7 +358,8 @@ def remembered_lines(
 
     return tuple(
         f"- {item.entry.text}"
-        + (" *(whole project)*" if project and item.entry.project else "")
+        + (f" *({_TEXTS.WHOLE_PROJECT})*"
+           if project and item.entry.project else "")
         for item in entries)
 
 

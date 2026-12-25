@@ -104,6 +104,10 @@ class TestLanguages(unittest.TestCase):
         # A plugin that does not have the language answers in English.
         with patch.object(languages, "MESSAGE_LANGUAGE", "de"):
             self.assertEqual(languages.of_messages(words), "English")
+    def test_counted(self) -> None:
+        forms = ("{number} chat", "{number} chats")
+        for number, text in ((0, "0 chats"), (1, "1 chat"), (3, "3 chats")):
+            self.assertEqual(languages.counted(number, forms), text)
 
 
 class TestDifferences(unittest.TestCase):
@@ -112,6 +116,7 @@ class TestDifferences(unittest.TestCase):
         "COMMON": frozenset(("the",)), "NUMBERS": {"two": 2},
         "TYPE_WORDS": {"notebook": (".ipynb",)},
         "TITLES": {"open": "Not answered in {place}"},
+        "CHATS": ("{number} chat", "{number} chats"),
     }
 
     def test_complete_language(self) -> None:
@@ -120,7 +125,8 @@ class TestDifferences(unittest.TestCase):
             COMMON=frozenset(("den", "det")),
             NUMBERS={"tv\u00e5": 2, "tvenne": 2},
             TYPE_WORDS={"anteckningsbok": (".ipynb",)},
-            TITLES={"open": "Obesvarat i {place}"}, _PART="a")), [])
+            TITLES={"open": "Obesvarat i {place}"},
+            CHATS=("{number} chatt", "{number} chattar"), _PART="a")), [])
 
     def test_what_is_different(self) -> None:
         for name, value, text in (
@@ -134,6 +140,10 @@ class TestDifferences(unittest.TestCase):
             ("TITLES", {"\u00f6ppet": ""}, "TITLES has other keys."),
             ("TITLES", {"open": "Obesvarat"},
              "TITLES with the key 'open' has other places to fill in."),
+            ("CHATS", ("{number} chatt",),
+             "CHATS has another number of texts."),
+            ("CHATS", ("en chatt", "{number} chattar"),
+             "CHATS has other places to fill in."),
             ("OTHER", "x", "OTHER is unknown."),
         ):
             with self.subTest(text=text):

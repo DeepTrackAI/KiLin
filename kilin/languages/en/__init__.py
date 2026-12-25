@@ -20,6 +20,10 @@ Module Structure
 
     Recognize in English which language an answer should have.
 
+- ``chat_answers``
+
+    Write the answers about the chat in English.
+
 - ``chats``
 
     Describe chats in English: their outline, and what was said in them.
@@ -69,13 +73,14 @@ Examples
 """
 
 from kilin.languages.en import (
-    about_chat, all_documents, answer_language, chats, citations,
-    common_words, document_choice, document_names, number_words, papers,
-    reports, routing, to_remember,
+    about_chat, all_documents, answer_language, chat_answers, chats,
+    citations, common_words, document_choice, document_names, number_words,
+    papers, reports, routing, to_remember,
 )
 
 __all__ = [
-    "about_chat", "all_documents", "answer_language", "chats", "citations",
-    "common_words", "document_choice", "document_names", "number_words",
-    "papers", "reports", "routing", "to_remember",
+    "about_chat", "all_documents", "answer_language", "chat_answers",
+    "chats", "citations", "common_words", "document_choice",
+    "document_names", "number_words", "papers", "reports", "routing",
+    "to_remember",
 ]

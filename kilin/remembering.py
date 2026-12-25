@@ -93,6 +93,7 @@ __all__ = [
 
 _NUMBERS: Final = MESSAGES.number_words
 _WORDS: Final = MESSAGES.to_remember
+_TEXTS: Final = MESSAGES.chat_answers
 
 # No project type has this intent, so the router never chooses it. The
 # conversation memory does not keep the turn: the entry is what counts, and
@@ -106,13 +107,6 @@ REMEMBERING: Final[Intent] = Intent(
     memory_indexing="never", memory_read=False,
 )
 
-# The answer to "Remember that."
-_WHAT: Final[str] = (
-    "Nothing is remembered yet, because I can't tell which words you mean. "
-    "Click **Remember this** below your message or below an answer, or write "
-    "the sentence itself, for example \u201cRemember that the samples are "
-    "kept at 4 \u00b0C.\u201d"
-)
 # The list in a prompt. Its words are those of the tests with five models
 # (docs/answering_pipeline.md); a change needs new ones.
 _HEAD: Final[str] = "The user asked you to remember this, in these words:"
@@ -280,14 +274,14 @@ class Confirmation:
         if self.refused:
             return not_remembered(self.entries)
         parts = []
-        for project, place in ((False, "this chat"),
-                               (True, "the whole project")):
+        for project, text in ((False, _TEXTS.REMEMBERED_FOR_CHAT),
+                              (True, _TEXTS.REMEMBERED_FOR_PROJECT)):
             words = [_quoted(entry) for entry in self.entries
                      if entry.project is project]
             if words:
-                parts.append(f"I'll remember this for {place}:" + (
+                parts.append(f"{text}:" + (
                     f" {words[0]}" if len(words) == 1 else
-                    "\n\n" + "\n".join(f"- {text}" for text in words)))
+                    "\n\n" + "\n".join(f"- {word}" for word in words)))
         return "\n\n".join(parts)
 
     @property
@@ -362,9 +356,10 @@ def not_remembered(entries: Sequence[Entry]) -> str:
     """
 
     if not entries:
-        return _WHAT
+        return _TEXTS.UNCLEAR
     words = ", ".join(_quoted(entry) for entry in entries)
-    return f"This is not remembered: {words}\n\n{RememberedLimitError()}"
+    return (f"{_TEXTS.NOT_REMEMBERED.format(words=words)}\n\n"
+            f"{RememberedLimitError()}")
 
 
 def forgotten_turns(
