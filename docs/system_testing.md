@@ -1013,6 +1013,15 @@ from kilin.system_testing.transcripts import export_transcripts
 export_transcripts("workspaces")  # writes transcripts/<stem>.md and an index
 ```
 
+The same from the folder of the suite, for example after new comments, for all
+experiments or for the named ones:
+
+```bash
+uv run --no-sync python -m kilin.system_testing.transcripts
+uv run --no-sync python -m kilin.system_testing.transcripts 020_literature
+uv run --no-sync python -m kilin.system_testing.transcripts --check
+```
+
 - Each turn says whether the answer is the same, different or was not reached.
   Changed words are marked. *Details* compares what can explain a difference,
   and the turn's status names the details that differ.
@@ -1030,9 +1039,10 @@ export_transcripts("workspaces")  # writes transcripts/<stem>.md and an index
 - Without `stems`, pages are removed whose reference no longer exists. Only files
   whose first line is KíLín's marker (`generated_marker`) are ever removed.
 
-What a suite can add: `question_helpers` for functions of its recipes that ask a
-question, so that their labels are found, and `script`, its own script that writes
-the pages, named in them.
+The labels `Q01`, `Q02` … come from the recipe: from literal calls of `Recorder.ask`
+and `recipe_support.ask_report`. What a suite can add: `question_helpers` for its own
+functions that ask a question, and `script`, its own script that writes the pages,
+named in them.
 
 ### Reviewers' comments
 

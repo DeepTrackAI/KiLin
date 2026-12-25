@@ -28,6 +28,11 @@ Key Features
   marked when the answer has changed since.
 - Everything that belongs to one test suite is an argument: its folders, the
   helpers in its recipes and its own script.
+- A command writes the pages again, for example after new comments::
+
+      python -m kilin.system_testing.transcripts            # all
+      python -m kilin.system_testing.transcripts 020_papers # some
+      python -m kilin.system_testing.transcripts --check    # only look
 
 Module Structure
 ----------------
@@ -47,6 +52,10 @@ Module Structure
 
     The first line that identifies a generated page.
 
+- ``main``
+
+    The command.
+
 Notes
 -----
 Question labels such as ``Q03`` come from the experiment's recipe, a notebook
@@ -64,6 +73,7 @@ Examples
 
 from __future__ import annotations
 
+import argparse
 import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from configparser import ConfigParser
@@ -74,6 +84,8 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
+from typing import Final
 
 from kilin.conversation_format import (
     read_conversation_json, validate_conversation_payload,
@@ -85,13 +97,16 @@ from .transcript_comments import Target, load_reviews, review_targets
 
 __all__ = [
     "export_transcripts", "render_transcript", "load_chats",
-    "ordered_turns", "generated_marker",
+    "ordered_turns", "generated_marker", "main",
 ]
 
 _ORIGINAL_SUFFIX = "_original"
 _REPLAY_SUFFIX = "_replay"
 _RECIPE_SUFFIX = "_generator.ipynb"
 _INDEX = "README.md"
+_COMMAND: Final[str] = "python -m kilin.system_testing.transcripts"
+# recipe_support.ask_report(recorder, label, question, ...)
+_HELPERS: Final[Mapping[str, int]] = {"ask_report": 1}
 
 _LABEL = re.compile(r"Q\d+")
 _CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
@@ -115,6 +130,9 @@ class _Suite:
         position of the question's label among their arguments.
     script: str | None
         The suite's own script that writes the pages.
+    command: str | None
+        How the pages are written again. None if they are not where KíLín's
+        own command would look for them.
 
     """
 
@@ -122,6 +140,7 @@ class _Suite:
     comments: Path
     helpers: Mapping[str, int]
     script: str | None
+    command: str | None
 
 
 def _suite(workspaces: Path, *, output: str | Path | None,
@@ -151,11 +170,14 @@ def _suite(workspaces: Path, *, output: str | Path | None,
     """
 
     beside = workspaces.parent
+    usual = workspaces.name == "workspaces" and output is comments is None
     return _Suite(
         output=beside / "transcripts" if output is None else Path(output),
         comments=beside / "comments" if comments is None else Path(comments),
-        helpers=dict(question_helpers or {}),
+        helpers={**_HELPERS, **(question_helpers or {})},
         script=script,
+        command=f"python {script}" if script else _COMMAND if usual
+        else None,
     )
 
 
@@ -2028,9 +2050,9 @@ def _index(rows: Sequence[tuple[str, dict]], suite: _Suite) -> str:
 
     text = ("Each page shows the reference execution of an experiment "
             "beside its repeat (replay) execution, turn by turn.")
-    if suite.script:
-        text += (f" Regenerate with `python {suite.script}`; review "
-                 f"changes with `git diff {suite.output.name}/`.")
+    if suite.command:
+        text += (f" Regenerate with `{suite.command}`; review changes "
+                 f"with `git diff {suite.output.name}/`.")
     lines = [generated_marker(suite.script), "", "# Transcripts", "",
              text, "",
              "| Experiment | Turns | Same | Different | Not matched "
@@ -2169,8 +2191,9 @@ def export_transcripts(
     question_helpers: Mapping[str, int] | None, optional
         The suite's own recipe functions that ask a question, with the
         position of the label among their arguments; the question follows it.
-        ``{"ask_report": 1}`` stands for ``ask_report(recorder, "Q01",
-        "Which ...?")``. ``Recorder.ask`` is always known. Defaults to None.
+        ``{"ask_twice": 1}`` stands for ``ask_twice(recorder, "Q01",
+        "Which ...?")``. ``Recorder.ask`` and ``recipe_support.ask_report``
+        are always known. Defaults to None.
     script: str | None, optional
         The suite's own script that writes the pages, named in them so that
         readers know how to renew them. Defaults to None, which names KíLín.
@@ -2244,3 +2267,48 @@ def export_transcripts(
         for path in stale:
             path.unlink()
     return changed + stale
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Write or check transcripts from the command line.
+
+    Parameters
+    ----------
+    arguments: Sequence[str] | None, optional
+        Arguments without the name of the program. Defaults to None, for
+        those of the process.
+
+    Returns
+    -------
+    int
+        1 if ``--check`` finds pages that are out of date, otherwise 0.
+
+    """
+
+    parser = argparse.ArgumentParser(
+        prog=_COMMAND, description="Write the transcripts of a test suite.")
+    parser.add_argument("--check", action="store_true",
+                        help="only report what is out of date")
+    parser.add_argument("--workspaces", default="workspaces", type=Path,
+                        help="folder with the workspaces (default: "
+                             "workspaces in this folder)")
+    parser.add_argument("experiments", nargs="*",
+                        help="names of experiments; all if none is given")
+    options = parser.parse_args(arguments)
+    if not options.workspaces.is_dir():
+        parser.error(f"no such folder: {options.workspaces}")
+    unknown = [stem for stem in options.experiments if not (
+        options.workspaces / f"{stem}{_ORIGINAL_SUFFIX}").is_dir()]
+    if unknown:
+        parser.error(f"nothing recorded for: {', '.join(unknown)}")
+    paths = export_transcripts(options.workspaces, check=options.check,
+                               stems=options.experiments or None)
+    for path in paths:
+        print("Out of date:" if options.check else "Updated:", path)
+    if not paths:
+        print("Transcripts are up to date.")
+    return 1 if options.check and paths else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
