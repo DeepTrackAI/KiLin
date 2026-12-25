@@ -297,9 +297,9 @@ def _acronyms(
                         findings.append(make_finding(
                             paragraphs, index, LEVEL_CONSISTENCY, "acronym",
                             f"{definition} ({short})", short,
-                            f"{short} is already defined (line "
-                            f"{_line_of(paragraphs, *defined[short], short)}"
-                            "); use the acronym alone.",
+                            _WORDS.DEFINED_AGAIN.format(
+                                short=short, line=_line_of(
+                                    paragraphs, *defined[short], short)),
                             max(0, match.start() - len(definition) - 2),
                         ))
                     else:
@@ -310,15 +310,14 @@ def _acronyms(
             if short not in defined:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", f"{short} is never defined; spell it out at first "
-                    "use.", offset,
+                    "", _WORDS.NOT_DEFINED.format(short=short), offset,
                 ))
             elif (index, offset) < defined[short]:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", f"{short} is used before its definition (line "
-                    f"{_line_of(paragraphs, *defined[short], short)}); "
-                    "define it here.", offset,
+                    "", _WORDS.DEFINED_LATER.format(
+                        short=short, line=_line_of(
+                            paragraphs, *defined[short], short)), offset,
                 ))
     return long_forms, findings
 
@@ -522,7 +521,7 @@ def _terms(
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "term",
                     match.group(0), preferred,
-                    f"the document mostly writes “{preferred}”.",
+                    _WORDS.OTHER_TERM.format(term=preferred),
                     match.start(),
                 ))
     return forms, findings
@@ -565,7 +564,7 @@ def _spelling(
         make_finding(
             paragraphs, index, LEVEL_CONSISTENCY, "spelling",
             found.group(0), _same_case(found.group(0), other),
-            f"the document uses {spelling} spelling.", found.start(),
+            _WORDS.OTHER_SPELLING.format(spelling=spelling), found.start(),
         )
         for variant, index, found, other in hits if variant != spelling
     ]
@@ -650,7 +649,7 @@ def _promotional(paragraphs: Sequence[Paragraph]) -> list[Finding]:
         make_finding(
             paragraphs, index, LEVEL_STYLE, "promotional word",
             match.group(0), "",
-            "promotional; let the results show it, or remove it.",
+            _WORDS.PROMOTIONAL,
             match.start(),
         )
         for index, paragraph in enumerate(paragraphs)
@@ -677,7 +676,7 @@ def _repeated(paragraphs: Sequence[Paragraph]) -> list[Finding]:
     return [
         make_finding(
             paragraphs, index, LEVEL_GRAMMAR, "repeated word",
-            match.group(0), match["word"], "the word is written twice.",
+            match.group(0), match["word"], _WORDS.TWICE,
             match.start(),
         )
         for index, paragraph in enumerate(paragraphs)

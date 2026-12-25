@@ -366,9 +366,9 @@ def option_rejection(
     """
 
     if _ELLIPSIS.search(option) and not _ELLIPSIS.search(text):
-        return "it is cut short with an ellipsis"
+        return _WORDS.CUT_SHORT
     if " ".join(option.split()) == " ".join(text.split()):
-        return "nothing changes"
+        return _WORDS.REASONS["no change"]
     changed = meaning_change(text, option, glossary)
     if changed:
         return changed
@@ -381,7 +381,5 @@ def option_rejection(
         and word.rstrip("s") not in known and word + "s" not in known
     ]
     if len(new) > _NEW_WORDS_MAX:
-        return "it adds words the paragraph does not have: " + ", ".join(
-            new[:5]
-        )
+        return _WORDS.NEW_WORDS.format(words=", ".join(new[:5]))
     return ""

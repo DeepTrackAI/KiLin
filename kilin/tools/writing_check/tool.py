@@ -70,6 +70,7 @@ import re
 from tempfile import TemporaryDirectory
 from typing import Final
 
+from kilin.languages import MESSAGES, counted
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -131,7 +132,6 @@ from ._followup import (
     target_text,
 )
 from ._review import (
-    CONTEXT_QUOTED,
     Dropped,
     document_brief,
     document_context,
@@ -152,6 +152,9 @@ __all__ = [
     "report_markdown",
     "run",
 ]
+
+_COMMON: Final = MESSAGES.common_words
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # Files read through their source reader, and read as Markdown after it.
 _READ_BY_EXTENSION: Final[frozenset[str]] = frozenset(
@@ -191,10 +194,7 @@ def _prompt_limit_message(
 
     size = len(system) + len(prompt)
     if size > maximum:
-        return (
-            f"Prompt has {size} characters (limit {maximum}); "
-            "the model was not called and the text was not truncated."
-        )
+        return _WORDS.PROMPT_TOO_LONG.format(number=size, limit=maximum)
     return ""
 
 
@@ -337,8 +337,7 @@ def run(
     if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
-            f"I could not read {path.name} from the project's selected "
-            "sources. Select it and refresh the indexes, then ask again.",
+            _WORDS.NOT_READABLE.format(name=path.name),
             (), summary,
         )
     document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
@@ -364,13 +363,10 @@ def run(
             r"\\(?:input|include)\s*\{", text
         ):
             return ToolResult(
-                f"{path.name} contains LaTeX child-file directives but "
-                "no prose in this selected file. KíLín does not assemble "
-                "multi-file manuscripts: select and check the indexed "
-                "child .tex files individually.", (), summary,
+                _WORDS.CHILD_FILES.format(name=path.name), (), summary,
             )
         return ToolResult(
-            f"There is no prose to check in {scope.label} of {path.name}.",
+            _WORDS.NO_PROSE.format(part=scope.label, name=path.name),
             (), summary,
         )
 
@@ -415,15 +411,13 @@ def run(
     notes = []
     if path.suffix.lower() in _READ_BY_EXTENSION and not from_question:
         notes.append(
-            "Line numbers refer to extracted text, not native "
-            "PDF or Word document line numbers."
+            _WORDS.LINES_OF_TEXT
         )
     if path.suffix.lower() == ".tex" and (
         re.search(r"\\(?:input|include)\s*\{", text)
     ):
         notes.append(
-            "Referenced LaTeX child files were not assembled; only this "
-            "selected file was checked."
+            _WORDS.ONE_FILE_ONLY
         )
     failures: list[dict[str, object]] = []
     dropped: list[tuple[int, str, Dropped]] = []
@@ -474,16 +468,12 @@ def run(
         return context.ask_model(system, prompt, tokens)
 
     if choice == PLAN_CHOICE_CANCEL:
-        notes.append("The model checks were cancelled; only the checks "
-                     "done without the model are shown.")
+        notes.append(_WORDS.CANCELLED)
     else:
         if choice == PLAN_CHOICE_QUICK:
             paragraphs, levels = paragraphs[:quick], (LEVEL_GRAMMAR,)
-            first = "paragraph" if quick == 1 else f"{quick} paragraphs"
-            notes.append(
-                f"Quick version: grammar of the first {first} of "
-                f"{len(scope.paragraphs)}."
-            )
+            notes.append(counted(
+                quick, _WORDS.QUICK, total=len(scope.paragraphs)))
         brief = ""
         if use_brief:
             context.progress("Describing the document")
@@ -492,8 +482,7 @@ def run(
             brief_skipped = prompt_rejections > before
             if brief_skipped:
                 notes.append(
-                    "The optional document description was skipped: "
-                    "its prompt exceeded the size limit."
+                    _WORDS.NO_DESCRIPTION
                 )
         about = document_context(card, brief, glossary)
         requested = len(paragraphs) * len(levels)
@@ -522,11 +511,9 @@ def run(
                 dropped += [(line, level, item) for item in rejected]
                 if failure:
                     failures.append({
-                        "item": (
-                            f"Paragraph at line "
-                            f"{document.paragraphs[index].start_line} "
-                            f"({level})"
-                        ),
+                        "item": _WORDS.ITEM.format(
+                            line=document.paragraphs[index].start_line,
+                            level=_WORDS.LEVELS[level]),
                         "message": failure,
                         "reason": (
                             "prompt_limit" if prompt_rejections >
@@ -539,18 +526,14 @@ def run(
         )
         if prompt_skipped_checks:
             notes.append(
-                f"{prompt_skipped_checks} model checks were skipped "
-                "because their prompts exceeded the configured size "
-                "limit. No source text was truncated."
+                _WORDS.PROMPTS_TOO_LONG.format(number=prompt_skipped_checks)
             )
         if budget_omitted:
-            message = (
-                f"{budget_omitted} model checks were not run because the "
-                f"limit of {settings.max_model_calls} calls was reached."
-            )
+            message = _WORDS.TOO_MANY_CALLS.format(
+                number=budget_omitted, limit=settings.max_model_calls)
             notes.append(message)
             failures.append({
-                "item": "Unreviewed paragraphs or levels",
+                "item": _WORDS.NOT_CHECKED,
                 "message": message,
                 "reason": "model_budget",
             })
@@ -563,15 +546,12 @@ def run(
             len(document.paragraphs[index].text.split())
             for index in scope.paragraphs
         )
-        by_model = (
-            f"{' and '.join(levels)} by the model; "
-            if checked and checked == requested else ""
-        )
-        notes.insert(0, (
-            f"Checked {amount} paragraph{'' if amount == 1 else 's'} "
-            f"({words} words): {by_model}acronyms, terms, spelling and "
-            "sentence length by rules."
-        ))
+        what = _WORDS.BY_RULES
+        if checked and checked == requested:
+            what = _WORDS.BY_MODEL.format(levels=f" {_COMMON.AND} ".join(
+                _WORDS.LEVELS[level] for level in levels), rules=what)
+        notes.insert(0, counted(
+            amount, _WORDS.CHECKED, words=words, what=what))
     if dropped:
         notes.append(_dropped_note(dropped))
 
@@ -695,7 +675,7 @@ def _rewrite(
     view, _, _ = discover_documents(context, SourcePolicy(purpose="lookup"))
     if path.as_posix() not in {p.as_posix() for p in view.targets}:
         negative = DocumentResolution("unavailable", (path,),
-                                      f"Source {path} is no longer selected.")
+                                      _TEXTS.NOT_SELECTED.format(names=path))
         record_resolution(context, negative)
         context.done("No document chosen", evidence_count=0)
         return ToolResult(negative.message(), (), summary)
@@ -709,8 +689,7 @@ def _rewrite(
     if raw is None or text is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
-            f"I could not read {path.name} from the project's selected "
-            "sources.", (), summary,
+            _WORDS.NOT_READABLE_NOW.format(name=path.name), (), summary,
         )
     document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
                 else read_document(read_as, text))
@@ -719,7 +698,7 @@ def _rewrite(
     if target is None:
         context.done("No prose at the line", evidence_count=0)
         return ToolResult(
-            f"Line {line} of {path.name} holds no prose to rewrite.",
+            _WORDS.NO_PROSE_AT.format(line=line, name=path.name),
             (), summary,
         )
     index, original, finding = target
@@ -742,7 +721,7 @@ def _rewrite(
             "reason": "prompt_limit",
         })
         context.done("Rewrite skipped: prompt too long", evidence_count=0)
-        return ToolResult(f"Cannot rewrite line {line}: {message}",
+        return ToolResult(_WORDS.CANNOT_REWRITE.format(line=line, why=message),
                           (), summary)
     summary["model_calls"] = 1
     try:
@@ -756,27 +735,27 @@ def _rewrite(
         why = option_rejection(original, option, paragraph.text, glossary)
         (dropped if why else kept).append((option, why))
     summary.update({"rewrites": len(kept), "dropped": len(dropped)})
-    line_kind = ("extracted-text line" if path.suffix.lower() in
-                 _READ_BY_EXTENSION else "line")
+    title = (_WORDS.REWRITING_TEXT if path.suffix.lower() in
+             _READ_BY_EXTENSION else _WORDS.REWRITING)
     lines = [
-        f"**Rewriting {line_kind} {line} of {path.name}**", "",
-        f"Text: “{original}” [1]", "",
+        title.format(line=line, name=path.name), "",
+        f"{_WORDS.OLD_TEXT.format(text=original)} [1]", "",
     ]
     if kept:
         lines += [f"{number}. “{option}”"
                   for number, (option, _) in enumerate(kept, start=1)]
     elif summary.get("failure"):
-        lines.append("The model call failed; no rewrite was produced.")
+        lines.append(_WORDS.NO_CALL)
     else:
         lines.append(
-            "No rewrite passed the automated safeguards."
-            if dropped else "The model gave no rewrite."
+            _WORDS.NONE_SAFE
+            if dropped else _WORDS.NO_REWRITE
         )
     for option, why in dropped:
-        lines += ["", f"*Dropped: “{option}” ({why}).*"]
+        note = _WORDS.DROPPED_REWRITE.format(text=option, why=why)
+        lines += ["", f"*{note}*"]
     if kept:
-        lines += ["", "*Verify that each rewrite preserves the scientific "
-                  "meaning before using it.*"]
+        lines += ["", f"*{_WORDS.VERIFY_REWRITE}*"]
     if summary.get("failure"):
         completion = f"Rewrite failed at line {line}"
     elif kept:
@@ -1046,22 +1025,17 @@ def _scope(
         if picked is not None and 0 <= picked < len(options):
             if options[picked] == _WORDS.WHOLE_DOCUMENT:
                 return Scope(tuple(range(len(document.paragraphs))),
-                             "the whole document")
+                             _WORDS.ALL_OF_IT)
             names = [f"{s.number} {s.title}".strip()
                      for s in document.sections]
             return section_scope(names.index(options[picked]), document)
     if not found.headings:
-        return (
-            f"{found.message} Quote the text to check, or give its lines, "
-            "for example: check lines 30-45 of "
-            f"{document.path.name}."
-        )
-    listed = "; ".join(found.headings)
-    return (
-        f"{found.message} The headings of {document.path.name} are: "
-        f"{listed}. Name one, for example: check the grammar of section "
-        f"{_example(found.headings)}."
-    )
+        text = _WORDS.GIVE_LINES.format(name=document.path.name)
+    else:
+        text = _WORDS.NAME_HEADING.format(
+            name=document.path.name, headings="; ".join(found.headings),
+            example=_example(found.headings))
+    return f"{found.message} {text}"
 
 
 def _example(headings: Sequence[str]) -> str:
@@ -1130,19 +1104,8 @@ def _why_kind(why: str) -> str:
 
     """
 
-    for start, kind in (
-        (CONTEXT_QUOTED, "context quoted"),
-        ("the words are not", "words not found"),
-        ("nothing changes", "no change"),
-        ("it changes numbers", "numbers changed"),
-        ("it changes citations", "citations changed"),
-        ("it changes a negation", "negations changed"),
-        ("it changes a hedge", "hedges changed"),
-        ("it changes a claim-sensitive", "claim terms changed"),
-    ):
-        if why.startswith(start):
-            return kind
-    return "terms changed"
+    return next((kind for kind, reason in _WORDS.REASONS.items()
+                 if why == reason), "terms changed")
 
 
 def _dropped_note(dropped: Sequence[tuple[int, str, Dropped]]) -> str:
@@ -1165,19 +1128,16 @@ def _dropped_note(dropped: Sequence[tuple[int, str, Dropped]]) -> str:
 
     kinds = Counter(_why_kind(item.why) for _, _, item in dropped)
     reasons = ", ".join(
-        f"{count} {kind}" for kind, count in kinds.most_common()
-    )
-    changes = (
-        "1 suggested change was" if len(dropped) == 1
-        else f"{len(dropped)} suggested changes were"
+        f"{count} {_WORDS.KINDS[kind]}" for kind, count in kinds.most_common()
     )
     listed = any(
         _why_kind(item.why) not in _UNLISTED_DROPS for _, _, item in dropped
     )
-    where = "; the others are listed in the report" if listed and any(
+    where = _WORDS.OTHERS_LISTED if listed and any(
         _why_kind(item.why) in _UNLISTED_DROPS for _, _, item in dropped
-    ) else ("; they are listed in the report" if listed else "")
-    return f"{changes} dropped ({reasons}){where}."
+    ) else (_WORDS.ALL_LISTED if listed else "")
+    return counted(len(dropped), _WORDS.DROPPED, reasons=reasons) + (
+        f"; {where}." if where else ".")
 
 
 def _call_seconds() -> float:
@@ -1246,7 +1206,7 @@ def _section_name(document: Document, finding: Finding) -> str:
 
     index = document.paragraphs[finding.paragraph].section
     if index is None:
-        return "Before the first heading" if document.sections else ""
+        return _WORDS.BEFORE_HEADINGS if document.sections else ""
     section = document.sections[index]
     return f"{section.number} {section.title}".strip()
 
@@ -1267,12 +1227,11 @@ def _counts(findings: Sequence[Finding]) -> str:
     """
 
     counts = Counter(finding.level for finding in findings)
-    parts = [f"{counts[level]} {level}" for level in _LEVEL_ORDER
-             if counts[level]]
+    parts = [f"{counts[level]} {_WORDS.LEVELS[level]}"
+             for level in _LEVEL_ORDER if counts[level]]
     if not parts:
-        return "No findings"
-    return ", ".join(parts) + (" finding" if len(findings) == 1
-                               else " findings")
+        return _WORDS.NO_FINDINGS
+    return counted(len(findings), _WORDS.FINDINGS, counts=", ".join(parts))
 
 
 def _cell(text: str) -> str:
@@ -1332,29 +1291,29 @@ def report_markdown(
     """
 
     lines = [
-        ("# Writing check: text supplied in the question" if from_question
-         else f"# Writing check: {document.path.name}"), "",
-        f"Checked: {scope.label}. {_counts(findings)}.", "",
+        (_WORDS.REPORT_OF_TEXT if from_question
+         else _WORDS.REPORT_OF_FILE.format(name=document.path.name)), "",
+        _WORDS.PART_CHECKED.format(
+            part=scope.label, findings=_counts(findings)), "",
     ]
     lines += [f"*{note}*" for note in notes]
-    extracted = document.path.suffix.lower() in _READ_BY_EXTENSION
+    place = _WORDS.PLACES[
+        "question" if from_question else "extracted"
+        if document.path.suffix.lower() in _READ_BY_EXTENSION else "file"]
     current = None
     for finding in findings:
         name = _section_name(document, finding)
         if name != current:
             current = name
             lines += [
-                "", f"## {name or 'Findings'}", "",
-                ("| Question line | Level | Original | Suggestion | Reason |"
-                 if from_question else
-                 ("| Extracted-text line | Level | Original | "
-                  "Suggestion | Reason |" if extracted else
-                  "| Line | Level | Original | Suggestion | Reason |")),
+                "", f"## {name or _WORDS.ALL_FINDINGS}", "",
+                f"| {place} | {_WORDS.COLUMNS} |",
                 "| ---: | --- | --- | --- | --- |",
             ]
         lines.append(
-            f"| {finding.line} | {finding.level} | {_cell(finding.original)}"
-            f" | {_cell(finding.suggestion) or '—'} | "
+            f"| {finding.line} | {_WORDS.LEVELS[finding.level]} | "
+            f"{_cell(finding.original)} | "
+            f"{_cell(finding.suggestion) or '—'} | "
             f"{_cell(finding.reason)} |"
         )
     dropped = [
@@ -1363,18 +1322,12 @@ def report_markdown(
     ]
     if dropped:
         lines += [
-            "", "## Dropped suggestions", "",
-            "Suggestions the model made that were not kept. The line is "
-            "the paragraph's first line.", "",
-            ("| Question line | Level | Original | Suggestion | Why dropped |"
-         if from_question else
-         ("| Extracted-text line | Level | Original | Suggestion | "
-          "Why dropped |" if extracted else
-          "| Line | Level | Original | Suggestion | Why dropped |")),
+            "", f"## {_WORDS.DROPPED_TITLE}", "", _WORDS.DROPPED_TEXT, "",
+            f"| {place} | {_WORDS.DROPPED_COLUMNS} |",
             "| ---: | --- | --- | --- | --- |",
         ]
         lines += [
-            f"| {line} | {level} | {_cell(item.original)} | "
+            f"| {line} | {_WORDS.LEVELS[level]} | {_cell(item.original)} | "
             f"{_cell(item.suggestion) or '—'} | {_cell(item.why)} |"
             for line, level, item in dropped
         ]
@@ -1440,27 +1393,23 @@ def chat_answer(
             change += f" → “{finding.suggestion}”"
         if not from_question and finding.paragraph not in cited:
             cited.append(finding.paragraph)
-        line_prefix = (
-            "extracted-text line" if document.path.suffix.lower()
-            in _READ_BY_EXTENSION else "line"
-        )
-        location = ("question text" if from_question else
-                    f"{line_prefix} {finding.line}")
+        location = _WORDS.IN_QUESTION if from_question else (
+            _WORDS.EXTRACTED_LINE if document.path.suffix.lower()
+            in _READ_BY_EXTENSION else _WORDS.ONE_LINE
+        ).format(number=finding.line)
         citation = ("" if from_question else
                     f" [{cited.index(finding.paragraph) + 1}]")
         lines.append(
-            f"- {location} · {finding.level}: {change} "
+            f"- {location} · {_WORDS.LEVELS[finding.level]}: {change} "
             f"({finding.reason.rstrip('.')}){citation}"
         )
     hidden = len(findings) - min(len(findings), limit)
     if hidden:
-        lines += ["", f"*… and {hidden} more in the report.*"]
+        lines += ["", f"*{_WORDS.MORE.format(number=hidden)}*"]
     for note in notes:
         lines += ["", f"*{note}*"]
     if findings:
-        lines += ["", "*Suggested edits require author verification for "
-                  "scientific meaning.*"]
+        lines += ["", f"*{_WORDS.VERIFY}*"]
     if saved is not None:
-        lines += ["", f"The full report is saved as `{saved.name}` in "
-                  "outputs/."]
+        lines += ["", _WORDS.SAVED.format(name=saved.name)]
     return "\n".join(lines), tuple(cited)

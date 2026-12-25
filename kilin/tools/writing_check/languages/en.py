@@ -26,14 +26,32 @@ import re
 from typing import Final
 
 __all__ = [
-    "ABOUT_LENGTH", "ABSTRACT", "ABSTRACT_HEADING", "AFTER_THE", "ASKS_STYLE",
-    "CAPTION", "CHECK_ANSWER", "CHECK_OF_FILE", "CHECK_OF_TEXT", "CLAIM_TERMS",
-    "DETERMINER", "FRONT_MATTER", "FUNCTION_WORDS", "HEDGE", "JOINING", "LINE",
-    "LINES", "LONG", "LONG_SENTENCE", "NAMED_SECTION", "NAMES_ABSTRACT",
-    "NEGATION", "NOT_SECTIONS", "ORDINALS", "PDF_HEADING_NAMES", "PLACEHOLDER",
-    "POSITION", "POSITION_SECTION", "REPEAT_ALLOWED", "REWRITE", "ROLE_WORDS",
-    "SECTION_NUMBER", "SENTENCE_END", "SHOWN", "SKIPPED_WORDS", "THE",
-    "WHOLE_DOCUMENT",
+    "ABOUT_LENGTH", "ABSTRACT", "ABSTRACT_HEADING", "ABSTRACT_PART",
+    "AFTER_THE", "ALL_FINDINGS", "ALL_LISTED", "ALL_OF_IT", "ASKS_STYLE",
+    "BEFORE_HEADINGS", "BY_MODEL", "BY_RULES", "CANCELLED", "CANNOT_REWRITE",
+    "CAPTION", "CHECKED", "CHECK_ANSWER", "CHECK_OF_FILE", "CHECK_OF_TEXT",
+    "CHILD_FILES", "CLAIM_TERMS", "COLUMNS", "CUT_SHORT", "DEFINED_AGAIN",
+    "DEFINED_LATER", "DETERMINER", "DROPPED", "DROPPED_COLUMNS",
+    "DROPPED_REWRITE", "DROPPED_TEXT", "DROPPED_TITLE", "EXTRACTED_LINE",
+    "FINDINGS", "FRONT_MATTER", "FUNCTION_WORDS", "GIVE_LINES", "HEDGE",
+    "IN_QUESTION", "ITEM", "JOINING", "KINDS", "LEVELS", "LINE", "LINES",
+    "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MORE", "NAMED_SECTION",
+    "NAMES_ABSTRACT", "NAME_HEADING", "NEGATION", "NEW_WORDS", "NONE_SAFE",
+    "NOT_CHECKED", "NOT_DEFINED", "NOT_READABLE", "NOT_READABLE_NOW",
+    "NOT_SECTIONS", "NO_ABSTRACT", "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS",
+    "NO_PROSE", "NO_PROSE_AT", "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER",
+    "OLD_TEXT", "ONE_FILE_ONLY", "ONE_LINE", "ORDER_CHANGED", "ORDINALS",
+    "OTHERS_LISTED", "OTHER_SPELLING", "OTHER_TERM", "OWN_TEXT",
+    "PART_CHECKED", "PART_OF", "PDF_HEADING_NAMES", "PLACEHOLDER", "PLACES",
+    "POSITION", "POSITION_SECTION", "PROMOTIONAL", "PROMPTS_TOO_LONG",
+    "PROMPT_TOO_LONG", "QUICK", "QUOTED_TEXT", "REASONS", "REPEAT_ALLOWED",
+    "REPORT_OF_FILE", "REPORT_OF_TEXT", "REWRITE", "REWRITING",
+    "REWRITING_TEXT", "ROLE_WORDS", "SAVED", "SECTION", "SECTION_NUMBER",
+    "SECTION_TITLE", "SENTENCE_END", "SEVERAL_SECTIONS", "SHOWN",
+    "SKIPPED_WORDS", "SOME_LINES", "SUBJECT_CHANGED", "SUBJECT_SWAPPED",
+    "TERM_NOT_USED", "TERM_REMOVED", "THE", "THE_DOCUMENT", "THE_PARAGRAPH",
+    "TOO_FEW", "TOO_MANY_CALLS", "TWICE", "VERIFY", "VERIFY_REWRITE",
+    "WHICH_SECTION", "WHOLE_DOCUMENT",
 ]
 
 
@@ -250,3 +268,216 @@ ROLE_WORDS: Final[dict[str, str]] = {
 }
 # The title of the section with the abstract.
 ABSTRACT: Final[str] = "abstract"
+
+# What the tool answers.
+
+# The part of the document that is checked, as the answer calls it.
+ALL_OF_IT: Final[str] = "the whole document"
+QUOTED_TEXT: Final[str] = "the quoted text (line {line})"
+OWN_TEXT: Final[str] = "the text in the question"
+ONE_LINE: Final[str] = "line {number}"
+SOME_LINES: Final[str] = "lines {start}–{end}"
+# A section with a number, and one without.
+SECTION: Final[str] = "section {number} {title}"
+SECTION_TITLE: Final[str] = "section \"{title}\""
+ABSTRACT_PART: Final[str] = "the abstract (line {line})"
+THE_DOCUMENT: Final[str] = "the document"
+# "The second paragraph" of the document or of a section.
+THE_PARAGRAPH: Final[str] = "the {position}"
+PART_OF: Final[str] = "{part} of {where}"
+
+# When the message names a part that the document does not have, and what
+# the user can write then.
+TOO_FEW: Final[str] = "{where} has {number} paragraphs."
+NO_SECTION_NUMBER: Final[str] = "There is no section {number}."
+NO_SECTION: Final[str] = "There is no section called “{name}”."
+SEVERAL_SECTIONS: Final[str] = "Several sections match “{name}”."
+WHICH_SECTION: Final[str] = "Which section should I check?"
+NO_ABSTRACT: Final[str] = "I could not find the abstract."
+GIVE_LINES: Final[str] = (
+    "Quote the text to check, or give its lines, for example: check lines "
+    "30-45 of {name}."
+)
+NAME_HEADING: Final[str] = (
+    "The headings of {name} are: {headings}. Name one, for example: check the "
+    "grammar of section {example}."
+)
+
+# When there is nothing to check.
+NOT_READABLE: Final[str] = (
+    "I could not read {name} from the project's selected sources. Select it "
+    "and refresh the indexes, then ask again."
+)
+NOT_READABLE_NOW: Final[str] = (
+    "I could not read {name} from the project's selected sources."
+)
+CHILD_FILES: Final[str] = (
+    "{name} contains LaTeX child-file directives but no prose in this "
+    "selected file. KíLín does not assemble multi-file manuscripts: select "
+    "and check the indexed child .tex files individually."
+)
+NO_PROSE: Final[str] = "There is no prose to check in {part} of {name}."
+NO_PROSE_AT: Final[str] = "Line {line} of {name} holds no prose to rewrite."
+
+# The kinds of findings, in an answer and in the report.
+LEVELS: Final[dict[str, str]] = {
+    "grammar": "grammar",
+    "consistency": "consistency",
+    "style": "style",
+}
+# The reason of a finding that needs no model.
+DEFINED_AGAIN: Final[str] = (
+    "{short} is already defined (line {line}); use the acronym alone."
+)
+DEFINED_LATER: Final[str] = (
+    "{short} is used before its definition (line {line}); define it here."
+)
+NOT_DEFINED: Final[str] = (
+    "{short} is never defined; spell it out at first use."
+)
+OTHER_TERM: Final[str] = "the document mostly writes “{term}”."
+# The spelling is US or UK.
+OTHER_SPELLING: Final[str] = "the document uses {spelling} spelling."
+PROMOTIONAL: Final[str] = "promotional; let the results show it, or remove it."
+TWICE: Final[str] = "the word is written twice."
+
+# Why a suggestion of the model is dropped, by the kind that the note counts,
+# and how the note names the kind.
+REASONS: Final[dict[str, str]] = {
+    "context quoted": "it quotes the context, not the paragraph",
+    "words not found": "the words are not in the paragraph",
+    "no change": "nothing changes",
+    "numbers changed": "it changes numbers",
+    "citations changed": "it changes citations",
+    "negations changed": "it changes a negation",
+    "hedges changed": "it changes a hedge or modal verb",
+    "claim terms changed": "it changes a claim-sensitive term",
+}
+KINDS: Final[dict[str, str]] = {
+    "context quoted": "context quoted",
+    "words not found": "words not found",
+    "no change": "no change",
+    "numbers changed": "numbers changed",
+    "citations changed": "citations changed",
+    "negations changed": "negations changed",
+    "hedges changed": "hedges changed",
+    "claim terms changed": "claim terms changed",
+    "terms changed": "terms changed",
+}
+# Further reasons. The note counts them as "terms changed".
+ORDER_CHANGED: Final[str] = (
+    "it relocates a negation, hedge or claim-sensitive term"
+)
+SUBJECT_CHANGED: Final[str] = "it changes a scientific subject identifier"
+SUBJECT_SWAPPED: Final[str] = (
+    "it moves claim-sensitive language between subjects"
+)
+TERM_REMOVED: Final[str] = "it removes “{term}”"
+TERM_NOT_USED: Final[str] = (
+    "it writes “{term}”, which the document does not use"
+)
+CUT_SHORT: Final[str] = "it is cut short with an ellipsis"
+NEW_WORDS: Final[str] = "it adds words the paragraph does not have: {words}"
+# The note, and what the report has of them.
+DROPPED: Final[tuple[str, str]] = (
+    "1 suggested change was dropped ({reasons})",
+    "{number} suggested changes were dropped ({reasons})",
+)
+OTHERS_LISTED: Final[str] = "the others are listed in the report"
+ALL_LISTED: Final[str] = "they are listed in the report"
+
+# How the check went.
+# In an answer without findings: how much was checked, and how.
+CHECKED: Final[tuple[str, str]] = (
+    "Checked {number} paragraph ({words} words): {what}.",
+    "Checked {number} paragraphs ({words} words): {what}.",
+)
+BY_RULES: Final[str] = "acronyms, terms, spelling and sentence length by rules"
+BY_MODEL: Final[str] = "{levels} by the model; {rules}"
+QUICK: Final[tuple[str, str]] = (
+    "Quick version: grammar of the first paragraph of {total}.",
+    "Quick version: grammar of the first {number} paragraphs of {total}.",
+)
+CANCELLED: Final[str] = (
+    "The model checks were cancelled; only the checks done without the model "
+    "are shown."
+)
+LINES_OF_TEXT: Final[str] = (
+    "Line numbers refer to extracted text, not native PDF or Word document "
+    "line numbers."
+)
+ONE_FILE_ONLY: Final[str] = (
+    "Referenced LaTeX child files were not assembled; only this selected file "
+    "was checked."
+)
+NO_DESCRIPTION: Final[str] = (
+    "The optional document description was skipped: its prompt exceeded the "
+    "size limit."
+)
+PROMPTS_TOO_LONG: Final[str] = (
+    "{number} model checks were skipped because their prompts exceeded the "
+    "configured size limit. No source text was truncated."
+)
+TOO_MANY_CALLS: Final[str] = (
+    "{number} model checks were not run because the limit of {limit} calls "
+    "was reached."
+)
+# What was left out, in the list of incomplete items.
+NOT_CHECKED: Final[str] = "Unreviewed paragraphs or levels"
+ITEM: Final[str] = "Paragraph at line {line} ({level})"
+# Why the model was not asked.
+PROMPT_TOO_LONG: Final[str] = (
+    "Prompt has {number} characters (limit {limit}); the model was not called "
+    "and the text was not truncated."
+)
+
+# The answer in the chat. SHOWN above reads its lines again.
+NO_FINDINGS: Final[str] = "No findings"
+# "3 grammar, 1 style findings".
+FINDINGS: Final[tuple[str, str]] = ("{counts} finding", "{counts} findings")
+# In place of the title of a section.
+BEFORE_HEADINGS: Final[str] = "Before the first heading"
+# Where a finding is, if not in a line of the file.
+IN_QUESTION: Final[str] = "question text"
+EXTRACTED_LINE: Final[str] = "extracted-text line {number}"
+MORE: Final[str] = "… and {number} more in the report."
+VERIFY: Final[str] = (
+    "Suggested edits require author verification for scientific meaning."
+)
+SAVED: Final[str] = "The full report is saved as `{name}` in outputs/."
+
+# The report.
+REPORT_OF_TEXT: Final[str] = "# Writing check: text supplied in the question"
+REPORT_OF_FILE: Final[str] = "# Writing check: {name}"
+PART_CHECKED: Final[str] = "Checked: {part}. {findings}."
+# The title of a table, if the document has no sections.
+ALL_FINDINGS: Final[str] = "Findings"
+# The columns of the tables. The first one tells which lines are counted.
+PLACES: Final[dict[str, str]] = {
+    "question": "Question line",
+    "extracted": "Extracted-text line",
+    "file": "Line",
+}
+COLUMNS: Final[str] = "Level | Original | Suggestion | Reason"
+DROPPED_COLUMNS: Final[str] = "Level | Original | Suggestion | Why dropped"
+DROPPED_TITLE: Final[str] = "Dropped suggestions"
+DROPPED_TEXT: Final[str] = (
+    "Suggestions the model made that were not kept. The line is the "
+    "paragraph's first line."
+)
+
+# The rewrite of a line.
+REWRITING: Final[str] = "**Rewriting line {line} of {name}**"
+REWRITING_TEXT: Final[str] = (
+    "**Rewriting extracted-text line {line} of {name}**"
+)
+OLD_TEXT: Final[str] = "Text: “{text}”"
+NO_CALL: Final[str] = "The model call failed; no rewrite was produced."
+NONE_SAFE: Final[str] = "No rewrite passed the automated safeguards."
+NO_REWRITE: Final[str] = "The model gave no rewrite."
+CANNOT_REWRITE: Final[str] = "Cannot rewrite line {line}: {why}"
+DROPPED_REWRITE: Final[str] = "Dropped: “{text}” ({why})."
+VERIFY_REWRITE: Final[str] = (
+    "Verify that each rewrite preserves the scientific meaning before using "
+    "it."
+)

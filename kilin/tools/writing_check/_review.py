@@ -79,6 +79,7 @@ from dataclasses import dataclass
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
 from kilin.tools._shared.author_year import find_markers
 from ._checks import (
@@ -89,7 +90,7 @@ from ._checks import (
     make_finding,
 )
 from ._document import Document
-from .languages import DOCUMENTS as _PAPER
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "CONTEXT_QUOTED",
@@ -107,8 +108,10 @@ __all__ = [
     "trim_change",
 ]
 
+_TEXTS: Final = MESSAGES.incomplete_answers
+
 # Why a suggestion quoting the context, not the paragraph, is dropped.
-CONTEXT_QUOTED: Final[str] = "it quotes the context, not the paragraph"
+CONTEXT_QUOTED: Final[str] = _WORDS.REASONS["context quoted"]
 
 # Card fields shown to the model, in order, each cut to a length.
 _CARD_FIELDS: Final[tuple[str, ...]] = (
@@ -635,10 +638,10 @@ def rejection(
 
     found = locate(original, paragraph)
     if found is None:
-        return "the words are not in the paragraph"
+        return _WORDS.REASONS["words not found"]
     original = found[0]
     if " ".join(suggestion.split()) == original:
-        return "nothing changes"
+        return _WORDS.REASONS["no change"]
     return meaning_change(original, suggestion, glossary)
 
 
@@ -693,52 +696,53 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
     suggestion = changed
     # Citations first: a dropped "(Smith 2020)" also drops a number.
     if _cited_works(original) != _cited_works(suggestion):
-        return "it changes citations"
-    for pattern, what in (
-        (_NUMBER, "numbers"), (_PAPER.PLACEHOLDER, "citations"),
+        return _WORDS.REASONS["citations changed"]
+    for pattern, kind in (
+        (_NUMBER, "numbers changed"),
+        (_PAPER.PLACEHOLDER, "citations changed"),
     ):
         if Counter(pattern.findall(original)) != Counter(
             pattern.findall(suggestion)
         ):
-            return f"it changes {what}"
+            return _WORDS.REASONS[kind]
     if Counter(
         word.casefold() for word in _PAPER.NEGATION.findall(original)
     ) != Counter(
         word.casefold() for word in _PAPER.NEGATION.findall(suggestion)
     ):
-        return "it changes a negation"
+        return _WORDS.REASONS["negations changed"]
     if Counter(
         word.casefold() for word in _PAPER.CLAIM_TERMS.findall(original)
     ) != Counter(
         word.casefold() for word in _PAPER.CLAIM_TERMS.findall(suggestion)
     ):
-        return "it changes a claim-sensitive term"
+        return _WORDS.REASONS["claim terms changed"]
     if Counter(word.casefold() for word in _PAPER.HEDGE.findall(original)) != (
         Counter(word.casefold() for word in _PAPER.HEDGE.findall(suggestion))
     ):
-        return "it changes a hedge or modal verb"
+        return _WORDS.REASONS["hedges changed"]
     old_order = _protected_order(original)
     if old_order != _protected_order(suggestion):
-        return "it relocates a negation, hedge or claim-sensitive term"
+        return _WORDS.ORDER_CHANGED
     if old_order:
         if Counter(_SUBJECT_ID.findall(original)) != Counter(
             _SUBJECT_ID.findall(suggestion)
         ):
-            return "it changes a scientific subject identifier"
+            return _WORDS.SUBJECT_CHANGED
         old_anchors, new_anchors = _shared_anchors(original, suggestion)
         if old_anchors != new_anchors:
-            return "it moves claim-sensitive language between subjects"
+            return _WORDS.SUBJECT_SWAPPED
     kept = [*glossary.acronyms, *set(glossary.terms.values())]
     for term in kept:
         pattern = rf"(?<![\w-]){re.escape(term)}(?![\w-])"
         if re.search(pattern, original, re.IGNORECASE) and not re.search(
             pattern, suggestion, re.IGNORECASE
         ):
-            return f"it removes “{term}”"
+            return _WORDS.TERM_REMOVED.format(term=term)
     for form in glossary.terms:
         pattern = rf"(?<![\w-]){re.escape(form)}(?![\w-])"
         if re.search(pattern, suggestion, re.IGNORECASE):
-            return f"it writes “{form}”, which the document does not use"
+            return _WORDS.TERM_NOT_USED.format(term=form)
     return ""
 
 
@@ -855,9 +859,10 @@ def review_paragraph(
     try:
         reply = ask_model(system, user, None)
     except IncompleteModelResponse as error:
-        return [], [], f"Not completed ({error.reason}): {error}"
+        return [], [], _TEXTS.NOT_COMPLETED.format(
+            reason=error.reason, error=error)
     except Exception as error:  # A failed call is reported, not fatal.
-        return [], [], f"Model error: {error}"
+        return [], [], _TEXTS.MODEL_ERROR.format(error=error)
     text = document.paragraphs[index].text
     found = parse_findings(reply)
     if level == LEVEL_STYLE:

@@ -177,7 +177,7 @@ def choose_scope(question: str, document: Document) -> Scope | ScopeProblem:
     for index in _titles_used(asked, document):
         return section_scope(index, document)
     return Scope(
-        tuple(range(len(document.paragraphs))), "the whole document"
+        tuple(range(len(document.paragraphs))), _WORDS.ALL_OF_IT
     )
 
 
@@ -235,8 +235,8 @@ def _quoted_scope(text: str, document: Document) -> Scope:
     )
     if found:
         first = document.paragraphs[found[0]]
-        return Scope(found, f"the quoted text (line {first.start_line})")
-    return Scope((), "the text in the question", text)
+        return Scope(found, _WORDS.QUOTED_TEXT.format(line=first.start_line))
+    return Scope((), _WORDS.OWN_TEXT, text)
 
 
 def _line_scope(start: int, end: int, document: Document) -> Scope:
@@ -264,7 +264,8 @@ def _line_scope(start: int, end: int, document: Document) -> Scope:
         index for index, paragraph in enumerate(document.paragraphs)
         if paragraph.start_line <= end and paragraph.end_line >= start
     )
-    label = f"line {start}" if start == end else f"lines {start}–{end}"
+    label = (_WORDS.ONE_LINE.format(number=start) if start == end
+             else _WORDS.SOME_LINES.format(start=start, end=end))
     return Scope(found, label)
 
 
@@ -296,7 +297,7 @@ def _position_scope(
     else:
         position = int(match["count"] or match["number"])
     candidates = tuple(range(len(document.paragraphs)))
-    where = "the document"
+    where = _WORDS.THE_DOCUMENT
     following = _WORDS.POSITION_SECTION.match(question[match.end():])
     if following:
         number = _WORDS.SECTION_NUMBER.match(following["name"])
@@ -311,14 +312,16 @@ def _position_scope(
         candidates
     ) or position == 0:
         return ScopeProblem(
-            f"{where[:1].upper()}{where[1:]} has {len(candidates)} "
-            "paragraphs.",
+            _WORDS.TOO_FEW.format(
+                where=f"{where[:1].upper()}{where[1:]}",
+                number=len(candidates)),
             _headings(document),
         )
     index = candidates[position - 1 if position > 0 else position]
     word = match.group(0).strip()
-    name = word if match["number"] else f"the {word}"
-    return Scope((index,), f"{name} of {where}")
+    name = (word if match["number"]
+            else _WORDS.THE_PARAGRAPH.format(position=word))
+    return Scope((index,), _WORDS.PART_OF.format(part=name, where=where))
 
 
 def _numbered_scope(number: str, document: Document) -> Scope | ScopeProblem:
@@ -343,7 +346,7 @@ def _numbered_scope(number: str, document: Document) -> Scope | ScopeProblem:
         if section.number == number:
             return section_scope(index, document)
     return ScopeProblem(
-        f"There is no section {number}.", _headings(document)
+        _WORDS.NO_SECTION_NUMBER.format(number=number), _headings(document)
     )
 
 
@@ -374,7 +377,7 @@ def _named_scope(name: str, document: Document) -> Scope | ScopeProblem:
     name = _WORDS.DETERMINER.split(name)[-1]
     wanted = _words(name)
     if not wanted:
-        return ScopeProblem("Which section should I check?",
+        return ScopeProblem(_WORDS.WHICH_SECTION,
                             _headings(document))
     exact = [
         index for index, section in enumerate(document.sections)
@@ -389,11 +392,11 @@ def _named_scope(name: str, document: Document) -> Scope | ScopeProblem:
         return section_scope(found[0], document)
     if len(found) > 1:
         return ScopeProblem(
-            f"Several sections match “{name.strip()}”.",
+            _WORDS.SEVERAL_SECTIONS.format(name=name.strip()),
             tuple(_heading(document.sections[index]) for index in found),
         )
     return ScopeProblem(
-        f"There is no section called “{name.strip()}”.", _headings(document)
+        _WORDS.NO_SECTION.format(name=name.strip()), _headings(document)
     )
 
 
@@ -443,10 +446,10 @@ def _abstract_scope(document: Document) -> Scope | ScopeProblem:
             and not _PAPER.FRONT_MATTER.match(paragraphs[index].text)
         ), None)
     if found is None:
-        return ScopeProblem("I could not find the abstract.",
+        return ScopeProblem(_WORDS.NO_ABSTRACT,
                             _headings(document))
     line = paragraphs[found].start_line
-    return Scope((found,), f"the abstract (line {line})")
+    return Scope((found,), _WORDS.ABSTRACT_PART.format(line=line))
 
 
 def _titles_used(question: str, document: Document) -> list[int]:
@@ -519,9 +522,10 @@ def section_scope(index: int, document: Document) -> Scope:
         if _inside(paragraph, section)
     )
     if section.number:
-        label = f"section {section.number} {section.title}"
+        label = _WORDS.SECTION.format(
+            number=section.number, title=section.title)
     else:
-        label = f'section "{section.title}"'
+        label = _WORDS.SECTION_TITLE.format(title=section.title)
     return Scope(found, label)
 
 
