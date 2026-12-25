@@ -259,7 +259,9 @@ from kilin.conversation_ownership import (
     conversation_write_ownership,
 )
 from kilin._seeds import MAX_SEED, new_seed, turn_seed
-from kilin._settled_citations import remove_settled_citations
+from kilin._settled_citations import (
+    remove_settled_citations, remove_user_marks,
+)
 from kilin.project import QAProject, open_project
 from kilin.project_behavior import (
     PROJECT_BEHAVIOR_FILE,
@@ -3396,7 +3398,7 @@ class RAGSession:
                 if token_callback is not None and not result.streamed:
                     stream_token(answer)
                 answer = self._without_settled_citations(
-                    answer, evidence, remembered, uses)
+                    answer, question, evidence, remembered, uses)
             else:
                 # Citation IDs belong only to the material actually sent,
                 # after source authorization, selection and renumbering.
@@ -3765,7 +3767,7 @@ class RAGSession:
                 # can switch the citation instruction off: both are left
                 # alone.
                 answer = self._without_settled_citations(
-                    answer, evidence, remembered, uses)
+                    answer, question, evidence, remembered, uses)
                 conditions = dict((*active, *active_guidance))
                 # A model that has cited gets no citations from KíLín, also
                 # if all of its own were wrong.
@@ -9200,8 +9202,9 @@ class RAGSession:
         return confirmation
 
     def _without_settled_citations(
-        self: RAGSession, answer: str, evidence: tuple[Evidence, ...],
-        remembered: PromptList, uses: dict[str, object],
+        self: RAGSession, answer: str, question: str,
+        evidence: tuple[Evidence, ...], remembered: PromptList,
+        uses: dict[str, object],
     ) -> str:
         """Remove citations behind what comes from the user.
 
@@ -9209,13 +9212,16 @@ class RAGSession:
         ----------
         answer: str
             Complete answer, possibly with thinking.
+        question: str
+            Message that is answered.
         evidence: tuple[Evidence, ...]
             Evidence shown for this answer.
         remembered: PromptList
             What the answer was given.
         uses: dict[str, object]
             Record that gets the number of removed citations as
-            ``uncited``, if there are any.
+            ``uncited``, if there are any. The user in square brackets
+            counts as one.
 
         Returns
         -------
@@ -9224,15 +9230,18 @@ class RAGSession:
 
         """
 
-        if not remembered.settled:
+        if not remembered.given:
             return answer
         thinking, tag, text = _numbered_citations(answer).rpartition(
             "</think>")
+        text, marks = remove_user_marks(
+            text, (question, *remembered.given,
+                   *(item.text for item in evidence)))
         text, removed = remove_settled_citations(
             text, evidence, remembered.settled)
-        if not removed:
+        if not marks + removed:
             return answer
-        uses["uncited"] = removed
+        uses["uncited"] = marks + removed
         return thinking + tag + text
 
     def _remember(

@@ -27,7 +27,7 @@ from typing import Final
 __all__ = [
     "BETWEEN", "CONTRAST", "EMPTY", "EMPTY_BEGIN", "GOES_ALONG", "IS",
     "LEADS_TO", "NAMED_PLACE", "PAGES", "RANGE", "REMEMBERED", "SOURCE_WORD",
-    "TELLS", "USER", "WORDED_CITATION", "WORDED_NOTE",
+    "TELLS", "USER", "USER_AS_SOURCE", "WORDED_CITATION", "WORDED_NOTE",
 ]
 
 # Words of the user that tell how something is remembered, not what, in the
@@ -39,6 +39,19 @@ REMEMBERED: Final[frozenset[str]] = frozenset((
 ))
 # The statement itself names the user: "as you told me", "the user decided".
 USER: Final[re.Pattern[str]] = re.compile(r"\b(?:user|you|your)\b", re.I)
+# The user in square brackets, as if this were a source: "[user instruction]",
+# "[as you told me]", "[Your decision]". Never a number.
+_SAYS: Final[str] = (
+    r"(?:agreed|asked|chosen?|decided|mentioned|noted|requested|said|settled"
+    r"|specified|stated|told)(?:[ \t]+(?:me|on|so|us))?")
+_WHAT: Final[str] = (
+    r"(?:context|decision|input|instruction|memory|message|note|preference"
+    r"|request|statement|wish)(?:e?s)?")
+USER_AS_SOURCE: Final[re.Pattern[str]] = re.compile(
+    r"\[[ \t]*(?:(?:as|based on|by|from|per)[ \t]+)?(?:the[ \t]+)?(?:"
+    rf"user(?:['\u2019]s)?(?:[ \t]+{_WHAT}|[ \t]+(?:has[ \t]+)?{_SAYS})?"
+    rf"|your[ \t]+{_WHAT}|you(?:[ \t]+have|['\u2019]ve)?[ \t]+{_SAYS}"
+    r")[ \t]*\]", re.I)
 # Where the part of a sentence begins that a citation behind it supports:
 # "You decided on twelve sites, while the plan names ten [1]."
 CONTRAST: Final[re.Pattern[str]] = re.compile(

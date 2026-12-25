@@ -1,4 +1,4 @@
-"""Remove source numbers behind what the user has settled.
+"""Remove sources behind what the user has settled.
 
 An answer uses what the user asked KíLín to remember, and models like to give
 it the number of a document: "You decided on twelve sites [1]." The number is
@@ -13,12 +13,17 @@ Key Features
   instead: "..., while the plan has ten [1]."
 - Remove words that lead to a removed citation, such as "as noted in".
 - Keep a citation that its sentence needs: "[7] states that ...".
+- Remove what only looks like a source: "[user instruction]".
 
 Module Structure
 ----------------
 - ``remove_settled_citations``
 
     The answer without citations for what comes from the user.
+
+- ``remove_user_marks``
+
+    The answer without the user in square brackets.
 
 Notes
 -----
@@ -49,10 +54,12 @@ from typing import Final, NamedTuple
 from kilin._citation_matching import (
     _Passage, _SENTENCE_END, statement_terms,
 )
-from kilin._citation_text import _citation_spans
+from kilin._citation_text import (
+    _PROSE_TOKEN, _citation_spans, _prose_blocks,
+)
 from kilin.languages import MESSAGES
 
-__all__ = ["remove_settled_citations"]
+__all__ = ["remove_settled_citations", "remove_user_marks"]
 
 _NUMBERS: Final = MESSAGES.number_words
 _WORDS: Final = MESSAGES.citations
@@ -68,6 +75,11 @@ _BEGINS_LINE: Final[re.Pattern[str]] = re.compile(
 _GOES_ON: Final[re.Pattern[str]] = re.compile(r"[^\w\n]*\w")
 _ENDS: Final[re.Pattern[str]] = re.compile(
     r"[ \t*_\"'\u201d)]*(?:[.,;:!?\n]|$)")
+# What stands between a statement and a mark behind it, and between a mark in
+# front of a statement and its words.
+_DASH: Final[re.Pattern[str]] = re.compile(
+    r"(?<=\S)[ \t]+[\u2013\u2014][ \t]*$")
+_BEFORE_WORDS: Final[re.Pattern[str]] = re.compile(r"[*_]*[ \t]*:?[*_ \t]*")
 # Marks around a citation: "**[7]**".
 _MARKS: Final[re.Pattern[str]] = re.compile(r"[*_]+$")
 # Where a sentence of a passage ends, and its words and numbers.
@@ -550,4 +562,98 @@ def remove_settled_citations(
     for begin, end, rest in reversed(changed):
         answer = (answer[:begin] + rest + answer[end:] if rest
                   else _without(answer, begin, end))
+    return answer, count
+
+
+def _user_marks(answer: str) -> Iterator[re.Match[str]]:
+    """Find the user in square brackets, except in code and links.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+
+    Yields
+    ------
+    re.Match[str]
+        Each mark, such as "[user instruction]", with its place in
+        ``answer``.
+
+    """
+
+    kept = [(0, 0)]
+    begin = 0
+    for offset, block in _prose_blocks(answer):
+        kept.append((begin, offset))
+        begin = offset + len(block)
+        kept += [(offset + token.start(), offset + token.end())
+                 for token in _PROSE_TOKEN.finditer(block)
+                 if token.group("citation") is None]
+    kept.append((begin, len(answer)))
+    for mark in _WORDS.USER_AS_SOURCE.finditer(answer):
+        if not any(first < mark.end() and mark.start() < last
+                   for first, last in kept):
+            yield mark
+
+
+def remove_user_marks(answer: str, known: Iterable[str]) -> tuple[str, int]:
+    """Remove the user in square brackets, which looks like a source.
+
+    Models write "The boat is in Vadstena [user instruction]." for what the
+    user asked to remember, because everything else has a citation. It
+    is no source that anybody can open.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+    known: Iterable[str]
+        Texts whose own brackets stay: the question, the passages, and what
+        the user asked to remember.
+
+    Returns
+    -------
+    tuple[str, int]
+        The answer without these marks, and their number. If a sentence
+        needs one ("based on [user instruction]"), only the brackets go.
+
+    Examples
+    --------
+    >>> from kilin._settled_citations import remove_user_marks
+    >>> remove_user_marks("The boat is in Vadstena [user instruction].", ())
+    ('The boat is in Vadstena.', 1)
+
+    """
+
+    marks = list(_user_marks(answer))
+    if not marks:
+        return answer, 0
+    texts = [text.casefold() for text in known]
+    count = 0
+    for mark in reversed(marks):
+        begin, end = mark.span()
+        words = mark[0][1:-1].strip()
+        before = answer[max(begin - _NEAR, 0):begin]
+        ends = _ENDS.match(answer, end)
+        if (any(mark[0].casefold() in text for text in texts)
+                # "Fill in the [user] field", and a cell of a table.
+                or " " not in words and not ends
+                or before.rstrip(" \t*_").endswith("|")):
+            continue
+        count += 1
+        around = _removable(answer, begin, end)
+        if around is not None:
+            begin, end = around
+            dash = _DASH.search(answer, 0, begin) if ends else None
+            answer = _without(answer, dash.start() if dash else begin, end)
+        elif (_BEGINS_LINE.search(before)
+                and not _WORDS.TELLS.match(answer, end)
+                and not _WORDS.IS.match(answer, end)):
+            opened = _MARKS.search(before)
+            if opened and answer.startswith(opened[0], end):
+                begin, end = begin - len(opened[0]), end + len(opened[0])
+            answer = answer[:begin] + answer[
+                _BEFORE_WORDS.match(answer, end).end():]
+        else:
+            answer = answer[:begin] + words + answer[end:]
     return answer, count

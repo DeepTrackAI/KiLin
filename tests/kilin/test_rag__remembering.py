@@ -383,6 +383,21 @@ class TestRemembering(RememberingFixture):
         self.assertNotIn("added_citations", turn.parameters)
         self.assertEqual(turn.parameters["remembered"]["uncited"], 1)
 
+    def test_user_in_brackets_is_removed(self):
+        self.evidence = (_evidence(1, path="plan.md", text=(
+            "The water sample is taken at a depth of 50 cm.")),)
+        reply = "The sample is taken at 0.5 metres [user instruction]."
+        self.model.return_value = reply
+        # Without anything to remember, the answer stays as it is.
+        self.assertEqual(self._ask(_DEPTH).answer, reply)
+        # A wish about the answers is enough.
+        self._ask(_METRES)
+        self.model.return_value = reply
+        turn = self._ask(_DEPTH)
+        self.assertEqual(turn.answer, "The sample is taken at 0.5 metres.")
+        self.assertEqual(turn.parameters["remembered"]["uncited"], 1)
+        self.assertNotIn("added_citations", turn.parameters)
+
     def test_saved_chat_and_branch(self):
         """The turns are read back as another session does."""
 

@@ -1226,7 +1226,7 @@ questions that no entry is needed for, or that ask for something else, 20 instea
 were answered as they should be, for example a bulleted list was refused because of
 "Never use lists". With only the wishes in the instructions it was 92 and 23.
 
-A model does not always keep apart what the user settled and what a document says. Two
+A model does not always keep apart what the user settled and what a document says. Three
 rules in code help, without a model:
 
 - **Citations:** a citation behind a statement that comes from an entry is removed if the
@@ -1239,6 +1239,10 @@ rules in code help, without a model:
   needs ("[7] states that …") stays, right or wrong. None is [added](#missing-citations) to
   such a statement either, nor to any other one of an answer from which a citation was
   removed.
+- **Marks that look like sources:** "[user instruction]" or "[as you told me]" is removed
+  (`remove_user_marks()`), because nobody can open it. If the sentence needs the words ("is
+  based on [user instruction]"), only the brackets go. Such brackets stay in code, links and
+  tables, and if the question, an entry or a passage has them.
 - **Below the answer,** the app shows the entries that the question is about or that the
   answer repeats, word for word (`concerning()`). Also those that the answer overlooks: a
   sentence has half of an entry, but another number or date ("from April to October" for
@@ -1246,8 +1250,8 @@ rules in code help, without a model:
 
 `parameters["remembered"]` of a turn has, as far as there is something to tell: `made`,
 the entries of its own message; `given`, the words in its prompt; `shown`, those below the
-answer; and `uncited`, how many citations were removed. If `given` would be different
-now, the last answer can be regenerated.
+answer; and `uncited`, how many citations and such marks were removed. If `given` would be
+different now, the last answer can be regenerated.
 
 ## Instrumentation and failure boundaries
 
