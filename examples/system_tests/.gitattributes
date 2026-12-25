@@ -1,0 +1,5 @@
+# References have fingerprints. Git must not change their line ends.
+workspaces/*_original/** -text
+workspaces/*_reference.json -text
+workspaces/*_baseline.json -text
+workspaces/*_fixtures/** -text
