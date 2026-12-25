@@ -1219,8 +1219,14 @@ rules in code help, without a model:
 
 - **Citations:** a citation behind a statement that comes from an entry is removed if the
   cited passage does not say it (`remove_settled_citations()` in
-  `kilin/_settled_citations.py`). Numbers and what they count decide, otherwise the words
-  that only the entry has. None is [added](#missing-citations) to such a statement either.
+  `kilin/_settled_citations.py`). What decides is a number that only the entry has, or that
+  has this meaning only in the entry ("the mix with 10 % of ash is the reference"); without
+  one, the words that only the entry has. A number that means something else ("wind above
+  6 m/s", "six sites") is no match, and what any other passage says is not the user's.
+  Words that lead to the citation go along ("as noted in"). A citation that its sentence
+  needs ("[7] states that …") stays, right or wrong. None is [added](#missing-citations) to
+  such a statement either, nor to any other one of an answer from which a citation was
+  removed.
 - **Below the answer,** the app shows the entries that the question is about or that the
   answer repeats, word for word (`concerning()`). Also below a report, but not in its file.
 

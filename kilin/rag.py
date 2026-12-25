@@ -3829,8 +3829,12 @@ class RAGSession:
                 answer = self._without_settled_citations(
                     answer, evidence, remembered, uses)
                 conditions = dict((*active, *active_guidance))
-                if "evidence_available" in conditions or (
-                    "evidence_available" not in dict(instructions.conditional)
+                # A model that has cited gets no citations from KíLín, also
+                # if all of its own were wrong.
+                if "uncited" not in uses and (
+                    "evidence_available" in conditions
+                    or "evidence_available"
+                    not in dict(instructions.conditional)
                 ):
                     answer, added = self._add_missing_citations(
                         answer, evidence,

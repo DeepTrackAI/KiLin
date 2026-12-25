@@ -164,6 +164,8 @@ class TestStatementTerms(unittest.TestCase):
         self.assertEqual(
             statement_terms("Twenty-four sites were recorded, 0.50 m high."),
             {"24", "0.5", "site", "record", "high"})
+        self.assertEqual(statement_terms("Every tenth file, twice."),
+                         {"10", "every", "file", "twice"})
         # A file name has words, and "one" is no number here.
         self.assertEqual(statement_terms("the one in earlier_surveys.md"),
                          {"earlier", "survey"})

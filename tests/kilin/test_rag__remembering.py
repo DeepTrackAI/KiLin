@@ -357,6 +357,19 @@ class TestRemembering(RememberingFixture):
                 self.assertEqual(uses.get("uncited"), uncited)
                 self.assertEqual(uses["shown"], [_BOAT])
 
+    def test_removed_citation_is_not_replaced(self):
+        self.evidence = (
+            _evidence(1, path="plan.md", text=(
+                "A program sorts the calls, and a person listens to every "
+                "tenth file.")),
+            _evidence(2, path="notes.md", text="It rained in the night."))
+        self._ask("We decided that Omar listens to every fifth file.")
+        self.model.return_value = "A person listens to every fifth file [2]."
+        turn = self._ask("Which files does a person listen to?")
+        self.assertEqual(turn.answer, "A person listens to every fifth file.")
+        self.assertNotIn("added_citations", turn.parameters)
+        self.assertEqual(turn.parameters["remembered"]["uncited"], 1)
+
     def test_saved_chat_and_branch(self):
         """The turns are read back as another session does."""
 

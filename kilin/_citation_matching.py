@@ -92,6 +92,13 @@ _TIE: Final[float] = 0.05
 _LIST_OF_ALL: Final[int] = 5
 # What stands between the numbers of such a list, and before the first one.
 _LIST_SIGNS: Final[str] = " \t\r\n,;.&*+-\u2022"
+# "Every tenth file". "First" and "second" mostly stand for an order.
+_ORDINALS: Final[dict[str, int]] = {
+    word: number for number, word in enumerate((
+        "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth", "eleventh", "twelfth"), 3)}
+_ORDINAL: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:{'|'.join(_ORDINALS)})\b", re.I)
 # A word divided at the end of a line, as in the text of many PDFs.
 _DIVIDED: Final[re.Pattern[str]] = re.compile(r"(\w)-[ \t]*\n\s*(\w)")
 
@@ -204,8 +211,9 @@ def statement_terms(text: str) -> frozenset[str]:
     -------
     frozenset[str]
         Distinctive words without their usual endings, and all numbers in
-        digits, also those written as words. "One" is not among them: it
-        mostly stands for something else ("the one without ash").
+        digits, also those written as words, such as "tenth". "One", "first"
+        and "second" are not among them: they mostly stand for something
+        else ("the one without ash").
 
     """
 
@@ -217,7 +225,10 @@ def statement_terms(text: str) -> frozenset[str]:
                 _UNITS[match["unit"].lower()] if match["unit"]
                 else _TENS[match["tens"].lower()]
                 + _UNITS.get((match["ones"] or "").lower(), 0)))
-    words = _content_terms(re.sub(r"[_-]", " ", _WORD.sub(" ", text)))
+    numbers.update(str(_ORDINALS[match[0].lower()])
+                   for match in _ORDINAL.finditer(text))
+    words = _content_terms(re.sub(r"[_-]", " ", _ORDINAL.sub(
+        " ", _WORD.sub(" ", text))))
     return frozenset(
         re.sub(r"(?<=\w\w\w)(?:ing|ed|es|s)$", "", word.lower())
         for word in words
