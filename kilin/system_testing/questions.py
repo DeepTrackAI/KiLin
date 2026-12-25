@@ -59,6 +59,7 @@ import json
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from kilin._trace_configuration import CONFIGURATION_EVENT
@@ -69,13 +70,17 @@ from kilin.conversation_format import (
     validate_conversation_state,
 )
 from kilin.conversation_memory.feedback import FeedbackStore
-from kilin.conversation_memory.remembered import RememberedStore
+from kilin.conversation_memory.remembered import (
+    RememberedEntry, RememberedSnapshot, RememberedStore,
+)
 from kilin.llm import read_llm_overrides, write_llm_overrides
 from kilin.llm._preferences import override_revision
 from kilin.project import configure_project, open_project
+from kilin.remember_message import words_to_remember
 from kilin.source_manifest import read_source_manifest
 
 from ._comparison_metrics import EmbeddingEvaluator, model_calls
+from ._remembered import EntryMark, RememberedHistory
 from ._replay_interactions import validate_interaction_policy
 from .comparison import _operation, _saved_turns
 from .replay import _Runner
@@ -390,6 +395,78 @@ def _restore_outputs(reference: _Reference, op: TimelineOperation,
             path.unlink()
 
 
+def _restore_remembered(reference: _Reference, op: TimelineOperation,
+                        copy: Path) -> None:
+    """Give KíLín back what it remembered at that time.
+
+    Parameters
+    ----------
+    reference: _Reference
+        The recording.
+    op: TimelineOperation
+        The question.
+    copy: pathlib.Path
+        Copy of the workspace.
+
+    Raises
+    ------
+    ValueError
+        If the words of an entry cannot be found again.
+
+    """
+
+    history = RememberedHistory()
+    made = {uuid: (turn["parameters"].get("remembered") or {}).get("made")
+            for uuid, turn in reference.turns.items()}
+    for earlier in reference.operations:
+        if earlier.start_sequence >= op.start_sequence:
+            break
+        if earlier.kind == "remembered":
+            history.changed(earlier.request, one(
+                earlier.events, "gui.conversation.remembered.saved").details)
+        for event in earlier.matching("turn.to_remember.saved"):
+            uuid = one(earlier.events, "gui.question.saved").details[
+                "conversation_turn_uuid"]
+            history.said(event.details, uuid, made[uuid])
+    # An entry that was removed later is no longer in the final file.
+    final = {entry.key: entry.text for entry in
+             RememberedStore(reference.root).load().entries}
+
+    def words(mark: EntryMark) -> str:
+        """Find the words of an entry.
+
+        Parameters
+        ----------
+        mark: EntryMark
+            Entry without its words.
+
+        Returns
+        -------
+        str
+            The saved ones, or those that its message gives.
+
+        """
+
+        key = mark.turn_uuid, mark.role, mark.number
+        if key in final:
+            return final[key]
+        said = made[mark.turn_uuid] if mark.role == USER_ROLE else None
+        text = said[mark.number - 1]["text"] if said else words_to_remember(
+            SimpleNamespace(**reference.turns[mark.turn_uuid]), mark.role,
+        )[mark.number - 1].text
+        return " ".join(text.split())
+
+    if not (history.marks or history.kept_out):
+        return
+    saved = RememberedStore(copy).restore(RememberedSnapshot(
+        kept_out=history.kept_out, entries=tuple(RememberedEntry(
+            mark.turn_uuid, mark.role, mark.number, words(mark), mark.project)
+            for mark in history.marks)))
+    # The revision is a hash of the file, so it also stands for the words.
+    if saved.revision != history.revision:
+        raise ValueError("What KíLín remembered then cannot be found again.")
+
+
 def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
     """Copy the workspace and put it back to the moment before a question.
 
@@ -441,14 +518,11 @@ def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
             owners[turn["conversation_turn_uuid"]] = state["conversation_id"]
     (copy / "memory").mkdir()
     ratings = {}
-    kept_out = ()
     for event in reference.recording.events:
         details = event.details
         if event.sequence > op.start_sequence:
             continue
-        if event.event_type == "gui.conversation.remembered.saved":
-            kept_out = details["kept_out"]
-        elif event.event_type in _RATINGS:
+        if event.event_type in _RATINGS:
             ratings[details["turn_uuid"], details["role"]] = details["rating"]
         elif event.event_type == "turn.regeneration.completed":
             # The new turn took over the marks of its question.
@@ -459,11 +533,7 @@ def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
         # Ratings in a deleted chat have no effect.
         if uuid in owners:
             store.update(owners[uuid], uuid, role, **rating)
-    for identity in kept_out:
-        # Decisions about a deleted chat have no effect either.
-        if any(state["conversation_id"] == identity
-               for state in chats.values()):
-            RememberedStore(copy).keep_out(identity)
+    _restore_remembered(reference, op, copy)
     _restore_settings(reference, op, copy)
     _restore_outputs(reference, op, copy)
 

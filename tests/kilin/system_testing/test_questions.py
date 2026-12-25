@@ -186,9 +186,9 @@ class TestRepeatedQuestions(ReplayFixture):
         before = _snapshot(self.experiment.workspace)
         with self._noted() as found:
             self._same(self.experiment.repeat_questions())
-        # A deleted chat is not there any more, so it cannot be kept out.
+        # The file is the one of that moment. A deleted chat stays in it.
         self.assertEqual([state["kept_out"] for state in found.values()],
-                         [set(), {chat}, set(), set()])
+                         [set(), {chat}, set(), {chat}])
         self.assertEqual(before, _snapshot(self.experiment.workspace))
 
     def test_later_settings_are_undone(self):

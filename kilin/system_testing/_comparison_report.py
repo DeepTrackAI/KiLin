@@ -379,7 +379,7 @@ def markdown_report(data: dict) -> str:
                   "Final snapshots can include unmatched suffixes.", "",
                   "| Observation | Equal | Mapped |", "|---|---:|---:|"))
     for key in ("name_equal", "archival_equal", "lineage_equal",
-                "turn_prefix_equal", "kept_out_equal"):
+                "turn_prefix_equal", "kept_out_equal", "remembered_equal"):
         records = state["conversations"]
         lines.append(_row(key, sum(r[key] for r in records), len(records)))
     records = state["feedback"]

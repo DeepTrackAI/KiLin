@@ -335,8 +335,13 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
         _check(_mapped(turns, first["turn_uuid"]) == second["turn_uuid"],
                "Feedback refers to another turn.")
     elif kind == "remembered":
-        _check(first["operation"] == second["operation"],
-               "Another decision about the chat.")
+        keys = ("operation", "role", "number")
+        _check(all(first.get(k) == second.get(k) for k in keys),
+               "Another change of what KíLín remembers, or about the chat.")
+        if "turn_uuid" in first:
+            _check(_mapped(turns, first["turn_uuid"]) ==
+                   second.get("turn_uuid"),
+                   "The change concerns another message.")
     elif kind == "sync_memory":
         _check(first["trigger"] == second["trigger"],
                "Memory synchronization trigger differs.")

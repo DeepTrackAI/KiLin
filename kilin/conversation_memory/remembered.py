@@ -505,6 +505,32 @@ class RememberedStore:
             return self._write(replace(current, entries=tuple(
                 entry for entry in current.entries if entry not in chosen)))
 
+    def restore(self, saved: RememberedSnapshot) -> RememberedSnapshot:
+        """Write a complete earlier state, for example in a copy of a project.
+
+        Parameters
+        ----------
+        saved: RememberedSnapshot
+            Entries and chats kept out. They are not compared with the chats,
+            and the revision does not matter.
+
+        Returns
+        -------
+        RememberedSnapshot
+            What is saved now.
+
+        Raises
+        ------
+        ValueError
+            If the content is invalid.
+        OSError
+            If the file cannot be written.
+
+        """
+
+        with self._changing(None):
+            return self._write(saved)
+
     def _turns(self, conversation_id: str) -> frozenset[str]:
         """Read the identities of the turns of one chat.
 

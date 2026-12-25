@@ -3167,11 +3167,16 @@ class ChatEngine:
                         identity["conversation_id"], operation == "keep_out",
                         expected_revision=revision)
                 kept_out = sorted(saved.kept_out)
+                # What this message has now. The words stand in the chat.
+                entries = [{"number": item.number, "project": item.project}
+                           for item in saved.entries if item.key[:2] == (
+                               chosen.get("turn_uuid"), chosen.get("role"))]
                 self.project_trace.emit(
                     "gui.conversation.remembered.saved",
                     component="gui_engine",
                     data={**change, "revision": saved.revision,
-                          "kept_out": kept_out},
+                          "kept_out": kept_out,
+                          **({"entries": entries} if of_message else {})},
                 )
             self._send("remembered", **reply, kept_out=kept_out, **{
                 "revision": saved.revision,
