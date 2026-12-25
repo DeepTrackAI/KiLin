@@ -66,6 +66,7 @@ from kilin.conversation_outline import (
     outline_conversation, remembered_lines,
 )
 from kilin.conversations import ConversationStore
+from kilin.languages import MESSAGES
 from kilin.topic_turns import (
     SavedChat, SavedTurn, choose_turns, is_about, passage_about,
 )
@@ -80,6 +81,8 @@ from kilin.project_type import (
 __all__ = [
     "ABOUT_THE_CHAT", "ChatAnswer", "ChatReference", "answer_from_chats",
 ]
+
+_WORDS: Final = MESSAGES.about_chat
 
 # Intent that is saved with such an answer. No project type has it, so the
 # router never chooses it, and the conversation memory does not keep the turn.
@@ -96,9 +99,6 @@ ABOUT_THE_CHAT: Final[Intent] = Intent(
 # the history of the next question.
 _MOST_LINES: Final[int] = 60
 _NOT_SEARCHED: Final[str] = "The documents were not searched."
-# "What do you remember about the laser?" does not say anything about it.
-_RECALLS: Final[re.Pattern[str]] = re.compile(
-    r"\byou (?:still )?(?:remember|recall)\b", re.I)
 _TITLES: Final[dict[str, str]] = {
     COVERED: "Topics in {place}",
     OPEN: "Not answered in {place}",
@@ -343,7 +343,7 @@ def _saved_chat(
         *(entry for topic in outline.topics for entry in topic.entries
           if about_chat(entry.question) is None
           and recall_topic(entry.question) is None
-          and not _RECALLS.search(entry.question)),
+          and not _WORDS.RECALLS_IT.search(entry.question)),
         *outline.confirmed,
     ]
     quotable = []

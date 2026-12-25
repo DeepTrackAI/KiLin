@@ -8,6 +8,14 @@ Key Features
 
 Module Structure
 ----------------
+- ``about_chat``
+
+    Recognize questions about the conversation in English.
+
+- ``chats``
+
+    Describe chats in English: their outline, and what was said in them.
+
 - ``common_words``
 
     Common words, abbreviations and endings of English.
@@ -15,6 +23,10 @@ Module Structure
 - ``number_words``
 
     Numbers and dates that are written as words in English.
+
+- ``to_remember``
+
+    Recognize in English what KíLín is asked to remember.
 
 Examples
 --------
@@ -24,6 +36,10 @@ Examples
 
 """
 
-from kilin.languages.en import common_words, number_words
+from kilin.languages.en import (
+    about_chat, chats, common_words, number_words, to_remember,
+)
 
-__all__ = ["common_words", "number_words"]
+__all__ = [
+    "about_chat", "chats", "common_words", "number_words", "to_remember",
+]

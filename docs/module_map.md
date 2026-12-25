@@ -83,8 +83,11 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/languages/__init__.py`](../kilin/languages/__init__.py) | Give KíLín the words of a language. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/completeness.py`](../kilin/languages/completeness.py) | Compare a language with English, the reference. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/__init__.py`](../kilin/languages/en/__init__.py) | Hold the English words of KíLín, the reference for other languages. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/about_chat.py`](../kilin/languages/en/about_chat.py) | Recognize questions about the conversation in English. | [Languages](languages.md) | [Recognition tests](../tests/kilin/test_about_chat.py) |
+| [`kilin/languages/en/chats.py`](../kilin/languages/en/chats.py) | Describe chats in English: their outline, and what was said in them. | [Languages](languages.md) | [Outline tests](../tests/kilin/test_conversation_outline.py) |
 | [`kilin/languages/en/common_words.py`](../kilin/languages/en/common_words.py) | Common words, abbreviations and endings of English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/number_words.py`](../kilin/languages/en/number_words.py) | Numbers and dates that are written as words in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/to_remember.py`](../kilin/languages/en/to_remember.py) | Recognize in English what KíLín is asked to remember. | [Languages](languages.md) | [Recognition tests](../tests/kilin/test_to_remember.py) |
 | [`kilin/llm/__init__.py`](../kilin/llm/__init__.py) | Expose independent local LLM generation and metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
@@ -341,7 +344,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
-| Languages | 5 |
+| Languages | 8 |
 | Model management | 21 |
 | Per-tool README | 60 |
 | Plugin API | 9 |
@@ -357,7 +360,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 308.**
+**Total production Python modules: 311.**
 
 ## Non-Python resources and UI assets
 

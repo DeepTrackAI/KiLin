@@ -92,6 +92,7 @@ __all__ = [
 ]
 
 _NUMBERS: Final = MESSAGES.number_words
+_WORDS: Final = MESSAGES.to_remember
 
 # No project type has this intent, so the router never chooses it. The
 # conversation memory does not keep the turn: the entry is what counts, and
@@ -155,12 +156,7 @@ _DATES: Final[frozenset[str]] = statement_terms(_NUMBERS.DATES)
 _SENTENCES: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])[\"'\u201d\u2019)\]*_]*\s+|\n+")
 # Words that tell how something is remembered or asked, not what.
-_FRAME: Final[frozenset[str]] = statement_terms(
-    "agreed always asked chat day decided every first follow from going how "
-    "keep kind last later long many mind much never next note now often only "
-    "please project remember said settled that the this time told what when "
-    "where which who why with you your"
-)
+_FRAME: Final[frozenset[str]] = statement_terms(_WORDS.NOT_REMEMBERED)
 
 
 def _quoted(entry: Entry) -> str:

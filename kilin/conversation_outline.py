@@ -72,6 +72,7 @@ from kilin.answering import (
 from kilin.chat import ASSISTANT_ROLE, USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackSnapshot
 from kilin.conversation_memory.remembered import RememberedSnapshot
+from kilin.languages import MESSAGES
 from kilin.project_type import ProjectType
 from kilin.regeneration import replaced_turns
 from kilin.remembering import REMEMBERING, ListedEntry, forgotten_turns
@@ -83,6 +84,8 @@ __all__ = [
     "ConversationOutline", "OutlineEntry", "OutlineTopic",
     "outline_conversation", "remembered_lines", "saved_sentence",
 ]
+
+_WORDS: Final = MESSAGES.chats
 
 ANSWERED: Final[str] = "answered"
 NOT_FOUND: Final[str] = "not_found"
@@ -113,34 +116,6 @@ _LINE_MARK: Final[re.Pattern[str]] = re.compile(
 _ANSWERING_TOOLS: Final[frozenset[str]] = frozenset((
     TOOL_BATCH_REVIEW, TOOL_FIND_FACT,
 ))
-_ASKS: Final[re.Pattern[str]] = re.compile(
-    r"\?|^\s*(?:what|which|who|whose|when|where|why|how|is|are|was|were|do"
-    r"|does|did|has|have|had|can|could|should|would|will)\b",
-    re.I,
-)
-_DOCUMENTS: Final[str] = (
-    r"(?:documents?|materials?|papers?|articles?|manuscripts?|files?|texts?"
-    r"|(?:re)?sources?|passages?|excerpts?|notes?|stud(?:y|ies)|evidence"
-    r"|information|[\w-]+\.(?:pdf|md|txt|tex|docx?|ipynb|py|m))"
-)
-_ADVERB: Final[str] = (
-    r"(?:(?:explicitly|directly|clearly|specifically|actually|itself|further"
-    r"|any|provided|specified)\s+)*"
-)
-# "The material does not state ...", "... is not specified in the paper",
-# "no information about ... in the documents".
-_NOT_STATED: Final[re.Pattern[str]] = re.compile(
-    rf"\b{_DOCUMENTS}\b[^.!?]*?\b(?:do|does|did)(?:\s+not|n['\u2019]t)\s+"
-    rf"{_ADVERB}(?:state|specify|mention|say|give|report|provide|contain"
-    r"|describe|include|indicate|name|list|discuss|cover|explain|address)\b"
-    r"|\b(?:is|are|was|were|be)(?:\s+not|n['\u2019]t)\s+"
-    rf"{_ADVERB}(?:stated|specified|mentioned|given|reported|provided"
-    r"|described|included|indicated|found|documented|available|discussed"
-    rf"|determined)\b[^.!?]*?\b{_DOCUMENTS}\b"
-    rf"|\bno\s+(?:information|mention|details?|indication|statement)\b[^.!?]*?"
-    rf"\b{_DOCUMENTS}\b",
-    re.I,
-)
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -511,11 +486,11 @@ def _status(turn: SimpleNamespace, result: str) -> str:
     if parameters.get("completion") and not _states_only(turn.question):
         return UNANSWERED
     tool = _tool(parameters)
-    if (tool is None or tool in _ANSWERING_TOOLS) and _ASKS.search(
+    if (tool is None or tool in _ANSWERING_TOOLS) and _WORDS.ASKS.search(
             turn.question):
         answer = " ".join(strip_thinking(turn.answer).split())
         first = _SENTENCE_END.split(answer, maxsplit=1)[0]
-        if _NOT_STATED.search(first) or _NOT_STATED.search(result):
+        if _WORDS.NOT_STATED.search(first) or _WORDS.NOT_STATED.search(result):
             return NOT_FOUND
     return ANSWERED
 

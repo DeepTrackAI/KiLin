@@ -50,10 +50,13 @@ import re
 from typing import Final
 
 from kilin.about_chat import OTHER_CHATS, THIS_CHAT
+from kilin.languages import MESSAGES
 
 __all__ = [
     "SavedChat", "SavedTurn", "choose_turns", "is_about", "passage_about",
 ]
+
+_WORDS: Final = MESSAGES.chats
 
 # Turns that one answer quotes, and characters of a message in it.
 _MOST: Final[int] = 6
@@ -66,12 +69,6 @@ _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:[-.,][^\W_]+)*")
 _VALUE: Final[re.Pattern[str]] = re.compile(
     r"\d+(?:[.,]\d+)?\s?(?:nm|\u00b5m|um|mm|cm|m|ms|s|min|h|mw|w|hz|khz|kb"
     r"|mb|gb|ml|l|mg|g|kg|\u00b0\s?c|k|%|x|\u00d7)(?![\w])", re.I)
-_ONE_WITH_S: Final[frozenset[str]] = frozenset((
-    "atlas", "bias", "canvas", "chaos", "gas", "lens",
-))
-# Units and small words, which would match nearly every turn.
-_SMALL: Final[re.Pattern[str]] = re.compile(
-    r"(?:nm|ms|mw|\u00b5m|um|mm|cm|s|h|%|the|and|for|with)", re.I)
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,7 +146,7 @@ def _stem(word: str) -> str:
     word = word.lower()
     if word.endswith("ies") and len(word) > 5:
         return word[:-3] + "y"
-    if (word.endswith("s") and len(word) > 3 and word not in _ONE_WITH_S
+    if (word.endswith("s") and len(word) > 3 and word not in _WORDS.ONE_WITH_S
             and not word.endswith(("ss", "us", "is"))):
         word = word[:-1]
     return word[:-1] if word.endswith("e") and len(word) > 3 else word
@@ -192,7 +189,7 @@ def _topic_stems(topic: str) -> tuple[str, ...]:
 
     stems = tuple(_stem(word) for word in _WORD.findall(topic))
     return tuple(
-        stem for stem in stems if not _SMALL.fullmatch(stem)) or stems
+        stem for stem in stems if not _WORDS.SMALL.fullmatch(stem)) or stems
 
 
 def _is_named(stem: str, words: Collection[str]) -> bool:

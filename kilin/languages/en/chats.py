@@ -1,0 +1,66 @@
+"""Describe chats in English: their outline, and what was said in them.
+
+Key Features
+------------
+- Questions among the messages, for the outline.
+- Answers that say that the documents do not state something.
+- Words with an "s" at their end, and words that nearly every turn has.
+
+Module Structure
+----------------
+The comment above a constant tells what it is for. The code uses the names in
+``__all__``. Names with an underscore are parts of the patterns below them.
+
+Examples
+--------
+>>> from kilin.languages.en.chats import NOT_STATED
+>>> NOT_STATED.search("The paper does not state the dose.") is None
+False
+
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+__all__ = ["ASKS", "NOT_STATED", "ONE_WITH_S", "SMALL"]
+
+# A message that asks something: with a question mark, or one of these words at
+# its beginning.
+ASKS: Final[re.Pattern[str]] = re.compile(
+    r"\?|^\s*(?:what|which|who|whose|when|where|why|how|is|are|was|were|do"
+    r"|does|did|has|have|had|can|could|should|would|will)\b",
+    re.I,
+)
+_DOCUMENTS: Final[str] = (
+    r"(?:documents?|materials?|papers?|articles?|manuscripts?|files?|texts?"
+    r"|(?:re)?sources?|passages?|excerpts?|notes?|stud(?:y|ies)|evidence"
+    r"|information|[\w-]+\.(?:pdf|md|txt|tex|docx?|ipynb|py|m))"
+)
+_ADVERB: Final[str] = (
+    r"(?:(?:explicitly|directly|clearly|specifically|actually|itself|further"
+    r"|any|provided|specified)\s+)*"
+)
+# "The material does not state ...", "... is not specified in the paper",
+# "no information about ... in the documents".
+NOT_STATED: Final[re.Pattern[str]] = re.compile(
+    rf"\b{_DOCUMENTS}\b[^.!?]*?\b(?:do|does|did)(?:\s+not|n['\u2019]t)\s+"
+    rf"{_ADVERB}(?:state|specify|mention|say|give|report|provide|contain"
+    r"|describe|include|indicate|name|list|discuss|cover|explain|address)\b"
+    r"|\b(?:is|are|was|were|be)(?:\s+not|n['\u2019]t)\s+"
+    rf"{_ADVERB}(?:stated|specified|mentioned|given|reported|provided"
+    r"|described|included|indicated|found|documented|available|discussed"
+    rf"|determined)\b[^.!?]*?\b{_DOCUMENTS}\b"
+    rf"|\bno\s+(?:information|mention|details?|indication|statement)\b[^.!?]*?"
+    rf"\b{_DOCUMENTS}\b",
+    re.I,
+)
+
+# One thing, although the word ends with "s".
+ONE_WITH_S: Final[frozenset[str]] = frozenset((
+    "atlas", "bias", "canvas", "chaos", "gas", "lens",
+))
+# Units and small words, which would match nearly every turn.
+SMALL: Final[re.Pattern[str]] = re.compile(
+    r"(?:nm|ms|mw|\u00b5m|um|mm|cm|s|h|%|the|and|for|with)", re.I)

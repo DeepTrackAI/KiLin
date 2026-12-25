@@ -34,24 +34,13 @@ Examples
 
 from __future__ import annotations
 
-import re
 from typing import Final
+
+from kilin.languages import MESSAGES
 
 __all__ = ["recall_topic"]
 
-_PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (
-        r"(?:did|have) we (?:ever )?(?:discuss|discussed|mention|"
-        r"mentioned|consider|considered|talk(?:ed)? about) (.+)",
-        r"(?:do|can) you remember (?:if|whether) we (?:ever )?"
-        r"(?:discussed|mentioned|considered|talked about) (.+)",
-        r"(?:what|how) did we (?:say|decide|agree|conclude|discuss) "
-        r"(?:about |on )?(.+)",
-        r"(?:what|how) have we (?:said|decided|agreed|concluded|"
-        r"discussed) (?:about |on )?(.+)",
-    )
-)
+_WORDS: Final = MESSAGES.about_chat
 
 
 def recall_topic(question: str) -> str | None:
@@ -79,7 +68,7 @@ def recall_topic(question: str) -> str | None:
     stripped = question.strip().rstrip("?.! ").strip()
     if not stripped or "\n" in stripped:
         return None
-    for pattern in _PATTERNS:
+    for pattern in _WORDS.EARLIER_TALK:
         match = pattern.fullmatch(stripped)
         if match:
             topic = match.group(1).strip().strip('"\'')

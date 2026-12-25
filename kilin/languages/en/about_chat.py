@@ -1,0 +1,450 @@
+"""Recognize questions about the conversation in English.
+
+Used by ``kilin.about_chat``. A text is one sentence of a message, with
+straight apostrophes and without its question mark.
+
+Key Features
+------------
+- Words in front of the question itself, and polite words behind it.
+- Verbs and nouns for talking and deciding: "What did we decide about ...".
+- What names a chat, other chats or the project, and "so far".
+- Questions for what is remembered, and for what is still open.
+- Requests and texts that such a question is not mixed up with.
+
+Module Structure
+----------------
+The comment above a constant tells what it is for. The code uses the names in
+``__all__``. Names with an underscore are parts of the patterns below them.
+
+Examples
+--------
+>>> from kilin.languages.en.about_chat import SUMMARY
+>>> SUMMARY.search("Recap our discussion")[0]
+'Recap'
+
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+__all__ = [
+    "ANOTHER_REQUEST", "ASKS_FOR_ADVICE", "ASKS_FOR_ALL", "ASKS_FOR_NOUN",
+    "BETWEEN", "BY_YOU", "CHOICES", "DECIDES", "DECISIONS", "DID_WE",
+    "DISCUSSES", "DONE", "DO_YOU_REMEMBER", "EARLIER_TALK", "ELSEWHERE",
+    "FIXED", "FORMAT", "FRAME", "IDEAS_ABOUT", "IN_THE_TALK", "IS_OPEN",
+    "LEAD", "LISTS_THE_TALK", "NAMES_CHAT", "NAMES_OTHERS", "NAMES_PROJECT",
+    "NAMES_THE_TALK", "NOT_ANSWERED", "NOT_DONE", "NOT_SETTLED", "NOUN",
+    "OUR_QUESTIONS", "PAST", "POLITE_END", "QUESTION", "RECALLS", "RECALLS_IT",
+    "REMEMBER", "REMEMBERS", "REMEMBER_WHAT", "REQUEST", "SAYS", "SHORT_FORM",
+    "STILL_TO_DO", "STOPPED", "SUMMARY", "TALK_NOUN", "TEXT", "UNTIL_NOW",
+    "WHETHER", "WRITES",
+]
+
+_I: Final[re.RegexFlag] = re.IGNORECASE
+
+# Words before the question itself: "Thanks. By the way, can you tell me ...".
+LEAD: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:ok|okay|thanks|thank you|so|and|now|well|hi|hello|kilin|k\u00edl"
+    r"\u00edn|please|by the way|back to the start|one more question"
+    r"|before we go on|for the record|wait|i lost track|sorry"
+    r"|just to be sure|just to check|quick (?:question|check)|sorry to ask"
+    r"|again|also|but|hm+)\b[,.!:;]?\s+|remind me[,:]\s+"
+    r"|(?:can|could|would|will) you (?:please |kindly |quickly |briefly "
+    r"|just )*"
+    r"|(?:i'd|i would) like (?:you to |to see |to have )?"
+    r"|i (?:want|need) (?:you to |to see |to have )?|let's (?=recap|sum)"
+    r"|(?:can|could|may) (?:i|we) (?:please )?(?=(?:have|get|see) "
+    r"(?:a|an|the)\b)|let me (?=see|have)"
+    r"|i(?:'ve| have)? (?:forgot|forgotten|lost) (?=what|which|why|how|when"
+    r"|where|if|whether)"
+    r"|i (?:can't|cannot|don't) (?:remember|recall) (?=what|which|why|how"
+    r"|when|where|if|whether))+", _I)
+# "Do you remember whether we discussed ..." asks the same as "Did we ...".
+WHETHER: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:do|can) you )?(?:still )?(?:remember|recall|know) "
+    r"(?:if|whether) (?=(?:we|i)\b)", _I)
+# What ``WHETHER`` is replaced by.
+DID_WE: Final[str] = "did "
+# Polite words behind a question: "Which laser did we choose, please?".
+POLITE_END: Final[re.Pattern[str]] = re.compile(
+    r"(?:,? (?:please|thanks|thank you|for me|once more))+$", _I)
+_ADVERB: Final[str] = (
+    r"(?:(?:just|already|ever|originally|finally|actually|now|initially"
+    r"|first|last|in the end|previously|earlier|eventually|once|always"
+    r"|never|not|yet|still|both|all|also|together|really|exactly)\s+)*")
+_DECIDE: Final[str] = (
+    r"(?:decid(?:e|ed)|agree(?:d)?|settled?|chose|choose|chosen"
+    r"|pick(?:ed)?|conclude(?:d)?|select(?:ed)?|exclude(?:d)?"
+    r"|reject(?:ed)?|rule(?:d)? out|drop(?:ped)?|le(?:ave|ft) out"
+    r"|switch(?:ed)? to|prefer(?:red)?|end(?:ed)? up|go(?:ne)? (?:for|with)"
+    r"|went (?:for|with)|opt(?:ed)? for|plan(?:ned)?|want(?:ed)? to"
+    r"|made up our minds?|commit(?:ted)? to|decided)")
+_TALK: Final[str] = (
+    r"(?:le(?:ave|ft)(?= open)|discuss(?:ed)?|talk(?:ed)?(?: about)?"
+    r"|sp(?:eak|oke|oken)(?: about)?|cover(?:ed)?"
+    r"|go(?:ne)? (?:through|over)|went (?:through|over)|say|said"
+    r"|mention(?:ed)?|ask(?:ed)?|t(?:ell|old)|suggest(?:ed)?|propose(?:d)?"
+    r"|recommend(?:ed)?|specif(?:y|ied)|{consider}touch(?:ed)? on"
+    r"|come up with|came up with|answer(?:ed)?|advise(?:d)?|note(?:d)?"
+    r"|bring up|brought up|raise(?:d)?)")
+_WE_TALK: Final[str] = _TALK.replace("{consider}", r"consider(?:ed)?|")
+_YOU_TALK: Final[str] = _TALK.replace("{consider}", "")
+_STOP: Final[str] = (
+    r"(?:stop(?:ped)?|le(?:ave|ft) off|got to|get to"
+    r"|le(?:ave|ft) (?:it|things))")
+_PAST_FORM: Final[str] = (
+    r"(?:decided|agreed|settled|chose|chosen|picked|concluded|selected"
+    r"|excluded|rejected|ruled out|dropped|left out|switched to|preferred"
+    r"|ended up|went (?:for|with)|gone (?:for|with)|opted for|planned"
+    r"|wanted to|made up our minds?|committed to|discussed"
+    r"|talked(?: about)?|spoken?(?: about)?|spoke(?: about)?|covered"
+    r"|gone (?:through|over)|went (?:through|over)|said|mentioned|asked"
+    r"|told|suggested|proposed|recommended|specified|considered|touched on"
+    r"|came up with|come up with|answered|noted|brought up|raised"
+    r"|left(?= open))")
+_NOT_BEFORE: Final[str] = (
+    r"(?!(?:should|can|could|would|will|shall|may|might|must|do|does|if"
+    r"|because|and|but|let|before|after|until|unless|so|since|as)\b)")
+_CHOICE: Final[str] = r"(?:decisions?|choices?|agreements?|conclusions?)"
+# Only without a topic, and with a word for the chat or "so far".
+_DID: Final[str] = (
+    r"(?:do|done|been doing|been working on|work(?:ed)? on|achieve(?:d)?"
+    r"|accomplish(?:ed)?|get done|got done|manage(?:d)?)")
+_WHO: Final[str] = r"(?:we|i|you and i|the two of us)"
+# Who talked about or decided something: "Which laser did we choose?", "What
+# have you told me?". The group ``v`` is the verb.
+PAST: Final[tuple[re.Pattern[str], ...]] = tuple(
+    re.compile(pattern, _I) for pattern in (
+        rf"\b(?:did|have|had|haven't|didn't|hadn't) {_WHO} {_ADVERB}"
+        rf"(?P<v>(?:{_DECIDE}|{_WE_TALK}))\b",
+        rf"\b(?:did|have|had) you {_ADVERB}(?P<v>{_YOU_TALK}"
+        r"|explain(?:ed)?|give|given)\b",
+        rf"\b{_NOT_BEFORE}[\w']+ {_WHO}(?:'ve| have|'d| had)? {_ADVERB}"
+        rf"(?P<v>{_PAST_FORM})\b",
+        rf"\b{_WHO} (?:haven't|didn't|have not|did not) {_ADVERB}"
+        rf"(?P<v>(?:{_DECIDE}|{_WE_TALK}))\b",
+        rf"\b{_CHOICE} (?:that )?{_WHO}(?:'ve| have)? {_ADVERB}"
+        r"(?P<v>made|took|taken|reached|came to|come to)\b",
+        rf"\b{_CHOICE} (?:did|have) {_WHO} {_ADVERB}"
+        r"(?P<v>ma[dk]e|took|taken?|reach(?:ed)?|come to)\b",
+        r"\b(?:what|which|why|how|when|where|that|everything|\w+) you"
+        rf"(?:'ve| have| had)? {_ADVERB}"
+        r"(?P<v>said|mentioned|told|suggested|proposed|recommended"
+        r"|answered|advised)\b",
+        rf"\b(?:were|are|was|have) {_WHO} (?:been )?"
+        r"(?P<v>talking about|discussing|speaking about|working on)\b",
+    ))
+# The same with a noun: "Our decisions?", "The last discussion?". The group
+# ``n`` or ``n2`` is the noun.
+NOUN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:our|my|your)(?: (?:own|final|last|first|original|earlier"
+    r"|previous|main|current|latest))* (?P<n>decisions?|choices?"
+    r"|agreements?|conclusions?|discussions?|conversations?|chats?"
+    r"|arguments?|suggestions?|recommendations?|proposals?|talks?)\b"
+    r"|\bthe (?:final|last|original|earlier|previous) (?P<n2>decisions?"
+    r"|agreements?|choice|discussion|conversation|chat)\b", _I)
+_CHAT: Final[str] = (
+    r"(?:(?:this|our|our current|the current|this whole|our whole"
+    r"|the whole|this entire|our entire|the entire|the) (?:chat"
+    r"|conversation|session|dialogue|dialog|thread)|(?:this|our"
+    r"|our current|this whole|our whole|this entire|our entire)"
+    r" discussion)\b(?! (?:of|between|with|history of|protocol|section))")
+_OTHERS: Final[str] = (
+    r"(?:(?:the |our |my |these )?(?:other|earlier|previous|last|different"
+    r"|older|saved) (?:chats?|conversations?|discussions?|sessions?)"
+    r"|(?:all|all of|any of|both|each of) (?:the |our |my |these )?"
+    r"(?:chats|conversations))")
+_PROJECT: Final[str] = (
+    r"(?:(?:this|our|the|the whole|this whole|our whole|the entire"
+    r"|this entire) project)\b")
+_SO_FAR: Final[str] = (
+    r"(?:so far|until now|up to now|till now|to date|today|by now"
+    r"|at the moment|at this point|up to this point|last time|yesterday"
+    r"|last week|earlier today|before (?:the|that|our|my) \w+"
+    r"|since (?:the|that|our|my|last) \w+|this morning|this afternoon"
+    r"|the other day|recently|at the start|in the beginning)")
+# A place in a text, or a file: the question is about what is written there.
+TEXT: Final[re.Pattern[str]] = re.compile(
+    r"\bin (?:the|our|my|your) (?:methods?|results|discussion"
+    r"|conclusions?)$|\b(?:in|of|from|to) (?:the|our|my|your|this|that)?"
+    r"\s*(?:\w+ ){0,2}?(?:introduction|abstract|methods? section"
+    r"|results section|manuscript|paper|papers|drafts?|section|article"
+    r"|thesis|chapter|paragraph|caption|supplement|appendix|figure \d+"
+    r"|table \d+|documents?|files?|book|report)\b|\b(?:section|chapter"
+    r"|figure|table|paragraph|page)\s+\d|\w+\.(?:md|txt|pdf|tex|docx?|py"
+    r"|csv)\b|\baccording to\b", _I)
+# The beginning of a question.
+QUESTION: Final[re.Pattern[str]] = re.compile(
+    r"^(?:what|which|who|when|where|why|how|did|do|does|have|has|is|are"
+    r"|was|were|had|can|could)\b", _I)
+# The beginning of a request that can be about the chat: "List our decisions".
+REQUEST: Final[re.Pattern[str]] = re.compile(
+    r"^(?:list|show|give|tell|repeat|recap|summari[sz]e|sum up|collect"
+    r"|write|name|remind|recall|go back|come back|outline|wrap up|condense"
+    r"|make|prepare|draft|get|have|see|a |the |short|brief|quick|summary"
+    r"|overview|everything|all )", _I)
+# What else a message can ask for, next to a question about the chat. How to
+# answer ("Keep it apart from the sources.") is no request of its own.
+ANOTHER_REQUEST: Final[re.Pattern[str]] = re.compile(
+    r"^(?:add|anal[yi][sz]e|assess|brainstorm|calculate|challenge|check"
+    r"|clarify|classify|collect|combine|compare|convert|correct|count"
+    r"|create|critique|define|describe|design|develop|discuss|draft|edit"
+    r"|estimate|evaluate|explain|extract|find|format|generate|give"
+    r"|identify|improve|insert|list|make|merge|outline|plan|polish"
+    r"|prepare|produce|proofread|propose|read|recap|remove|repeat"
+    r"|replace|review|revise|rewrite|search|shorten|show|sketch|sort"
+    r"|suggest|summari[sz]e|sum up|tell|translate|turn|verify|write)\b", _I)
+# "Summarize this chat", "Give me an overview".
+SUMMARY: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:summar(?:y|i[sz]e|ies)|recap|sum up|wrap up|overview|outline"
+    r"|synopsis|condense)\b", _I)
+# A length or a form that quotes and outlines do not have.
+FORMAT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:in (?:at most |about |no more than |up to )?(?:\d+|one|two"
+    r"|three|four|five|six|seven|eight|nine|ten|a few|a couple of) (?:\w+ )?"
+    r"(?:sentences?|words?|lines?|bullet points?|bullets?|points?"
+    r"|paragraphs?)|as (?:a |an )?(?:\w+ )?(?:list|table|bullet points?"
+    r"|bullets|paragraph|e-?mail|poem|text|timeline)|(?:make|write|draft"
+    r"|prepare) (?:me )?(?:a |an )?(?:table|list|e-?mail|timeline|text"
+    r"|paragraph|report)|in (?:german|english|french|italian|spanish"
+    r"|swedish|chinese|simple words|plain english|detail)|briefly"
+    r"|for (?:my|our|the|a) (?:supervisor|colleagues?|boss|team"
+    r"|co-authors?|minutes|report)|(?:email|mail|letter|note) to \w+)\b", _I)
+# The beginning of a request for a new text: "Write a paragraph about ...", but
+# not "Write down what we decided".
+WRITES: Final[re.Pattern[str]] = re.compile(
+    r"^(?:write|draft|prepare|make|explain|describe|compare|check|improve"
+    r"|rewrite|translate|shorten|calculate|add|insert)\b"
+    r"(?! (?:me )?(?:down|a list|a table|a timeline))", _I)
+# A table or list of what was said is no new text: "A table of our decisions".
+LISTS_THE_TALK: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:table|list|timeline) (?:of|with) (?:our|my|the|all|everything"
+    r"|what)\b", _I)
+_WITHIN: Final[str] = rf"(?P<w>{_CHAT}|{_PROJECT}|{_OTHERS}"
+# Short questions that name nobody, only as a whole message.
+FIXED: Final[dict[str, re.Pattern[str]]] = {
+    "open": re.compile(
+        r"^(?:what(?:'s| is| remains| are the things)(?: still| left)* "
+        r"(?:open|unresolved|unanswered|undecided|unsettled|left to "
+        r"(?:decide|clarify|answer|settle|discuss|do)|to be (?:decided"
+        r"|clarified|answered|settled))|(?:is|are) (?:anything|something"
+        r"|there anything|there any (?:questions|points|decisions)) "
+        r"(?:still |left )*(?:open|unanswered|undecided|unresolved)"
+        r"|which (?:things|points|questions) (?:are|remain) (?:still )?"
+        rf"(?:open|unanswered|undecided))(?:,? (?:{_SO_FAR}|(?:in|for|from) "
+        rf"{_WITHIN}|here)|here|yet))*$", _I),
+    "decided": re.compile(
+        r"^(?:any (?:decisions?|agreements?|conclusions?)|(?:did|have) we "
+        r"(?:come|came) to (?:a|any) (?:conclusion|decision|agreement)"
+        r"|(?:what|which things|has anything|is anything)(?:'s| is| are"
+        r"| has| have| was)?(?: already| now| been| all)* (?:decided"
+        rf"|settled|agreed(?: on| upon)?))(?:,? (?:{_SO_FAR}|(?:in|for|from) "
+        rf"{_WITHIN})|yet|already))*$", _I),
+    "covered": re.compile(
+        r"^(?:where (?:were|are) we(?: now| again)?|what (?:has )?happened "
+        rf"(?:in|during) (?P<w>{_CHAT}|{_PROJECT})(?: {_SO_FAR})*"
+        rf"|what (?:is|was|has) (?:{_CHAT})(?: been)?(?: all)? about"
+        rf"(?: {_SO_FAR})*)$", _I),
+}
+# Who is asked what: "What did I ask you to remember?", "Which rules do you
+# follow?".
+REMEMBER: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:you (?:are |were )?(?:supposed|meant|going) to (?:remember"
+    r"|keep in mind|follow)|are you supposed to (?:remember|keep in mind"
+    r"|follow)|(?:did|do) (?:i|we) want you to|(?:have|did) you (?:already "
+    r"|still )*(?:remember(?:ed)?|kept|keep)\b|are you (?:still )?"
+    r"(?:following|remembering)|your memory (?:of|for|about)|(?:do|did"
+    r"|will|should|must|have to|can) you (?:always |still |have to |all )*"
+    r"(?:remember|keep in mind|follow|respect|do|avoid|know)|you (?:always "
+    r"|still |have to |should |must )*(?:remember|keep in mind|follow)"
+    r"|(?:are|were) you (?:following|remembering|keeping in mind)"
+    r"|(?:i|we)(?:'ve| have)? (?:asked|told|gave|given|tell|ask|give) you\b"
+    r"|(?:on|in) your (?:list|memory)|(?:have|got) (?:\w+ ){0,3}?in "
+    r"(?:your )?memory)\b", _I)
+# Such a question has one of these words and no topic.
+REMEMBER_WHAT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:remember|keep in mind|keeping in mind|remembering|memory|rules?"
+    r"|wishes|preferences|instructions|always|never|avoid|respect)\b", _I)
+# "Do you remember what we decided?" asks for the decision, not for what is
+# remembered.
+DO_YOU_REMEMBER: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:do|can) you (?:still )?(?:remember|recall) (?:what|which|why"
+    rf"|how|if|whether|when) {_WHO}\b(?! asked you| told you)", _I)
+# "What do you remember about the laser?", "What is in your memory about it?"
+RECALLS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:what (?:else )?(?:do|can|did|should|must|have|will) you|(?:what"
+    r"|everything|all) you) (?:still |already |always |now )*"
+    r"(?:remember(?:ed)?|recall|ke(?:ep|pt) in mind) {about}|\b(?:do|can) "
+    r"you (?:still )?(?:remember|recall) (?:anything|something|what) {about}"
+    r"|\b(?:in|from) your (?:memory|list) {about}".replace(
+        "{about}", r"(?:about|of|on|regarding|concerning)\b"), _I)
+# The question names remembering: "What do you remember?", but not "Which rules
+# do you follow?".
+REMEMBERS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:remember(?:ed)?|recall|(?:in|to) mind|your (?:memory|list))\b", _I)
+# Questions that were not answered, in other words than ``_FIXED``.
+NOT_SETTLED: Final[tuple[re.Pattern[str], ...]] = tuple(
+    re.compile(pattern, _I) for pattern in (
+        r"\b(?:our|my) (?:questions?|points?) (?:could not|couldn't|cannot"
+        r"|can't|were not|weren't|are not|aren't|have not been"
+        r"|haven't been) (?:be )?(?:answered|settled|resolved|clear)",
+        r"\b(?:did|have) we (?:forget|forgotten|miss(?:ed)?) (?:to (?:answer"
+        r"|decide|discuss|settle) )?(?:anything|something)"
+        r"|\b(?:decisions?|answers?) (?:are|do) we still (?:missing|need"
+        r"|lack)|\bstill (?:unclear|open) (?:to|for|between) us\b",
+        r"\b(?:questions?|points?|things?) (?:that )?(?:you|we) (?:could not"
+        r"|couldn't|can't|cannot|did not|didn't|haven't|have not)(?: yet)? "
+        r"(?:answer|find|resolve|settle|clarify)",
+    ))
+# "What do we still have to decide?".
+STILL_TO_DO: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:do|have) {_WHO} still (?:need|have) to\b|\b{_WHO} still "
+    r"(?:need|have) to (?:decide|clarify|answer|settle|discuss)\b", _I)
+# "What haven't we answered?", "Which questions are open?".
+NOT_DONE: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:haven't|didn't|have {_WHO} not|did {_WHO} not|have {_WHO} "
+    rf"{_ADVERB}not|not yet|couldn't|could not)\b|\bopen\b|\bunanswered\b"
+    rf"|\b(?:anything|questions?|points?|things?|what) {_WHO} (?:haven't"
+    r"|didn't|have not|did not)\b", _I)
+# "Summarize our discussion about the laser" is about a topic, although it
+# names the chat.
+IDEAS_ABOUT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:discussions?|conversations?|chats?|talks?|decisions?|ideas?"
+    r"|arguments?|suggestions?) (?:about|of|on|regarding|concerning"
+    r"|for)\b", _I)
+# The beginning of a question with a noun only: "What was our decision?".
+ASKS_FOR_NOUN: Final[re.Pattern[str]] = re.compile(
+    r"(?:what|which|why|where|how|when|remind|recall|repeat|list|show|give"
+    r"|tell|summari|recap|sum up|go back|come back|see|a |the )", _I)
+# "What should our decision be?" asks for something new.
+ASKS_FOR_ADVICE: Final[re.Pattern[str]] = re.compile(
+    r"(?:what|how) (?:do|would|should|could|can)\b", _I)
+# Without a verb of talking or deciding: "Topics in this chat?", "Our open
+# questions?", "Any decisions?".
+NAMES_THE_TALK: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:topics?|subjects?|questions?|points?|decisions?|choices?"
+    r"|agreements?|open|unanswered)\b", _I)
+# "Which points are unresolved?".
+IS_OPEN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:open|unanswered|undecided|unresolved)\b", _I)
+# "Any decisions?".
+DECISIONS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:decisions?|choices?|agreements?)\b", _I)
+# "Which of our questions ..." together with ``NOT_ANSWERED``.
+OUR_QUESTIONS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:my|our) questions\b", _I)
+# "... are not answered?".
+NOT_ANSWERED: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:open|unanswered|not answered)\b", _I)
+# Without a topic: "What did we decide?", "What was our conversation about?".
+CHOICES: Final[re.Pattern[str]] = re.compile(rf"\b{_CHOICE}\b", _I)
+# The verb is one of deciding: "What did we agree on?".
+DECIDES: Final[re.Pattern[str]] = re.compile(_DECIDE, _I)
+# The question has a verb of talking as well.
+DISCUSSES: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:discuss|talk|cover)", _I)
+# The noun is one for talking: "Our conversation?".
+TALK_NOUN: Final[re.Pattern[str]] = re.compile(
+    r"(?:discussion|conversation|chat|talk)", _I)
+# "What did you say?" is about the last answer only, unless it asks for all.
+SAYS: Final[re.Pattern[str]] = re.compile(
+    r"(?:say|said|t(?:ell|old)|ask|asked|suggest|mention"
+    r"|answer|recommend|propose)", _I)
+# "What did you say?".
+BY_YOU: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:did|have) you\b|\byou (?:said|told)\b", _I)
+# "What did you say so far?", "Which questions did I ask?".
+ASKS_FOR_ALL: Final[re.Pattern[str]] = re.compile(
+    rf"\b{_SO_FAR}\b|\balready\b|\bquestions?\b|\btopics?\b", _I)
+# "This chat", "our conversation".
+NAMES_CHAT: Final[re.Pattern[str]] = re.compile(_CHAT, _I)
+# "The other chats", "earlier conversations".
+NAMES_OTHERS: Final[re.Pattern[str]] = re.compile(_OTHERS, _I)
+# "What have we done so far?", "Where did we stop?".
+DONE: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:have|did) {_WHO} {_ADVERB}{_DID}\b|\bwhat {_WHO}"
+    rf"(?:'ve| have)? {_ADVERB}(?:done|worked on|achieved)\b", _I)
+# "What have we done so far?".
+UNTIL_NOW: Final[re.Pattern[str]] = re.compile(
+    rf"\b{_SO_FAR}\b|\balready\b", _I)
+# "Where did we stop?".
+STOPPED: Final[re.Pattern[str]] = re.compile(
+    rf"\bwhere (?:did|have) {_WHO} {_ADVERB}{_STOP}\b", _I)
+# "Let's", "we've", "laser's".
+SHORT_FORM: Final[re.Pattern[str]] = re.compile(
+    r"(?<=\w)'(?:s|ve|d|re|ll|m)\b")
+# Words of the question that do not name its topic.
+FRAME: Final[frozenset[str]] = frozenset("""
+    what which who whom whose when where why how did do does done have has had
+    haven't didn't hadn't is are was were be been being can could would will
+    should shall may might must am we i you us me my our your ours mine yours
+    it its this that these those there here the a an of and or but not no so
+    to in on at by for from with about regarding concerning against as into
+    over than then again please also just already ever originally finally
+    actually now initially first last end previously earlier eventually once
+    always never yet still both all together really exactly else anything
+    something nothing everything thing things topic topics question questions
+    point points subject subjects issue issues decide decided decision
+    decisions agree agreed agreement agreements settle settled choose chose
+    chosen choice choices choosing pick picked picking conclude concluded
+    conclusion conclusions select selected discuss discussed discussing
+    discussion discussions talk talked talking speak spoke spoken say said
+    mention mentioned ask asked tell told suggest suggested suggestion
+    suggestions propose proposed proposal proposals recommend recommended
+    recommendation recommendations specify specified consider considered touch
+    touched come came up go went gone through cover covered answer answered
+    advise advised note noted argument arguments reason reasons plan planned
+    want wanted prefer preferred ended using taking use list show give repeat
+    recap summarize summarise summary sum collect write name remind recall
+    back overview outline wrap make prepare draft get see short brief quick
+    chat chats conversation conversations session project projects far until
+    till date today moment time yesterday week morning afternoon day recently
+    start beginning if whether remember remembered recalled keep kept mind
+    many much kind sort type
+    anyway one ones more other others own final original previous main current
+    latest whole entire different older any each out off left leave open
+    unanswered undecided unresolved detail email mail table text sentences
+    words bullet kilin k\u00edl\u00edn switch switched rule ruled drop dropped
+    exclude excluded reject rejected happened work worked let's let two down
+    need needs following follow followed instructions rules rule's wishes
+    preferences memory avoid respect made took taken take reached reach happen
+    minds missing said-so forget forgotten unclear supposed meant gave given
+""".split())
+# "The earlier discussion" can also be one in this chat.
+ELSEWHERE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:other|different) (?:chats?|conversations?|discussions?"
+    r"|sessions?)\b", _I)
+# Where or when something was said: "in this chat", "yesterday". Does not
+# belong to the topic.
+IN_THE_TALK: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:in|during|from|of|for|across) (?:{_CHAT}|{_OTHERS}|{_PROJECT})"
+    rf"|\b{_SO_FAR}\b", _I)
+# "In this project", "all chats".
+NAMES_PROJECT: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:in|for|from|of|across|over|about) {_PROJECT}|\b{_OTHERS}", _I)
+# Between two words of one topic: "temperature of the samples".
+BETWEEN: Final[re.Pattern[str]] = re.compile(
+    r"(?:'s)?[\s\"'\u201c\u201d\u2018/&-]*(?:(?:of|for|the|a|an|in|to|with|and"
+    r"|or|on|at|by|from|per|our|my|your|its|their|this|that|these|those"
+    r"|versus|vs\.?)[\s\"'\u201c\u201d\u2018/&-]+)*", _I)
+
+# "Did we discuss optical tweezers?". The group is the topic.
+EARLIER_TALK: Final[tuple[re.Pattern[str], ...]] = tuple(
+    re.compile(pattern, _I)
+    for pattern in (
+        r"(?:did|have) we (?:ever )?(?:discuss|discussed|mention|"
+        r"mentioned|consider|considered|talk(?:ed)? about) (.+)",
+        r"(?:do|can) you remember (?:if|whether) we (?:ever )?"
+        r"(?:discussed|mentioned|considered|talked about) (.+)",
+        r"(?:what|how) did we (?:say|decide|agree|conclude|discuss) "
+        r"(?:about |on )?(.+)",
+        r"(?:what|how) have we (?:said|decided|agreed|concluded|"
+        r"discussed) (?:about |on )?(.+)",
+    )
+)
+
+# "What do you remember about the laser?" does not say anything about it.
+RECALLS_IT: Final[re.Pattern[str]] = re.compile(
+    r"\byou (?:still )?(?:remember|recall)\b", _I)

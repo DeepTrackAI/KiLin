@@ -30,7 +30,7 @@ __all__ = [
 
 # "45 %", "45 per cent".
 PERCENT: Final[re.Pattern[str]] = re.compile(r"\s*(?:%|per ?cent\b)", re.I)
-# "Seven", "forty", and both together: "forty-seven".
+# "Seven".
 UNITS: Final[dict[str, int]] = {
     word: value for value, word in enumerate((
         "zero one two three four five six seven eight nine ten eleven "
@@ -38,11 +38,14 @@ UNITS: Final[dict[str, int]] = {
         "nineteen"
     ).split())
 }
+# "Forty".
 TENS: Final[dict[str, int]] = {
     word: value for value, word in zip(range(20, 100, 10), (
         "twenty thirty forty fifty sixty seventy eighty ninety"
     ).split())
 }
+# One such number, also "forty-seven" or "forty seven". The groups are ``tens``
+# with ``ones``, or ``unit``.
 WORD: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:(?P<tens>{'|'.join(TENS)})(?:[- ](?P<ones>"
     rf"{'|'.join(list(UNITS)[1:10])}))?|(?P<unit>{'|'.join(UNITS)}))\b",
@@ -58,6 +61,7 @@ ORDINALS: Final[dict[str, int]] = {
     word: number for number, word in enumerate((
         "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
         "tenth", "eleventh", "twelfth"), 3)}
+# One of them.
 ORDINAL: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:{'|'.join(ORDINALS)})\b", re.I)
 # Months and days of the week.
