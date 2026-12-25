@@ -195,6 +195,7 @@ from ._matching import (
     paper_identity,
     settle_duplicates,
 )
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
     VERDICT_CONTRADICTED,
@@ -259,22 +260,6 @@ _COUNTED: Final[tuple[str, ...]] = tuple(
 _SUPERSCRIPT: Final[dict[int, str]] = str.maketrans(
     "0123456789–-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻"
 )
-# Words after which the phrase a reference is cited for starts ("using a
-# previously established tracking method⁴⁰").
-_CITED_FOR_START: Final[re.Pattern[str]] = re.compile(
-    r".*\b(?:using|with|by|via|such as|like|including|from|see|e\.g\.|"
-    r"i\.e\.|than|as in|following)\s+",
-    flags=re.I | re.S,
-)
-# A phrase that only attributes the sentence to the reference ("already
-# observed in the 1st AnDi Challenge", "as reported in"): the reference is
-# cited for the whole sentence.
-_ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:already|previously|first|as)\s+)*(?:observed|reported|"
-    r"shown|described|found|discussed|demonstrated|noted|seen|proposed|"
-    r"suggested|done|introduced)\b",
-    flags=re.I,
-)
 # Most words of the phrase a reference is cited for.
 _CITED_FOR_WORDS: Final[int] = 15
 # Surrounding context is bounded, and never crosses an explicit paragraph
@@ -282,22 +267,6 @@ _CITED_FOR_WORDS: Final[int] = 15
 _CONTEXT_BEFORE: Final[int] = 2
 _CONTEXT_AFTER: Final[int] = 1
 _CONTEXT_WORDS: Final[int] = 140
-# Anaphoric claims need the antecedent to retrieve relevant passages.
-_ANAPHORA: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:this|these|those|such|its|their|it|they)\b",
-    flags=re.I,
-)
-# Source-attribution sentences must be matched to the actual study, not
-# to a passage containing the otherwise uninformative word "published".
-_PUBLICATION_ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
-    r"^(?:the\s+)?(?:"
-    r"(?:results|findings)\s+of\s+(?:this|the)\s+"
-    r"(?:study|analysis|work)\s+(?:were|was|have been|has been)|"
-    r"(?:this|the)\s+(?:study|analysis|work)\s+"
-    r"(?:was|were|has been|have been)"
-    r")\s+published\b",
-    flags=re.I,
-)
 # Longest citing sentence shown whole; longer ones (often a table read as
 # one sentence) are shown around the marker, in characters.
 _SHOWN_CHARACTERS: Final[int] = 320
@@ -306,11 +275,6 @@ _UNMARKED: Final[re.Pattern[str]] = re.compile(r"\s?\[[\d,–\- ]+\]")
 # Bracketed numbers, which the chat reads as links to evidence.
 _NUMBERED: Final[re.Pattern[str]] = re.compile(
     r"\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]"
-)
-# A request for bibliographic links must not run the expensive claim audit.
-_LINK_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:links?|urls?|dois?|online|web)\b",
-    flags=re.I,
 )
 # A link-search request only consults the missing bibliography entries.
 _QUICK_LOOKUPS: Final[int] = 5
@@ -1253,7 +1217,7 @@ def run(
     if list_note:
         report = replace(report, list_note=list_note)
         summary["reference_list"] = list_note
-    link_request = bool(_LINK_REQUEST.search(request.question))
+    link_request = bool(_WORDS.LINK_REQUEST.search(request.question))
     if settings.online_lookup or link_request:
         report = _lookup(report, settings, context)
     if settings.verify and not link_request:
@@ -1368,23 +1332,6 @@ def run(
     )
 
 
-# Words of a reference-list heading that do not tell lists apart.
-_LIST_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        "references",
-        "reference",
-        "and",
-        "notes",
-        "bibliography",
-        "literature",
-        "cited",
-        "works",
-    }
-)
-# Words that mean the paper's first, main list.
-_MAIN_LIST_WORDS: Final[frozenset[str]] = frozenset({"main", "primary"})
-
-
 def _choose_list(
     lists: Sequence[ReferenceList],
     path: Path,
@@ -1426,12 +1373,13 @@ def _choose_list(
     named = [
         found
         for found in lists
-        if set(re.findall(r"[a-z]+", found.heading.casefold())) - _LIST_WORDS
+        if set(re.findall(r"[a-z]+", found.heading.casefold()))
+        - _WORDS.LIST_WORDS
         & words
     ]
     if len(named) == 1:
         picked = lists.index(named[0])
-    elif words & _MAIN_LIST_WORDS:
+    elif words & _WORDS.MAIN_LIST_WORDS:
         picked = 0
     else:
         picked = None
@@ -2045,11 +1993,11 @@ def _claim_queries(claim: Claim) -> tuple[str, ...]:
     """
 
     sentence = _UNMARKED.sub("", claim.marked or claim.sentence.text)
-    if claim.before and _PUBLICATION_ATTRIBUTION.match(sentence.strip()):
+    if claim.before and _PAPER.PUBLICATION_ATTRIBUTION.match(sentence.strip()):
         # Cited-for text such as "the study was published" contains no
         # distinctive evidence; it must not dilute the antecedent rank.
         return (_UNMARKED.sub("", claim.before),)
-    if claim.before and _ANAPHORA.search(sentence):
+    if claim.before and _PAPER.ANAPHORA.search(sentence):
         query = f"{_UNMARKED.sub('', claim.before)} {sentence}"
     else:
         query = sentence
@@ -2602,12 +2550,12 @@ def _cited_for(
     phrase = sentence.text[start : marker.start]
     shared = len(marker.numbers) > 1
     clause = re.split(r"[;:(]" if shared else r"[,;:(]", phrase)[-1]
-    if _ATTRIBUTION.match(clause.strip()):
+    if _PAPER.ATTRIBUTION.match(clause.strip()):
         return ""
     if len(clause.split()) >= 2:
         phrase = clause
-    phrase = _CITED_FOR_START.sub("", phrase) or phrase
-    phrase = re.sub(r"^\s*(?:and|or|but)\s+", "", phrase, flags=re.I)
+    phrase = _PAPER.CITED_FOR_START.sub("", phrase) or phrase
+    phrase = _PAPER.JOINS.sub("", phrase)
     words = _BROKEN_WORD.sub("", phrase).split()
     if shared and len(words) > _CITED_FOR_WORDS:
         return ""

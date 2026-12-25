@@ -101,6 +101,8 @@ from kilin.chunking import Chunk
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.sentences import Sentence, split_sentences
 
+from .languages import DOCUMENTS as _PAPER
+
 __all__ = [
     "LINE_START",
     "STYLE_AUTHOR_YEAR",
@@ -173,7 +175,7 @@ _WORD_END: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]{3,}[.,;:]?\s*$")
 # or Nature's "refs 8,19,20" without a full stop. Unambiguous in any style,
 # so it needs no confirmation from the PDF.
 _REF_WORD: Final[re.Pattern[str]] = re.compile(
-    rf"\b[Rr]efs?(?:\.\s?|\s)(?!0)(?P<n>{_NUMBERS})\b"
+    rf"\b{_PAPER.REFERENCE}(?:\.\s?|\s)(?!0)(?P<n>{_NUMBERS})\b"
     r"(?![-–/]?[A-Za-z0-9])"
 )
 # Glyphs a PDF cannot map to text ("(cid:12)"), which extracted text drops.
@@ -192,12 +194,6 @@ _MATH_WORD: Final[re.Pattern[str]] = re.compile(
 # digits are an exponent; "exponent α64" is a citation.
 _GREEK_VARIABLE: Final[re.Pattern[str]] = re.compile(
     r"[−+=(,×·/ð]\s*[\u0370-\u03ff\u00b5]$"
-)
-# Words before a parenthesized number that make it an equation or a step,
-# not a citation: "Equation (1)", "Eqs. (1) and (2)", "step (3)".
-_NOT_CITED: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:equations?|eqs?\.|steps?)\s*(?:\(\d+\)\s*(?:,|and|or)\s*)*$",
-    flags=re.I,
 )
 # Glyphs of equations, including those some PDFs use for "(", ")" and "="
 # (ð, Þ, ¼).
@@ -954,7 +950,7 @@ def _parenthesized(text: str, match: re.Match[str]) -> bool:
         re.match(r"\s+[^\W\d_]", text[match.end():])
     )
     return not (
-        _EQUATION.search(before) or _NOT_CITED.search(before) or listed
+        _EQUATION.search(before) or _PAPER.NOT_CITED.search(before) or listed
     )
 
 

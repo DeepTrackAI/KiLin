@@ -105,6 +105,9 @@ from typing import Final
 import unicodedata
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
+
+from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
     "MATCH_FOUND",
@@ -120,6 +123,8 @@ __all__ = [
     "paper_identity",
 ]
 
+_WORDS: Final = DOCUMENTS.common_words
+
 MATCH_FOUND: Final[str] = "found"
 MATCH_PROBABLE: Final[str] = "probable"
 MATCH_MISSING: Final[str] = "missing"
@@ -129,15 +134,6 @@ MATCH_UNREADABLE: Final[str] = "unreadable"
 # "doi: 10.1371/journal.pone.0178798", or bare.
 _DOI: Final[re.Pattern[str]] = re.compile(
     r"\b(10\.\d{4,9}/[^\s\"<>]+)", flags=re.I
-)
-# A publisher cover sheet's list of other papers ("You may also like" ...
-# "This content was downloaded from IP address ..."), removed from the
-# first page so those papers do not match it; without the closing line,
-# the rest of the page is removed.
-_COVER_BOX: Final[re.Pattern[str]] = re.compile(
-    r"(?:you may also like|related content|recent citations|related "
-    r"articles)(?:.*?this content was downloaded from[^\n]*|.*)",
-    flags=re.I | re.S,
 )
 # How much text a cover box spans at most, in characters.
 _COVER_CHARACTERS: Final[int] = 3000
@@ -152,7 +148,7 @@ _WORD: Final[re.Pattern[str]] = re.compile(r"[a-z]{4,}")
 # Where the first author's name ends: a comma, a sentence end ("Smith J.
 # Title"), "&" or "and" before a second author, or an APA year "(2020)".
 _AUTHOR_END: Final[re.Pattern[str]] = re.compile(
-    r",|\.\s|\s&\s|\sand\s|\s\("
+    rf",|\.\s|\s&\s|\s{_WORDS.AND}\s|\s\("
 )
 # Initials after a surname ("M", "MP", "Y.-W.", "J.A.").
 _INITIALS: Final[re.Pattern[str]] = re.compile(r"[A-Z][A-Z.\-]{0,5}")
@@ -301,7 +297,7 @@ def paper_identity(
 
     first_page = "\n".join(chunk.text for chunk in passages)
     start = first_page[: rules.first_characters + _COVER_CHARACTERS]
-    first_page = _COVER_BOX.sub(" ", start, count=1)
+    first_page = _PAPER.COVER_BOX.sub(" ", start, count=1)
     first_page = first_page[: rules.first_characters]
     title, authors = _metadata(file)
 

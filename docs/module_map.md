@@ -275,6 +275,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/reference_check/_matching.py`](../kilin/tools/reference_check/_matching.py) | Match a paper's reference entries to the files of a project. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/reference_check/_resolution.py`](../kilin/tools/reference_check/_resolution.py) | Resolve missing bibliography entries without implicit network access. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/reference_check/tool.py`](../kilin/tools/reference_check/tool.py) | Tool ``reference_check``: check one paper's references and citations. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/reference_check/languages/__init__.py`](../kilin/tools/reference_check/languages/__init__.py) | Give the reference check its words in the chosen language. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/reference_check/languages/en.py`](../kilin/tools/reference_check/languages/en.py) | Recognize in English what a reference is cited for. | [Per-tool README](../kilin/tools/reference_check/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/project_inventory/__init__.py`](../kilin/tools/project_inventory/__init__.py) | Expose the registered ``project_inventory`` tool. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_inventory/_configuration.py`](../kilin/tools/project_inventory/_configuration.py) | Validate the defaults owned by the project_inventory tool. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_inventory/tool.py`](../kilin/tools/project_inventory/tool.py) | Tool ``project_inventory``: exact facts about the project's files. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -366,7 +368,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 15 |
 | Languages | 16 |
 | Model management | 21 |
-| Per-tool README | 72 |
+| Per-tool README | 74 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
 | Project-type schema | 1 |
@@ -380,7 +382,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 331.**
+**Total production Python modules: 333.**
 
 ## Non-Python resources and UI assets
 
