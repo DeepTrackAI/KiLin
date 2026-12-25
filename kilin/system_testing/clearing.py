@@ -198,8 +198,8 @@ def clear_transcripts(
                 if _GENERATED.fullmatch(page.readline().rstrip("\n")):
                     candidates.append((path, False))
                 else:
-                    print(f"  kept      {path.relative_to(suite.root)} "
-                          "(not generated)")
+                    shown = path.relative_to(suite.root).as_posix()
+                    print(f"  kept      {shown} (not generated)")
     return _clear(suite, candidates, delete=delete, summaries=False)
 
 
@@ -320,7 +320,7 @@ def _clear(
             else:
                 path.unlink()
         print("  removed  " if delete else "  would go ",
-              path.relative_to(suite.root))
+              path.relative_to(suite.root).as_posix())
     if targets:
         print(len(targets), "files and folders",
               "removed." if delete else "would be removed.")
