@@ -77,6 +77,8 @@ from kilin.tools._shared.latex_text import (
     readable_latex,
 )
 
+from .languages import DOCUMENTS as _PAPER
+
 __all__ = [
     "Document",
     "Paragraph",
@@ -136,11 +138,6 @@ _LITERAL: Final[frozenset[str]] = frozenset({
 _CAPTION_COMMAND: Final[re.Pattern[str]] = re.compile(
     r"\\caption\*?\s*(?:\[[^\]]*\])?\s*\{"
 )
-_CAPTION: Final[re.Pattern[str]] = re.compile(
-    r"^(?:Supplementary\s+)?"
-    r"(?:Fig(?:ure)?\.?|Table|Box|Scheme|Algorithm|Listing)"
-    r"\s*[A-Z]?\d+[a-z]?\s*[.:|]"
-)
 # The end of a PDF paragraph cut mid-sentence ("for the new"), not a page
 # header ending in a number ("Journal 12 (2024) 1234").
 _UNFINISHED: Final[re.Pattern[str]] = re.compile(r"(?:[^\W\d_]|[,;-])$")
@@ -148,13 +145,6 @@ _UNFINISHED: Final[re.Pattern[str]] = re.compile(r"(?:[^\W\d_]|[,;-])$")
 # in order ("2. Methods", "2.1. Data") or a usual heading name, letters
 # possibly spaced ("A B S T R A C T").
 _PDF_HEADING_WORDS: Final[int] = 12
-_PDF_HEADING_NAMES: Final[frozenset[str]] = frozenset({
-    "abstract", "introduction", "background", "method", "methods",
-    "materials and methods", "results", "results and discussion",
-    "discussion", "conclusion", "conclusions", "acknowledgments",
-    "acknowledgements", "references", "data availability",
-    "code availability", "author contributions", "competing interests",
-})
 _SPACED_LETTER: Final[re.Pattern[str]] = re.compile(r"\b(\w) (?=\w\b)")
 # A heading title that starts with its number ("2.3 Data").
 _NUMBERED_TITLE: Final[re.Pattern[str]] = re.compile(
@@ -284,7 +274,7 @@ def read_document(path: Path, text: str) -> Document:
     paragraphs = tuple(
         replace(paragraph, caption=bool(
             paragraph.start_line in captions if captions is not None
-            else _CAPTION.match(paragraph.text)
+            else _PAPER.CAPTION.match(paragraph.text)
         ))
         for paragraph in _paragraphs(prose, sections, lines)
     )
@@ -415,7 +405,7 @@ def _pdf_sections(
             if title[:1].isupper() and _follows(previous, parts):
                 numbered.append((index, len(parts), title, number.group(1)))
                 previous = parts
-        elif text.strip(" :").casefold() in _PDF_HEADING_NAMES:
+        elif text.strip(" :").casefold() in _PAPER.PDF_HEADING_NAMES:
             title = text.strip(" :")
             named.append((index, 1, title.capitalize() if title.isupper()
                           else title, ""))

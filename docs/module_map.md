@@ -299,6 +299,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/writing_check/_review.py`](../kilin/tools/writing_check/_review.py) | Check the grammar and style of one paragraph with the model. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/_scope.py`](../kilin/tools/writing_check/_scope.py) | Choose the part of a document a question asks to check. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/tool.py`](../kilin/tools/writing_check/tool.py) | Tool ``writing_check``: check the grammar and style of a document. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/writing_check/languages/__init__.py`](../kilin/tools/writing_check/languages/__init__.py) | Give the writing check its words in the chosen language. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/writing_check/languages/en.py`](../kilin/tools/writing_check/languages/en.py) | Recognize in English what to check in a text, and what a text says. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/to_remember.py`](../kilin/to_remember.py) | Recognize what a message asks KíLín to remember, by its wording. | [Answering pipeline](answering_pipeline.md#what-is-remembered) | [Recognition tests](../tests/kilin/test_to_remember.py) |
 | [`kilin/tool_settings.py`](../kilin/tool_settings.py) | List and change the tool settings of one KíLín project. | [Configuration](configuration.md) | [Core tests](../tests/kilin/) |
 | [`kilin/system_testing/__init__.py`](../kilin/system_testing/__init__.py) | Expose experiment inspection, validation, replay, and comparison records. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -364,7 +366,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 15 |
 | Languages | 16 |
 | Model management | 21 |
-| Per-tool README | 70 |
+| Per-tool README | 72 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
 | Project-type schema | 1 |
@@ -378,7 +380,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 329.**
+**Total production Python modules: 331.**
 
 ## Non-Python resources and UI assets
 

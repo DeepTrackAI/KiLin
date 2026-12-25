@@ -64,6 +64,7 @@ from kilin._model_completion import strip_thinking
 from ._checks import Glossary, sentences
 from ._document import Document
 from ._review import locate, meaning_change
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "ShownFinding",
@@ -76,42 +77,12 @@ __all__ = [
     "target_text",
 ]
 
-# Words asking for a rewrite, and a line number, in either order.
-_REWRITE_WORDS: Final[str] = (
-    r"\b(?:rephras\w*|rewrit\w*|reword\w*|split\w*|shorten\w*|simplif\w*|"
-    r"phrasing|alternatives?|better\s+(?:version|wording))\b"
-)
-_LINE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:extracted-text\s+)?line\s+(\d+)\b", re.I
-)
-_REWRITE: Final[re.Pattern[str]] = re.compile(_REWRITE_WORDS, re.I)
-# Patterns for the project types' cues, matching such a request.
-REWRITE_CUES: Final[tuple[str, ...]] = (
-    _REWRITE_WORDS + r"[\s\S]{0,400}?\bline\s+\d+\b",
-    r"\bline\s+\d+\b[\s\S]{0,400}?" + _REWRITE_WORDS,
-)
-# One finding line of a writing check's answer (``chat_answer``).
-_SHOWN: Final[re.Pattern[str]] = re.compile(
-    r"^- (?:extracted-text )?line (?P<line>\d+) · "
-    r"(?P<level>\w+): “(?P<original>.+?)”"
-    r"(?: → “(?P<suggestion>.*?)”)? \((?P<reason>.*)\)(?: \[\d+\])?\s*$",
-    re.MULTILINE,
-)
-_CHECK_ANSWER: Final[str] = "**Writing check of "
-_LONG: Final[re.Pattern[str]] = re.compile(r"\d+ words; consider splitting")
 _OPTION: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:OPTION\s*\d*\s*:|\d+[.)])\s*(?P<text>.+?)\s*$",
     re.MULTILINE | re.IGNORECASE,
 )
 _ELLIPSIS: Final[re.Pattern[str]] = re.compile(r"\.\.\.|…")
 _CONTENT_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]{4,}")
-# Words a rewrite may add: what joins split sentences, not new content.
-_JOINING: Final[frozenset[str]] = frozenset({
-    "this", "these", "that", "those", "they", "them", "their", "which",
-    "with", "while", "where", "whereas", "thus", "therefore", "also",
-    "both", "each", "such", "here", "there", "then", "when", "into",
-    "from", "than", "allows", "allowing", "enables", "enabling",
-})
 # New content words a rewrite may bring before it counts as a new claim.
 _NEW_WORDS_MAX: Final[int] = 2
 
@@ -152,7 +123,7 @@ class ShownFinding:
 
         """
 
-        return bool(_LONG.search(self.reason))
+        return bool(_WORDS.LONG.search(self.reason))
 
 
 def rewrite_request(question: str) -> int | None:
@@ -172,8 +143,8 @@ def rewrite_request(question: str) -> int | None:
 
     """
 
-    line = _LINE.search(question)
-    if line is None or not _REWRITE.search(question):
+    line = _WORDS.LINE.search(question)
+    if line is None or not _WORDS.REWRITE.search(question):
         return None
     return int(line.group(1))
 
@@ -215,14 +186,14 @@ def shown_findings(answer: str) -> list[ShownFinding]:
 
     """
 
-    if _CHECK_ANSWER not in answer:
+    if _WORDS.CHECK_ANSWER not in answer:
         return []
     return [
         ShownFinding(
             int(match["line"]), match["level"], match["original"],
             match["suggestion"] or "", match["reason"],
         )
-        for match in _SHOWN.finditer(answer)
+        for match in _WORDS.SHOWN.finditer(answer)
     ]
 
 
@@ -267,9 +238,8 @@ def target_text(
     text = document.paragraphs[index].text
     at_line = [finding for finding in findings if finding.line == line]
     quoted = [f for f in at_line if f.original in question]
-    split = [f for f in at_line if f.long_sentence] if re.search(
-        r"\b(?:split|long)\b", question, re.I
-    ) else []
+    split = [f for f in at_line if f.long_sentence] if (
+        _WORDS.ABOUT_LENGTH.search(question)) else []
     chosen = (quoted or split or at_line or [None])[0]
     if chosen is None:
         return index, text, None
@@ -407,7 +377,7 @@ def option_rejection(
         word for word in dict.fromkeys(
             word.casefold() for word in _CONTENT_WORD.findall(option)
         )
-        if word not in known and word not in _JOINING
+        if word not in known and word not in _PAPER.JOINING
         and word.rstrip("s") not in known and word + "s" not in known
     ]
     if len(new) > _NEW_WORDS_MAX:

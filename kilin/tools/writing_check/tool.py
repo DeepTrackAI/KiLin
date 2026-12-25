@@ -143,6 +143,7 @@ from ._scope import (
     choose_scope,
     section_scope,
 )
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "WritingCheckSettings",
@@ -160,13 +161,6 @@ _MARKDOWN_AFTER_READING: Final[frozenset[str]] = frozenset({".docx"})
 # Order of the levels in counts.
 _LEVEL_ORDER: Final[tuple[str, ...]] = (
     LEVEL_GRAMMAR, LEVEL_CONSISTENCY, LEVEL_STYLE,
-)
-_WHOLE_DOCUMENT: Final[str] = "The whole document"
-# Words that ask for a style check with level "auto".
-_ASKS_STYLE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:style|stylistic|wording|clarity|clearer|concis\w*|readab\w*|"
-    r"flow|tone)\b",
-    re.IGNORECASE,
 )
 # Drops listed in the report; the others are only counted.
 _UNLISTED_DROPS: Final[frozenset[str]] = frozenset(
@@ -684,7 +678,7 @@ def _rewrite(
     path = None
     for turn in request.earlier:
         shown = shown_findings(turn.answer)
-        if shown or "**Writing check of" in turn.answer:
+        if shown or _WORDS.CHECK_ANSWER.rstrip() in turn.answer:
             findings = shown
             paths = tuple(dict.fromkeys(turn.paths))
             path = paths[0] if len(paths) == 1 else None
@@ -1043,14 +1037,14 @@ def _scope(
     if isinstance(found, Scope):
         return found
     choose = getattr(context, "choose", None)
-    options = (*found.headings, _WHOLE_DOCUMENT)
+    options = (*found.headings, _WORDS.WHOLE_DOCUMENT)
     if choose is not None and found.headings:
         # Shown on the page before waiting, as every tool's choice is.
         picked = ask_choice(
             f"{found.message} Which part should I check?", options, context,
         )
         if picked is not None and 0 <= picked < len(options):
-            if options[picked] == _WHOLE_DOCUMENT:
+            if options[picked] == _WORDS.WHOLE_DOCUMENT:
                 return Scope(tuple(range(len(document.paragraphs))),
                              "the whole document")
             names = [f"{s.number} {s.title}".strip()
@@ -1111,7 +1105,8 @@ def _levels(level: str, question: str) -> tuple[str, ...]:
 
     """
 
-    if level == "all" or (level == "auto" and _ASKS_STYLE.search(question)):
+    if level == "all" or (
+            level == "auto" and _WORDS.ASKS_STYLE.search(question)):
         return LEVEL_GRAMMAR, LEVEL_STYLE
     if level == "auto":
         return (LEVEL_GRAMMAR,)
@@ -1428,8 +1423,8 @@ def chat_answer(
     """
 
     lines = [
-        ("**Writing check of text supplied in the question**" if
-         from_question else f"**Writing check of {document.path.name}**")
+        (_WORDS.CHECK_OF_TEXT if from_question else
+         _WORDS.CHECK_OF_FILE.format(name=document.path.name))
         + f" ({scope.label})", "",
         f"{_counts(findings)}.",
     ]
