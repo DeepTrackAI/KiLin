@@ -26,9 +26,10 @@ from typing import Final
 
 __all__ = [
     "ABOUT_THE_ANSWER", "AFTER_REPETITION", "AFTER_THINKING", "AMBIGUOUS_NAME",
-    "CANCELLED", "CONTENT_LIMITED", "FEWER_SOURCES", "FOR_EXAMPLE",
-    "GROUPS_INCOMPLETE", "GUESSED", "INCOMPLETE", "INCOMPLETE_ITEMS",
-    "INVALID_PATH", "MAIN_READ", "MODEL_ERROR", "NAME_DOCUMENTS", "NAME_ONE",
+    "AND_NAMED", "CANCELLED", "CONTENT_LIMITED", "DESCRIBED",
+    "DISCUSSED_EARLIER", "FEWER_SOURCES", "FOR_EXAMPLE", "GROUPS_INCOMPLETE",
+    "GUESSED", "INCOMPLETE", "INCOMPLETE_ITEMS", "INVALID_PATH", "MAIN_READ",
+    "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE",
     "NAME_ONE_LIKE", "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE",
     "NOT_COMPLETED", "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE",
     "NOT_SELECTED", "NO_ANSWER", "NO_DOCUMENT", "NO_DOCUMENTS",
@@ -37,11 +38,11 @@ __all__ = [
     "NO_PASSAGES", "NO_REFERENCES", "NO_RESULT", "NO_SOURCES_THERE", "NO_TEXT",
     "NO_TEXT_THERE", "NO_USABLE_NOTES", "NO_WORDS", "OTHER_NUMBER",
     "OUTSIDE_SOURCES", "PARTS_OMITTED", "POSSIBLE_FILES", "READING_COVERAGE",
-    "READING_FAILED", "RELATED_READ", "REPEATED", "REPEATED_THINKING",
-    "SCANNED_ONLY", "SELECT_SOURCE", "SEVERAL_DOCUMENTS", "SEVERAL_FILES",
-    "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT", "THINKING_KEPT",
-    "TOO_LONG", "UNCLEAR_ADDITION", "UNCLEAR_COMPARISON", "UNCLEAR_SECOND",
-    "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE", "WITHOUT_TEXT",
+    "READING_FAILED", "READING_PART", "RELATED_READ", "REPEATED",
+    "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE", "SEVERAL_DOCUMENTS",
+    "SEVERAL_FILES", "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT",
+    "THINKING_KEPT", "TOO_LONG", "UNCLEAR_ADDITION", "UNCLEAR_COMPARISON",
+    "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE", "WITHOUT_TEXT",
 ]
 
 # When a question does not tell which documents it means: first the reason,
@@ -112,8 +113,15 @@ NO_FITTING_PASSAGES: Final[str] = "No fitting indexed passages to read."
 NOT_READABLE: Final[str] = "No searchable text: {names}."
 
 # When a tool looks for exact words.
-# The files that the question means, and how KíLín knows it.
+# The files that the question means.
 SCANNED_ONLY: Final[str] = "Scanned only {names}, {reason}."
+# How KíLín knows it.
+NAMED: Final[str] = "named in the question"
+# "The paper about BRAPH 2".
+DESCRIBED: Final[str] = "described in the question"
+NAMED_EARLIER: Final[str] = "named in turn {number}"
+DISCUSSED_EARLIER: Final[str] = "the file discussed in turn {number}"
+AND_NAMED: Final[str] = "{reason} and named in the question"
 NO_WORDS: Final[str] = (
     "I couldn't tell which exact words to look for. Put them in double "
     "quotes, for example: list all mentions of \"gradient descent\"."
@@ -177,6 +185,8 @@ RELATED_READ: Final[str] = (
 # Above a list of what a tool could not do, each with one of the reasons
 # below.
 INCOMPLETE_ITEMS: Final[str] = "**Incomplete items** (not negative findings):"
+# What is in such a list: here a part of a file.
+READING_PART: Final[str] = "{name}, reading part {number}"
 
 # What went wrong with a reply of the model.
 REPEATED: Final[str] = (

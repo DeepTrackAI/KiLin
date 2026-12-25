@@ -466,8 +466,8 @@ def _antecedent(
                 "ambiguous", paths, _TEXTS.SEVERAL_DOCUMENTS.format(
                     number=turn.number), (turn.number,),
             )
-        reason = (f"named in turn {turn.number}" if recorded is not None
-                  or matches else f"the file discussed in turn {turn.number}")
+        reason = (_TEXTS.NAMED_EARLIER if recorded is not None or matches
+                  else _TEXTS.DISCUSSED_EARLIER).format(number=turn.number)
         return DocumentResolution(
             "restricted", paths, reason, (turn.number,),
         )
@@ -522,8 +522,8 @@ def resolve_documents(
     paths = _unique(tuple(
         path for _, _, options, _ in matches for path in options
     ))
-    reason = ("named in the question" if any(m[3] == "named" for m in matches)
-              else "described in the question")
+    reason = (_TEXTS.NAMED if any(m[3] == "named" for m in matches)
+              else _TEXTS.DESCRIBED)
     if (matches and _asks_for_project(text)
             and not _WORDS.COMPARISON.search(text)
             and all(kind == "described" for _, _, _, kind in matches)):
@@ -615,7 +615,7 @@ def resolve_documents(
         if earlier.resolved and len(earlier.paths) > 1:
             return available(DocumentResolution(
                 "restricted", _unique((*earlier.paths, *paths)),
-                f"{earlier.reason} and named in the question",
+                _TEXTS.AND_NAMED.format(reason=earlier.reason),
                 earlier.antecedents, spellings,
             ))
     pronoun = bool(

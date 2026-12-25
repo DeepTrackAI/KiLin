@@ -239,7 +239,7 @@ def run(
             picked += selected_numbers(reply, numbers)
         except IncompleteModelResponse as error:
             failures.append({
-                "item": f"Filter batch {index}",
+                "item": _WORDS.BATCH.format(number=index),
                 "items": [number for number, _ in batch], **error.to_dict(),
             })
     summary.update({

@@ -1780,7 +1780,7 @@ def run(
         )
     except IncompleteModelResponse as error:
         headline, fixes = template.title, []
-        failures.append({"item": "Headline", **error.to_dict()})
+        failures.append({"item": _WORDS.HEADLINE, **error.to_dict()})
     # Publication metadata belongs to the anchor, not the related files.
     # Only the output operand has a separate workspace-file access path.
     anchor_passages = tuple(c for c in passages if c.path == path)

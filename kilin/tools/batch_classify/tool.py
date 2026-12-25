@@ -377,7 +377,7 @@ def run(
             )
         except IncompleteModelResponse as error:
             failures.append({
-                "item": f"Classification batch {number}",
+                "item": _WORDS.BATCH.format(number=number),
                 "items": [index + 1 for index in batch], **error.to_dict(),
             })
             failed.extend(batch)
@@ -394,7 +394,7 @@ def run(
                 ))
             except IncompleteModelResponse as error:
                 failures.append({
-                    "item": f"Classification batch {number}, missing labels",
+                    "item": _WORDS.BATCH_LABELS.format(number=number),
                     "items": [index + 1 for index in group], **error.to_dict(),
                 })
         labels.update(found_labels)

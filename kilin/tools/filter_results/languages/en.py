@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Final
 
-__all__ = ["MATCHING", "NONE", "NONE_SO_FAR", "NO_LIST"]
+__all__ = ["BATCH", "MATCHING", "NONE", "NONE_SO_FAR", "NO_LIST"]
 
 # There is nothing to choose from.
 NO_LIST: Final[str] = (
@@ -40,3 +40,5 @@ NONE: Final[str] = "None of the items matches."
 NONE_SO_FAR: Final[str] = (
     "No match established; failed batches remain unassessed."
 )
+# What could not be done, in the list of incomplete items.
+BATCH: Final[str] = "Filter batch {number}"

@@ -24,8 +24,9 @@ from __future__ import annotations
 from typing import Final
 
 __all__ = [
-    "BY_GROUP", "CANCELLED", "CLASSIFIED", "FILES", "LISTED", "NOT_CLASSIFIED",
-    "NOT_READABLE", "NOT_SENT", "NO_GROUPS", "QUICK", "SCANNED",
+    "BATCH", "BATCH_LABELS", "BY_GROUP", "CANCELLED", "CLASSIFIED", "FILES",
+    "LISTED", "NOT_CLASSIFIED", "NOT_READABLE", "NOT_SENT", "NO_GROUPS",
+    "QUICK", "SCANNED",
 ]
 
 # The question names no groups.
@@ -68,3 +69,6 @@ CANCELLED: Final[str] = (
     "classify {number} mentions of {terms} in {calls} model calls (about "
     "{duration})."
 )
+# What could not be done, in the list of incomplete items.
+BATCH: Final[str] = "Classification batch {number}"
+BATCH_LABELS: Final[str] = "Classification batch {number}, missing labels"

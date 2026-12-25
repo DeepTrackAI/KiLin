@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Final
 
-__all__ = ["NO_SOURCES", "SAVED_EARLIER"]
+__all__ = ["EXPLANATION", "NO_SOURCES", "SAVED_EARLIER"]
 
 # There is nothing to show.
 NO_SOURCES: Final[str] = (
@@ -32,3 +32,5 @@ NO_SOURCES: Final[str] = (
 )
 # Behind the place of a passage that is no longer in the documents.
 SAVED_EARLIER: Final[str] = "saved earlier evidence, not verified current text"
+# What could not be done, in the list of incomplete items.
+EXPLANATION: Final[str] = "Source explanation"

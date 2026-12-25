@@ -26,7 +26,7 @@ from typing import Final
 
 __all__ = [
     "BROKEN", "CANCELLED", "CITED_FILES", "DONE", "DONE_IN_PART",
-    "DONE_WITH_WARNINGS", "FOR_SOMEBODY", "FOR_WORDS", "HOW_TO",
+    "DONE_WITH_WARNINGS", "FOR_SOMEBODY", "FOR_WORDS", "HEADLINE", "HOW_TO",
     "HOW_TO_SHIPPED", "LIMIT_ITEMS", "LIMIT_WORDS", "LONG_PDF", "NAME_OUTPUT",
     "NOT_COMPLETED", "NOT_USABLE", "NOT_VALID", "NO_CITED_NOTES", "NO_NOTES",
     "NO_PDF", "NO_REFERENCES", "NO_REFERENCES_FOR", "NO_TEMPLATE",
@@ -187,3 +187,5 @@ SAVED_ANYWAY: Final[str] = (
     "Validation warning: this report was saved with user approval despite the "
     "following problems."
 )
+# What could not be done, in the list of incomplete items.
+HEADLINE: Final[str] = "Headline"

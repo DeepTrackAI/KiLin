@@ -679,7 +679,7 @@ def take_notes(
             if failures is None:
                 raise
             failure = {
-                "item": f"{member}, reading part {number}",
+                "item": _TEXTS.READING_PART.format(name=member, number=number),
                 "part": number, "passages": len(part),
                 "passage_numbers": [index + 1 for index in part],
                 **error.to_dict(),

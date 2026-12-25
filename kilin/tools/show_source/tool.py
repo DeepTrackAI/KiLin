@@ -389,7 +389,7 @@ def run(
         )
     except IncompleteModelResponse as error:
         explanation = ""
-        failures.append({"item": "Source explanation", **error.to_dict()})
+        failures.append({"item": _WORDS.EXPLANATION, **error.to_dict()})
 
     services.validate()
     summary.update({"turn": turn.number, "passages": len(items),

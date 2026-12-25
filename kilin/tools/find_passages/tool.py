@@ -719,7 +719,7 @@ def _judge(
             if failures is None:
                 raise
             failures.append({
-                "item": f"Sentence batch {number}", "batch": number,
+                "item": _WORDS.BATCH.format(number=number), "batch": number,
                 "sentences": len(batch), **error.to_dict(),
             })
             continue
@@ -731,7 +731,7 @@ def _judge(
                 turn_id=context.trace_turn_id,
             )
             raise IncompleteModelResponse(
-                f"Sentence classification failed in batch {number}: {error}",
+                _WORDS.BATCH_FAILED.format(number=number, error=error),
                 reason="model_error",
             ) from error
 

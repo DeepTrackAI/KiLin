@@ -23,8 +23,8 @@ import re
 from typing import Final
 
 __all__ = [
-    "EXACT", "FILES_FOUND", "FOUND", "INCOMPLETE", "LINE", "LISTED",
-    "LIST_SAVED", "NO_FILE", "NO_FILE_SO_FAR", "NO_SENTENCE",
+    "BATCH", "BATCH_FAILED", "EXACT", "FILES_FOUND", "FOUND", "INCOMPLETE",
+    "LINE", "LISTED", "LIST_SAVED", "NO_FILE", "NO_FILE_SO_FAR", "NO_SENTENCE",
     "NO_SENTENCE_SO_FAR", "NO_TOPIC", "PART_SAVED", "QUICK", "REQUEST_WORDS",
     "SENTENCES",
 ]
@@ -83,3 +83,8 @@ NO_SENTENCE_SO_FAR: Final[str] = (
 # The last line of an answer with a long list.
 LIST_SAVED: Final[str] = "The full list is saved as `{path}`."
 PART_SAVED: Final[str] = "The partial list is saved as `{path}`."
+# What could not be done, in the list of incomplete items.
+BATCH: Final[str] = "Sentence batch {number}"
+BATCH_FAILED: Final[str] = (
+    "Sentence classification failed in batch {number}: {error}"
+)
