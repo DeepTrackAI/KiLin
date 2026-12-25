@@ -117,7 +117,7 @@ from typing import Final
 import unicodedata
 
 from kilin.chunking import Chunk
-from kilin.languages import DOCUMENTS
+from kilin.languages import DOCUMENTS, MESSAGES, counted
 from kilin.sources.sources import SourceFile
 
 __all__ = [
@@ -135,6 +135,7 @@ __all__ = [
 
 _PAPERS: Final = DOCUMENTS.papers
 _COMMON: Final = DOCUMENTS.common_words
+_LISTS: Final = MESSAGES.reports
 
 # Shared printed numbering grammar for discovery and splitting.
 _NUMBER_MARKER: Final[str] = r"(?:\[(\d{1,3})\]|(\d{1,3})[.)])"
@@ -242,8 +243,6 @@ _NUMBERED_MARKER: Final[re.Pattern[str]] = re.compile(
     r"(?=[ \t]+\S|[ \t]*$)",
     re.M,
 )
-# The name such a list is given; with several, each is numbered.
-_UNTITLED_HEADING: Final[str] = "References (no heading)"
 # A recognizable author or a strong publication identifier is needed.
 # A year alone also describes ordinary dated milestones or numbered steps.
 _UNTITLED_ENTRIES_MIN: Final[int] = 5
@@ -316,8 +315,8 @@ def _untitled_name(number: int, count: int) -> str:
     """
 
     if count == 1:
-        return _UNTITLED_HEADING
-    return f"{_UNTITLED_HEADING[:-1]}, list {number})"
+        return _LISTS.UNTITLED
+    return _LISTS.UNTITLED_NUMBER.format(number=number)
 
 
 def _list_spans(
@@ -852,13 +851,11 @@ class ReferenceList:
         """
 
         if not self.entries:
-            return f"{self.heading} (no entries)"
+            return _LISTS.WITHOUT_ENTRIES.format(heading=self.heading)
         first, last = self.entries[0].number, self.entries[-1].number
         count = len(self.entries)
-        return (
-            f"{self.heading} ({count} "
-            f"{'entry' if count == 1 else 'entries'}, {first}–{last})"
-        )
+        return counted(count, _LISTS.WITH_ENTRIES, heading=self.heading,
+                       first=first, last=last)
 
 
 def reference_body(

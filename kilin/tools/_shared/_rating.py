@@ -249,7 +249,7 @@ def suitability_stars(rating: SuitabilityRating | None) -> str:
     """
 
     if rating is None:
-        return "☆☆☆☆☆ (unrated)"
+        return f"☆☆☆☆☆ ({_TEXTS.UNRATED})"
     full = int(rating.stars)
     half = int(rating.stars % 1 == 0.5)
     stars = "★" * full + "½" * half + "☆" * (5 - full - half)

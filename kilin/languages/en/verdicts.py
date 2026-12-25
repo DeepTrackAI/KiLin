@@ -24,7 +24,8 @@ from typing import Final
 
 __all__ = [
     "CONTRADICTED_MISSING", "CONTRADICTED_SHORT", "CONTRADICTED_WITHOUT",
-    "NO_TEXT", "QUOTE_CHECKS", "QUOTE_MISSING", "QUOTE_SHORT", "VERDICTS",
+    "NO_TEXT", "QUOTE_CHECKS", "QUOTE_MISSING", "QUOTE_SHORT", "UNRATED",
+    "VERDICTS",
 ]
 
 # The names of the verdicts, by the words that the model uses. "Not found" only
@@ -50,6 +51,8 @@ QUOTE_CHECKS: Final[dict[str, str]] = {
     "short": "quote too short",
     "missing": "no quote",
 }
+# In place of a score, beside empty stars.
+UNRATED: Final[str] = "unrated"
 # Behind the comment of the model, if its quote does not confirm the verdict.
 QUOTE_SHORT: Final[str] = "(Its quote, “{quote}”, is too short to check.)"
 QUOTE_MISSING: Final[str] = "(Its quote, “{quote}”, is not in the passages.)"

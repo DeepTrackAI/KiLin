@@ -107,7 +107,7 @@ import unicodedata
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
 
-from .languages import DOCUMENTS as _PAPER
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _TEXTS
 
 __all__ = [
     "MATCH_FOUND",
@@ -385,12 +385,12 @@ def match_reference(
     if not candidates and len(words) < rules.entry_words_min:
         return ReferenceMatch(
             position, entry, MATCH_UNREADABLE, None, 0.0,
-            "too short to identify",
+            _TEXTS.TOO_SHORT,
         )
 
     if not candidates:
         return ReferenceMatch(
-            position, entry, MATCH_MISSING, None, 0.0, "no matching file"
+            position, entry, MATCH_MISSING, None, 0.0, _TEXTS.NO_FILE
         )
 
     candidates.sort(
@@ -445,10 +445,8 @@ def settle_duplicates(
             match = replace(
                 match,
                 status=MATCH_PROBABLE,
-                reason=(
-                    f"{match.reason}; another reference matches this file "
-                    f"better ({kept.position})"
-                ),
+                reason=_TEXTS.BETTER_MATCH.format(
+                    reason=match.reason, number=kept.position),
             )
         settled.append(match)
     return tuple(settled)
@@ -490,7 +488,7 @@ def _candidate(
         author = _flat(surname) in _flat(paper.authors + paper.first_page)
 
     if author and _same_citation(entry, paper.first_page):
-        return MATCH_FOUND, 1.0, "journal citation and first author", (
+        return MATCH_FOUND, 1.0, _TEXTS.BY_CITATION, (
             paper.path
         )
 
@@ -502,7 +500,7 @@ def _candidate(
         title = set(_words(paper.title, rules))
         score = len(title & words) / len(title)
         found, probable, what = (
-            rules.title_found, rules.title_probable, "title"
+            rules.title_found, rules.title_probable, _TEXTS.TITLE
         )
     else:
         if not words:
@@ -511,25 +509,25 @@ def _candidate(
             words
         )
         found, probable, what = (
-            rules.page_found, rules.page_probable, "first page"
+            rules.page_found, rules.page_probable, _TEXTS.FIRST_PAGE
         )
 
     if score >= found and author is not False:
         reason = (
-            f"{what} and first author" if author
-            else f"{what} (first author not identified)"
+            _TEXTS.WITH_AUTHOR.format(what=what) if author
+            else _TEXTS.WITHOUT_AUTHOR.format(what=what)
         )
         return MATCH_FOUND, score, reason, paper.path
 
     if score >= found:
         return (
             MATCH_PROBABLE, score,
-            f"{what}; first author differs (another version?)", paper.path,
+            _TEXTS.OTHER_AUTHOR.format(what=what), paper.path,
         )
 
     if score >= probable and author:
         return (
-            MATCH_PROBABLE, score, f"part of the {what} and first author",
+            MATCH_PROBABLE, score, _TEXTS.IN_PART.format(what=what),
             paper.path,
         )
 

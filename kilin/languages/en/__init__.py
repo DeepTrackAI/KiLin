@@ -58,7 +58,7 @@ Module Structure
 
 - ``reports``
 
-    Recognize in English what a message says about a report.
+    Name reports, templates and lists of references in English.
 
 - ``routing``
 

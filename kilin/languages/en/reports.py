@@ -1,9 +1,10 @@
-"""Recognize in English what a message says about a report.
+"""Name reports, templates and lists of references in English.
 
 Key Features
 ------------
 - A report about one document or about the whole project.
 - Questions about the templates of reports.
+- What a tool calls the lists of references of a paper.
 
 Module Structure
 ----------------
@@ -25,7 +26,8 @@ from typing import Final
 
 __all__ = [
     "CHECK_TEMPLATE", "DOCUMENT_SCOPE", "LIST_TEMPLATES", "PROJECT_SCOPE",
-    "USES_TEMPLATE",
+    "UNTITLED", "UNTITLED_NUMBER", "USES_TEMPLATE", "WITHOUT_ENTRIES",
+    "WITH_ENTRIES",
 ]
 
 # A report about the whole project: "Summarize all papers".
@@ -55,3 +57,13 @@ LIST_TEMPLATES: Final[re.Pattern[str]] = re.compile(
 CHECK_TEMPLATE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:check|validate|test|verify)\b[^\n]{0,40}\btemplate\b", re.I,
 )
+
+# A list of references without a heading, and one of several such lists.
+UNTITLED: Final[str] = "References (no heading)"
+UNTITLED_NUMBER: Final[str] = "References (no heading, list {number})"
+# A list with its entries, for a question which one to use.
+WITH_ENTRIES: Final[tuple[str, str]] = (
+    "{heading} ({number} entry, {first}–{last})",
+    "{heading} ({number} entries, {first}–{last})",
+)
+WITHOUT_ENTRIES: Final[str] = "{heading} (no entries)"
