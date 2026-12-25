@@ -95,6 +95,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import DOCUMENTS
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
 from kilin._evidence_provenance import _located_text
 from kilin.chunking import Chunk
@@ -127,6 +128,8 @@ __all__ = [
     "verification_prompt",
     "verify_claim",
 ]
+
+_WORDS: Final = DOCUMENTS.papers
 
 VERDICT_SUPPORTED: Final[str] = "supported"
 VERDICT_PARTLY: Final[str] = "partly supported"
@@ -161,14 +164,6 @@ _MODEL_VERDICTS: Final[tuple[str, ...]] = tuple(
 )
 _LINE: Final[re.Pattern[str]] = re.compile(
     r"^\s*\**(VERDICT|QUOTE|COMMENT)\**\s*:\s*(.*)$", flags=re.I | re.M
-)
-# What the reference is cited for names a source ("a previously
-# established tracking method"): the prompt says so.
-_SOURCE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:method|tool|software|package|dataset|data|algorithm|code|model|"
-    r"approach|challenge|library|framework|pipeline|protocol|toolbox|"
-    r"database|technique|platform|implementation|benchmark)s?\b",
-    flags=re.I,
 )
 # Reciprocal-rank fusion constant: a passage at rank r of one query scores
 # 1 / (_FUSION + r).
@@ -561,7 +556,7 @@ def verification_prompt(
     if claim.cited_for:
         source = (
             " (as the source of it)"
-            if _SOURCE.search(claim.cited_for) else ""
+            if _WORDS.CITED_THINGS.search(claim.cited_for) else ""
         )
         cited_for = (
             f'\nReference [{number}] is cited for: "{claim.cited_for}"'
@@ -1068,19 +1063,6 @@ def _words(text: str) -> list[str]:
     return [word.casefold() for word in _WORD.findall(text)]
 
 
-# Terms for which a one-word difference may reverse the scientific
-# interpretation even if the remainder of a quotation matches closely.
-_CRITICAL_WORDS: Final[frozenset[str]] = frozenset((
-    "not", "no", "none", "never", "without", "absent", "absence",
-    "present", "presence", "increased", "increases", "increase",
-    "decreased", "decreases", "decrease", "reduced", "reduces",
-    "reduce", "raised", "raises", "lowered", "lowers", "higher",
-    "lower", "greater", "less", "more", "positive", "negative",
-    "significant", "insignificant", "significantly", "nonsignificant",
-    "before", "after", "above", "below", "equal", "unequal",
-    "improved", "worsened", "improves", "worsens", "faster", "slower",
-    "only", "all", "every", "some", "most", "least", "at", "up", "down",
-))
 _CRITICAL_UNITS: Final[frozenset[str]] = frozenset((
     "mg", "kg", "g", "ug", "μg", "ml", "l", "mm", "nm", "um", "μm",
     "ms", "ns", "hz", "khz", "mhz", "kda", "da", "kb", "mb",
@@ -1123,10 +1105,10 @@ def _consistent_quote(model_quote: str, source_quote: str) -> bool:
             return False
         remaining.remove(number)
     claimed = [
-        word for word in _words(model_quote) if word in _CRITICAL_WORDS
+        word for word in _words(model_quote) if word in _WORDS.CRITICAL_WORDS
     ]
     actual = [
-        word for word in _words(source_quote) if word in _CRITICAL_WORDS
+        word for word in _words(source_quote) if word in _WORDS.CRITICAL_WORDS
     ]
     if claimed != actual:
         return False

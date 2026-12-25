@@ -36,6 +36,7 @@ from typing import Protocol
 
 from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools._shared.search_sources import (
     resolved_search_sources, unindexed_sources,
@@ -66,6 +67,8 @@ __all__ = [
     "mention_location",
     "mention_snippet",
 ]
+
+_NAMES: Final = MESSAGES.document_names
 
 
 class ScanOptions(Protocol):
@@ -323,7 +326,7 @@ def collect_mentions(
     # A filename directly following "mentions of" is the literal target;
     # a separately named file following "in" is still a source operand.
     scope_question = re.sub(
-        r"(\b(?:mentions?|occurrences?|instances?)\s+of\s+)"
+        rf"({_NAMES.MENTIONS_OF})"
         r'(?:"[^"]+"|“[^”]+”|`[^`]+`|[\w./-]+\.[\w.-]+)',
         r"\1literal search term", request.question, flags=re.I,
     )

@@ -25,8 +25,8 @@ import re
 from typing import Final
 
 __all__ = [
-    "ABBREVIATIONS", "ENDINGS", "IGNORED_IN_MESSAGES", "IGNORED_IN_QUOTES",
-    "TITLES",
+    "ABBREVIATIONS", "AND", "ENDINGS", "IGNORED_IN_MESSAGES",
+    "IGNORED_IN_QUOTES", "TITLES",
 ]
 
 # Abbreviations that end with a period but not a sentence ("see Ref. 50",
@@ -37,6 +37,8 @@ ABBREVIATIONS: Final[tuple[str, ...]] = (
     "Eqs", "eqs", "Sec", "Secs", "No", "Nos", "Tab", "Vol", "ca", "cf",
     "vs", "approx", "al", "p", "pp", r"e\.g", r"i\.e",
 )
+# Between two names or numbers: "Smith and Lee", "[2] and [3]".
+AND: Final[str] = "and"
 # Before a name, with a period that does not end a sentence either.
 TITLES: Final[tuple[str, ...]] = ("Dr", "Prof", "St")
 # Endings that two forms of a word can differ by: "record", "recorded".

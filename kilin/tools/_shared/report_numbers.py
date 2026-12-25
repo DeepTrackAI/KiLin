@@ -55,11 +55,12 @@ from dataclasses import dataclass, field
 import re
 from typing import Final
 
-from kilin.languages import DOCUMENTS
+from kilin.languages import DOCUMENTS, MESSAGES
 
 __all__ = ["DocumentNumbers"]
 
 _NUMBERS: Final = DOCUMENTS.number_words
+_CITATIONS: Final = MESSAGES.citations
 
 # "37" in "37 ms", "37ms" and "37-ms", but not in "H37".
 _NUMBER: Final[re.Pattern[str]] = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*")
@@ -72,8 +73,7 @@ _SPACED: Final[re.Pattern[str]] = re.compile(
 _NOT_COMPARED: Final[re.Pattern[str]] = re.compile(
     r"\[\s*\d+(?:\s*[,;\u2013\u2014-]\s*\d+)*\s*\]"
     r"|\^\{?\s*[+\u2212-]?\s*\d+\}?|<sup>[^<]*</sup>"
-    r"|\b(?:passages?|citations?|notes?|parts?)\s+\d+"
-    r"(?:\s*(?:,|and|to|[\u2013-])\s*\d+)*"
+    rf"|{_CITATIONS.NAMED_PLACE}"
     r"|^[ \t]*(?:[-*\u2022][ \t]+)?\d+[.)](?=[ \t])",
     re.I | re.M,
 )

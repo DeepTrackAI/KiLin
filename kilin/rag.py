@@ -489,6 +489,7 @@ __all__ = [
 
 _ROUTING: Final = MESSAGES.routing
 _CHOICE: Final = MESSAGES.document_choice
+_CITATIONS: Final = MESSAGES.citations
 
 AnswerPhase: TypeAlias = Literal[
     "routing",
@@ -598,13 +599,6 @@ _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
 )
 # The separator between numbers inside one citation group.
 _CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
-# A citation written with a word, such as "[source 3]", "[Citation 1]" or
-# "[Sources 3 and 6]". Normalize these only when a number is supplied.
-_WORDED_CITATION: Final[re.Pattern[str]] = re.compile(
-    r"\[\s*(?:sources?|src|citations?)\s*:?\s*"
-    r"(\d+(?:\s*(?:,|and|&)\s*(?:(?:sources?|citations?)\s*)?\d+)*)\s*\]",
-    re.IGNORECASE,
-)
 
 
 def _incomplete_answer(error: IncompleteModelResponse) -> str:
@@ -810,7 +804,7 @@ class _CitationNormalizer:
                 self._pending_citation += char
                 if char == "]":
                     group = self._pending_citation
-                    match = _WORDED_CITATION.fullmatch(group)
+                    match = _CITATIONS.WORDED_CITATION.fullmatch(group)
                     if match is not None:
                         numbers = re.findall(r"\d+", match.group(1))
                         group = f"[{', '.join(numbers)}]"

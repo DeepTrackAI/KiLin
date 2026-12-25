@@ -1,0 +1,157 @@
+"""Recognize the parts of an English paper and its citations.
+
+Key Features
+------------
+- Headings of sections, and where the list of references begins and ends.
+- Captions and page numbers between two halves of a sentence.
+- Names of organizations among the authors, and words that are no names.
+- Words that turn the meaning of a quote around.
+
+Module Structure
+----------------
+The comment above a constant tells what it is for. The code uses the names in
+``__all__``. Names with an underscore are parts of the patterns below them.
+
+Examples
+--------
+>>> from kilin.languages.en.papers import REFERENCES_HEADING
+>>> REFERENCES_HEADING.search("References and Notes")[1]
+'References and Notes'
+
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+__all__ = [
+    "ADVERB_END", "AFTER_REFERENCES", "CAPTION", "CAPTION_AFTER_REFERENCES",
+    "CITED_THINGS", "CRITICAL_WORDS", "NAMED_HEADING", "NOT_NAMES",
+    "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS", "ORGANIZATION_WORDS",
+    "PAGE_NUMBER", "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK",
+    "REFERENCES_HEADING", "THE", "UNDATED",
+]
+
+# Section names that stand alone on their line, optionally numbered.
+NAMED_HEADING: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:[1-9]\d?\.)+\s*|[1-9]\d?\s+)?"
+    r"(?:abstract|introduction|background|results?(?: and discussion)?"
+    r"|discussion|conclusions?|methods?|materials and methods|methodology"
+    r"|experimental(?: section| procedures)?|related work|references"
+    r"|bibliography|acknowledg(?:e)?ments?"
+    r"|supplementary (?:information|materials?|figures|tables)"
+    r"|data availability|code availability|limitations"
+    r"|future (?:work|developments?)|motivation and significance|impact"
+    r"|summary|keywords)\.?$",
+    re.IGNORECASE,
+)
+# Metadata titles that name a tool or a file rather than the document.
+PLACEHOLDER_TITLE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:untitled|title|microsoft word\b.*|.*\.(?:pdf|docx?|tex|dvi|ps))$",
+    re.IGNORECASE,
+)
+
+# A page number printed alone between the halves of a sentence that runs
+# onto the next page ("13", "Page 13").
+PAGE_NUMBER: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:page\s*)?\d{1,4}\s*$", re.I
+)
+# A figure or table caption printed at the top of a page, between the
+# halves of a sentence that runs onto it ("Fig. 2. Standard ...",
+# "Figure 3:", "Table 1.", "Supplementary Fig. S2 |").
+CAPTION: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Table|Scheme|Box)\.?\s*"
+    r"[A-Z]?\d+[a-z]?\s*[.:|]"
+)
+
+# The heading that starts a reference list, also for a supplementary or
+# methods list ("Supplementary References", "Methods references",
+# "References and Notes"). A paper can have several; the caller picks one.
+REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
+    r"^\s*#*\s*(?:(?:supplementary|supplemental|additional|online|si|"
+    r"methods?)\s+)?(references(?:\s+and\s+notes)?|notes\s+and\s+references"
+    r"|bibliography|literature cited|works cited)\s*:?\s*$",
+    flags=re.I | re.M,
+)
+# Headings after the reference list, where it ends: alone on the line, or
+# followed by text ("Acknowledgements This work ..."). Not "Methods", which
+# starts journal names ("Nat\nMethods 18, ...").
+AFTER_REFERENCES: Final[re.Pattern[str]] = re.compile(
+    r"^\s*#*\s*(acknowledge?ments?|author contributions|funding|competing "
+    r"interests|additional information|supplementary information|data "
+    r"availability|code availability|appendix|"
+    r"(?:supplementary|supplemental)\s+"
+    r"(?:methods?|results?|discussion))\s*(?::|$|\s+[A-Z][a-z])",
+    flags=re.I,
+)
+# A table or figure caption after the list ("Table 1. ...", "Fig. 2 |",
+# "Supplementary Figure S3:"), where the list ends: its rows and legend
+# are not references.
+CAPTION_AFTER_REFERENCES: Final[re.Pattern[str]] = re.compile(
+    r"^\s*#*\s*(?:supplementary\s+|extended\s+data\s+)?"
+    r"(?:table|fig\.?|figure|box)\s*S?\d+[a-z]?\s*(?:[.:|]|$|\s+[A-Z])",
+    flags=re.I,
+)
+
+# Instead of a year: "in press".
+UNDATED: Final[str] = r"n\.\s?d\.|in\s+press|forthcoming"
+# Where in a cited work: "p. 12", "Fig. 3".
+PLACES_IN_A_WORK: Final[str] = r"pp?\.|chap\.|ch\.|sec\.|§|fig\.|figs\.|table"
+# In and in front of the name of an organization: "The National Institutes of
+# Health".
+THE: Final[str] = "The"
+# Words without a capital letter in such a name.
+ORGANIZATION_SMALL_WORDS: Final[str] = r"of|for|and|the"
+# Those that no list of persons has.
+ORGANIZATION_LINKS: Final[frozenset[str]] = frozenset(("of", "for"))
+# "Interestingly, Smith (2020)": the end of a word that is no name.
+ADVERB_END: Final[str] = "ly"
+# Words that start a sentence or a parenthesis without being a surname.
+NOT_NAMES: Final[frozenset[str]] = frozenset({
+    "and", "or", "in", "on", "the", "a", "an", "since", "from", "until",
+    "by", "for", "after", "before", "during", "between", "phase", "figure",
+    "fig", "table", "section", "chapter", "step", "version", "eq", "ref",
+    "january", "february", "march", "april", "may", "june", "july",
+    "august", "september", "october", "november", "december", "spring",
+    "summer", "autumn", "fall", "winter", "covid", "sars", "who",
+    "however", "moreover", "furthermore", "thus", "therefore", "hence",
+    "indeed", "here", "there", "then", "also", "yet", "still", "later",
+    "first", "second", "third", "finally", "instead", "conversely",
+    "similarly", "likewise", "notably", "previously", "recently", "this",
+    "these", "that", "those", "as", "but", "while", "whereas", "although",
+    "when", "where", "if", "unlike", "like", "following", "according",
+})
+# A distinctive institutional word also identifies two-word organizations.
+# A generic capitalized pair can instead be a compound personal surname.
+ORGANIZATION_WORDS: Final[frozenset[str]] = frozenset({
+    "academy", "agency", "association", "authority", "bank", "board",
+    "bureau", "center", "centre", "collaboration", "commission",
+    "committee", "consortium", "council", "department", "foundation",
+    "government", "institute", "institutes", "laboratory", "ministry",
+    "nations", "office", "organisation", "organization", "research",
+    "service", "services", "society", "statistics", "team", "union",
+    "university",
+})
+
+# What the reference is cited for names a source ("a previously
+# established tracking method"): the prompt says so.
+CITED_THINGS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:method|tool|software|package|dataset|data|algorithm|code|model|"
+    r"approach|challenge|library|framework|pipeline|protocol|toolbox|"
+    r"database|technique|platform|implementation|benchmark)s?\b",
+    flags=re.I,
+)
+# Terms for which a one-word difference may reverse the scientific
+# interpretation even if the remainder of a quotation matches closely.
+CRITICAL_WORDS: Final[frozenset[str]] = frozenset((
+    "not", "no", "none", "never", "without", "absent", "absence",
+    "present", "presence", "increased", "increases", "increase",
+    "decreased", "decreases", "decrease", "reduced", "reduces",
+    "reduce", "raised", "raises", "lowered", "lowers", "higher",
+    "lower", "greater", "less", "more", "positive", "negative",
+    "significant", "insignificant", "significantly", "nonsignificant",
+    "before", "after", "above", "below", "equal", "unequal",
+    "improved", "worsened", "improves", "worsens", "faster", "slower",
+    "only", "all", "every", "some", "most", "least", "at", "up", "down",
+))

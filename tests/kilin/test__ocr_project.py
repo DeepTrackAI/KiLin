@@ -231,7 +231,8 @@ class TestOcrConsumers(unittest.TestCase):
         self.assertIn("References\n1. A recognized reference.", text)
         self.assertNotIn("Do not recover this.", text)
         self.assertNotIn("Other text.", text)
-        self.assertIsNotNone(references._REFERENCES_HEADING.search(text))
+        self.assertIsNotNone(
+            references._PAPERS.REFERENCES_HEADING.search(text))
 
     def test_card_failures_and_exclusions_depend_on_extracted_text(self):
         _, source, chunk = _fixture()

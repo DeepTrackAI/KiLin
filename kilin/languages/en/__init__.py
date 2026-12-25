@@ -24,6 +24,10 @@ Module Structure
 
     Describe chats in English: their outline, and what was said in them.
 
+- ``citations``
+
+    Recognize in English how an answer cites its sources.
+
 - ``common_words``
 
     Common words, abbreviations and endings of English.
@@ -39,6 +43,10 @@ Module Structure
 - ``number_words``
 
     Numbers and dates that are written as words in English.
+
+- ``papers``
+
+    Recognize the parts of an English paper and its citations.
 
 - ``reports``
 
@@ -61,13 +69,13 @@ Examples
 """
 
 from kilin.languages.en import (
-    about_chat, all_documents, answer_language, chats, common_words,
-    document_choice, document_names, number_words, reports, routing,
-    to_remember,
+    about_chat, all_documents, answer_language, chats, citations,
+    common_words, document_choice, document_names, number_words, papers,
+    reports, routing, to_remember,
 )
 
 __all__ = [
-    "about_chat", "all_documents", "answer_language", "chats",
+    "about_chat", "all_documents", "answer_language", "chats", "citations",
     "common_words", "document_choice", "document_names", "number_words",
-    "reports", "routing", "to_remember",
+    "papers", "reports", "routing", "to_remember",
 ]

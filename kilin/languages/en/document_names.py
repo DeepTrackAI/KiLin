@@ -25,10 +25,11 @@ import re
 from typing import Final
 
 __all__ = [
-    "AND_OTHERS", "CODE_MARKERS", "DESCRIPTION", "DOCUMENT_MARKERS",
-    "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS", "IGNORED",
-    "LINKED_CONTENT_WORDS", "LINKED_FILE_WORDS", "NEWEST", "NOTEBOOK_MARKERS",
-    "OLDEST", "POSSESSIVE", "YEAR_AFTER",
+    "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
+    "DOCUMENT_MARKERS", "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS",
+    "IGNORED", "LINKED_CONTENT_WORDS", "LINKED_FILE_WORDS", "MENTIONS_OF",
+    "NEWEST", "NOTEBOOK_MARKERS", "OLDEST", "POSSESSIVE", "TEST_WORDS",
+    "YEAR_AFTER",
 ]
 
 # Nouns that end a description of one document.
@@ -114,3 +115,14 @@ DOCUMENT_PHRASE: Final[re.Pattern[str]] = re.compile(
     r"chapter|tutorial|guide|file|readme|notebook|script))\b",
     flags=re.I,
 )
+
+# In front of what is searched, which can look like a file name: "mentions of
+# notes.txt".
+MENTIONS_OF: Final[str] = (
+    r"\b(?:mentions?|occurrences?|instances?)\s+of\s+")
+
+# Words used in plain prose that introduce a code name ("the reply method").
+CODE_NOUNS: Final[tuple[str, ...]] = ("function", "method", "class")
+# The question is about tests, which are left out otherwise.
+TEST_WORDS: Final[frozenset[str]] = frozenset((
+    "test", "tests", "tested", "testing"))

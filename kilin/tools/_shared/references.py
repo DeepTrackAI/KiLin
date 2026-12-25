@@ -117,6 +117,7 @@ from typing import Final
 import unicodedata
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
 from kilin.sources.sources import SourceFile
 
 __all__ = [
@@ -132,15 +133,9 @@ __all__ = [
     "reference_lists",
 ]
 
-# The heading that starts a reference list, also for a supplementary or
-# methods list ("Supplementary References", "Methods references",
-# "References and Notes"). A paper can have several; the caller picks one.
-_REFERENCES_HEADING: Final[re.Pattern[str]] = re.compile(
-    r"^\s*#*\s*(?:(?:supplementary|supplemental|additional|online|si|"
-    r"methods?)\s+)?(references(?:\s+and\s+notes)?|notes\s+and\s+references"
-    r"|bibliography|literature cited|works cited)\s*:?\s*$",
-    flags=re.I | re.M,
-)
+_PAPERS: Final = DOCUMENTS.papers
+_COMMON: Final = DOCUMENTS.common_words
+
 # Shared printed numbering grammar for discovery and splitting.
 _NUMBER_MARKER: Final[str] = r"(?:\[(\d{1,3})\]|(\d{1,3})[.)])"
 _ENTRY_START: Final[re.Pattern[str]] = re.compile(
@@ -169,25 +164,6 @@ _RIGHT_COLUMN_SHARE: Final[float] = 0.25
 _FURNITURE: Final[re.Pattern[str]] = re.compile(
     r"\|\s*https?://|(?<![\w./])\d+\s*/\s*\d+\s*$"
     r"|^\s*\d+\s+of\s+\d+(?!\d)"
-)
-# Headings after the reference list, where it ends: alone on the line, or
-# followed by text ("Acknowledgements This work ..."). Not "Methods", which
-# starts journal names ("Nat\nMethods 18, ...").
-_AFTER_REFERENCES: Final[re.Pattern[str]] = re.compile(
-    r"^\s*#*\s*(acknowledge?ments?|author contributions|funding|competing "
-    r"interests|additional information|supplementary information|data "
-    r"availability|code availability|appendix|"
-    r"(?:supplementary|supplemental)\s+"
-    r"(?:methods?|results?|discussion))\s*(?::|$|\s+[A-Z][a-z])",
-    flags=re.I,
-)
-# A table or figure caption after the list ("Table 1. ...", "Fig. 2 |",
-# "Supplementary Figure S3:"), where the list ends: its rows and legend
-# are not references.
-_CAPTION: Final[re.Pattern[str]] = re.compile(
-    r"^\s*#*\s*(?:supplementary\s+|extended\s+data\s+)?"
-    r"(?:table|fig\.?|figure|box)\s*S?\d+[a-z]?\s*(?:[.:|]|$|\s+[A-Z])",
-    flags=re.I,
 )
 # Most a printed entry number may skip ahead of the previous one (a
 # missing or merged entry); a larger jump, or a number going back, is a
@@ -218,16 +194,18 @@ _ELIFE_AUTHOR: Final[str] = (
 # entry's date is already known. The following author lines belong to
 # the new entry until its date is read.
 _WRAPPED_AUTHOR_HEAD: Final[re.Pattern[str]] = re.compile(
-    rf"^{_APA_AUTHOR}(?:,\s*(?:&\s*|and\s+)?{_APA_AUTHOR})+"
-    r"(?:,\s*(?:&|and)?)?\s*$"
+    rf"^{_APA_AUTHOR}(?:,\s*(?:&\s*|{_COMMON.AND}\s+)?{_APA_AUTHOR})+"
+    rf"(?:,\s*(?:&|{_COMMON.AND})?)?\s*$"
     rf"|^{_ELIFE_AUTHOR}(?:,\s*{_ELIFE_AUTHOR})+\s*,?\s*$"
 )
 _AUTHOR_YEAR_HEAD: Final[re.Pattern[str]] = re.compile(
-    rf"^{_APA_AUTHOR}(?:,?\s*(?:,|and\s+|&\s+)?{_APA_AUTHOR})*"
+    rf"^{_APA_AUTHOR}(?:,?\s*(?:,|{_COMMON.AND}\s+|&\s+)?"
+    rf"{_APA_AUTHOR})*"
     r"\s*\((?:19|20)\d\d[a-z]?\)"
     rf"|^{_SURNAME}\s+[A-Z]{{1,3}}(?:-[A-Z]{{1,2}})?(?:,\s+{_SURNAME}\s+[A-Z]"
     r"|\.\s+(?:19|20)\d\d[a-z]?\.)"
-    r"|^(?:The\s+)?[A-Z][\w-]*(?:\s+[\w-]+){0,4}\.\s+(?:19|20)\d\d[a-z]?\.\s"
+    rf"|^(?:{_PAPERS.THE}\s+)?[A-Z][\w-]*(?:\s+[\w-]+){{0,4}}\."
+    r"\s+(?:19|20)\d\d[a-z]?\.\s"
 )
 # The year of an author-year entry: "(2020)", or "2020." before the title.
 _ENTRY_HAS_YEAR: Final[re.Pattern[str]] = re.compile(
@@ -255,10 +233,6 @@ _PRINTED_SHARE_MIN: Final[float] = 0.5
 _CONTINUATION: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:https?://|doi\b|pmid\b|pmcid\b|arxiv\b|10\.\d{4,9}/)",
     re.I,
-)
-# Page numbers between entries ("12", "Page 12") are skipped.
-_PAGE_LINE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:page\s*)?\d{1,4}\s*$", flags=re.I
 )
 # A printed entry number at a line start, with or without a heading.
 # A page of extracted PDF text can start after a form feed. In-text
@@ -367,7 +341,7 @@ def _list_spans(
 
     """
 
-    headings = list(_REFERENCES_HEADING.finditer(text))
+    headings = list(_PAPERS.REFERENCES_HEADING.finditer(text))
     runs = _untitled_runs(text)
     found = []
     for index, match in enumerate(headings):
@@ -533,7 +507,7 @@ def _untitled_runs(text: str) -> list[tuple[int, int]]:
                 continuous = False
                 break
             if index < len(offsets) - 1 and any(
-                line.strip() and not _PAGE_LINE.match(line)
+                line.strip() and not _PAPERS.PAGE_NUMBER.match(line)
                 and not _FURNITURE.search(line)
                 for line in text[stop:end].splitlines()
             ):
@@ -619,7 +593,8 @@ def _entry_stop(text: str, offset: int, limit: int) -> int | None:
             ))
         ))
         continuation = broken or bool(_CONTINUATION.match(stripped))
-        if not broken and (_PAGE_LINE.match(line) or _FURNITURE.search(line)):
+        if not broken and (_PAPERS.PAGE_NUMBER.match(line)
+                           or _FURNITURE.search(line)):
             position += len(line)
             continue
         if stop is not None and not continuation:
@@ -677,7 +652,7 @@ def _bounded_item_stop(text: str, offset: int, limit: int) -> int | None:
         position += len(line)
         if _ends_list(line):
             return None
-        if _PAGE_LINE.match(line) or _FURNITURE.search(line):
+        if _PAPERS.PAGE_NUMBER.match(line) or _FURNITURE.search(line):
             continue
         if not line.strip():
             gap = stop is not None
@@ -941,9 +916,9 @@ def _ends_list(line: str) -> bool:
     """
 
     return bool(
-        _AFTER_REFERENCES.match(line)
-        or _CAPTION.match(line)
-        or _REFERENCES_HEADING.match(line)
+        _PAPERS.AFTER_REFERENCES.match(line)
+        or _PAPERS.CAPTION_AFTER_REFERENCES.match(line)
+        or _PAPERS.REFERENCES_HEADING.match(line)
     )
 
 
@@ -1208,7 +1183,8 @@ def _inferred_lines(
         content = _lines_joined([
             line for index, line in enumerate(lines) if line.strip()
             and (index == 0 or (
-                not _PAGE_LINE.match(line) and not _FURNITURE.search(line)
+                not _PAPERS.PAGE_NUMBER.match(line)
+                and not _FURNITURE.search(line)
             ))
         ])
         if content:
@@ -1291,7 +1267,7 @@ def _parse_entries(
 
         if (
             not line.strip()
-            or _PAGE_LINE.match(line)
+            or _PAPERS.PAGE_NUMBER.match(line)
             or _FURNITURE.search(line)
         ):
             continue
@@ -1577,7 +1553,7 @@ def _layout_lines(text: str) -> Counter[str]:
     return Counter(
         " ".join(unicodedata.normalize("NFKC", line).split())
         for line in text.splitlines()
-        if line.strip() and not _PAGE_LINE.match(line)
+        if line.strip() and not _PAPERS.PAGE_NUMBER.match(line)
         and not _FURNITURE.search(line)
     )
 
@@ -1634,7 +1610,7 @@ def _with_list(preferred: str, fallback: str, indexed: str) -> str:
 
     if not indexed:
         return next((text for text in (preferred, fallback)
-                     if _REFERENCES_HEADING.search(text)), "")
+                     if _PAPERS.REFERENCES_HEADING.search(text)), "")
     spans = _list_spans(indexed)
     if not spans:
         return indexed
