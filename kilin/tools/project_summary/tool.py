@@ -412,29 +412,15 @@ def choose_template(
 
     # Share selection mechanics, not the owning tool's diagnostics.
     messages = ReportSelectionMessages(
-        ambiguous=(
-            "Several project report templates match this question: "
-            "{options}. Name exactly one template by its filename."
-        ),
-        invalid_named="`{name}.md` cannot be used: {error}",
-        unreadable_default=(
-            "Cannot read project report template {name!r}: {error}"
-        ),
-        wrong_scope=(
-            "Template {name!r} is for individual documents, not a report "
-            "on the whole project."
-        ),
-        no_templates=lambda: (
-            "This project has no project report template. A project "
-            "template is a Markdown file in "
-            "`templates/project_summary/` with `scope: project` in its "
-            "front matter; see that tool's template guide."
-        ),
-        no_chooser=lambda usable: (
-            "Which project report? Name one in the question, for example "
-            f"“write a {usable[0].title.lower()} of the project”: "
-            + ", ".join(f"{t.title} (`{t.name}.md`)" for t in usable) + "."
-        ),
+        ambiguous=_WORDS.SEVERAL_TEMPLATES,
+        invalid_named=_WORDS.NOT_USABLE,
+        unreadable_default=_WORDS.UNREADABLE_TEMPLATE,
+        wrong_scope=_WORDS.DOCUMENT_TEMPLATE,
+        no_templates=lambda: _WORDS.NO_TEMPLATES,
+        no_chooser=lambda usable: _WORDS.WHICH_TEMPLATE.format(
+            title=usable[0].title.lower(),
+            templates=", ".join(
+                f"{t.title} (`{t.name}.md`)" for t in usable)),
         choice_prompt="Which report on the whole project?",
     )
     return choose_report_template(
@@ -800,9 +786,8 @@ def _write_section(
         content, _ = cite_document_names(content, len(documents))
     content, removed = clean_citations(content, allowed)
     if removed:
-        failures.append(
-            f"{section.name}: {removed} citation(s) of no document removed."
-        )
+        failures.append(_WORDS.CITATIONS_REMOVED.format(
+            section=section.name, number=removed))
     left = (
         citation_problem(content, allowed, cite)
         or statement_citation_problem(content, allowed)
@@ -815,7 +800,7 @@ def _write_section(
     if left:
         failures.append(f"{section.name}: {left}")
         if logical:
-            return "(This section has unresolved source attribution.)"
+            return _WORDS.NOT_TRACED
     return content
 
 
@@ -962,7 +947,7 @@ def run(
         return ToolResult(str(error), (), summary)
     if template is None:
         context.done("No template chosen", evidence_count=0)
-        return ToolResult("No template was chosen.", (), summary)
+        return ToolResult(_WORDS.NO_TEMPLATE, (), summary)
     summary["template"] = template.name
 
     # Template validation must complete before any source service is used.
@@ -981,7 +966,7 @@ def run(
     if not documents:
         context.done("No documents", evidence_count=0)
         return ToolResult(
-            "The project has no indexed documents to report on.", (),
+            _WORDS.NO_DOCUMENTS, (),
             summary,
         )
     total_documents = len(documents)
@@ -1009,7 +994,7 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled", evidence_count=0)
         return ToolResult(
-            f"The {template.title} was not written (cancelled).", (),
+            _WORDS.CANCELLED.format(report=template.title), (),
             summary,
         )
     excerpts = (quick_excerpts if choice == PLAN_CHOICE_QUICK
@@ -1066,7 +1051,7 @@ def run(
         excerpt = excerpts[document.number]
         if not excerpt.passages:
             notes[document.number] = DocumentNotes(
-                document.number, failure="No original passage fits the read",
+                document.number, failure=_WORDS.NOTHING_FITS,
             )
             continue
         incomplete = any(row["status"] != "read" for row in
@@ -1102,7 +1087,7 @@ def run(
                          if any(row["status"] != "read" for row in rows)]
     uncertain = [
         {"document": number, "section": section, "reason": check.why
-         or "the evidence does not establish the condition"}
+         or _WORDS.NOT_ESTABLISHED}
         for number, found in sorted(notes.items()) if not found.failure
         for section, check in found.checks.items()
         if check.answer == CHECK_UNCLEAR
@@ -1147,7 +1132,7 @@ def run(
         try:
             if section.source == SECTION_SOURCE_NOTES:
                 if not source_texts:
-                    written[section.name] = "No original evidence was read."
+                    written[section.name] = _WORDS.NOTHING_READ
                     continue
                 written[section.name] = _write_section(
                     template, section, notes, documents, source_texts,
@@ -1170,7 +1155,7 @@ def run(
                 lines = {n: " ".join(found.notes.values())
                          for n, found in notes.items() if not found.failure}
                 if not eligible:
-                    written[section.name] = "No anchor was read."
+                    written[section.name] = _WORDS.NO_MAIN_FILE_READ
                     continue
                 reply = ask(*key_documents_prompt(
                     section, eligible, lines, logical=report_logical,
@@ -1183,7 +1168,7 @@ def run(
                 )
         except Exception as error:  # Reported; the other sections go on.
             failures.append(f"{section.name}: {error}")
-            written[section.name] = "(This section could not be written.)"
+            written[section.name] = _WORDS.NOT_WRITTEN
 
     headline = template.title
     if template.headline_characters and source_texts:
@@ -1197,7 +1182,7 @@ def run(
             )
             headline = fitted_headline(line, template.headline_characters)
         except Exception as error:  # The title stands in.
-            failures.append(f"headline: {error}")
+            failures.append(_WORDS.NO_HEADLINE.format(error=error))
 
     parts = [f"# {headline}"]
     for section in template.sections:
@@ -1210,9 +1195,8 @@ def run(
     check = check_report(report, template, _config.TEMPLATE_RULES)
     problems = [*check.problems(), *failures]
     if failed:
-        problems.append(
-            "Not read: " + ", ".join(f"G{n}" for n in failed) + "."
-        )
+        problems.append(_WORDS.NOT_READ.format(
+            names=", ".join(f"G{n}" for n in failed)))
     if uncertain:
         shown = uncertain[:_UNCERTAIN_SHOWN]
         details = "; ".join(
@@ -1223,10 +1207,10 @@ def run(
         )
         remainder = len(uncertain) - len(shown)
         if remainder:
-            details += f"; and {remainder} more (see result metadata)"
-        problems.append(
-            f"{len(uncertain)} unresolved evidence check(s): {details}."
-        )
+            details = _WORDS.MORE_CHECKS.format(
+                checks=details, number=remainder)
+        problems.append(_WORDS.UNRESOLVED.format(
+            number=len(uncertain), checks=details))
     # Coverage is a separate contract from structural template checks.
     # Omitted files have no report citation because they were never read.
     coverage = ""
@@ -1235,29 +1219,26 @@ def run(
         names = ", ".join(f"`{doc.path.as_posix()}`" for doc in shown)
         remaining = left_out - len(shown)
         if remaining:
-            names += f", and {remaining} more (all paths in result metadata)"
-        coverage = (
-            "**Coverage**\n\n"
-            f"Partial report: {len(documents)} of {total_documents} "
-            + ("eligible logical documents" if logical or
-               indexed_documents != total_documents else "indexed documents")
-            + " were selected "
-            f"(`max_documents={settings.max_documents}`). "
-            f"The following {left_out} were not analyzed: {names}.\n\n"
-        )
+            names = _WORDS.MORE_FILES.format(names=names, number=remaining)
+        text = (_WORDS.GROUPS_LEFT_OUT if logical
+                or indexed_documents != total_documents
+                else _WORDS.LEFT_OUT).format(
+            selected=len(documents), number=total_documents,
+            limit=settings.max_documents, omitted=left_out, names=names)
+        coverage = f"{_WORDS.COVERAGE}\n\n{text}\n\n"
     if incomplete_groups or logical:
         if not coverage:
-            coverage = "**Coverage**\n\n"
-        coverage += (
-            f"{len(documents) - len(failed)} of {len(documents)} selected "
-            f"logical groups mapped; {len(representatives)} distinct "
-            "physical evidence files read. Unread material is not negative "
-            "evidence.\n\n"
-        )
+            coverage = f"{_WORDS.COVERAGE}\n\n"
+        text = _WORDS.GROUPS_READ.format(
+            read=len(documents) - len(failed), number=len(documents),
+            files=len(representatives))
+        coverage += f"{text}\n\n"
         for n, rows in member_coverage.items():
             members = "; ".join(
-                f"`{row['path']}`: {row['status']} "
-                f"({row['read_passages']}/{row['indexed_passages']} passages)"
+                _WORDS.FILE_READ.format(
+                    path=row["path"], status=_WORDS.STATUSES[row["status"]],
+                    read=row["read_passages"],
+                    passages=row["indexed_passages"])
                 + (" " + ", ".join(row["unavailable"])
                    if row["unavailable"] else "")
                 for row in rows
@@ -1267,7 +1248,7 @@ def run(
     # What the checks still found is kept with the report, for whoever
     # reads the file later.
     checked = (
-        "**Check**\n\n"
+        f"{_WORDS.CHECK}\n\n"
         + "\n".join(f"- {problem}" for problem in problems) + "\n\n"
         if problems else ""
     )
@@ -1280,9 +1261,7 @@ def run(
     if not valid:
         parts.insert(
             1,
-            "> **Partial report:** Evidence, validation, or document "
-            "coverage remains unresolved. Review the **Check** and "
-            "**Coverage** sections below where present.",
+            f"> {_WORDS.PARTIAL}",
         )
         report = "\n\n".join(parts)
     final = (
@@ -1332,7 +1311,7 @@ def run(
                  )},
         "estimated_tokens": estimate_tokens(final),
     })
-    note = f"\n\n*Saved to `{saved.as_posix()}`.*"
+    note = f"\n\n*{_WORDS.SAVED.format(path=saved.as_posix())}*"
     evidence_items: list[dict[str, object]] = []
     for number, passage in sorted(representatives.items()):
         evidence_items.append(_chunk_evidence(passage, number))

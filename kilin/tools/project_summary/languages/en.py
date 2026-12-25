@@ -26,14 +26,26 @@ import re
 from typing import Final
 
 __all__ = [
-    "ABBREVIATION", "ADVERB_END", "AGREEMENT", "AND_OR", "AND_OR_TO",
-    "CITED_CLAUSE", "CLAUSE", "CLAUSES", "CONDITION_VERB", "COUNT", "COUNTS",
-    "DANGLING", "EQUIVOCAL_NEGATION", "FOR_WORDS", "IGNORED_IN_TEMPLATES",
-    "INFLECTIONS", "NEGATED_ACTION", "NO_ACTIONS", "NO_UNIT", "ONLY_SOME",
-    "ORDINAL", "PERCENT", "PLAIN_WORDS", "REPORTING_STEMS",
-    "RESTRICTED_NEGATIVE", "RESTRICTION", "SCALES", "SEVERAL_ACTIONS",
-    "SHARED_SEPARATOR", "STUDY_LABEL", "TEMPERATURE", "TOPIC_IGNORED", "TURNS",
-    "UNIT_IGNORED", "UNIT_NAME", "UNIT_WORDS", "WRITE_WORDS",
+    "ABBREVIATION", "ADVERB_END", "AGREEMENT", "AND_MORE", "AND_OR",
+    "AND_OR_TO", "CANCELLED", "CHECK", "CITATIONS_REMOVED", "CITED_CLAUSE",
+    "CLAUSE", "CLAUSES", "CONDITION_VERB", "COUNT", "COUNTS", "COVERAGE",
+    "COVERED", "DANGLING", "DOCUMENT", "DOCUMENTS", "DOCUMENT_TEMPLATE",
+    "ENTRY_NOT_FOUND", "EQUIVOCAL_NEGATION", "FILES", "FILE_NOT_READ",
+    "FILE_READ", "FOR_WORDS", "GROUPS", "GROUPS_COVERED", "GROUPS_LEFT_OUT",
+    "GROUPS_READ", "IGNORED_IN_TEMPLATES", "INFLECTIONS", "LEFT_OUT",
+    "MATCHING", "MORE_CHECKS", "MORE_FILES", "NEGATED_ACTION",
+    "NONE_CONFIRMED", "NONE_FOUND", "NONE_MATCHES", "NOTE_WITHOUT_SOURCE",
+    "NOTHING_FITS", "NOTHING_READ", "NOT_ALL_READ", "NOT_CONFIRMED",
+    "NOT_ESTABLISHED", "NOT_FOUND", "NOT_READ", "NOT_TRACED", "NOT_USABLE",
+    "NOT_WRITTEN", "NO_ACTIONS", "NO_CLEAR_NO", "NO_DOCUMENTS", "NO_ENTRY",
+    "NO_HEADLINE", "NO_MAIN_FILE_READ", "NO_NOTE", "NO_REPLY", "NO_TEMPLATE",
+    "NO_TEMPLATES", "NO_UNIT", "NO_VALUES", "NO_VALUES_CONFIRMED", "ONLY_SOME",
+    "ORDINAL", "PARTIAL", "PERCENT", "PLAIN_WORDS", "QUOTE_NOT_FOUND",
+    "REPORTING_STEMS", "RESTRICTED_NEGATIVE", "RESTRICTION", "SAVED", "SCALES",
+    "SEVERAL_ACTIONS", "SEVERAL_TEMPLATES", "SHARED_SEPARATOR", "STATUSES",
+    "STUDY_LABEL", "TEMPERATURE", "TOPIC_IGNORED", "TURNS", "UNCLEAR",
+    "UNIT_IGNORED", "UNIT_NAME", "UNIT_WORDS", "UNREADABLE_TEMPLATE",
+    "UNRESOLVED", "VALUES_NOT_CONFIRMED", "WHICH_TEMPLATE", "WRITE_WORDS",
 ]
 
 
@@ -251,3 +263,142 @@ STUDY_LABEL: Final[re.Pattern[str]] = re.compile(
     r"\b(?i:Study|Paper|Source|Trial|Experiment|Cohort|Dataset|Group)"
     r"\s+[A-Z]\b"
 )
+
+# What the tool answers.
+
+# Which template is meant.
+SEVERAL_TEMPLATES: Final[str] = (
+    "Several project report templates match this question: {options}. Name "
+    "exactly one template by its filename."
+)
+NOT_USABLE: Final[str] = "`{name}.md` cannot be used: {error}"
+UNREADABLE_TEMPLATE: Final[str] = (
+    "Cannot read project report template {name!r}: {error}"
+)
+DOCUMENT_TEMPLATE: Final[str] = (
+    "Template {name!r} is for individual documents, not a report on the whole "
+    "project."
+)
+NO_TEMPLATES: Final[str] = (
+    "This project has no project report template. A project template is a "
+    "Markdown file in `templates/project_summary/` with `scope: project` in "
+    "its front matter; see that tool's template guide."
+)
+WHICH_TEMPLATE: Final[str] = (
+    "Which project report? Name one in the question, for example “write a "
+    "{title} of the project”: {templates}."
+)
+NO_TEMPLATE: Final[str] = "No template was chosen."
+
+# When there is no report.
+NO_DOCUMENTS: Final[str] = "The project has no indexed documents to report on."
+CANCELLED: Final[str] = "The {report} was not written (cancelled)."
+
+# In place of a section.
+NOTHING_READ: Final[str] = "No original evidence was read."
+# The section names the most important documents.
+NO_MAIN_FILE_READ: Final[str] = "No anchor was read."
+NOT_WRITTEN: Final[str] = "(This section could not be written.)"
+NOT_TRACED: Final[str] = "(This section has unresolved source attribution.)"
+
+# How many documents a section is about, and which ones are not clear.
+MATCHING: Final[str] = "{matching} of {number} documents."
+NONE_CONFIRMED: Final[tuple[str, str]] = (
+    "No confirmed matches in {number} document.",
+    "No confirmed matches among {number} documents.",
+)
+NONE_FOUND: Final[tuple[str, str]] = (
+    "None found in the text read of {number} document.",
+    "None found in the text read of the {number} documents.",
+)
+NONE_MATCHES: Final[str] = "None of the {number} documents."
+UNCLEAR: Final[str] = "Unclear: {names}."
+NOT_FOUND: Final[str] = "Not found in the text read: {names}."
+NOT_READ: Final[str] = "Not read: {names}."
+AND_MORE: Final[str] = "{names} and {number} more"
+# The first column of a table.
+DOCUMENT: Final[str] = "Document"
+# Behind "Documents covered:".
+COVERED: Final[tuple[str, str]] = (
+    "{number} document, listed at the end of the report {range}.",
+    "{number} documents, listed at the end of the report {range}.",
+)
+GROUPS_COVERED: Final[str] = (
+    "{number} logical documents; see the group and source lists."
+)
+
+# Why it is not clear whether a document belongs to a section.
+NOT_ALL_READ: Final[str] = "not all group members read"
+NO_CLEAR_NO: Final[str] = "no explicit source-backed negative evidence"
+NO_REPLY: Final[str] = "no answer"
+QUOTE_NOT_FOUND: Final[str] = "the quoted words are not in the document"
+NO_VALUES: Final[str] = "no values were written"
+NO_VALUES_CONFIRMED: Final[str] = "unverified table value(s): {columns}"
+VALUES_NOT_CONFIRMED: Final[str] = "not confirmed by the document: {columns}"
+NO_ENTRY: Final[str] = "no entry was written"
+ENTRY_NOT_FOUND: Final[str] = (
+    "the entry's wording is not in the original source"
+)
+NOT_ESTABLISHED: Final[str] = "the evidence does not establish the condition"
+# In place of a value in a table.
+NOT_CONFIRMED: Final[str] = "*not confirmed*"
+
+# The lists of documents at the end.
+DOCUMENTS: Final[str] = "**Documents**"
+# A document with its supplements, and the files that were read.
+GROUPS: Final[str] = "**Logical documents**"
+FILES: Final[str] = "**Physical sources**"
+FILE_NOT_READ: Final[str] = "not read"
+
+# Below the headline, if something is missing. It names the two titles
+# below.
+PARTIAL: Final[str] = (
+    "**Partial report:** Evidence, validation, or document coverage remains "
+    "unresolved. Review the **Check** and **Coverage** sections below where "
+    "present."
+)
+
+# What the checks found.
+CHECK: Final[str] = "**Check**"
+NO_NOTE: Final[str] = "{section}: no map note or explicit NONE"
+NOTE_WITHOUT_SOURCE: Final[str] = (
+    "{section}: note lacks valid physical source citations"
+)
+CITATIONS_REMOVED: Final[str] = (
+    "{section}: {number} citation(s) of no document removed."
+)
+NO_HEADLINE: Final[str] = "headline: {error}"
+UNRESOLVED: Final[str] = "{number} unresolved evidence check(s): {checks}."
+MORE_CHECKS: Final[str] = "{checks}; and {number} more (see result metadata)"
+NOTHING_FITS: Final[str] = "No original passage fits the read"
+
+# Which documents were read.
+COVERAGE: Final[str] = "**Coverage**"
+# Without and with supplements.
+LEFT_OUT: Final[str] = (
+    "Partial report: {selected} of {number} indexed documents were selected "
+    "(`max_documents={limit}`). The following {omitted} were not analyzed: "
+    "{names}."
+)
+GROUPS_LEFT_OUT: Final[str] = (
+    "Partial report: {selected} of {number} eligible logical documents were "
+    "selected (`max_documents={limit}`). The following {omitted} were not "
+    "analyzed: {names}."
+)
+MORE_FILES: Final[str] = (
+    "{names}, and {number} more (all paths in result metadata)"
+)
+GROUPS_READ: Final[str] = (
+    "{read} of {number} selected logical groups mapped; {files} distinct "
+    "physical evidence files read. Unread material is not negative evidence."
+)
+FILE_READ: Final[str] = "`{path}`: {status} ({read}/{passages} passages)"
+# What happened to a file.
+STATUSES: Final[dict[str, str]] = {
+    "read": "read",
+    "omitted": "omitted",
+    "failed": "failed",
+    "unavailable": "unavailable",
+}
+# The last line of the answer.
+SAVED: Final[str] = "Saved to `{path}`."

@@ -76,6 +76,7 @@ from collections.abc import Collection, Mapping, Sequence
 import re
 from typing import Final
 
+from kilin.languages import counted
 from kilin._model_completion import strip_thinking
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
@@ -98,7 +99,7 @@ from ._mapping import (
     CHECK_YES,
     DocumentNotes,
 )
-from .languages import DOCUMENTS as _PAPER
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "chosen_numbers",
@@ -1327,10 +1328,10 @@ def per_document_markdown(
 
         """
 
+        names = ", ".join(items[:_UNCLEAR_NAMED])
         more = len(items) - _UNCLEAR_NAMED
-        return ", ".join(items[:_UNCLEAR_NAMED]) + (
-            f" and {more} more" if more > 0 else ""
-        )
+        return (_WORDS.AND_MORE.format(names=names, number=more)
+                if more > 0 else names)
 
     matching: list[tuple[ProjectDocument, object]] = []
     unclear: list[str] = []
@@ -1351,24 +1352,21 @@ def per_document_markdown(
                            + (f" ({check.why})" if check.why else ""))
         elif check.answer == CHECK_NOT_FOUND:
             absent.append(label_of(document))
-    total = ("1 document" if len(documents) == 1
-             else f"the {len(documents)} documents")
-    count = (
-        f"{len(matching)} of {len(documents)} documents."
+    number = len(documents)
+    counts = [
+        _WORDS.MATCHING.format(matching=len(matching), number=number)
         if matching else
-        ("No confirmed matches in 1 document." if len(documents) == 1
-         else f"No confirmed matches among {len(documents)} documents.")
-        if unclear or unread else
-        f"None found in the text read of {total}." if absent else
-        f"None of the {len(documents)} documents."
-    )
+        counted(number, _WORDS.NONE_CONFIRMED) if unclear or unread else
+        counted(number, _WORDS.NONE_FOUND) if absent else
+        _WORDS.NONE_MATCHES.format(number=number)
+    ]
     if unclear:
-        count += f" Unclear: {named(unclear)}."
+        counts.append(_WORDS.UNCLEAR.format(names=named(unclear)))
     if absent and (matching or unclear or unread):
-        count += f" Not found in the text read: {named(absent)}."
+        counts.append(_WORDS.NOT_FOUND.format(names=named(absent)))
     if unread:
-        count += f" Not read: {', '.join(unread)}."
-    lines = [count]
+        counts.append(_WORDS.NOT_READ.format(names=", ".join(unread)))
+    lines = [" ".join(counts)]
     if not matching:
         return "\n".join(lines)
     lines.append("")
@@ -1390,7 +1388,8 @@ def per_document_markdown(
 
             return " ".join(text.split()).replace("|", "\\|")
 
-        lines.append("| Document | " + " | ".join(section.columns) + " |")
+        lines.append(f"| {_WORDS.DOCUMENT} | "
+                     + " | ".join(section.columns) + " |")
         lines.append("| --- |" + " --- |" * len(section.columns))
         for document, check in matching:
             if logical:
@@ -1438,11 +1437,9 @@ def documents_line(
 
     count = len(documents)
     if logical:
-        return f"{count} logical documents; see the group and source lists."
-    return (
-        f"{count} document{'s' if count != 1 else ''}, listed at the end of "
-        f"the report [1{f'–{count}' if count > 1 else ''}]."
-    )
+        return _WORDS.GROUPS_COVERED.format(number=count)
+    return counted(count, _WORDS.COVERED,
+                   range=f"[1{f'–{count}' if count > 1 else ''}]")
 
 
 def documents_list(
@@ -1475,7 +1472,7 @@ def documents_list(
     if logical:
         sources = sources or {}
         by_path = {chunk.path.as_posix(): n for n, chunk in sources.items()}
-        lines = ["**Logical documents**", ""]
+        lines = [_WORDS.GROUPS, ""]
         for document in documents:
             members = ", ".join(
                 f"`{path.as_posix()}` "
@@ -1483,15 +1480,15 @@ def documents_list(
                    if path.as_posix() in by_path and (
                        memberships is None or document.number in
                        memberships[by_path[path.as_posix()]]
-                   ) else "(not read)")
+                   ) else f"({_WORDS.FILE_NOT_READ})")
                 for path in document.paths
             )
             lines.append(f"- G{document.number} {document.title}: {members}")
-        lines.extend(["", "**Physical sources**", ""])
+        lines.extend(["", _WORDS.FILES, ""])
         lines.extend(f"[{n}] `{chunk.path.as_posix()}`  "
                      for n, chunk in sorted(sources.items()))
         return "\n".join(lines).rstrip()
-    lines = ["**Documents**", ""]
+    lines = [_WORDS.DOCUMENTS, ""]
     for document in documents:
         path = document.path.as_posix()
         lines.append(

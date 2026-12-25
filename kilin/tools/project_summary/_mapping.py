@@ -72,7 +72,7 @@ from kilin.tools._shared.report_templates import (
 )
 from ._documents import ProjectDocument
 from ._facts import confirm, plain_text, source_passage, topic_stems
-from .languages import DOCUMENTS as _PAPER
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "CHECK_NO",
@@ -99,8 +99,6 @@ _LINE = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 _MISSING: Final[str] = "not reported"
-# Shown for a table value that the document does not confirm.
-_UNCONFIRMED: Final[str] = "*not confirmed*"
 _NONE = re.compile(r"^(?:none|n/?a|-|—|not (?:reported|stated|mentioned))\.?$",
                    re.IGNORECASE)
 _LETTERS: Final[str] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -669,7 +667,7 @@ def parse_notes(
         per per-document section. A yes needs a quotation, and an entry or
         at least one table value, that the document confirms (see
         ``confirm``). Text without support is never part of them: a value
-        is replaced by ``_UNCONFIRMED``, an ending by an ellipsis. A no
+        is replaced by "not confirmed", an ending by an ellipsis. A no
         without explicit quoted negative evidence is ``CHECK_NOT_FOUND``, or
         unresolved if the quotation does speak of the condition.
 
@@ -699,7 +697,7 @@ def parse_notes(
     for index, section in enumerate(topics(template), start=1):
         note = lines.get(("NOTE", str(index)), "").strip()
         if grouped and ("NOTE", str(index)) not in lines:
-            issues.append(f"{section.name}: no map note or explicit NONE")
+            issues.append(_WORDS.NO_NOTE.format(section=section.name))
         if note and not _NONE.match(note):
             markers = re.findall(r"\[([^\]]+)\]", note)
             valid_markers = all(re.fullmatch(r"\d+(?:\s*,\s*\d+)*", m)
@@ -711,8 +709,8 @@ def parse_notes(
             )) if grouped else tuple(by_id)
             if grouped and (not valid_markers or not cited
                             or not set(cited) <= set(by_id)):
-                issues.append(f"{section.name}: note lacks valid physical "
-                              "source citations")
+                issues.append(_WORDS.NOTE_WITHOUT_SOURCE.format(
+                    section=section.name))
                 continue
             notes[section.name] = note
             note_citations[section.name] = cited
@@ -731,7 +729,7 @@ def parse_notes(
         if answer == CHECK_NO:
             if incomplete_members:
                 checks[section.name] = Check(
-                    CHECK_UNCLEAR, quote, why="not all group members read",
+                    CHECK_UNCLEAR, quote, why=_WORDS.NOT_ALL_READ,
                 )
             elif quote_ids and _explicit_negative(quote, section.when):
                 checks[section.name] = Check(
@@ -740,7 +738,7 @@ def parse_notes(
             elif quote_ids and _speaks_of(quote, section.when):
                 checks[section.name] = Check(
                     CHECK_UNCLEAR, quote,
-                    why="no explicit source-backed negative evidence",
+                    why=_WORDS.NO_CLEAR_NO,
                 )
             else:
                 checks[section.name] = Check(CHECK_NOT_FOUND, quote)
@@ -748,7 +746,7 @@ def parse_notes(
         if answer != CHECK_YES:
             checks[section.name] = Check(
                 CHECK_UNCLEAR, quote,
-                why="" if answer == CHECK_UNCLEAR else "no answer",
+                why="" if answer == CHECK_UNCLEAR else _WORDS.NO_REPLY,
             )
             continue
         # The words of the question say nothing about the document.
@@ -765,13 +763,13 @@ def parse_notes(
         if not quote_ids:
             checks[section.name] = Check(
                 CHECK_UNCLEAR, quote,
-                why="the quoted words are not in the document",
+                why=_WORDS.QUOTE_NOT_FOUND,
             )
         elif section.columns:
             cells = _cells(section, letter, lines, entry)
             if all(cell == _MISSING for cell in cells):
                 checks[section.name] = Check(
-                    CHECK_UNCLEAR, quote, why="no values were written"
+                    CHECK_UNCLEAR, quote, why=_WORDS.NO_VALUES
                 )
                 continue
             found = [
@@ -785,27 +783,29 @@ def parse_notes(
             if not any(cited for _, cited in found):
                 checks[section.name] = Check(
                     CHECK_UNCLEAR, quote,
-                    why=("unverified table value(s): "
-                         + ", ".join(unconfirmed)),
+                    why=_WORDS.NO_VALUES_CONFIRMED.format(
+                        columns=", ".join(unconfirmed)),
                 )
             else:
-                shown = tuple(text or _UNCONFIRMED for text, _ in found)
+                shown = tuple(text or _WORDS.NOT_CONFIRMED
+                              for text, _ in found)
                 checks[section.name] = Check(
                     CHECK_YES, quote, " | ".join(shown), shown,
-                    why=("not confirmed by the document: "
-                         + ", ".join(unconfirmed)) if unconfirmed else "",
+                    why=_WORDS.VALUES_NOT_CONFIRMED.format(
+                        columns=", ".join(unconfirmed)
+                    ) if unconfirmed else "",
                     quote_citations=quote_ids,
                     cell_citations=tuple(cited for _, cited in found),
                 )
         elif not entry or _NONE.match(entry):
             checks[section.name] = Check(CHECK_UNCLEAR, quote,
-                                         why="no entry was written")
+                                         why=_WORDS.NO_ENTRY)
         else:
             entry, entry_ids = confirm(entry, passages, asked)
             if not entry:
                 checks[section.name] = Check(
                     CHECK_UNCLEAR, quote,
-                    why="the entry's wording is not in the original source",
+                    why=_WORDS.ENTRY_NOT_FOUND,
                 )
                 continue
             words = entry.split()
