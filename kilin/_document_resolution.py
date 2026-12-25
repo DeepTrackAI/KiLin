@@ -49,6 +49,7 @@ from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
 _WORDS: Final = MESSAGES.document_choice
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 if TYPE_CHECKING:
     from kilin.tools._contract import EarlierTurn, ToolRequest
@@ -169,17 +170,15 @@ class DocumentResolution:
         """Return a deterministic request for clarification or recovery."""
         names = ", ".join(path.as_posix() for path in self.paths)
         if self.status == "unavailable":
-            return f"{self.reason} Re-select or name an available source."
+            return f"{self.reason} {_TEXTS.SELECT_SOURCE}"
         if self.status == "ambiguous":
-            return (
-                f"{self.reason} Please specify the exact relative filename."
-                + (f" Possible files: {names}." if names else "")
-            )
+            text = f"{self.reason} {_TEXTS.NAME_ONE}"
+            if names:
+                text += f" {_TEXTS.POSSIBLE_FILES.format(names=names)}"
+            return text
         if self.status == "output_only":
-            return "This request concerns the previous answer, not sources."
-        return (
-            f"{self.reason} Please name the document(s) to use."
-        )
+            return _TEXTS.ABOUT_THE_ANSWER
+        return f"{self.reason} {_TEXTS.NAME_DOCUMENTS}"
 
     def record(
         self, *, revision: int | None = None,
@@ -451,8 +450,8 @@ def _antecedent(
             if any(not opts and (kind == "named" or has_match)
                    for _, _, opts, kind in matches):
                 return DocumentResolution(
-                    "unresolved", reason=f"Turn {turn.number} names an "
-                    "unresolved document.", antecedents=(turn.number,),
+                    "unresolved", reason=_TEXTS.UNKNOWN_DOCUMENT.format(
+                        number=turn.number), antecedents=(turn.number,),
                 )
             if has_match:
                 paths = _unique(tuple(
@@ -464,8 +463,8 @@ def _antecedent(
             continue
         if len(paths) != 1 and not (allow_set and recorded is not None):
             return DocumentResolution(
-                "ambiguous", paths, f"Turn {turn.number} concerns several "
-                "documents.", (turn.number,),
+                "ambiguous", paths, _TEXTS.SEVERAL_DOCUMENTS.format(
+                    number=turn.number), (turn.number,),
             )
         reason = (f"named in turn {turn.number}" if recorded is not None
                   or matches else f"the file discussed in turn {turn.number}")
@@ -473,7 +472,7 @@ def _antecedent(
             "restricted", paths, reason, (turn.number,),
         )
     return DocumentResolution(
-        "unresolved", reason="No unambiguous earlier document was found."
+        "unresolved", reason=_TEXTS.NO_EARLIER_DOCUMENT
     )
 
 
@@ -538,12 +537,12 @@ def resolve_documents(
     if missing_mentions:
         names = ", ".join(missing_mentions)
         return DocumentResolution(
-            "unresolved", paths, "A named or described source could not "
-            f"be identified: {names}.", mentions=spellings,
+            "unresolved", paths, _TEXTS.UNKNOWN_SOURCE.format(
+                names=names), mentions=spellings,
         )
     if any(len(options) > 1 for _, _, options, _ in matches):
         return DocumentResolution(
-            "ambiguous", paths, "A source mention identifies multiple files.",
+            "ambiguous", paths, _TEXTS.SEVERAL_FILES,
             mentions=spellings,
         )
 
@@ -570,10 +569,10 @@ def resolve_documents(
         forbidden = [p for p in decision.paths if p.as_posix() not in allowed]
         if missing or forbidden:
             names = ", ".join(p.as_posix() for p in missing or forbidden)
-            why = ("no longer selected" if missing else
-                   "not eligible for this operation")
+            why = (_TEXTS.NOT_SELECTED if missing else
+                   _TEXTS.NOT_ELIGIBLE).format(names=names)
             return DocumentResolution(
-                "unavailable", decision.paths, f"Source {names} is {why}.",
+                "unavailable", decision.paths, why,
                 decision.antecedents, decision.mentions,
             )
         return decision
@@ -654,7 +653,7 @@ def resolve_documents(
         ):
             return DocumentResolution(
                 "unresolved", earlier.paths,
-                "The comparison has an unresolved additional operand.",
+                _TEXTS.UNCLEAR_ADDITION,
                 earlier.antecedents,
             )
         if set_back and plural_back and (
@@ -665,7 +664,7 @@ def resolve_documents(
         ):
             return DocumentResolution(
                 "unresolved", earlier.paths,
-                "The earlier source set does not match the requested set.",
+                _TEXTS.OTHER_NUMBER,
                 earlier.antecedents,
             )
         paths = _unique((*earlier.paths, *paths))
@@ -692,8 +691,8 @@ def resolve_documents(
             ))
         if not remainder and (external or single_vs_set):
             return DocumentResolution(
-                "unresolved", paths, "The comparison has an unresolved "
-                "second operand.", antecedents, spellings,
+                "unresolved", paths, _TEXTS.UNCLEAR_SECOND, antecedents,
+                spellings,
             )
         return available(DocumentResolution(
             "preferred" if remainder else "restricted", paths,
@@ -707,7 +706,7 @@ def resolve_documents(
         return DocumentResolution("project", reason="project-wide comparison")
     if comparison and _WORDS.AGAINST.search(text):
         return DocumentResolution(
-            "unresolved", reason="The comparison operands are unclear."
+            "unresolved", reason=_TEXTS.UNCLEAR_COMPARISON
         )
     if route and request.earlier:
         earlier = _antecedent(request, known, cards, authors)
@@ -733,6 +732,6 @@ def resolve_documents(
                 )
             if reply != "ALL":
                 return DocumentResolution(
-                    "unresolved", reason="The document is unspecified."
+                    "unresolved", reason=_TEXTS.NO_DOCUMENT
                 )
     return DocumentResolution("project", reason="project-wide request")

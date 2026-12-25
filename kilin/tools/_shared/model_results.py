@@ -42,10 +42,13 @@ from collections.abc import Collection, Sequence
 from dataclasses import replace
 import re
 
+from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse
 from kilin.tools._contract import ToolResult
 
 __all__ = ["incomplete_notice", "partial_result", "selected_numbers"]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 def selected_numbers(reply: str, allowed: Collection[int]) -> list[int]:
@@ -81,7 +84,7 @@ def selected_numbers(reply: str, allowed: Collection[int]) -> list[int]:
         if selected:
             return selected
     raise IncompleteModelResponse(
-        "The model did not return valid item numbers or NONE.",
+        _TEXTS.NO_NUMBERS,
         reason="invalid_output", raw_text=reply,
     )
 
@@ -105,7 +108,7 @@ def incomplete_notice(failures: Sequence[dict[str, object]]) -> str:
     if not failures:
         return ""
     return (
-        "\n\n**Incomplete items** (not negative findings):\n"
+        f"\n\n{_TEXTS.INCOMPLETE_ITEMS}\n"
         + "\n".join(
             f"- {item['item']}: {item['message']}" for item in failures
         )

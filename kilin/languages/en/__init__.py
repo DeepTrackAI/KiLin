@@ -44,6 +44,10 @@ Module Structure
 
     Recognize in English how a message names a document.
 
+- ``incomplete_answers``
+
+    Tell in English why an answer is missing or incomplete.
+
 - ``number_words``
 
     Numbers and dates that are written as words in English.
@@ -74,13 +78,14 @@ Examples
 
 from kilin.languages.en import (
     about_chat, all_documents, answer_language, chat_answers, chats,
-    citations, common_words, document_choice, document_names, number_words,
-    papers, reports, routing, to_remember,
+    citations, common_words, document_choice, document_names,
+    incomplete_answers, number_words, papers, reports, routing,
+    to_remember,
 )
 
 __all__ = [
     "about_chat", "all_documents", "answer_language", "chat_answers",
     "chats", "citations", "common_words", "document_choice",
-    "document_names", "number_words", "papers", "reports", "routing",
-    "to_remember",
+    "document_names", "incomplete_answers", "number_words", "papers",
+    "reports", "routing", "to_remember",
 ]

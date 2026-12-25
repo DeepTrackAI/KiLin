@@ -101,6 +101,7 @@ __all__ = [
 ]
 
 _WORDS: Final = MESSAGES.citations
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 NOTHING: Final[str] = "NOTHING"
 # A citation group such as [3], [3, 5], or [3-5].
@@ -553,7 +554,7 @@ def _read_part(
         lines = clean_notes(notes, numbers)
         if not lines and not _found_nothing(reply):
             raise IncompleteModelResponse(
-                "The model returned neither cited notes nor NOTHING.",
+                _TEXTS.NO_NOTES,
                 reason="invalid_output", raw_text=reply,
             )
         return lines, [reply], changed
@@ -696,7 +697,7 @@ def take_notes(
                 turn_id=context.trace_turn_id,
             )
             raise IncompleteModelResponse(
-                f"Document reading failed in part {number}: {error}",
+                _TEXTS.READING_FAILED.format(number=number, error=error),
                 reason="model_error",
             ) from error
         lines, moved = place_notes(

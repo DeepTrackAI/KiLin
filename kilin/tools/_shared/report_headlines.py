@@ -43,9 +43,12 @@ from __future__ import annotations
 from collections.abc import Callable
 import re
 
+from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
 
 __all__ = ["generate_headline"]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # Numbered source citations do not belong in a headline. Retain brackets
 # used for other purposes, such as scientific notation.
@@ -158,6 +161,6 @@ def generate_headline(
 
     if not best:
         raise IncompleteModelResponse(
-            "No usable headline was produced.", reason="invalid_output"
+            _TEXTS.NO_HEADLINE, reason="invalid_output"
         )
     return best, fixes

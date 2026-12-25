@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Final
 from kilin._document_resolution import (
     DocumentResolution, _antecedent, resolve_documents,
 )
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import dominant_path
 from kilin.source_views import SourcePolicy
 from kilin.tools._shared.search_sources import (
@@ -55,6 +56,8 @@ from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
 from kilin.tools._shared.planning import ask_choice
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 if TYPE_CHECKING:
     from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
@@ -155,7 +158,7 @@ def choose_document(
         not document_candidate(path) for path in resolution.paths
     )):
         record_resolution(context, resolution)
-        return "A bibliography is not an independent paper."
+        return _TEXTS.NO_PAPER
     if resolution.status == "restricted" and len(resolution.paths) == 1:
         record_resolution(context, resolution)
         return resolution.paths[0], resolution.reason, False
@@ -179,7 +182,7 @@ def choose_document(
         record_resolution(context, DocumentResolution(
             "unavailable", reason="No eligible documents to select.",
         ))
-        return "The project has no eligible indexed document to select."
+        return _TEXTS.NO_DOCUMENTS
     if ranked and len(options) == 1:
         path = options[0][0]
         record_resolution(context, DocumentResolution(
@@ -209,14 +212,14 @@ def choose_document(
             return path, reason, False
     negative = DocumentResolution(
         "ambiguous", tuple(path for path, _ in options),
-        "No single document was chosen.",
+        _TEXTS.NONE_CHOSEN,
     )
     record_resolution(context, negative)
     if ranked:
         names = ", ".join(path.as_posix() for path in negative.paths)
-        return (f"No single document was chosen. Name one, for example: "
-                f"{example}. Best matches: {names}.")
-    return negative.message() + f" For example: {example}."
+        return _TEXTS.NAME_ONE_LIKE.format(example=example, names=names)
+    return (f"{negative.message()} "
+            f"{_TEXTS.FOR_EXAMPLE.format(example=example)}")
 
 
 def _ranking(

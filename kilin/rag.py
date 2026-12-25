@@ -490,6 +490,7 @@ __all__ = [
 _ROUTING: Final = MESSAGES.routing
 _CHOICE: Final = MESSAGES.document_choice
 _CITATIONS: Final = MESSAGES.citations
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 AnswerPhase: TypeAlias = Literal[
     "routing",
@@ -621,30 +622,15 @@ def _incomplete_answer(error: IncompleteModelResponse) -> str:
 
     if error.reason == "repetition":
         if thinking_is_open(error.raw_text):
-            kept = (
-                "Its thinking so far is under **Thinking from incomplete "
-                "generation**. " if extract_thinking(error.raw_text) else ""
-            )
-            return (
-                f"{error} {kept}Ask again with thinking off, ask for less at "
-                "once, or choose a higher effort level."
-            )
-        kept = (
-            "The text written so far is under **Partial answer from "
-            "incomplete generation**. It is an unchecked draft, and later "
-            "answers do not use it. " if strip_thinking(error.raw_text)
-            else ""
-        )
-        return (
-            f"{error} {kept}For a complete answer, ask for less at once or "
-            "choose a higher effort level."
-        )
-    return (
-        f"This operation could not be completed. {error} "
-        "No reliable result was produced; this is not a finding that "
-        "no matches or supporting evidence exist. Check the tool's "
-        "output-token limit and thinking setting before retrying."
-    )
+            return " ".join(filter(None, (
+                str(error), _TEXTS.THINKING_KEPT
+                if extract_thinking(error.raw_text) else "",
+                _TEXTS.AFTER_THINKING)))
+        return " ".join(filter(None, (
+            str(error), _TEXTS.TEXT_KEPT
+            if strip_thinking(error.raw_text) else "",
+            _TEXTS.AFTER_REPETITION)))
+    return _TEXTS.NO_RESULT.format(error=error)
 
 
 def _model_summary(
@@ -2681,7 +2667,7 @@ class RAGSession:
             answer_groups: tuple[SourceGroupCoverage, ...] = ()
             live_workspace = isinstance(self.project, QAProject)
             stop_answer = (
-                "There is no earlier answer to revise."
+                _TEXTS.NOTHING_TO_REVISE
                 if revision_only and not history_ids
                 else told.text if told is not None else None
             )
@@ -2769,10 +2755,7 @@ class RAGSession:
                     [turn.evidence for turn in previous_turns]
                 )
                 if operation_view is not None and not evidence:
-                    coverage_notice = (
-                        "No previous references match the current source "
-                        "view and indexed content. Search again for evidence."
-                    )
+                    coverage_notice = _TEXTS.NO_REFERENCES
                 effective["evidence_reused"] = True
                 effective["evidence_from_turns"] = source_turns
                 report_phase(
@@ -3069,58 +3052,35 @@ class RAGSession:
                         source_limits.coverage == COVERAGE_EXHAUSTIVE
                         and not coverage["complete"]
                     )):
-                        coverage_notice = (
-                            "Coverage incomplete: original anchor evidence "
-                            f"represents {represented} of "
-                            f"{coverage['requested_groups']} requested "
-                            "logical documents. Supporting passages do not "
-                            "establish "
-                            "that an unrepresented anchor was read."
-                        )
+                        coverage_notice = _TEXTS.GROUPS_INCOMPLETE.format(
+                            represented=represented,
+                            requested=coverage["requested_groups"])
                         if not coverage["physical_complete"]:
-                            coverage_notice += (
-                                " Some physical evidence members were omitted "
-                                "or unavailable."
-                            )
+                            coverage_notice += f" {_TEXTS.PARTS_OMITTED}"
                     elif (
                         source_limits.coverage == COVERAGE_EXHAUSTIVE
                         and not coverage["complete"]
                     ):
-                        coverage_notice = (
-                            "Coverage incomplete: evidence was included "
-                            f"from {coverage['represented_sources']} of "
-                            f"{coverage['requested_sources']} requested "
-                            "sources. The remaining sources were not "
-                            "represented in this answer."
-                        )
+                        coverage_notice = _TEXTS.SOURCES_INCOMPLETE.format(
+                            represented=coverage["represented_sources"],
+                            requested=coverage["requested_sources"])
                         if coverage["unindexed_sources"]:
-                            coverage_notice += (
-                                " Some sources had no searchable text."
-                            )
+                            coverage_notice += f" {_TEXTS.WITHOUT_TEXT}"
                     if specified and not coverage["specified_count_met"]:
-                        shortfall = (
-                            f"The question requested {specified} sources; "
-                            f"evidence represents only {represented}. "
-                            "Unrepresented sources have not been assessed."
-                        )
+                        shortfall = _TEXTS.FEWER_SOURCES.format(
+                            specified=specified, represented=represented)
                         if coverage_notice:
                             coverage_notice += " " + shortfall
                         else:
-                            coverage_notice = "Coverage incomplete: " + (
-                                shortfall[0].lower() + shortfall[1:]
-                            )
+                            coverage_notice = _TEXTS.INCOMPLETE.format(
+                                what=shortfall[0].lower() + shortfall[1:])
                     # A file-level coverage count does not establish an
                     # exhaustive inventory of the entities inside it.
                     if (intent.intent_id == "report_generation"
                             and {"passages", "tokens"}.intersection(
                                 coverage["limits_hit"]
                             )):
-                        content_note = (
-                            "Content coverage limited: the evidence budget "
-                            "excluded passages. Represented sources do not "
-                            "establish a complete inventory of people or "
-                            "items within those files."
-                        )
+                        content_note = _TEXTS.CONTENT_LIMITED
                         coverage_notice = " ".join(filter(None, (
                             coverage_notice, content_note,
                         )))
@@ -3201,11 +3161,7 @@ class RAGSession:
                          ),
                      ))
             ):
-                stop_answer = (
-                    "The requested documents have no current searchable "
-                    "evidence for this operation. Their contents cannot "
-                    "be assessed. Refresh or re-select the sources."
-                )
+                stop_answer = _TEXTS.NO_EVIDENCE
                 previous_record = effective.get("source_resolution", {})
                 effective["source_resolution"] = DocumentResolution(
                     "unavailable", resolution_scope.paths,
