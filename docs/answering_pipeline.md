@@ -1169,6 +1169,8 @@ KíLín keeps such sentences, word for word, for the chat or the project.
 - **The message asks for nothing else:** `ask()` answers with a fixed text, such as "I'll
   remember this for this chat: “…”". No model is called and nothing is searched. The turn
   has the intent `remembering`, which no project type has.
+- **"Remember that."** alone does not say what is meant. The answer explains how to do it
+  (`only_points()`), and nothing is remembered.
 - **It also asks for something:** it is answered as before, and its sentence is
   remembered next to that.
 - **Where an entry holds:** in the chat, or in the whole project if its words name the

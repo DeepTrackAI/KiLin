@@ -454,7 +454,7 @@ from kilin.tools._shared.choose_document import (
     _COMPARISON, _MULTIPLE_TARGETS,
 )
 from kilin.tools._shared.enough_evidence import passages_answer
-from kilin.to_remember import to_remember
+from kilin.to_remember import ToRemember, only_points, to_remember
 from kilin.tool_settings import with_project_settings
 from kilin.trace_logging import (
     TRACE_EVENT_PROGRESS_UPDATED,
@@ -9240,10 +9240,13 @@ class RAGSession:
         """
 
         found = to_remember(question)
+        if found is None and only_points(question):
+            found = ToRemember(())
         if found is None or _recognized_by_intent(config, question):
             return None
         confirmation = Confirmation(
-            found.entries, asks=found.asks, refused=not again
+            found.entries, asks=found.asks,
+            refused=not found.entries or not again
             and there + len(found.entries) > MOST_ENTRIES)
         getattr(self, "trace", NullTraceLogger()).emit(
             "turn.to_remember.recognized",

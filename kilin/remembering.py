@@ -102,6 +102,13 @@ REMEMBERING: Final[Intent] = Intent(
     memory_indexing="never", memory_read=False,
 )
 
+# The answer to "Remember that."
+_WHAT: Final[str] = (
+    "Nothing is remembered yet, because I can't tell which words you mean. "
+    "Click **Remember this** below your message or below an answer, or write "
+    "the sentence itself, for example \u201cRemember that the samples are "
+    "kept at 4 \u00b0C.\u201d"
+)
 # The list in a prompt. Its words are those of the tests with five models
 # (docs/answering_pipeline.md); a change needs new ones.
 _HEAD: Final[str] = "The user asked you to remember this, in these words:"
@@ -183,13 +190,14 @@ class Confirmation:
     Attributes
     ----------
     entries: tuple[Entry, ...]
-        At least one sentence, in the order of the message.
+        The sentences, in the order of the message. None for "Remember
+        that.", which does not say what is meant.
     asks: bool
         Whether the message also asks for something. It is then answered as
         usual, and this is not its answer.
     refused: bool
-        Whether they are not remembered, because the chat has too many
-        entries.
+        Whether nothing is remembered, because the chat has too many entries
+        or because there are none.
 
     """
 
@@ -343,12 +351,13 @@ class ListedEntry:
 
 
 def not_remembered(entries: Sequence[Entry]) -> str:
-    """Tell that a chat has too many entries.
+    """Tell that something is not remembered.
 
     Parameters
     ----------
     entries: Sequence[Entry]
-        Sentences that are not remembered.
+        Sentences that are not remembered, because the chat has too many
+        entries. Empty if the message does not say what is meant.
 
     Returns
     -------
@@ -357,6 +366,8 @@ def not_remembered(entries: Sequence[Entry]) -> str:
 
     """
 
+    if not entries:
+        return _WHAT
     words = ", ".join(_quoted(entry) for entry in entries)
     return f"This is not remembered: {words}\n\n{RememberedLimitError()}"
 

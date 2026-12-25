@@ -120,6 +120,19 @@ class TestRemembering(RememberingFixture):
             "Remembering identified (remembering)",
             "Saving what to remember"])
 
+    def test_message_that_does_not_say_what_is_not_confirmed(self):
+        calls = self.model.call_count
+        turn = self._ask("Remember that, please.")
+        self.assertEqual(self.model.call_count, calls)
+        self.assertIn("**Remember this**", turn.answer)
+        self.assertEqual(turn.parameters["intent"], "remembering")
+        self.assertNotIn("remembered", turn.parameters)
+        self.assertEqual(self._entries(), [])
+        # It names something together with the sentence before it.
+        self._ask("The boat is in Motala. Remember that.")
+        self.assertEqual(self._entries(), [
+            ("The boat is in Motala. Remember that.", False)])
+
     def test_trace_tells_what_was_done(self):
         self._ask(_BOAT)
         events = self.session.trace.events

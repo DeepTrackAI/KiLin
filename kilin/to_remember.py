@@ -65,7 +65,7 @@ from kilin.answering import states_something
 from kilin.conversation_memory.remembered import LONGEST_ENTRY
 from kilin.tools._shared.sentences import _ABBREVIATIONS
 
-__all__ = ["Entry", "ToRemember", "is_wish", "to_remember"]
+__all__ = ["Entry", "ToRemember", "is_wish", "only_points", "to_remember"]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
 _SENTENCE: Final[re.Pattern[str]] = re.compile(
@@ -228,6 +228,9 @@ _POINTS: Final[re.Pattern[str]] = re.compile(
     r"|keep in mind|make a note of|(?:always|never) \w+) (?:this|that|it)"
     r"(?: for later| again)?|keep (?:this|that|it) in mind)(?:,? please)?"
     r"\s*[.!?]*$", _I)
+# "Remember that.", but not "Always do it."
+_KEEP: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:remember|forget|in mind|for later|make a note)\b", _I)
 # "Translate this: From now on ..." holds a text to work on.
 _WORKS_ON: Final[re.Pattern[str]] = re.compile(
     rf"^{_LEAD}(?:check|correct|edit|explain|improve|paraphrase|polish"
@@ -370,8 +373,8 @@ def to_remember(message: str) -> ToRemember | None:
 
     Notes
     -----
-    "Remember that." alone is not recognized, because the message does not
-    say what is meant.
+    "Remember that." alone has no entry, because the message does not say
+    what is meant. ``only_points`` recognizes it.
 
     """
 
@@ -414,6 +417,32 @@ def to_remember(message: str) -> ToRemember | None:
               is not None)
         for text in map(" ".join, entries)
     ), bool(asked))
+
+
+def only_points(message: str) -> bool:
+    """Tell whether a message asks to remember something it does not name.
+
+    Parameters
+    ----------
+    message: str
+        Message of the user.
+
+    Returns
+    -------
+    bool
+        True for "Remember that." and "Thanks! Please keep this in mind.",
+        with nothing else in the message.
+
+    """
+
+    if len(message) > LONGEST_ENTRY:
+        return False
+    sentences = [" ".join(part.split()) for part in _SENTENCE.split(
+        message.strip()) if part.strip()]
+    kinds = [(_kind(sentence), sentence) for sentence in sentences]
+    return [kind for kind, _ in kinds if kind] == ["points"] and any(
+        kind and _KEEP.search(sentence.replace("\u2019", "'"))
+        for kind, sentence in kinds)
 
 
 def is_wish(entry: str) -> bool:
