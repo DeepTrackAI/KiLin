@@ -25,18 +25,21 @@ from __future__ import annotations
 from typing import Final
 
 __all__ = [
-    "ABOUT_THE_ANSWER", "AFTER_REPETITION", "AFTER_THINKING",
+    "ABOUT_THE_ANSWER", "AFTER_REPETITION", "AFTER_THINKING", "CANCELLED",
     "CONTENT_LIMITED", "FEWER_SOURCES", "FOR_EXAMPLE", "GROUPS_INCOMPLETE",
-    "INCOMPLETE", "INCOMPLETE_ITEMS", "MAIN_READ", "NAME_DOCUMENTS",
+    "GUESSED", "INCOMPLETE", "INCOMPLETE_ITEMS", "MAIN_READ", "NAME_DOCUMENTS",
     "NAME_ONE", "NAME_ONE_LIKE", "NONE_CHOSEN", "NOTHING_TO_REVISE",
-    "NOT_A_CHOICE", "NOT_ELIGIBLE", "NOT_SELECTED", "NO_ANSWER", "NO_DOCUMENT",
-    "NO_DOCUMENTS", "NO_EARLIER_DOCUMENT", "NO_EVIDENCE", "NO_HEADLINE",
-    "NO_NOTES", "NO_NUMBERS", "NO_PAPER", "NO_REFERENCES", "NO_RESULT",
-    "NO_TEXT", "OTHER_NUMBER", "PARTS_OMITTED", "POSSIBLE_FILES",
-    "READING_COVERAGE", "READING_FAILED", "RELATED_READ", "REPEATED",
-    "REPEATED_THINKING", "SELECT_SOURCE", "SEVERAL_DOCUMENTS", "SEVERAL_FILES",
-    "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT", "THINKING_KEPT",
-    "TOO_LONG", "UNCLEAR_ADDITION", "UNCLEAR_COMPARISON", "UNCLEAR_SECOND",
+    "NOT_A_CHOICE", "NOT_ELIGIBLE", "NOT_READABLE", "NOT_SELECTED",
+    "NO_ANSWER", "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE",
+    "NO_EARLIER_DOCUMENT", "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE",
+    "NO_NOTES", "NO_NUMBERS", "NO_PAPER", "NO_PASSAGES", "NO_REFERENCES",
+    "NO_RESULT", "NO_SOURCES_THERE", "NO_TEXT", "NO_TEXT_THERE",
+    "NO_USABLE_NOTES", "NO_WORDS", "OTHER_NUMBER", "PARTS_OMITTED",
+    "POSSIBLE_FILES", "READING_COVERAGE", "READING_FAILED", "RELATED_READ",
+    "REPEATED", "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE",
+    "SEVERAL_DOCUMENTS", "SEVERAL_FILES", "SOURCES_INCOMPLETE",
+    "STILL_THINKING", "TEXT_KEPT", "THINKING_KEPT", "TOO_LONG",
+    "UNCLEAR_ADDITION", "UNCLEAR_COMPARISON", "UNCLEAR_SECOND",
     "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE", "WITHOUT_TEXT",
 ]
 
@@ -82,6 +85,38 @@ NO_DOCUMENTS: Final[str] = (
 )
 NOT_A_CHOICE: Final[str] = "The named file is not an eligible document."
 NO_PAPER: Final[str] = "A bibliography is not an independent paper."
+# Below an answer about a document that KíLín chose.
+GUESSED: Final[str] = (
+    "This is about {name}; name the paper if you meant another one."
+)
+
+# When a tool finds nothing to read in the documents that the question
+# means, or the user stops it.
+NO_DOCUMENTS_THERE: Final[str] = (
+    "The requested scope has no eligible indexed documents."
+)
+NO_USABLE_NOTES: Final[str] = "No usable notes are available to answer."
+CANCELLED: Final[str] = "Cancelled; no model calls were made."
+NO_SOURCES_THERE: Final[str] = (
+    "The requested scope has no eligible sources to scan."
+)
+NO_TEXT_THERE: Final[str] = (
+    "The requested scope has no searchable indexed text; the presence or "
+    "absence of the terms cannot be established."
+)
+NO_PASSAGES: Final[str] = "No indexed passages to read."
+# They are too long for the reading limit.
+NO_FITTING_PASSAGES: Final[str] = "No fitting indexed passages to read."
+# Behind an answer: files that a tool could not read.
+NOT_READABLE: Final[str] = "No searchable text: {names}."
+
+# When a tool looks for exact words.
+# The files that the question means, and how KíLín knows it.
+SCANNED_ONLY: Final[str] = "Scanned only {names}, {reason}."
+NO_WORDS: Final[str] = (
+    "I couldn't tell which exact words to look for. Put them in double "
+    "quotes, for example: list all mentions of \"gradient descent\"."
+)
 
 # When the evidence does not cover what was asked for.
 NO_EVIDENCE: Final[str] = (

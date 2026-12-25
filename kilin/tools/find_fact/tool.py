@@ -110,6 +110,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin.tools import partial_result
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
@@ -129,6 +130,7 @@ from kilin.tools._shared.search_sources import (
     unindexed_sources,
 )
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools import (
     SourcePolicy,
     ToolContext,
@@ -158,6 +160,9 @@ __all__ = [
     "run",
     "source_policies",
 ]
+
+_COMMON: Final = MESSAGES.common_words
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
 _PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
@@ -402,7 +407,7 @@ def run(
     if not sources.chunks:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
-            "The requested scope has no eligible indexed documents.",
+            _TEXTS.NO_DOCUMENTS_THERE,
             (), summary,
         )
     files = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
@@ -411,7 +416,7 @@ def run(
     if not files:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
-            "The requested scope has no eligible indexed documents.",
+            _TEXTS.NO_DOCUMENTS_THERE,
             (), summary,
         )
 
@@ -587,7 +592,7 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before reading", evidence_count=0)
         return ToolResult(
-            "Cancelled; no model calls were made.", (), summary
+            _TEXTS.CANCELLED, (), summary
         )
 
     failures: list[dict[str, object]] = []
@@ -659,7 +664,7 @@ def run(
     if failures and not any(lines for _, lines in material):
         return partial_result(
             ToolResult(
-                "No usable notes are available to answer.", (), summary,
+                _TEXTS.NO_USABLE_NOTES, (), summary,
             ),
             failures, completed=False,
         )
@@ -710,32 +715,23 @@ def run(
     citation_report = inspect_citations(answer, len(numbering))
     invalid = list(citation_report.invalid_numbers)
     if choice == PLAN_CHOICE_QUICK:
-        which = (
-            "passages that mention " + " or ".join(found)
-            if terms
-            else "best-ranked passages"
-        )
+        either = f" {_COMMON.OR} "
+        others = either.join(f"“{term}”" for term in missing)
+        which = (_WORDS.THOSE_WITH.format(terms=either.join(found))
+                 if terms else _WORDS.BEST_RANKED)
         if nearest:
-            which += " or are closest to " + " or ".join(
-                f"“{term}”" for term in missing
-            )
+            which = _WORDS.OR_CLOSEST.format(passages=which, terms=others)
         elif missing:
-            which += " (no passage mentions " + " or ".join(
-                f"“{term}”" for term in missing
-            ) + ")"
-        answer += (
-            f"\n\n*Quick answer from the {read} {which}; ask again and "
-            "choose Continue to read everything.*"
-        )
+            which = _WORDS.NONE_WITH.format(passages=which, terms=others)
+        text = _WORDS.QUICK.format(number=read, passages=which)
+        answer += f"\n\n*{text}*"
     elif read < len(passages):
-        answer += (
-            f"\n\n*Read {read} of {len(passages)} passages; "
-            "reading coverage is incomplete.*"
-        )
+        text = _WORDS.INCOMPLETE.format(read=read, number=len(passages))
+        answer += f"\n\n*{text}*"
     if unavailable:
-        answer += "\n\n*No searchable text: " + ", ".join(
-            path.as_posix() for path in unavailable
-        ) + ".*"
+        text = _TEXTS.NOT_READABLE.format(names=", ".join(
+            path.as_posix() for path in unavailable))
+        answer += f"\n\n*{text}*"
     summary.update(
         {
             "files": len(files),

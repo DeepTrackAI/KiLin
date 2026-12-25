@@ -111,6 +111,7 @@ import re
 from typing import Final
 
 from kilin._evidence_provenance import _chunk_evidence
+from kilin.languages import MESSAGES, counted
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
@@ -157,6 +158,9 @@ __all__ = [
     "split_sentences",
     "topic_prompt",
 ]
+
+_COMMON: Final = MESSAGES.common_words
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # A sentence ends at ".", "!", or "?" followed by space and a capital,
 # digit, quote, or bracket, or at a blank line.
@@ -389,7 +393,7 @@ def run(
     if not sources.chunks:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
-            "The requested scope has no eligible indexed documents.",
+            _TEXTS.NO_DOCUMENTS_THERE,
             (), summary,
         )
     context.progress("Finding the topic")
@@ -398,8 +402,7 @@ def run(
     if not topic:
         context.done("No topic found", evidence_count=0)
         return ToolResult(
-            "I couldn't tell which topic to look for. Try, for example: "
-            "list the sentences that discuss network analysis.",
+            _WORDS.NO_TOPIC,
             (),
             summary,
         )
@@ -410,7 +413,7 @@ def run(
     if not eligible:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
-            "The requested scope has no eligible indexed documents.",
+            _TEXTS.NO_DOCUMENTS_THERE,
             (), summary,
         )
     chunks = sorted(
@@ -489,7 +492,7 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before reading", evidence_count=0)
         return ToolResult(
-            "Cancelled; no model calls were made.", (), summary
+            _TEXTS.CANCELLED, (), summary
         )
 
     exact_only = choice == PLAN_CHOICE_QUICK and bool(terms)
@@ -550,11 +553,11 @@ def run(
     if saved:
         summary["saved"] = saved.as_posix()
         counts = full.answer.split("\n", 1)[0]
-        label = "partial list" if failures else "full list"
+        text = (_WORDS.PART_SAVED if failures else _WORDS.LIST_SAVED).format(
+            path=saved.as_posix())
         return partial_result(
             ToolResult(
-                f"{counts}\n\nThe {label} is saved as `{saved.as_posix()}`.",
-                (), summary,
+                f"{counts}\n\n{text}", (), summary,
             ), failures, completed=len(runs) > len(failures) or exact_only,
         )
 
@@ -841,37 +844,33 @@ def _result(
     in_files = len({sentence.path for sentence in found})
     if by_file:
         lines = [
-            f"**{in_files} of {files} files** match “{topic}”, from "
-            f"{len(found)} matching sentences."
+            _WORDS.FILES_FOUND.format(
+                matching=in_files, files=files, topic=topic,
+                sentences=len(found))
         ]
     else:
-        noun = "sentence" if len(found) == 1 else "sentences"
-        lines = [
-            f"Found **{len(found)} {noun}** about “{topic}” in "
-            f"**{in_files} of {files} files**."
-        ]
+        lines = [_WORDS.FOUND.format(
+            sentences=counted(len(found), _WORDS.SENTENCES), topic=topic,
+            matching=in_files, files=files)]
 
     if exact_terms:
-        quoted = " or ".join(f"“{term}”" for term in exact_terms)
+        quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in exact_terms)
         lines.append(
-            f"Exact match: the sentences that contain {quoted}, found "
-            "without the model. Ask again and choose Continue for sentences "
-            "about the topic in other words."
+            _WORDS.EXACT.format(terms=quoted)
         )
     elif choice == PLAN_CHOICE_QUICK:
         lines.append(
-            f"Quick sample: {read} sentences from the best-matching "
-            f"passages were read, not all {total}."
+            _WORDS.QUICK.format(read=read, number=total)
         )
     elif read < total:
         lines.append(
-            f"{read} of {total} sentences were successfully read; "
-            "coverage is incomplete."
+            _WORDS.INCOMPLETE.format(read=read, number=total)
         )
 
     unavailable = summary.get("unsearchable_files", [])
     if unavailable:
-        lines.append("No searchable text: " + ", ".join(unavailable) + ".")
+        lines.append(_TEXTS.NOT_READABLE.format(
+            names=", ".join(unavailable)))
     names = short_names(sorted({sentence.path for sentence in found}, key=str))
     if by_file:
         # One line per file: how many sentences match, and the first one.
@@ -882,19 +881,15 @@ def _result(
         for path, matches in ranked[:limit]:
             first = matches[0]
             cite = _sentence_citations(first, citations)
-            count = (
-                "1 sentence"
-                if len(matches) == 1
-                else f"{len(matches)} sentences"
-            )
+            count = counted(len(matches), _WORDS.SENTENCES)
             lines.append(
                 f"- **{names[path]}** ({count}): “{first.text}” {cite}"
             )
         if not found:
             lines.append(
-                "No match established; some files remain unassessed."
+                _WORDS.NO_FILE_SO_FAR
                 if summary.get("incomplete_items") or unavailable
-                else "No file in scope matches."
+                else _WORDS.NO_FILE
             )
         return partial_result(
             ToolResult("\n".join(lines), tuple(evidence), summary),
@@ -910,17 +905,17 @@ def _result(
             lines.append(f"\n**{names[current]}**\n")
         cite = _sentence_citations(sentence, citations)
         lines.append(
-            f"- “{sentence.text}” (line {sentence.line}) {cite}"
+            f"- “{sentence.text}” "
+            f"({_WORDS.LINE.format(number=sentence.line)}) {cite}"
         )
     if len(found) > len(listed):
-        lines.append(
-            f"\nListed the first {len(listed)} of {len(found)} sentences."
-        )
+        text = _WORDS.LISTED.format(listed=len(listed), number=len(found))
+        lines.append(f"\n{text}")
     if not found:
         lines.append(
-            "No match established; some sentences remain unassessed."
+            _WORDS.NO_SENTENCE_SO_FAR
             if summary.get("incomplete_items") or unavailable
-            else "No sentence in scope is about this topic."
+            else _WORDS.NO_SENTENCE
         )
     return partial_result(
         ToolResult("\n".join(lines), tuple(evidence), summary),

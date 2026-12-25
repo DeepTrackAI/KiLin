@@ -73,6 +73,7 @@ from typing import Final
 
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.group_reading import (
@@ -97,6 +98,8 @@ __all__ = [
     "parse_settings",
     "run",
 ]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # Opening passages offered first (title, abstract, introduction); like
 # the ranked ones, they are left out when they do not fit the budget.
@@ -303,7 +306,7 @@ def run(
     notice = chosen.notice(picked)
     if not chunks:
         context.done("No fitting indexed passages", evidence_count=0)
-        return ToolResult("No fitting indexed passages to read. " + notice,
+        return ToolResult(_TEXTS.NO_FITTING_PASSAGES + " " + notice,
                           (), summary)
     chosen.validate()
     context.done(
@@ -333,10 +336,7 @@ def run(
             citation_report.invalid_groups
         )
     if guessed:
-        answer += (
-            f"\n\n*This is about {path.name}; name the paper if you "
-            "meant another one.*"
-        )
+        answer += f"\n\n*{_TEXTS.GUESSED.format(name=path.name)}*"
     evidence = tuple(
         _chunk_evidence(chunk, number)
         for number, chunk in enumerate(chunks, start=1)

@@ -69,6 +69,7 @@ __all__ = [
 ]
 
 _NAMES: Final = MESSAGES.document_names
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 class ScanOptions(Protocol):
@@ -343,7 +344,7 @@ def collect_mentions(
         sources.validate()
         context.done("No eligible sources", evidence_count=0)
         return ToolResult(
-            "The requested scope has no eligible sources to scan.",
+            _TEXTS.NO_SOURCES_THERE,
             (), {"name": tool, "unsearchable_files": []},
         )
     context.progress("Finding the terms to scan")
@@ -384,9 +385,7 @@ def collect_mentions(
     if not terms:
         context.done("Nothing to scan for", evidence_count=0)
         return ToolResult(
-            "I couldn't tell which exact words to look for. Put them in "
-            'double quotes, for example: list all mentions of "gradient '
-            'descent".',
+            _TEXTS.NO_WORDS,
             (),
             summary,
         )
@@ -403,8 +402,9 @@ def collect_mentions(
     scope_note = None
     if scope:
         scope_note = (
-            f"Scanned only {', '.join(path.name for path in scope)}, "
-            f"{resolution.reason}."
+            _TEXTS.SCANNED_ONLY.format(
+                names=", ".join(path.name for path in scope),
+                reason=resolution.reason)
         )
     if not sources.chunks:
         sources.validate()
@@ -413,8 +413,7 @@ def collect_mentions(
         ]
         context.done("No searchable text", evidence_count=0)
         return ToolResult(
-            "The requested scope has no searchable indexed text; "
-            "the presence or absence of the terms cannot be established.",
+            _TEXTS.NO_TEXT_THERE,
             (), summary,
         )
     listed = " or ".join(f"“{term}”" for term in terms)

@@ -26,7 +26,7 @@ from typing import Final
 
 __all__ = [
     "ABBREVIATIONS", "AND", "ENDINGS", "IGNORED_IN_MESSAGES",
-    "IGNORED_IN_QUOTES", "TITLES",
+    "IGNORED_IN_QUOTES", "OR", "TITLES",
 ]
 
 # Abbreviations that end with a period but not a sentence ("see Ref. 50",
@@ -39,6 +39,8 @@ ABBREVIATIONS: Final[tuple[str, ...]] = (
 )
 # Between two names or numbers: "Smith and Lee", "[2] and [3]".
 AND: Final[str] = "and"
+# The same if one of them is enough: "“MRI” or “fMRI”".
+OR: Final[str] = "or"
 # Before a name, with a period that does not end a sentence either.
 TITLES: Final[tuple[str, ...]] = ("Dr", "Prof", "St")
 # Endings that two forms of a word can differ by: "record", "recorded".

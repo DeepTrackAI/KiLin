@@ -237,15 +237,23 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/batch_classify/__init__.py`](../kilin/tools/batch_classify/__init__.py) | Expose the registered ``batch_classify`` tool. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/batch_classify/_configuration.py`](../kilin/tools/batch_classify/_configuration.py) | Validate the defaults owned by the batch_classify tool. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/batch_classify/tool.py`](../kilin/tools/batch_classify/tool.py) | Tool ``batch_classify``: label every exact mention, in batches. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/batch_classify/languages/__init__.py`](../kilin/tools/batch_classify/languages/__init__.py) | Give the classification its words in the chosen language. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/batch_classify/languages/en.py`](../kilin/tools/batch_classify/languages/en.py) | Write the answer about groups of mentions in English. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/batch_review/__init__.py`](../kilin/tools/batch_review/__init__.py) | Expose the registered ``batch_review`` tool. | [Per-tool README](../kilin/tools/batch_review/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/batch_review/_configuration.py`](../kilin/tools/batch_review/_configuration.py) | Validate the defaults owned by the batch_review tool. | [Per-tool README](../kilin/tools/batch_review/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/batch_review/tool.py`](../kilin/tools/batch_review/tool.py) | Tool ``batch_review``: read a whole document in parts, then answer. | [Per-tool README](../kilin/tools/batch_review/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/batch_review/languages/__init__.py`](../kilin/tools/batch_review/languages/__init__.py) | Give the reading of a document its words in the chosen language. | [Per-tool README](../kilin/tools/batch_review/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/batch_review/languages/en.py`](../kilin/tools/batch_review/languages/en.py) | Tell in English what was read of a document. | [Per-tool README](../kilin/tools/batch_review/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/filter_results/__init__.py`](../kilin/tools/filter_results/__init__.py) | Expose the registered ``filter_results`` tool. | [Per-tool README](../kilin/tools/filter_results/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/filter_results/_configuration.py`](../kilin/tools/filter_results/_configuration.py) | Validate the defaults owned by the filter_results tool. | [Per-tool README](../kilin/tools/filter_results/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/filter_results/tool.py`](../kilin/tools/filter_results/tool.py) | Judge the items of an earlier answer against a follow-up question. | [Per-tool README](../kilin/tools/filter_results/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/filter_results/languages/__init__.py`](../kilin/tools/filter_results/languages/__init__.py) | Give the filter its words in the chosen language. | [Per-tool README](../kilin/tools/filter_results/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/filter_results/languages/en.py`](../kilin/tools/filter_results/languages/en.py) | Write the answer about earlier items in English. | [Per-tool README](../kilin/tools/filter_results/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/find_fact/__init__.py`](../kilin/tools/find_fact/__init__.py) | Expose the registered ``find_fact`` tool. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_fact/_configuration.py`](../kilin/tools/find_fact/_configuration.py) | Validate the defaults owned by the find_fact tool. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_fact/tool.py`](../kilin/tools/find_fact/tool.py) | Find a fact, or a complete list, in one paper or in every paper. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/find_fact/languages/__init__.py`](../kilin/tools/find_fact/languages/__init__.py) | Give the search for facts its words in the chosen language. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/find_fact/languages/en.py`](../kilin/tools/find_fact/languages/en.py) | Tell in English what an answer about facts comes from. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/find_passages/__init__.py`](../kilin/tools/find_passages/__init__.py) | Expose the registered ``find_passages`` tool. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_passages/_configuration.py`](../kilin/tools/find_passages/_configuration.py) | Validate the defaults owned by the find_passages tool. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_passages/tool.py`](../kilin/tools/find_passages/tool.py) | List every sentence, or every file, about a topic, judged by meaning. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -287,9 +295,13 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/scan_and_list/__init__.py`](../kilin/tools/scan_and_list/__init__.py) | Expose the registered ``scan_and_list`` tool. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/scan_and_list/_configuration.py`](../kilin/tools/scan_and_list/_configuration.py) | Validate the defaults owned by the scan_and_list tool. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/scan_and_list/tool.py`](../kilin/tools/scan_and_list/tool.py) | Tool ``scan_and_list``: every exact mention, without model analysis. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/scan_and_list/languages/__init__.py`](../kilin/tools/scan_and_list/languages/__init__.py) | Give the scan for mentions its words in the chosen language. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/scan_and_list/languages/en.py`](../kilin/tools/scan_and_list/languages/en.py) | Write the list of mentions in English. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/show_source/__init__.py`](../kilin/tools/show_source/__init__.py) | Expose the registered ``show_source`` tool. | [Per-tool README](../kilin/tools/show_source/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/show_source/_configuration.py`](../kilin/tools/show_source/_configuration.py) | Validate the defaults owned by the show_source tool. | [Per-tool README](../kilin/tools/show_source/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/show_source/tool.py`](../kilin/tools/show_source/tool.py) | Show the exact source text behind an earlier answer, and explain it. | [Per-tool README](../kilin/tools/show_source/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/show_source/languages/__init__.py`](../kilin/tools/show_source/languages/__init__.py) | Give the display of sources its words in the chosen language. | [Per-tool README](../kilin/tools/show_source/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/show_source/languages/en.py`](../kilin/tools/show_source/languages/en.py) | Write around the shown sources in English. | [Per-tool README](../kilin/tools/show_source/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/suggest_reference/__init__.py`](../kilin/tools/suggest_reference/__init__.py) | Expose the registered ``suggest_reference`` tool. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/suggest_reference/_configuration.py`](../kilin/tools/suggest_reference/_configuration.py) | Validate the defaults owned by the suggest_reference tool. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/suggest_reference/tool.py`](../kilin/tools/suggest_reference/tool.py) | Tool ``suggest_reference``: find papers in the project to cite. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -370,7 +382,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 15 |
 | Languages | 18 |
 | Model management | 21 |
-| Per-tool README | 76 |
+| Per-tool README | 88 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
 | Project-type schema | 1 |
@@ -384,7 +396,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 337.**
+**Total production Python modules: 349.**
 
 ## Non-Python resources and UI assets
 

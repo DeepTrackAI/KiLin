@@ -71,6 +71,7 @@ import re
 
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
+from kilin.languages import counted
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -222,7 +223,7 @@ def run(
         ]
 
     lines = [_headline(files, unsearchable)]
-    lines += ["", "**By type**", ""]
+    lines += ["", _WORDS.BY_TYPE, ""]
     lines += [
         f"- {_type_name(suffix)}: {count}"
         for suffix, count in type_counts.most_common()
@@ -231,7 +232,7 @@ def run(
         lines += _folder_lines(files, folder_counts, settings.max_folders)
     if unsearchable:
         names = short_names(files)
-        lines += ["", "**No searchable text**", ""]
+        lines += ["", _WORDS.WITHOUT_TEXT, ""]
         lines += [f"- {names[path]}" for path in unsearchable]
 
     narrowed = bool(types or named_folders)
@@ -244,17 +245,18 @@ def run(
         for path in selected[: settings.max_listed]:
             size = _size(sizes.get(path))
             count = parts.get(path, 0)
-            note = f"{count} parts" if count else "no searchable text"
+            note = (_WORDS.PARTS.format(number=count) if count
+                    else _WORDS.NOT_SEARCHABLE)
             lines.append(f"- {names[path]} ({note}{size})")
         if len(selected) > settings.max_listed:
             lines.append(
-                f"- and {len(selected) - settings.max_listed} more"
+                _WORDS.MORE_FILES.format(
+                    number=len(selected) - settings.max_listed)
             )
 
     lines += [
         "",
-        "Counts are of files KíLín selected for this project; a folder of "
-        "PDFs can hold tutorials as well as papers.",
+        _WORDS.NOTE,
     ]
 
     summary: dict[str, object] = {
@@ -296,16 +298,13 @@ def _headline(files: Sequence[Path], unsearchable: Sequence[Path]) -> str:
 
     """
 
-    total = len(files)
-    noun = "file" if total == 1 else "files"
-    line = f"This project has **{total} source {noun}**"
+    number = counted(len(files), _WORDS.SOURCE_FILES)
     if unsearchable:
-        return (
-            f"{line}; {total - len(unsearchable)} have searchable text and "
-            f"{len(unsearchable)} do not."
-        )
+        return _WORDS.SOME_SEARCHABLE.format(
+            files=number, searchable=len(files) - len(unsearchable),
+            others=len(unsearchable))
 
-    return f"{line}, all with searchable text."
+    return _WORDS.ALL_SEARCHABLE.format(files=number)
 
 
 def _folder_lines(
@@ -329,7 +328,7 @@ def _folder_lines(
 
     """
 
-    lines = ["", "**By folder**", ""]
+    lines = ["", _WORDS.BY_FOLDER, ""]
     for folder, count in folder_counts.most_common(max_folders):
         kinds = Counter(
             _type_name(path.suffix.lower())
@@ -337,11 +336,11 @@ def _folder_lines(
             if _folder(path) == folder
         )
         detail = ", ".join(f"{n} {kind}" for kind, n in kinds.items())
-        lines.append(f"- {folder or '(top level)'}: {count} ({detail})")
+        lines.append(f"- {folder or _WORDS.TOP_LEVEL}: {count} ({detail})")
 
     if len(folder_counts) > max_folders:
         lines.append(
-            f"- and {len(folder_counts) - max_folders} more folders"
+            _WORDS.MORE_FOLDERS.format(number=len(folder_counts) - max_folders)
         )
 
     return lines
@@ -366,11 +365,14 @@ def _selection_title(
 
     """
 
-    words = [", ".join(_type_name(suffix) for suffix in types), "files"]
+    names = ", ".join(_type_name(suffix) for suffix in types)
+    title = (_WORDS.FILES_OF_TYPE.format(types=names) if names
+             else _WORDS.FILES)
     if named_folders:
-        words.append("in " + ", ".join(named_folders))
+        title = _WORDS.IN_FOLDERS.format(
+            files=title, folders=", ".join(named_folders))
 
-    return " ".join(word for word in words if word)
+    return title
 
 
 def _named_folders(question: str, folders: Sequence[str]) -> list[str]:
@@ -452,7 +454,7 @@ def _type_name(suffix: str) -> str:
 
     """
 
-    return _WORDS.TYPE_NAMES.get(suffix, suffix or "no extension")
+    return _WORDS.TYPE_NAMES.get(suffix, suffix or _WORDS.NO_ENDING)
 
 
 def _size(size: int | None) -> str:
