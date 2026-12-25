@@ -1228,7 +1228,9 @@ rules in code help, without a model:
   such a statement either, nor to any other one of an answer from which a citation was
   removed.
 - **Below the answer,** the app shows the entries that the question is about or that the
-  answer repeats, word for word (`concerning()`). Also below a report, but not in its file.
+  answer repeats, word for word (`concerning()`). Also those that the answer overlooks: a
+  sentence has half of an entry, but another number or date ("from April to October" for
+  "in March, not in April"). Also below a report, but not in its file.
 
 `parameters["remembered"]` of a turn has, as far as there is something to tell: `made`,
 the entries of its own message; `given`, the words in its prompt; `shown`, those below the

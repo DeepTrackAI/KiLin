@@ -198,6 +198,18 @@ class TestConcerning(unittest.TestCase):
             "Where are the poles?", "In the storage room [2]."),
             (self.POLES,))
 
+    def test_entry_that_the_answer_overlooks(self) -> None:
+        march = "The survey begins in March, not in April."
+        question = "From when to when does the survey run?"
+        answer = "The survey runs from April to October [1]."
+        self.assertEqual(
+            concerning((march, self.POLES), question, answer), (march,))
+        # It has to say something else, and one common word is not enough.
+        for other in ("The survey runs until April [1].",
+                      "The survey runs from May to October [1]."):
+            with self.subTest(other=other):
+                self.assertEqual(concerning((march,), question, other), ())
+
     def test_other_entries(self) -> None:
         self.assertEqual(self._shown(
             "What was found in 2023?",

@@ -63,7 +63,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 import re
 from typing import Final
@@ -138,6 +138,14 @@ _WISHES_IN_INSTRUCTIONS: Final[frozenset[str]] = frozenset((
 # entry's words. A question is about an entry that has this share of its own.
 _REPEATED: Final[float] = 0.7
 _ASKED: Final[float] = 0.6
+# An answer overlooks an entry if one of its sentences has this share of the
+# words, but another number or date.
+_OVERLOOKED: Final[float] = 0.5
+_DATES: Final[frozenset[str]] = statement_terms(
+    "january february march april may june july august september october "
+    "november december monday tuesday wednesday thursday friday saturday "
+    "sunday"
+)
 _SENTENCES: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])[\"'\u201d\u2019)\]*_]*\s+|\n+")
 # Words that tell how something is remembered or asked, not what.
@@ -541,9 +549,10 @@ def concerning(
     Returns
     -------
     tuple[str, ...]
-        What the user settled and the question asks about, or a sentence of
-        the answer repeats. Wishes about the answers are left out: they are
-        about every question.
+        What the user settled and the question asks about, or the answer
+        repeats or overlooks: "from April to October" for "in March, not in
+        April". Wishes about the answers are left out: they are about every
+        question.
 
     Notes
     -----
@@ -562,9 +571,41 @@ def concerning(
             continue
         if (len(terms & asked) >= _ASKED * max(len(asked), 1)
                 or any(_weight(terms & sentence) >= _REPEATED * _weight(terms)
-                       for sentence in said)):
+                       for sentence in said)
+                or terms & asked and any(
+                    _overlooks(sentence, terms, asked) for sentence in said)):
             found.append(entry)
     return tuple(found)
+
+
+def _overlooks(
+    sentence: Set[str], entry: Set[str], asked: Set[str],
+) -> bool:
+    """Tell whether a sentence says something else than an entry.
+
+    Parameters
+    ----------
+    sentence: Set[str]
+        Words and numbers of a sentence of an answer.
+    entry: Set[str]
+        Those of the entry.
+    asked: Set[str]
+        Those of the question.
+
+    Returns
+    -------
+    bool
+        True if the sentence has much of the entry, not only what was asked,
+        and each of them has a number or a date that the other one lacks.
+
+    """
+
+    here, there = ({term for term in terms
+                    if term[0].isdigit() or term in _DATES}
+                   for terms in (sentence, entry))
+    return (len(entry & sentence) >= max(2, _OVERLOOKED * len(entry))
+            and bool((entry & sentence) - asked)
+            and bool(here - there) and bool(there - here))
 
 
 def _weight(terms: Iterable[str]) -> int:
