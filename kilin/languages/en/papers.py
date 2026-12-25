@@ -3,6 +3,7 @@
 Key Features
 ------------
 - Headings of sections, and where the list of references begins and ends.
+- What a paper says about its methods, data, results and limitations.
 - Captions and page numbers between two halves of a sentence.
 - Names of organizations among the authors, and words that are no names.
 - Words that turn the meaning of a quote around.
@@ -27,10 +28,10 @@ from typing import Final
 
 __all__ = [
     "ADVERB_END", "AFTER_REFERENCES", "CAPTION", "CAPTION_AFTER_REFERENCES",
-    "CITED_THINGS", "CRITICAL_WORDS", "NAMED_HEADING", "NOT_NAMES", "OF",
-    "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS", "ORGANIZATION_WORDS",
-    "PAGE_NUMBER", "PLACEHOLDER_TITLE", "PLACES_IN_A_WORK",
-    "REFERENCES_HEADING", "THE", "UNDATED",
+    "CARD_QUERIES", "CITED_THINGS", "CRITICAL_WORDS", "NAMED_HEADING",
+    "NOT_NAMES", "OF", "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS",
+    "ORGANIZATION_WORDS", "PAGE_NUMBER", "PLACEHOLDER_TITLE",
+    "PLACES_IN_A_WORK", "REFERENCES_HEADING", "THE", "UNDATED",
 ]
 
 # Section names that stand alone on their line, optionally numbered.
@@ -158,3 +159,15 @@ CRITICAL_WORDS: Final[frozenset[str]] = frozenset((
 
 # Between the number of a page and how many there are: "12 of 25".
 OF: Final[str] = "of"
+
+# What the passages for a source card are found by: the methods, the data, the
+# results and the limitations of a paper.
+CARD_QUERIES: Final[tuple[str, ...]] = (
+    "methods method approach procedure analysis model algorithm pipeline "
+    "we used performed implemented",
+    "data dataset participants subjects samples cohort software code "
+    "available repository collected recruited",
+    "results findings show showed found demonstrate significant "
+    "performance improved",
+    "limitations limitation future work however caveat cannot restricted",
+)

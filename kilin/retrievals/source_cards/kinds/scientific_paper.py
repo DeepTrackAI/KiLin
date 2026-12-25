@@ -63,6 +63,7 @@ import re
 from typing import Final
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
 from kilin.model_settings import SourceCardGenerationSettings
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.retrievals.source_cards.generation import SourceCardGenerator
@@ -95,6 +96,8 @@ __all__ = [
     "parse_card",
 ]
 
+_WORDS: Final = DOCUMENTS.papers
+
 CARD_FIELDS: Final[tuple[str, ...]] = (
     "abstract", "aim", "methods", "data", "findings", "limitations",
 )
@@ -108,15 +111,6 @@ _FIELD_QUESTIONS: Final[dict[str, str]] = {
     "findings": "the main findings or results",
     "limitations": "the limitations or future work the authors state",
 }
-_FIELD_QUERIES: Final[tuple[str, ...]] = (
-    "methods method approach procedure analysis model algorithm pipeline "
-    "we used performed implemented",
-    "data dataset participants subjects samples cohort software code "
-    "available repository collected recruited",
-    "results findings show showed found demonstrate significant "
-    "performance improved",
-    "limitations limitation future work however caveat cannot restricted",
-)
 _METADATA_LIMITS: Final[dict[str, int]] = {
     "title": 700,
     "authors": 700,
@@ -319,7 +313,7 @@ def card_passages(
     positions = {
         chunk.identifier: number for number, chunk in enumerate(ordered)
     }
-    for query in _FIELD_QUERIES:
+    for query in _WORDS.CARD_QUERIES:
         ranked = lexical_search(lexical, query, count=len(ordered))
         wanted.extend(
             positions[item.chunk.identifier]
