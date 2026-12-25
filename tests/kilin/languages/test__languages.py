@@ -110,6 +110,7 @@ class TestDifferences(unittest.TestCase):
     ENGLISH = {
         "PLACE": "in {place}", "YES": re.compile(r"(?P<yes>yes)"),
         "COMMON": frozenset(("the",)), "NUMBERS": {"two": 2},
+        "TYPE_WORDS": {"notebook": (".ipynb",)},
         "TITLES": {"open": "Not answered in {place}"},
     }
 
@@ -118,6 +119,7 @@ class TestDifferences(unittest.TestCase):
             PLACE="{place}", YES=re.compile(r"(?P<yes>ja|jo)"),
             COMMON=frozenset(("den", "det")),
             NUMBERS={"tv\u00e5": 2, "tvenne": 2},
+            TYPE_WORDS={"anteckningsbok": (".ipynb",)},
             TITLES={"open": "Obesvarat i {place}"}, _PART="a")), [])
 
     def test_what_is_different(self) -> None:
@@ -126,7 +128,9 @@ class TestDifferences(unittest.TestCase):
             ("YES", re.compile("(ja)"), "YES has other groups."),
             ("YES", "ja", "YES is no Pattern."),
             ("COMMON", frozenset(), "COMMON is empty."),
-            ("NUMBERS", {"tv\u00e5": 3}, "NUMBERS has other numbers."),
+            ("NUMBERS", {"tv\u00e5": 3}, "NUMBERS has other values."),
+            ("TYPE_WORDS", {"bild": (".png",)},
+             "TYPE_WORDS has other values."),
             ("TITLES", {"\u00f6ppet": ""}, "TITLES has other keys."),
             ("TITLES", {"open": "Obesvarat"},
              "TITLES with the key 'open' has other places to fill in."),

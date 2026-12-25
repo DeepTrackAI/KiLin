@@ -151,6 +151,7 @@ from kilin.tools import (
     confirm_plan,
 )
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools._shared._rating import (
     SuitabilityRating,
     citation_suitability,
@@ -191,32 +192,8 @@ _ORDER: Final[dict[str, int]] = {
 _QUOTED: Final[re.Pattern[str]] = re.compile(
     r"[\"“«]([^\"”»]+)[\"”»]"
 )
-# A request for the paper that introduces a named software, method or
-# dataset: "which paper should I cite for BRAPH2?", "the reference for
-# TrackMate in my paper", "the article that introduced U-Net".
-_NAME_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:cite|citation|reference|source)s?\s+(?:for|of)\s+"
-    r"|\bcite\s+"
-    r"|\b(?:paper|article|publication|work|study)\s+(?:that\s+|which\s+)?"
-    r"(?:introduce[sd]?|present(?:s|ed)?|propose[sd]?)\s+)"
-    r"(?P<name>[^:\"“”«»?!]+?)"
-    r"(?:\s+(?:in|for)\s+(?:my|our|the|a|this)\s+\w+)?\s*[?!.]*\s*$",
-    re.IGNORECASE,
-)
 # Most words of a name ("the BRAPH 2 software").
 _NAME_WORDS: Final[int] = 4
-# Words a name may contain besides its own: what kind of thing it is.
-_NAME_KINDS: Final[frozenset[str]] = frozenset({
-    "software", "toolbox", "toolkit", "package", "library", "framework",
-    "tool", "method", "model", "algorithm", "dataset", "database",
-    "atlas", "pipeline", "platform", "program", "plugin", "plug-in",
-    "version", "network", "architecture",
-})
-# Words that point back at text rather than name something ("cite this").
-_NOT_NAMES: Final[frozenset[str]] = frozenset({
-    "this", "that", "these", "those", "it", "them", "my", "our", "its",
-    "i", "me",
-})
 # A word, for comparing the statement with texts.
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+")
 # A bracketed number, which the chat would read as a link to evidence.
@@ -483,18 +460,18 @@ def _router_name(reply: str, question: str) -> str:
     """
 
     name = reply.strip(" \t\n\"“”'`‘’.,;?!")
-    name = re.sub(r"^(?:the|a|an)\s+", "", name, flags=re.IGNORECASE)
+    name = _WORDS.ARTICLE.sub("", name)
     words = name.split()
     if not 1 <= len(words) <= _NAME_WORDS:
         return ""
-    if any(word.casefold() in _NOT_NAMES for word in words):
+    if any(word.casefold() in _WORDS.NOT_NAMES for word in words):
         return ""
     # "BRAPH 2" is in "cite braph2": spaces and punctuation are ignored.
     if "".join(_words(name)) not in "".join(_words(question)):
         return ""
     if not any(
         _looks_named(word) or "-" in word for word in words
-    ) and not _NAME_KINDS.intersection(_words(question)):
+    ) and not _WORDS.NAME_KINDS.intersection(_words(question)):
         return ""
     return name
 
@@ -526,19 +503,19 @@ def named_subject(question: str) -> str | None:
 
     """
 
-    match = _NAME_REQUEST.search(question.strip())
+    match = _WORDS.NAME_REQUEST.search(question.strip())
     if match is None:
         return None
     name = match["name"].strip().strip("'`‘’").strip()
-    name = re.sub(r"^(?:the|a|an)\s+", "", name, flags=re.IGNORECASE)
+    name = _WORDS.ARTICLE.sub("", name)
     words = name.split()
     if not 1 <= len(words) <= _NAME_WORDS:
         return None
-    if any(word.casefold() in _NOT_NAMES for word in words):
+    if any(word.casefold() in _WORDS.NOT_NAMES for word in words):
         return None
     named = [_looks_named(word) for word in words]
     if not any(named) or not all(
-        is_name or word.casefold() in _NAME_KINDS
+        is_name or word.casefold() in _WORDS.NAME_KINDS
         for word, is_name in zip(words, named)
     ):
         return None

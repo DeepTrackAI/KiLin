@@ -68,9 +68,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Final
 
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -86,64 +86,6 @@ __all__ = [
     "parse_settings",
     "run",
 ]
-
-# Words that name file types, mapped to suffixes.
-_TYPE_WORDS: Final[dict[str, tuple[str, ...]]] = {
-    "pdf": (".pdf",),
-    "pdfs": (".pdf",),
-    "markdown": (".md",),
-    "readme": (".md",),
-    "readmes": (".md",),
-    "txt": (".txt",),
-    "doc": (".doc",),
-    "docx": (".docx",),
-    "latex": (".tex",),
-    "tex": (".tex",),
-    "bib": (".bib",),
-    "bibtex": (".bib",),
-    "bbl": (".bbl",),
-    "bibliographies": (".bib", ".bbl"),
-    "notebook": (".ipynb",),
-    "notebooks": (".ipynb",),
-    "python": (".py",),
-    "matlab": (".m",),
-    "script": (".py", ".m", ".js", ".r"),
-    "scripts": (".py", ".m", ".js", ".r"),
-    "javascript": (".js",),
-    "js": (".js",),
-    "json": (".json",),
-    "html": (".html",),
-    "webpage": (".html",),
-    "webpages": (".html",),
-}
-# How the answer names each suffix.
-_TYPE_NAMES: Final[dict[str, str]] = {
-    ".pdf": "PDF",
-    ".md": "Markdown",
-    ".txt": "text",
-    ".doc": "Word",
-    ".docx": "Word",
-    ".tex": "LaTeX",
-    ".bib": "BibTeX",
-    ".bbl": "LaTeX bibliography",
-    ".ipynb": "notebook",
-    ".py": "Python",
-    ".m": "MATLAB",
-    ".js": "JavaScript",
-    ".json": "JSON",
-    ".html": "HTML",
-    ".r": "R",
-}
-# Questions about files that could not be read list only those files.
-_UNREADABLE_WORDS: Final[re.Pattern[str]] = re.compile(
-    r"\b(no (searchable )?text|not (been )?indexed|unindexed|failed|"
-    r"could ?n[o']t be read|unreadable|missing text|empty)\b",
-    flags=re.I,
-)
-# Questions with these words get a file list even when not narrowed.
-_LIST_WORDS: Final[re.Pattern[str]] = re.compile(
-    r"\b(list|which|what files|show|name|names|enumerate)\b", flags=re.I
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,20 +159,17 @@ def file_types_in(question: str) -> tuple[str, ...]:
     found: list[str] = []
     text = question.casefold()
 
-    # "text" alone is too common ("searchable text"); "text files" counts.
-    if re.search(r"\btext files?\b", text):
+    if _WORDS.TEXT_FILES.search(text):
         found.append(".txt")
-    # "word" alone is too common ("the word MRI"); "Word files" counts.
-    if re.search(r"\bword (?:files?|documents?|docs?)\b", text):
+    if _WORDS.WORD_FILES.search(text):
         found.extend((".doc", ".docx"))
-    # "r" alone is too common; "R files" and "R scripts" count.
-    if re.search(r"\br (?:files?|scripts?|code)\b", text):
+    if _WORDS.R_FILES.search(text):
         found.append(".r")
 
     for word in re.findall(r"\.?[a-z]+", text):
-        if word.startswith(".") and word in _TYPE_NAMES:
+        if word.startswith(".") and word in _WORDS.TYPE_NAMES:
             found.append(word)
-        for suffix in _TYPE_WORDS.get(word.lstrip("."), ()):
+        for suffix in _WORDS.TYPE_WORDS.get(word.lstrip("."), ()):
             found.append(suffix)
 
     return tuple(dict.fromkeys(found))
@@ -269,7 +208,8 @@ def run(
 
     types = file_types_in(request.question)
     named_folders = _named_folders(request.question, _folders(files))
-    unreadable_question = bool(_UNREADABLE_WORDS.search(request.question))
+    unreadable_question = bool(
+        _WORDS.UNREADABLE_WORDS.search(request.question))
     if unreadable_question:
         # The "No searchable text" section already lists them.
         selected = unsearchable
@@ -296,7 +236,7 @@ def run(
 
     narrowed = bool(types or named_folders)
     if not unreadable_question and (
-        narrowed or _LIST_WORDS.search(request.question)
+        narrowed or _WORDS.LIST_WORDS.search(request.question)
     ):
         names = short_names(files)
         title = _selection_title(types, named_folders)
@@ -512,7 +452,7 @@ def _type_name(suffix: str) -> str:
 
     """
 
-    return _TYPE_NAMES.get(suffix, suffix or "no extension")
+    return _WORDS.TYPE_NAMES.get(suffix, suffix or "no extension")
 
 
 def _size(size: int | None) -> str:

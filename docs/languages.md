@@ -50,7 +50,9 @@ The steps for Swedish, `sv`:
 2. Translate each constant. The names stay as they are. A name with an underscore
    is a part of the patterns below it; another language can have other parts.
    Named groups such as `(?P<topic>…)`, places to fill in such as `{place}` and
-   the keys of tables stay as well, because the code uses them.
+   the keys of tables stay as well, because the code uses them. In a table of
+   numbers and in one with `WORDS` at the end of its name, the keys are words and
+   the values stay.
 3. Add the language to `_LANGUAGES` in `kilin/languages/__init__.py` and in the
    `languages/__init__.py` of the tools.
 4. Run `python -m pytest tests/kilin/languages`. It lists every name that is

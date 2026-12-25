@@ -232,6 +232,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/assistant_guide/__init__.py`](../kilin/tools/assistant_guide/__init__.py) | Expose the registered ``assistant_guide`` tool. | [Per-tool README](../kilin/tools/assistant_guide/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/assistant_guide/_configuration.py`](../kilin/tools/assistant_guide/_configuration.py) | Validate the defaults owned by the assistant_guide tool. | [Per-tool README](../kilin/tools/assistant_guide/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/assistant_guide/tool.py`](../kilin/tools/assistant_guide/tool.py) | Answer "What can you do for me?" with examples about the project. | [Per-tool README](../kilin/tools/assistant_guide/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/assistant_guide/languages/__init__.py`](../kilin/tools/assistant_guide/languages/__init__.py) | Give the guide its words in the chosen language. | [Per-tool README](../kilin/tools/assistant_guide/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/assistant_guide/languages/en.py`](../kilin/tools/assistant_guide/languages/en.py) | Tell in English what KíLín can do, and how to add files. | [Per-tool README](../kilin/tools/assistant_guide/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/batch_classify/__init__.py`](../kilin/tools/batch_classify/__init__.py) | Expose the registered ``batch_classify`` tool. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/batch_classify/_configuration.py`](../kilin/tools/batch_classify/_configuration.py) | Validate the defaults owned by the batch_classify tool. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/batch_classify/tool.py`](../kilin/tools/batch_classify/tool.py) | Tool ``batch_classify``: label every exact mention, in batches. | [Per-tool README](../kilin/tools/batch_classify/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -247,11 +249,15 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/find_passages/__init__.py`](../kilin/tools/find_passages/__init__.py) | Expose the registered ``find_passages`` tool. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_passages/_configuration.py`](../kilin/tools/find_passages/_configuration.py) | Validate the defaults owned by the find_passages tool. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_passages/tool.py`](../kilin/tools/find_passages/tool.py) | List every sentence, or every file, about a topic, judged by meaning. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/find_passages/languages/__init__.py`](../kilin/tools/find_passages/languages/__init__.py) | Give the search for passages its words in the chosen language. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/find_passages/languages/en.py`](../kilin/tools/find_passages/languages/en.py) | Recognize in English that a message asks for passages. | [Per-tool README](../kilin/tools/find_passages/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/generate_paper_summary/__init__.py`](../kilin/tools/generate_paper_summary/__init__.py) | Produce a validated paper summary using project-owned templates. | [Per-tool README](../kilin/tools/generate_paper_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/generate_paper_summary/_configuration.py`](../kilin/tools/generate_paper_summary/_configuration.py) | Validate the paper-summary tool's packaged configuration defaults. | [Per-tool README](../kilin/tools/generate_paper_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/generate_paper_summary/_report_format.py`](../kilin/tools/generate_paper_summary/_report_format.py) | Format report Markdown into safe HTML for print rendering. | [Per-tool README](../kilin/tools/generate_paper_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/generate_paper_summary/_report_template.py`](../kilin/tools/generate_paper_summary/_report_template.py) | Read report templates and check reports with this tool's limits. | [Per-tool README](../kilin/tools/generate_paper_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/generate_paper_summary/tool.py`](../kilin/tools/generate_paper_summary/tool.py) | Tool ``generate_paper_summary``: turn one paper into a templated report. | [Per-tool README](../kilin/tools/generate_paper_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/generate_paper_summary/languages/__init__.py`](../kilin/tools/generate_paper_summary/languages/__init__.py) | Give the summary of a paper its words in the chosen language. | [Per-tool README](../kilin/tools/generate_paper_summary/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/generate_paper_summary/languages/en.py`](../kilin/tools/generate_paper_summary/languages/en.py) | Recognize in English which paper and which report a message means. | [Per-tool README](../kilin/tools/generate_paper_summary/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/paper_overview/__init__.py`](../kilin/tools/paper_overview/__init__.py) | Expose the registered ``paper_overview`` tool. | [Per-tool README](../kilin/tools/paper_overview/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/paper_overview/_configuration.py`](../kilin/tools/paper_overview/_configuration.py) | Validate the defaults owned by the paper_overview tool. | [Per-tool README](../kilin/tools/paper_overview/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/paper_overview/tool.py`](../kilin/tools/paper_overview/tool.py) | Summarize one paper, chosen first, from its own passages. | [Per-tool README](../kilin/tools/paper_overview/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -272,6 +278,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/project_inventory/__init__.py`](../kilin/tools/project_inventory/__init__.py) | Expose the registered ``project_inventory`` tool. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_inventory/_configuration.py`](../kilin/tools/project_inventory/_configuration.py) | Validate the defaults owned by the project_inventory tool. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_inventory/tool.py`](../kilin/tools/project_inventory/tool.py) | Tool ``project_inventory``: exact facts about the project's files. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/project_inventory/languages/__init__.py`](../kilin/tools/project_inventory/languages/__init__.py) | Give the inventory its words in the chosen language. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/project_inventory/languages/en.py`](../kilin/tools/project_inventory/languages/en.py) | Name types of files in English. | [Per-tool README](../kilin/tools/project_inventory/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/scan_and_list/__init__.py`](../kilin/tools/scan_and_list/__init__.py) | Expose the registered ``scan_and_list`` tool. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/scan_and_list/_configuration.py`](../kilin/tools/scan_and_list/_configuration.py) | Validate the defaults owned by the scan_and_list tool. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/scan_and_list/tool.py`](../kilin/tools/scan_and_list/tool.py) | Tool ``scan_and_list``: every exact mention, without model analysis. | [Per-tool README](../kilin/tools/scan_and_list/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -281,6 +289,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/suggest_reference/__init__.py`](../kilin/tools/suggest_reference/__init__.py) | Expose the registered ``suggest_reference`` tool. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/suggest_reference/_configuration.py`](../kilin/tools/suggest_reference/_configuration.py) | Validate the defaults owned by the suggest_reference tool. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/suggest_reference/tool.py`](../kilin/tools/suggest_reference/tool.py) | Tool ``suggest_reference``: find papers in the project to cite. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/suggest_reference/languages/__init__.py`](../kilin/tools/suggest_reference/languages/__init__.py) | Give the search for a reference its words in the chosen language. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/tools/suggest_reference/languages/en.py`](../kilin/tools/suggest_reference/languages/en.py) | Recognize in English that a message asks for the paper of a thing. | [Per-tool README](../kilin/tools/suggest_reference/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/writing_check/__init__.py`](../kilin/tools/writing_check/__init__.py) | Expose the registered ``writing_check`` tool. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/_checks.py`](../kilin/tools/writing_check/_checks.py) | Check a document's consistency and style in code, and build its glossary. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/_configuration.py`](../kilin/tools/writing_check/_configuration.py) | Validate the defaults owned by the writing_check tool. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -354,7 +364,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 15 |
 | Languages | 16 |
 | Model management | 21 |
-| Per-tool README | 60 |
+| Per-tool README | 70 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
 | Project-type schema | 1 |
@@ -368,7 +378,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 319.**
+**Total production Python modules: 329.**
 
 ## Non-Python resources and UI assets
 

@@ -67,7 +67,7 @@ def differences(reference: ModuleType, language: ModuleType) -> list[str]:
                 value, there[name])]
         else:
             found += [f"{name} {text}" for text in _compared(
-                value, there[name])]
+                value, there[name], words=name.endswith("_WORDS"))]
     return found
 
 
@@ -90,7 +90,9 @@ def _public(module: ModuleType) -> dict[str, object]:
     return {name: getattr(module, name) for name in module.__all__}
 
 
-def _compared(value: object, other: object) -> Iterator[str]:
+def _compared(
+    value: object, other: object, *, words: bool = False,
+) -> Iterator[str]:
     """Compare the form of two constants.
 
     Parameters
@@ -99,6 +101,8 @@ def _compared(value: object, other: object) -> Iterator[str]:
         What English has.
     other: object
         What the other language has.
+    words: bool, optional
+        Whether the keys of a table are words. Defaults to False.
 
     Yields
     ------
@@ -119,11 +123,12 @@ def _compared(value: object, other: object) -> Iterator[str]:
         if _places(value) != _places(other):
             yield "has other places to fill in."
     elif isinstance(value, Mapping):
-        yield from _compared_tables(value, other)
+        yield from _compared_tables(value, other, words)
 
 
 def _compared_tables(
     value: Mapping[object, object], other: Mapping[object, object],
+    words: bool,
 ) -> Iterator[str]:
     """Compare two tables.
 
@@ -133,19 +138,21 @@ def _compared_tables(
         What English has.
     other: Mapping[object, object]
         What the other language has.
+    words: bool
+        Whether the keys are words, as in a table with ``WORDS`` at the end
+        of its name. So are those of a table of numbers: ``{"two": 2}``.
 
     Yields
     ------
     str
-        What is different, as the end of a sentence. In a table of numbers,
-        such as ``{"two": 2}``, the keys are words and the numbers have to be
-        the same. In other tables the code knows the keys.
+        What is different, as the end of a sentence. If the keys are words,
+        what they mean has to be the same, otherwise the keys.
 
     """
 
-    if all(isinstance(number, int) for number in value.values()):
+    if words or all(isinstance(item, int) for item in value.values()):
         if set(value.values()) != set(other.values()):
-            yield "has other numbers."
+            yield "has other values."
     elif set(value) != set(other):
         yield "has other keys."
     else:

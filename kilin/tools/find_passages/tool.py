@@ -119,6 +119,7 @@ from kilin.tools._shared.search_sources import (
     resolved_search_sources, unindexed_sources,
 )
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools._shared.model_results import selected_numbers
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from kilin.tools import (
@@ -163,15 +164,6 @@ __all__ = [
 # A passage that starts with a lowercase letter starts inside a sentence.
 
 # Shorter pieces, such as headings and labels, are not sentences.
-# Words that ask for passages rather than name the topic; they are removed
-# from the question when the router gives no usable topic.
-_REQUEST_WORDS: Final[re.Pattern[str]] = re.compile(
-    r"^.*?\b(?:sentences?|passages?|parts?|paragraphs?|places?)\b"
-    r"(?:\s+(?:that|which|where))?(?:\s+(?:are|is))?"
-    r"(?:\s+(?:talking|talk|talks|discussing|discuss|discusses|about|on|"
-    r"mentioning|mention|describing|describe))*\s*",
-    flags=re.I,
-)
 # Longest replies: the router's line of JSON and a batch's numbers.
 _TOPIC_REPLY_TOKENS: Final[int] = _config.TOPIC_REPLY_TOKENS
 # Estimated tokens that a sentence's number and line break add to a batch.
@@ -272,10 +264,6 @@ def parse_settings(data: dict, where: str) -> PassageSettings:
             where, data, "large_batches", defaults.large_batches, 0, 100
         ),
     )
-
-
-
-
 
 
 def topic_prompt(question: str) -> tuple[str, str]:
@@ -619,7 +607,7 @@ def _topic(
 
     words = set(re.findall(r"\w+", question.casefold()))
     if not topic or not set(re.findall(r"\w+", topic.casefold())) & words:
-        topic = _REQUEST_WORDS.sub("", question).strip(" ?.!")
+        topic = _WORDS.REQUEST_WORDS.sub("", question).strip(" ?.!")
     return topic, document, by_file
 
 

@@ -171,7 +171,7 @@ import re
 from time import perf_counter
 from typing import Final
 
-from kilin.languages import MESSAGES
+from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
@@ -299,6 +299,7 @@ from ._report_template import (
     load_template,
     section_problem,
 )
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "source_policies",
@@ -322,18 +323,11 @@ __all__ = [
 ]
 
 _REPORTS: Final = MESSAGES.reports
+_COMMON: Final = DOCUMENTS.common_words
 
 # One or more passage citations, with separators: " [1], [3]", "[2][24]".
 # They are removed from the saved file, where passage numbers mean nothing.
 _CITATION = re.compile(r"(?:\s*,?\s*\[\d+(?:\s*[,–-]\s*\d+)*\])+")
-# Words that point at the user's own paper in outputs/. "This paper" is
-# not among them: it usually means the paper the conversation is about.
-_OWN_PAPER = re.compile(
-    r"\b(outputs?|my (paper|manuscript|pdf|draft|article))\b",
-    flags=re.I,
-)
-# "This PDF" can identify a sole PDF in an outputs-only workspace.
-_THIS_PDF = re.compile(r"\bthis pdf\b", flags=re.I)
 # An explicitly mentioned filename must prevent a loose "my paper" fallback.
 _FILE_REFERENCE = re.compile(
     r"(?<![\w./-])[\w./-]+\.[a-z][a-z0-9_-]+"
@@ -344,13 +338,6 @@ _FILE_REFERENCE = re.compile(
 _SUFFIXES: Final[tuple[str, ...]] = (".pdf", ".doc", ".docx", ".md", ".txt")
 # Template setting: a plain file name, so it cannot point outside templates/.
 _TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
-# Words asking to write a report, before a template's name ("write a
-# journal club of smith20"); or words after it ("journal club for ...").
-_WRITE_WORDS: Final[str] = (
-    r"\b(?:write|prepare|make|generate|create|produce|draft|fill(?:\s+in)?|"
-    r"do|give\s+me|turn)\b[^\n]{0,60}?"
-)
-_FOR_WORDS: Final[str] = r"\s+(?:of|for|on|from|about)\b"
 # Templates described to the router, and characters of each description.
 _ROUTED_TEMPLATES: Final[int] = 30
 _ROUTED_DESCRIPTION: Final[int] = 120
@@ -730,14 +717,14 @@ def _choose_paper(
     if (
         policy.target_roles is None
         and not has_file_name
-        and _OWN_PAPER.search(request.question)
+        and _WORDS.OWN_PAPER.search(request.question)
         and not named_paths(request.question, sources, authors=True)
     ):
         if len(outputs) == 1:
             return from_outputs(outputs[0], "the only outputs file")
 
     if (policy.target_roles is None and not sources and not has_file_name
-            and _THIS_PDF.search(text)):
+            and _WORDS.THIS_PDF.search(text)):
         pdfs = [path for path in outputs if path.suffix.lower() == ".pdf"]
         if len(pdfs) == 1:
             return from_outputs(pdfs[0], "the only outputs PDF")
@@ -997,7 +984,7 @@ def routing(
     return report_routing(
         _templates(templates_folder(root, TOOL_GENERATE_PAPER_SUMMARY)),
         claimed,
-        write_words=_WRITE_WORDS, for_words=_FOR_WORDS,
+        write_words=_WORDS.WRITE_WORDS, for_words=_WORDS.FOR_WORDS,
         description_prefix="Report templates in this project",
         description_limit=_ROUTED_DESCRIPTION,
         template_limit=_ROUTED_TEMPLATES, strip_punctuation=True,
@@ -1074,8 +1061,10 @@ def paper_citation(
     first = paper_beginning(passages)
     authors = [
         name.strip()
-        for name in re.split(r";|,| and ", str(raw_author or ""))
-        if name.strip() and not name.strip().lower().startswith("for ")
+        for name in re.split(
+            rf";|,| {_COMMON.AND} ", str(raw_author or ""))
+        if name.strip() and not name.strip().lower().startswith(
+            _WORDS.FOR_SOMEBODY)
     ]
 
     parts: list[str] = []
@@ -1096,11 +1085,7 @@ def paper_citation(
     parts.append(f"{title}.")
 
     doi = re.search(r"https?://doi\.org/\S+[0-9A-Za-z]", first)
-    year = re.search(
-        r"(?:Published|Accepted)[^\n]{0,30}?\b((?:19|20)\d\d)\b"
-        r"|\(((?:19|20)\d\d)\)",
-        first,
-    )
+    year = _WORDS.PUBLISHED.search(first)
     tail: list[str] = []
     if doi:
         tail.append(doi.group(0))

@@ -64,8 +64,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from random import Random
-import re
-from typing import Final
 
 from kilin.tools import (
     ToolContext,
@@ -75,75 +73,13 @@ from kilin.tools import (
     reject_unknown,
 )
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "GuideSettings",
     "parse_settings",
     "run",
 ]
-
-# With sources: the examples, then how to add more files.
-_WITH_SOURCES: Final[str] = (
-    "Here is what I can do with the files in this project, with one "
-    "example for each kind of request. Copy an example into the question "
-    "box and send it to try it:"
-)
-_CLOSING: Final[str] = (
-    "You can also ask your own question in your own words; I pick the "
-    "right kind of request for it."
-)
-# What else is worth to know, whatever the project type.
-_REMEMBERS: Final[str] = (
-    "I also remember what you tell me: write \u201cFrom now on, answer in "
-    "short sentences.\u201d or \u201cWe decided to use the 532 nm "
-    "laser.\u201d, or click **Remember this** below a message or an answer. "
-    "It then holds in this chat, or in the whole project if you choose so."
-)
-_MORE_SOURCES: Final[str] = "To add more files:"
-# How to add and remove files; ends every answer.
-_FILE_STEPS: Final[tuple[str, ...]] = (
-    "1. Drag files or folders onto **sources** in the Workspace panel on "
-    "the right.",
-    "2. Or click **+** in the message box, choose **Attach file** or "
-    "**Attach folder**, and send your question.",
-    "",
-    "To remove a file, right-click it under **sources** and choose "
-    "**Delete**.",
-)
-# Without sources: the steps, then the project type's fixed suggestions.
-_NO_SOURCES: Final[str] = (
-    "This project has no sources yet, so I cannot answer from your files. "
-    "To add them:"
-)
-# Sources can exist even when no question template can be filled.
-_NO_EXAMPLES: Final[str] = (
-    "This project has sources, but no source-specific example questions "
-    "are available yet. You can still ask about the indexed files."
-)
-_WITHOUT_SOURCES: Final[str] = "Here are the kinds of things you can ask:"
-# A question about files, such as "How do I add my papers?": what sources
-# are and the steps only.
-_NO_SOURCES_YET: Final[str] = "This project has no sources yet."
-_ABOUT_SOURCES: Final[str] = (
-    "Sources are the files I read and answer from. When you add them, I "
-    "copy them into this project and index them so I can search them; "
-    "your original files are not changed. To add files:"
-)
-_NOW_ASK: Final[str] = (
-    'Once they are indexed, ask "What can you do for me?" to see example '
-    "questions about your own files."
-)
-# A question about files rather than about KíLín in general: it names an
-# action on files or the files themselves, such as "how to drag files".
-_FILE_ACTION: Final[re.Pattern[str]] = re.compile(
-    r"\b(add|adding|upload|uploading|import|attach|drag|drop|remove|delete"
-    r"|put|place)\b",
-    re.IGNORECASE,
-)
-_FILE_WORD: Final[re.Pattern[str]] = re.compile(
-    r"\b(files?|folders?|papers?|pdfs?|documents?|sources?)\b",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,22 +160,23 @@ def run(
     examples = _one_per_intent(suggestions, context.rng)
     examples = examples[: settings.max_listed]
     if examples:
-        lines = [_WITH_SOURCES, ""]
+        lines = [_WORDS.WITH_SOURCES, ""]
         lines += [
             f"- **{_label(intent)}**: {question}"
             for intent, question in examples
         ]
-        lines += ["", _CLOSING, "", _REMEMBERS, "", _MORE_SOURCES, "",
-                  *_FILE_STEPS]
+        lines += ["", _WORDS.CLOSING, "", _WORDS.REMEMBERS, "",
+                  _WORDS.MORE_SOURCES, "",
+                  *_WORDS.FILE_STEPS]
     else:
         lines = [
-            _NO_EXAMPLES if has_sources else _NO_SOURCES,
+            _WORDS.NO_EXAMPLES if has_sources else _WORDS.NO_SOURCES,
             "",
-            *_FILE_STEPS,
+            *_WORDS.FILE_STEPS,
         ]
         fixed = _other_requests(context.fixed_suggestions, request.question)
         if fixed:
-            lines += ["", _WITHOUT_SOURCES, ""]
+            lines += ["", _WORDS.WITHOUT_SOURCES, ""]
             lines += [f"- {text}" for text in fixed[: settings.max_listed]]
 
     summary: dict[str, object] = {
@@ -274,7 +211,8 @@ def _about_files(question: str) -> bool:
 
     """
 
-    return bool(_FILE_ACTION.search(question) or _FILE_WORD.search(question))
+    return bool(_WORDS.FILE_ACTION.search(question)
+                or _WORDS.FILE_WORD.search(question))
 
 
 def _file_steps(context: ToolContext) -> ToolResult:
@@ -294,8 +232,8 @@ def _file_steps(context: ToolContext) -> ToolResult:
     """
 
     has_sources = _has_sources(context)
-    lines = [] if has_sources else [_NO_SOURCES_YET, ""]
-    lines += [_ABOUT_SOURCES, "", *_FILE_STEPS, "", _NOW_ASK]
+    lines = [] if has_sources else [_WORDS.NO_SOURCES_YET, ""]
+    lines += [_WORDS.ABOUT_SOURCES, "", *_WORDS.FILE_STEPS, "", _WORDS.NOW_ASK]
     summary: dict[str, object] = {
         "name": "assistant_guide",
         "examples": 0,
