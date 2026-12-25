@@ -257,6 +257,22 @@ def _ensure_runtime() -> Path:
     return root
 
 
+def _end_runtime() -> None:
+    """Release the lease of this process, which is about to end.
+
+    Only for whoever removes the plugin directory at exit: Windows removes no
+    file that is open. Everybody else leaves the lease to the end of the
+    process, because code can still be read from the directory.
+
+    """
+
+    global _LEASE_FD
+    with _MUTEX:
+        if _LEASE_FD is not None:
+            os.close(_LEASE_FD)
+            _LEASE_FD = None
+
+
 def _before_fork() -> None:
     """Avoid inheriting a gate or lease halfway through acquisition."""
 

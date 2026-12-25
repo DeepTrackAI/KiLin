@@ -36,6 +36,7 @@ Examples
 
 from __future__ import annotations
 
+import atexit
 from collections.abc import Iterable
 import os
 from pathlib import Path
@@ -45,6 +46,7 @@ import sys
 from tempfile import TemporaryDirectory
 from typing import Final
 
+from kilin.plugins._lifecycle import _end_runtime
 from kilin.plugins._paths import _runtime_directory
 
 from .source_identity import git_source, kilin_source
@@ -120,6 +122,7 @@ def configure_environment(
     _folder = TemporaryDirectory(
         prefix="kilin-system-tests-", ignore_cleanup_errors=True,
     )
+    atexit.register(_remove_folder)
     private = Path(_folder.name).resolve()
     variables = {
         "KILIN_PREFERENCES_FILE": str(private / "preferences.json"),
@@ -132,6 +135,21 @@ def configure_environment(
     _configured = workspaces, plugins, variables
     # From here on, a change of the code on disk is noticed.
     kilin_source()
+
+
+def _remove_folder() -> None:
+    """Remove the private folder at the end of the process.
+
+    Notes
+    -----
+    The folder would go by itself, but not on Windows: this process still has
+    a file open there, which tells others that it uses the plugins.
+
+    """
+
+    _end_runtime()
+    if _folder is not None:
+        _folder.cleanup()
 
 
 def _install(plugins: tuple[Path, ...], environment: dict[str, str]) -> None:
