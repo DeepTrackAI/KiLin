@@ -236,7 +236,6 @@ from kilin.chat_answers import ChatAnswer, answer_from_chats
 from kilin.chunking import Chunk, chunk_source_units
 from kilin._citation_matching import (
     add_missing_citations, citation_start, remove_passage_list,
-    remove_settled_citations,
 )
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
@@ -259,6 +258,7 @@ from kilin.conversation_ownership import (
     conversation_write_ownership,
 )
 from kilin._seeds import MAX_SEED, new_seed, turn_seed
+from kilin._settled_citations import remove_settled_citations
 from kilin.project import QAProject, open_project
 from kilin.project_behavior import (
     PROJECT_BEHAVIOR_FILE,

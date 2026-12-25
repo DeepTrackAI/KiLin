@@ -1219,7 +1219,7 @@ rules in code help, without a model:
 
 - **Citations:** a citation behind a statement that comes from an entry is removed if the
   cited passage does not say it (`remove_settled_citations()` in
-  `kilin/_citation_matching.py`). Numbers and what they count decide, otherwise the words
+  `kilin/_settled_citations.py`). Numbers and what they count decide, otherwise the words
   that only the entry has. None is [added](#missing-citations) to such a statement either.
 - **Below the answer,** the app shows the entries that the question is about or that the
   answer repeats, word for word (`concerning()`). Also below a report, but not in its file.
