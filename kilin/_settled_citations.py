@@ -50,9 +50,11 @@ from kilin._citation_matching import (
     _Passage, _SENTENCE_END, statement_terms,
 )
 from kilin._citation_text import _citation_spans
-from kilin.tools._shared.report_numbers import _WORD
+from kilin.languages import MESSAGES
 
 __all__ = ["remove_settled_citations"]
+
+_NUMBERS: Final = MESSAGES.number_words
 
 # Words of the user that tell how something is remembered, not what, in the
 # form of ``statement_terms``.
@@ -128,7 +130,7 @@ _MARKS: Final[re.Pattern[str]] = re.compile(r"[*_]+$")
 _ENDS_SENTENCE: Final[re.Pattern[str]] = re.compile(
     r"[.;:!?](?!\d)|\n{2,}")
 _WORDS: Final[re.Pattern[str]] = re.compile(
-    rf"{_WORD.pattern}|[^\W_]+(?:[.,]\d+)*", re.I)
+    rf"{_NUMBERS.WORD.pattern}|[^\W_]+(?:[.,]\d+)*", re.I)
 
 # "5" and "night" for "five clear nights": a number, and a word near it.
 _Pairs = frozenset[tuple[str, str]]

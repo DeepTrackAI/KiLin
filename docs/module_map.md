@@ -80,6 +80,11 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/gui/preferences.py`](../kilin/gui/preferences.py) | Validate GUI defaults and persist user-owned preference overrides. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/window.py`](../kilin/gui/window.py) | Host KíLín's local web interface in a Qt desktop window. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/huggingface.py`](../kilin/huggingface.py) | Inspect and reuse Hugging Face's model cache. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/languages/__init__.py`](../kilin/languages/__init__.py) | Give KíLín the words of a language. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/completeness.py`](../kilin/languages/completeness.py) | Compare a language with English, the reference. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/__init__.py`](../kilin/languages/en/__init__.py) | Hold the English words of KíLín, the reference for other languages. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/common_words.py`](../kilin/languages/en/common_words.py) | Common words, abbreviations and endings of English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/number_words.py`](../kilin/languages/en/number_words.py) | Numbers and dates that are written as words in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/llm/__init__.py`](../kilin/llm/__init__.py) | Expose independent local LLM generation and metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
@@ -336,6 +341,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 4 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
+| Languages | 5 |
 | Model management | 21 |
 | Per-tool README | 60 |
 | Plugin API | 9 |
@@ -351,7 +357,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 303.**
+**Total production Python modules: 308.**
 
 ## Non-Python resources and UI assets
 

@@ -43,6 +43,7 @@ responsibility, not authority over the source implementation.
 | [Answering pipeline](answering_pipeline.md) | Routing/history, answer production, completion/recovery, partial results and turn commitment. |
 | [Model management](model_management.md) | Standalone LLMs, parameter inspection, backend loading, borrowed conversation sessions and model-specific limitations. |
 | [Configuration](configuration.md) | Setting ownership, precedence, canonical identifiers and project overrides. |
+| [Languages](languages.md) | Where the words are by which KíLín recognizes messages and documents, and how to add a language. |
 | [Packaged defaults](package_defaults.md) | Validated core JSON keys, values, bounds and effects; not per-tool defaults. |
 | [Plugin API](PLUGIN_API.md) | Versioned tool-authoring contract, supported imports, and registry initialization. |
 | [Project-type JSON schema](PROJECT_TYPE_SCHEMA.md) | Required and optional fields, versioning, intent and tool binding, validation. |

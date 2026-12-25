@@ -73,6 +73,7 @@ from kilin._citation_text import remove_history_citations
 from kilin.conversation_memory.remembered import (
     RememberedEntry, RememberedLimitError,
 )
+from kilin.languages import MESSAGES
 from kilin.project_type import (
     HISTORY_POLICY_NONE, HISTORY_POLICY_RELEVANT, RETRIEVAL_MODE_NONE,
     RETRIEVAL_STRATEGY_HYBRID, Intent,
@@ -89,6 +90,8 @@ __all__ = [
     "REMEMBERING", "Confirmation", "ListedEntry", "PromptList", "concerning",
     "forgotten_turns", "in_words", "not_remembered",
 ]
+
+_NUMBERS: Final = MESSAGES.number_words
 
 # No project type has this intent, so the router never chooses it. The
 # conversation memory does not keep the turn: the entry is what counts, and
@@ -148,11 +151,7 @@ _ASKED: Final[float] = 0.6
 # An answer overlooks an entry if one of its sentences has this share of the
 # words, but another number or date.
 _OVERLOOKED: Final[float] = 0.5
-_DATES: Final[frozenset[str]] = statement_terms(
-    "january february march april may june july august september october "
-    "november december monday tuesday wednesday thursday friday saturday "
-    "sunday"
-)
+_DATES: Final[frozenset[str]] = statement_terms(_NUMBERS.DATES)
 _SENTENCES: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])[\"'\u201d\u2019)\]*_]*\s+|\n+")
 # Words that tell how something is remembered or asked, not what.

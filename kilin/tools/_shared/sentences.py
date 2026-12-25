@@ -35,18 +35,13 @@ import re
 from typing import Final
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
 
-# Abbreviations that end with a period but not a sentence ("see Ref. 50",
-# "in Fig. 3", "Eq. 2", "Smith et al. (2020)", "p. 4"): no split after
-# them.
-_ABBREVIATIONS: Final[tuple[str, ...]] = (
-    "Ref", "ref", "Refs", "refs", "Fig", "fig", "Figs", "figs", "Eq", "eq",
-    "Eqs", "eqs", "Sec", "Secs", "No", "Nos", "Tab", "Vol", "ca", "cf",
-    "vs", "approx", "al", "p", "pp", r"e\.g", r"i\.e",
-)
+_COMMON: Final = DOCUMENTS.common_words
+
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])"
-    + "".join(rf"(?<!\b{word}\.)" for word in _ABBREVIATIONS)
+    + "".join(rf"(?<!\b{word}\.)" for word in _COMMON.ABBREVIATIONS)
     + r"\s+(?=[A-Z0-9\"'(\[])|\n\s*\n"
 )
 _FRAGMENT: Final[re.Pattern[str]] = re.compile(r"^\s*[a-z]")

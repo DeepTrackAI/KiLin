@@ -64,6 +64,7 @@ from dataclasses import dataclass
 import re
 from typing import Final
 
+from kilin.languages import DOCUMENTS
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
     VERDICT_PARTLY,
@@ -77,13 +78,9 @@ __all__ = [
     "suitability_stars", "unconfirmed",
 ]
 
+_COMMON: Final = DOCUMENTS.common_words
+
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+", re.UNICODE)
-_STOP_WORDS: Final[frozenset[str]] = frozenset((
-    "a", "an", "and", "are", "as", "at", "be", "been", "by", "for",
-    "from", "has", "have", "in", "into", "is", "it", "its", "of", "on",
-    "or", "that", "the", "their", "these", "this", "to", "was", "were",
-    "which", "with",
-))
 _BASE: Final[dict[str, int]] = {
     VERDICT_SUPPORTED: 70,
     VERDICT_PARTLY: 40,
@@ -309,7 +306,7 @@ def _word_coverage(statement: str, evidence: str) -> float:
 
     wanted = {
         word.casefold() for word in _WORD.findall(statement)
-        if word.casefold() not in _STOP_WORDS
+        if word.casefold() not in _COMMON.IGNORED_IN_QUOTES
     }
     if not wanted:
         return 0.0

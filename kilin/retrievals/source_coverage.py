@@ -49,6 +49,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin.retrievals.evidence_budget import (
     COVERAGE_BOUNDED, CoverageMode, _EvidenceItem, coverage_report,
 )
@@ -61,16 +62,11 @@ __all__ = [
     "grouped_coverage_report", "group_operation_data",
 ]
 
+_NUMBERS: Final = MESSAGES.number_words
+
 # Counts describe a requested subset unless a document quantifier says
 # otherwise. Keep the two expressions independent.
-_NUMBER_WORDS: Final[dict[str, int]] = {
-    word: value for value, word in enumerate(
-        "zero one two three four five six seven eight nine ten eleven "
-        "twelve thirteen fourteen fifteen sixteen seventeen eighteen "
-        "nineteen twenty".split()
-    )
-}
-_NUMBER: Final[str] = rf"(?:{'|'.join(_NUMBER_WORDS)}|[1-9]\d?)"
+_NUMBER: Final[str] = rf"(?:{'|'.join(_NUMBERS.UP_TO_TWENTY)}|[1-9]\d?)"
 _DOCUMENTS: Final[str] = (
     r"(?:papers?|articles?|stud(?:y|ies)|documents?|"
     r"sources?(?!\s+of\b)|pdf(?:s|\s+files?)?|works?)"
@@ -279,7 +275,8 @@ def requested_source_count(question: str) -> int:
     for match in _COUNT.finditer(_coverage_wording(question)):
         token = match.group("count").casefold()
         counts.append(
-            _NUMBER_WORDS[token] if token in _NUMBER_WORDS else int(token)
+            _NUMBERS.UP_TO_TWENTY[token] if token in _NUMBERS.UP_TO_TWENTY
+            else int(token)
         )
     return max(counts, default=0)
 

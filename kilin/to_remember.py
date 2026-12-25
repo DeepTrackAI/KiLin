@@ -63,14 +63,17 @@ from typing import Final, NamedTuple
 from kilin.about_chat import _QUOTED
 from kilin.answering import states_something
 from kilin.conversation_memory.remembered import LONGEST_ENTRY
-from kilin.tools._shared.sentences import _ABBREVIATIONS
+from kilin.languages import MESSAGES
 
 __all__ = ["Entry", "ToRemember", "is_wish", "only_points", "to_remember"]
+
+_COMMON: Final = MESSAGES.common_words
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
 _SENTENCE: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])" + "".join(
-        rf"(?<!\b{word}\.)" for word in (*_ABBREVIATIONS, "Dr", "Prof", "St"))
+        rf"(?<!\b{word}\.)"
+        for word in (*_COMMON.ABBREVIATIONS, *_COMMON.TITLES))
     + r"\s+(?=[A-Z\u00c0-\u00de0-9\"'\u201c\u2018(\[])"
     # A new line that does not go on with the sentence or list a point of it.
     r"|\s*\n\s*(?=[A-Z\u00c0-\u00de\"\u201c])")
