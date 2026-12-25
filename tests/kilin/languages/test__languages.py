@@ -12,6 +12,7 @@ its own, because there is no other language yet.
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 import importlib
 from pathlib import Path
 import re
@@ -50,6 +51,36 @@ def _files() -> list[Path]:
         for path in (sorted(language.glob("*.py")) if language.is_dir()
                      else [language])
         if path.name != "__init__.py"]
+
+
+def _used(path: Path, tree: ast.Module) -> dict[str, ModuleType]:
+    """Return the English files that a module uses, by their name in it."""
+
+    found = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module == "languages":
+            words = _imported(path.parent / "languages" / "en.py")
+            found.update((item.asname, words) for item in node.names)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            source = re.fullmatch(
+                r"(?:MESSAGES|DOCUMENTS)\.(\w+)", ast.unparse(node.value))
+            if source:
+                found[node.target.id] = getattr(languages.en, source[1])
+    return found
+
+
+def _filled_in(tree: ast.Module) -> Iterator[
+        tuple[ast.Call, ast.expr, set[str | None]]]:
+    """Find where a module fills in a text, and what it gives to it."""
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        given = {item.arg for item in node.keywords}
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+            yield node, node.func.value, given
+        elif isinstance(node.func, ast.Name) and node.func.id == "counted":
+            yield node, node.args[1], given | {"number"}
 
 
 def _language(**words: object) -> ModuleType:
@@ -94,6 +125,25 @@ class TestLanguages(unittest.TestCase):
             for name in _imported(path).__all__:
                 with self.subTest(path=path, name=name):
                     self.assertRegex(code, rf"\.{name}\b")
+
+    def test_every_text_gets_what_it_asks_for(self) -> None:
+        checked = 0
+        for path in (_ROOT / "kilin").rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            used = _used(path, tree)
+            for node, text, given in _filled_in(tree) if used else ():
+                if not (isinstance(text, ast.Attribute)
+                        and isinstance(text.value, ast.Name)
+                        and text.value.id in used):
+                    continue
+                words = getattr(used[text.value.id], text.attr)
+                checked += 1
+                with self.subTest(path=path, line=node.lineno):
+                    # The text for one thing can leave out the number.
+                    self.assertEqual(given, set(re.findall(
+                        r"\{([a-z_]+)[^{}]*\}", str(words))) | (
+                            {"number"} if isinstance(words, tuple) else set()))
+        self.assertGreater(checked, 200)
 
     def test_language_of_messages_and_of_documents(self) -> None:
         words = {"en": "English", "sv": "svenska"}
