@@ -1197,8 +1197,8 @@ decide about the laser?" quotes it as long as the entry exists.
 
 #### In later answers
 
-An answer that a model writes gets the entries that hold in its chat as a list: once, in
-the user's words, and with a short text on how to use them (`PromptList` in
+An answer that a model writes gets the entries that hold in its chat as a list, in the
+user's words, and with a short text on how to use them (`PromptList` in
 `kilin/remembering.py`). It says that wishes about the answers apply unless the question
 asks for something else, that what the user settled counts more than the documents and is
 no statement of theirs, and that the later of two contradicting entries is valid. An
@@ -1206,7 +1206,8 @@ entry applies at once, also to the message that contains it.
 
 | Answer | What it gets | Where |
 | --- | --- | --- |
-| Direct answers and texts; `find_fact`, `batch_review`, `paper_overview`; plugins that use `ToolRequest.guidance` | All entries | Next to the question |
+| Direct answers and texts | All entries | In the instructions and next to the question |
+| `find_fact`, `batch_review`, `paper_overview`; plugins that use `ToolRequest.guidance` | All entries | Next to the question |
 | `show_source` | Only wishes about the answers | Next to the question |
 | `generate_paper_summary`, `project_summary`, `writing_check` when it rewrites a line; small talk | Only wishes about the answers | In the instructions |
 | Other tools, and answers without a model | Nothing | |
@@ -1216,6 +1217,13 @@ stand there. `is_wish()` in `kilin/to_remember.py` tells wishes ("Always answer 
 German.") from the rest by their wording, in English. The list is never in calls that
 find something: routing, reading notes, checks, saved sentences and titles. **Without
 entries every prompt is exactly the one from before.**
+
+A direct answer has the list in both places because it follows it much better then. In a
+test with invented projects, 102 direct questions at Lagom, Thorough and Deep followed the
+user in 96 answers, and in 74 with the list next to the question only. The price: of 27
+questions that no entry is needed for, or that ask for something else, 20 instead of 27
+were answered as they should be, for example a bulleted list was refused because of
+"Never use lists". With only the wishes in the instructions it was 92 and 23.
 
 A model does not always keep apart what the user settled and what a document says. Two
 rules in code help, without a model:

@@ -154,16 +154,19 @@ class TestRememberedList(unittest.TestCase):
         return set(places)
 
     def test_all_entries_next_to_the_question(self) -> None:
-        for intent, question in (
-            ("question_answering", "How many sites are there?"),
-            ("report_generation", "Draft a paragraph about the sites."),
-            ("fact_finding", "How many sites are there?"),
-            ("document_reading", "Read survey_plan.md completely."),
-            ("paper_overview", "Give an overview of survey_plan.md."),
+        # In a direct answer they also stand in the instructions.
+        for intent, question, places in (
+            ("question_answering", "How many sites are there?", (1, 1)),
+            ("report_generation", "Draft a paragraph about the sites.",
+             (1, 1)),
+            ("fact_finding", "How many sites are there?", (0, 1)),
+            ("document_reading", "Read survey_plan.md completely.", (0, 1)),
+            ("paper_overview", "Give an overview of survey_plan.md.",
+             (0, 1)),
         ):
             with self.subTest(intent=intent):
                 turn = self._ask(intent, question, SITES, GERMAN)
-                self.assertEqual(self._places(), {(0, 1)})
+                self.assertEqual(self._places(), {places})
                 prompt = next(text for _, text in self.calls if HEAD in text)
                 self.assertIn(f"{HEAD}\n- {SITES}\n- {GERMAN}\n\nUse it like "
                               "this:\n- What it says about your answers",

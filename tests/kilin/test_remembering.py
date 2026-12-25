@@ -141,9 +141,9 @@ class TestPromptList(unittest.TestCase):
     def test_what_each_kind_of_answer_gets(self) -> None:
         both, wish = self.ENTRIES, self.ENTRIES[1:]
         for intent, given, place in (
-            ("question_answering", both, "question"),
-            ("report_generation", both, "question"),
-            ("rephrase_previous", both, "question"),
+            ("question_answering", both, "both"),
+            ("report_generation", both, "both"),
+            ("rephrase_previous", both, "both"),
             ("fact_finding", both, "question"),
             ("document_reading", both, "question"),
             ("paper_overview", both, "question"),
@@ -158,9 +158,12 @@ class TestPromptList(unittest.TestCase):
             with self.subTest(intent=intent):
                 chosen = self._list(intent)
                 self.assertEqual(chosen.given, given)
+                places = ("question", "instructions")
                 self.assertEqual(
-                    [name for name in ("question", "instructions")
-                     if getattr(chosen, name)], [place] if place else [])
+                    [name for name in places if getattr(chosen, name)],
+                    [name for name in places if place in (name, "both")])
+                if place == "both":
+                    self.assertEqual(chosen.question, chosen.instructions)
                 self.assertEqual(chosen.settled, both[:1]
                                  if given == both else ())
                 self.assertEqual(chosen.wishes,

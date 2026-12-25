@@ -5,8 +5,8 @@ answers it with a fixed text that repeats the user's words. No model is called
 and nothing is searched. A message that also asks for something is answered as
 usual, and its sentence is remembered next to that.
 
-Every later answer that a model writes gets the entries as a list, once, in
-the user's words. What the user settled is no document's statement, and a
+Every later answer that a model writes gets the entries as a list, in the
+user's words. What the user settled is no document's statement, and a
 model does not always keep the two apart. So the entries that a question is
 about are also shown below the answer, without a model.
 
@@ -493,9 +493,10 @@ class PromptList:
         Returns
         -------
         PromptList
-            All entries, next to the question, for direct answers and for
-            tools that answer a question. Only the wishes for tools whose
-            text says or rewrites what a document says, and for small talk.
+            All entries, next to the question, for tools that answer a
+            question, and for direct answers in the instructions as well.
+            Only the wishes for tools whose text says or rewrites what a
+            document says, and for small talk.
             Nothing for tools that write no text of their own.
 
         """
@@ -513,7 +514,10 @@ class PromptList:
             return cls(entries, wishes, _written(wishes, wishes=True))
         if tool in _BUILTIN_TOOL_ORDER and tool not in _ANSWERING_TOOLS:
             return cls(entries)
-        return cls(entries, entries, _written(entries, wishes=False))
+        text = _written(entries, wishes=False)
+        # A direct answer follows it much better with the list in both places
+        # (docs/answering_pipeline.md).
+        return cls(entries, entries, text, text if tool is None else "")
 
     @property
     def wishes(self) -> str:
