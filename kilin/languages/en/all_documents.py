@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from kilin.languages.en.number_words import UP_TO_TWENTY
+from .number_words import UP_TO_TWENTY
 
 __all__ = [
     "ALL_OF_THEM", "ALL_SOURCES", "CLAUSES", "COUNT", "FOCUSED_REFERENT",

@@ -16,6 +16,9 @@ from collections.abc import Iterator
 import importlib
 from pathlib import Path
 import re
+import shutil
+import sys
+import tempfile
 from types import ModuleType
 import unittest
 from unittest.mock import patch
@@ -106,9 +109,11 @@ class TestLanguages(unittest.TestCase):
             for node in body:
                 with self.subTest(path=path, line=node.lineno):
                     if isinstance(node, ast.ImportFrom):
-                        self.assertRegex(node.module or "", (
-                            r"^(?:__future__|typing|kilin(?:\.\w+)*"
-                            r"\.languages(?:\.\w+)*)$"))
+                        # With the name of the language in it, a copy for
+                        # another language would go on using English words.
+                        self.assertTrue(
+                            node.level == 1
+                            or node.module in ("__future__", "typing"))
                     elif isinstance(node, ast.Import):
                         self.assertEqual(node.names[0].name, "re")
                     elif isinstance(node, ast.Assign):
@@ -116,6 +121,19 @@ class TestLanguages(unittest.TestCase):
                     else:
                         self.assertIsInstance(node, ast.AnnAssign)
                         self.assertTrue(node.target.id.isupper())
+
+    def test_a_copy_uses_its_own_words(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copytree(
+                _ROOT / "kilin/languages/en", Path(folder) / "words_of_sv")
+            with patch.object(sys, "path", [folder, *sys.path]):
+                copy = importlib.import_module("words_of_sv")
+            for name in copy.__all__:
+                self.assertEqual(
+                    getattr(copy, name).__name__, f"words_of_sv.{name}")
+            self.assertEqual(differences(languages.en, copy), [])
+        for name in [name for name in sys.modules if "words_of_sv" in name]:
+            del sys.modules[name]
 
     def test_every_word_is_used(self) -> None:
         code = "\n".join(
@@ -147,8 +165,8 @@ class TestLanguages(unittest.TestCase):
 
     def test_language_of_messages_and_of_documents(self) -> None:
         words = {"en": "English", "sv": "svenska"}
-        self.assertEqual(languages.of_messages(words), "English")
-        with patch.object(languages, "DOCUMENT_LANGUAGE", "sv"):
+        with patch.multiple(
+                languages, MESSAGE_LANGUAGE="en", DOCUMENT_LANGUAGE="sv"):
             self.assertEqual(languages.of_documents(words), "svenska")
             self.assertEqual(languages.of_messages(words), "English")
         # A tool that does not have the language answers in English.

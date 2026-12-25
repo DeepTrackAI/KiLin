@@ -49,8 +49,8 @@ parts, because other languages have another word order.
 The steps for Swedish, `sv`:
 
 1. Copy `kilin/languages/en/` to `kilin/languages/sv/`, and `languages/en.py` of
-   each tool to `languages/sv.py`. A tool that does not have the language uses
-   its English words.
+   each tool to `languages/sv.py`. Change `en` to `sv` in the examples at the top
+   of the files. A tool that does not have the language uses its English words.
 2. Translate each constant. The names stay as they are. A name with an underscore
    is a part of the patterns below it; another language can have other parts.
    Named groups such as `(?P<topic>…)`, places to fill in such as `{place}` and

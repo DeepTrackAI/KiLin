@@ -80,7 +80,7 @@ Examples
 
 """
 
-from kilin.languages.en import (
+from . import (
     about_chat, all_documents, answer_language, chat_answers, chats,
     citations, common_words, document_choice, document_names,
     incomplete_answers, number_words, papers, reports, routing,
