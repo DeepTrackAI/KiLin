@@ -95,7 +95,7 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import DOCUMENTS
+from kilin.languages import DOCUMENTS, MESSAGES
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
 from kilin._evidence_provenance import _located_text
 from kilin.chunking import Chunk
@@ -130,6 +130,8 @@ __all__ = [
 ]
 
 _WORDS: Final = DOCUMENTS.papers
+_FAILURES: Final = MESSAGES.incomplete_answers
+_TEXTS: Final = MESSAGES.verdicts
 
 VERDICT_SUPPORTED: Final[str] = "supported"
 VERDICT_PARTLY: Final[str] = "partly supported"
@@ -152,11 +154,6 @@ VERDICTS: Final[tuple[str, ...]] = (
     VERDICT_FAILED,
     VERDICT_NO_TEXT,
 )
-# What people read for a verdict, where it differs from its name: "not
-# found" only means that the passages read are not about the sentence.
-_LABELS: Final[dict[str, str]] = {
-    VERDICT_NOT_FOUND: "no matching passage",
-}
 # The verdicts the model may give, longest first so "not supported" is not
 # read as "supported".
 _MODEL_VERDICTS: Final[tuple[str, ...]] = tuple(
@@ -331,7 +328,7 @@ def verdict_label(verdict: str) -> str:
 
     """
 
-    return _LABELS.get(verdict, verdict)
+    return _TEXTS.VERDICTS.get(verdict, verdict)
 
 
 def focus_prompt(
@@ -770,22 +767,17 @@ def parse_verdict(
     )
     # A quote too short to check is not looked for, so it is not called
     # missing from the passages.
-    missing = (
-        "is too short to check" if len(said_quote) < _QUOTE_MIN_CHARACTERS
-        else "is not in the passages"
-    )
-
+    short = len(said_quote) < _QUOTE_MIN_CHARACTERS
+    note = ""
     if verdict == VERDICT_CONTRADICTED and chunk is None:
         verdict = VERDICT_NOT_SUPPORTED
-        why = (
-            f"its quote, “{shown}”, {missing}" if unfound
-            else "it quoted no contradicting sentence"
-        )
-        comment = f"{comment} (Judged contradicted, but {why}.)".strip()
+        note = (_TEXTS.CONTRADICTED_WITHOUT if not unfound
+                else _TEXTS.CONTRADICTED_SHORT if short
+                else _TEXTS.CONTRADICTED_MISSING)
     elif unfound:
-        comment = (
-            f"{comment} (Its quote, “{shown}”, {missing}.)"
-        ).strip()
+        note = _TEXTS.QUOTE_SHORT if short else _TEXTS.QUOTE_MISSING
+    if note:
+        comment = f"{comment} {note.format(quote=shown)}".strip()
 
     return verdict, quote, chunk, comment
 
@@ -936,7 +928,7 @@ def _judge(
 
     if not passages:
         return (
-            VERDICT_NO_TEXT, "", None, "The file has no searchable text.",
+            VERDICT_NO_TEXT, "", None, _TEXTS.NO_TEXT,
             "no text",
         )
     try:
@@ -944,10 +936,12 @@ def _judge(
     except IncompleteModelResponse as error:
         return (
             VERDICT_FAILED, "", None,
-            f"Not completed ({error.reason}): {error}", "failed",
+            _FAILURES.NOT_COMPLETED.format(
+                reason=error.reason, error=error), "failed",
         )
     except Exception as error:  # A failed call is reported, not fatal.
-        return VERDICT_FAILED, "", None, f"Model error: {error}", "failed"
+        return VERDICT_FAILED, "", None, _FAILURES.MODEL_ERROR.format(
+            error=error), "failed"
     return _checked_verdict(reply, passages)
 
 

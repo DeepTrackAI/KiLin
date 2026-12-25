@@ -64,7 +64,7 @@ from dataclasses import dataclass
 import re
 from typing import Final
 
-from kilin.languages import DOCUMENTS
+from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
     VERDICT_PARTLY,
@@ -79,6 +79,7 @@ __all__ = [
 ]
 
 _COMMON: Final = DOCUMENTS.common_words
+_TEXTS: Final = MESSAGES.verdicts
 
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+", re.UNICODE)
 _BASE: Final[dict[str, int]] = {
@@ -90,14 +91,6 @@ _BASE: Final[dict[str, int]] = {
 
 # Python's quotation checks that found no quotation in the passages.
 _UNFOUND: Final[tuple[str, ...]] = ("missing", "rejected", "short")
-# Words shown for each check; "not required" and "not checked" show none.
-_QUOTE_CHECKS: Final[dict[str, str]] = {
-    "exact": "quote found",
-    "approximate": "quote close",
-    "rejected": "quote not found",
-    "short": "quote too short",
-    "missing": "no quote",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +205,7 @@ def quote_check(support: Support | Verdict) -> str:
 
     """
 
-    return _QUOTE_CHECKS.get(support.evidence_status, "")
+    return _TEXTS.QUOTE_CHECKS.get(support.evidence_status, "")
 
 
 def _best_passage(support: Support | Verdict) -> str:

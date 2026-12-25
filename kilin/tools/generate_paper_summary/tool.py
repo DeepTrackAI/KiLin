@@ -324,6 +324,7 @@ __all__ = [
 
 _REPORTS: Final = MESSAGES.reports
 _COMMON: Final = DOCUMENTS.common_words
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # One or more passage citations, with separators: " [1], [3]", "[2][24]".
 # They are removed from the saved file, where passage numbers mean nothing.
@@ -661,12 +662,9 @@ def _choose_paper(
     if len(qualified) > 1 or (qualified and any(
         path not in qualified for path in bare
     )):
-        return "Name one saved file in outputs/, including its relative path."
+        return _WORDS.NAME_OUTPUT
     if not qualified and len(bare) > 1:
-        return (
-            "Several files in outputs/ have that name. Include the "
-            "relative path to select one."
-        )
+        return _WORDS.SAME_NAME
     if qualified or bare:
         path = (qualified or bare)[0]
         # Outputs and sources occupy different namespaces. A second
@@ -687,7 +685,7 @@ def _choose_paper(
             candidate.name.casefold() == path.name.casefold()
             for candidate in known
         ):
-            return "Name the source or its exact outputs/ path."
+            return _WORDS.SOURCE_OR_OUTPUT
         remainder = text
         for name in (
             f"{OUTPUTS_FOLDER}/{path.as_posix().casefold()}",
@@ -704,7 +702,7 @@ def _choose_paper(
             cards=cards, route=False, allow_revision=False,
         )
         if other.status != "project":
-            return "Name one saved output or one source document to read."
+            return _WORDS.ONE_FILE
         return from_outputs(path, "named in the question")
 
     policy = source_policies(settings)[0]
@@ -729,7 +727,7 @@ def _choose_paper(
         if len(pdfs) == 1:
             return from_outputs(pdfs[0], "the only outputs PDF")
         if len(pdfs) > 1:
-            return "Several PDFs are in outputs/. Name the one to use."
+            return _WORDS.SEVERAL_PDFS
 
     return choose_group(
         request, context, policy,
@@ -786,22 +784,15 @@ def choose_template(
 
     # Share selection mechanics, not the owning tool's diagnostics.
     messages = ReportSelectionMessages(
-        ambiguous=(
-            "Several report templates match this question: {options}. "
-            "Name exactly one template by its filename."
-        ),
+        ambiguous=_WORDS.SEVERAL_TEMPLATES,
         invalid_named="{error}",
-        unreadable_default="Cannot read report template {name!r}: {error}",
-        wrong_scope=(
-            "Template {name!r} is for project reports, not individual "
-            "papers."
-        ),
+        unreadable_default=_WORDS.UNREADABLE_TEMPLATE,
+        wrong_scope=_WORDS.PROJECT_TEMPLATE,
         no_templates=lambda: templates_answer(folder, other=other),
-        no_chooser=lambda usable: (
-            "Which template? Name one in the question, for example "
-            f"“write a {usable[0].title.lower()} of smith20”.\n\n"
-            + templates_answer(folder, other=other)
-        ),
+        no_chooser=lambda usable: "\n\n".join((
+            _WORDS.WHICH_TEMPLATE.format(title=usable[0].title.lower()),
+            templates_answer(folder, other=other),
+        )),
         choice_prompt="Which template should the report use?",
     )
     return choose_report_template(
@@ -863,34 +854,24 @@ def templates_answer(
             for name, template, _ in entries if template is not None
         ]
         broken.extend(
-            f"- `templates/{owner}/{name}.md` cannot be used: {error}"
+            "- " + _WORDS.NOT_USABLE.format(
+                path=f"templates/{owner}/{name}.md", error=error)
             for name, template, error in entries if template is None
         )
         if owner == TOOL_GENERATE_PAPER_SUMMARY:
             parts += [
-                "**Report templates in this project**" if lines else
-                "This project has no usable report template.", "", *lines,
+                _WORDS.TEMPLATES if lines else
+                _WORDS.NO_TEMPLATES, "", *lines,
             ]
         elif lines:
             parts += [
-                "", "**Report templates for the whole project**", "",
-                *lines, "", "These read every document of the project.",
+                "", _WORDS.PROJECT_TEMPLATES, "",
+                *lines, "", _WORDS.READ_EVERYTHING,
             ]
     if broken:
-        parts += ["", "**Templates with problems**", "", *broken]
-    guide = (
-        "`templates/generate_paper_summary/README.md` explains "
-        "how to write one"
-        if (folder / "README.md").is_file() else
-        "the guide shipped with KíLín "
-        "(`kilin/tools/generate_paper_summary/templates/README.md`) "
-        "explains how to write one"
-    )
-    parts += [
-        "", "Name a template by title, filename, or qualified path. "
-        f"For individual-document reports, {guide}. "
-        "For project reports see the `project_summary` template guide.",
-    ]
+        parts += ["", _WORDS.BROKEN, "", *broken]
+    parts += ["", _WORDS.HOW_TO if (folder / "README.md").is_file()
+              else _WORDS.HOW_TO_SHIPPED]
     return "\n".join(parts)
 
 
@@ -922,26 +903,25 @@ def _template_check(
     if len(named) > 1:
         paths = ", ".join(f"`templates/{owner}/{entry[0]}.md`"
                           for owner, entry in named)
-        return (
-            f"Several report templates match: {paths}. "
-            "Name exactly one template by its qualified path."
-        )
+        return _WORDS.SEVERAL_MATCH.format(paths=paths)
     for owner, (name, template, error) in named:
         path = f"templates/{owner}/{name}.md"
         if template is None:
-            return f"`{path}` cannot be used: {error}"
+            return _WORDS.NOT_USABLE.format(path=path, error=error)
         sections = []
         for section in template.sections:
             limit = (
-                f"{section.words[0]}–{section.words[1]} words"
+                _WORDS.LIMIT_WORDS.format(
+                    low=section.words[0], high=section.words[1])
                 if section.words
-                else f"{section.items[0]}–{section.items[1]} items"
+                else _WORDS.LIMIT_ITEMS.format(
+                    low=section.items[0], high=section.items[1])
                 if section.items
                 else section.source
             )
             sections.append(f"- {section.name} ({limit})")
         return "\n".join([
-            f"**{template.title}** (`{path}`) can be used.",
+            _WORDS.USABLE.format(title=template.title, path=path),
             "", template.description, "", *sections,
         ])
     return templates_answer(folder, other=other)
@@ -1023,10 +1003,8 @@ def paper_citation(
     """
 
     identity = name or file
-    fallback = (
-        f"{identity.name if identity else 'The paper'} (the file has no title "
-        "metadata)."
-    )
+    fallback = _WORDS.NO_TITLE.format(
+        name=identity.name if identity else _WORDS.THE_PAPER)
     if identity is None or (original is None and (
         file is None or not file.is_file()
     )):
@@ -1558,10 +1536,7 @@ def summary_file_text(summary: str, source: Path) -> str:
     """
 
     text = _CITATION.sub("", summary).strip()
-    note = (
-        f"*Source: {source.name}. Written by KíLín from the paper's text; "
-        "check important details against the paper.*"
-    )
+    note = f"*{_WORDS.WRITTEN_BY.format(name=source.name)}*"
     return f"{text}\n\n{note}\n"
 
 
@@ -1640,7 +1615,7 @@ def run(
         return ToolResult(str(error), (), summary)
     if template is None:
         context.done("No template chosen", evidence_count=0)
-        return ToolResult("No template was chosen.", (), summary)
+        return ToolResult(_WORDS.NO_TEMPLATE, (), summary)
     summary["template"] = template.name
 
     context.progress("Choosing the paper to summarize")
@@ -1663,7 +1638,7 @@ def run(
     if not passages:
         summary["member_coverage"] = chosen.coverage(())
         context.done("No indexed passages", evidence_count=0)
-        return ToolResult("No indexed passages to read. " + chosen.notice(()),
+        return ToolResult(_TEXTS.NO_PASSAGES + " " + chosen.notice(()),
                           (), summary)
     texts = [chunk.text for chunk in passages]
     trace.emit(
@@ -1735,8 +1710,7 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before reading", evidence_count=0)
         return ToolResult(
-            f"Cancelled before summarizing {path.name}; no model calls "
-            "were made.",
+            _WORDS.CANCELLED.format(name=path.name),
             (),
             summary,
         )
@@ -1772,13 +1746,13 @@ def run(
         if failures:
             return partial_result(
                 ToolResult(
-                    "No usable notes are available. No report file was saved.",
+                    _WORDS.NO_NOTES,
                     (), {**summary, "valid": False, "saved": None,
                          "saved_pdf": None, "passages_read": read},
                 ), failures, completed=False,
             )
         raise IncompleteModelResponse(
-            "No usable cited notes were produced for the report.",
+            _WORDS.NO_CITED_NOTES,
             reason="no_notes",
         )
 
@@ -1856,13 +1830,13 @@ def run(
                 )
                 if invalid or cited.invalid_groups:
                     raise IncompleteModelResponse(
-                        "Section cites unread or nonexistent passages.",
+                        _WORDS.UNREAD_CITED,
                         reason="invalid_output", raw_text=content,
                     )
             accepted.append((section.name, content))
         except IncompleteModelResponse as error:
             failures.append({"item": section.name, **error.to_dict()})
-            content = f"*Not completed: {error}*"
+            content = f"*{_WORDS.NOT_COMPLETED.format(why=error)}*"
         # Failed placeholders remain visible, but never feed later sections.
         written.append((section.name, content))
 
@@ -1884,7 +1858,8 @@ def run(
                     "item": name, "message": problem,
                     "reason": "report_validation",
                 })
-                written[index] = (name, f"*Not completed: {problem}*")
+                written[index] = (
+                    name, f"*{_WORDS.NOT_COMPLETED.format(why=problem)}*")
                 accepted_names.remove(name)
         accepted = [(name, text) for name, text in accepted
                     if name in accepted_names]
@@ -1970,8 +1945,7 @@ def run(
         )
         return partial_result(
             ToolResult(
-                "The report could not be completed because its validation "
-                "failed. No report file was saved.\n\n"
+                _WORDS.NOT_VALID + "\n\n"
                 + "\n".join(f"- {problem}" for problem in problems),
                 (), summary,
             ), failures, completed=False,
@@ -1988,23 +1962,21 @@ def run(
                        if passages[i].path == member]
             if numbers:
                 sources.append(f"- {member.as_posix()}: {', '.join(numbers)}")
-        file_text += "\n\nPassage citation sources:\n" + "\n".join(sources)
+        file_text += f"\n\n{_WORDS.CITED_FILES}\n" + "\n".join(sources)
     suffix = "_summary.md"
     if validation_override:
         suffix = "_summary_with_warnings.md"
         heading, _, body = file_text.partition("\n\n")
         file_text = (
             heading
-            + "\n\n*Validation warning: this report was saved with user "
-            "approval despite the following problems.*\n\n"
+            + f"\n\n*{_WORDS.SAVED_ANYWAY}*\n\n"
             + "\n".join(f"- {problem}" for problem in problems)
             + "\n\n" + body
         )
     elif failures or reading_incomplete:
         suffix = "_summary_partial.md"
         file_text = (
-            "> **Partial report:** incomplete items are marked below. "
-            "Do not treat omissions as negative evidence.\n\n"
+            f"> {_WORDS.PARTIAL}\n\n"
             + "".join(f"> {problem}\n\n" for problem in unknown_numbers)
             + file_text + (incomplete_notice(failures) if failures else "")
             + "\n"
@@ -2022,7 +1994,7 @@ def run(
     )
     # A partial draft must not replace the completed report or its PDF.
     pdf, pdf_note = (
-        (None, "No PDF was produced for this partial report.")
+        (None, _WORDS.NO_PDF)
         if failures or reading_incomplete
         else _write_pdf(file_text, saved, template, context,
                         validate=chosen.validate)
@@ -2031,29 +2003,23 @@ def run(
     # The answer says where the files are and then shows the saved file
     # itself, so the chat and the file never differ. Checks and fixes are
     # recorded in the turn and the trace.
-    files = f"`{saved.as_posix()}`" + (
-        f" and `{pdf.as_posix()}`" if pdf else ""
-    )
-    lead_label = "Done: the "
+    files = f"`{saved.as_posix()}`"
+    if pdf:
+        files = _WORDS.TWO_FILES.format(
+            file=saved.as_posix(), pdf=pdf.as_posix())
+    done = _WORDS.DONE
     if failures or reading_incomplete:
-        lead_label = "Partial report: the "
+        done = _WORDS.DONE_IN_PART
     elif validation_override:
-        lead_label = "Saved with validation warnings: the "
-    lead = [
-        lead_label + f"{template.title.lower()} of {path.name} is saved as "
-        f"{files}."
-    ]
+        done = _WORDS.DONE_WITH_WARNINGS
+    lead = [done.format(
+        report=template.title.lower(), name=path.name, files=files)]
     if pdf_note:
         lead.append(pdf_note)
     if read < len(passages):
-        lead.append(
-            f"It is based on {read} of {len(passages)} passages"
-            + (
-                " (quick version: the first part)."
-                if choice == PLAN_CHOICE_QUICK
-                else " (reading coverage is incomplete)."
-            )
-        )
+        lead.append((
+            _WORDS.QUICK if choice == PLAN_CHOICE_QUICK else _WORDS.READ_PART
+        ).format(read=read, number=len(passages)))
 
     summary.update(
         {
@@ -2340,8 +2306,8 @@ def _fill_references(
     low, high = section.items or _DEFAULT_REFERENCE_ITEMS
     if not entries:
         return (
-            "*Not available: the paper's reference list could not be read.*",
-            f"{section.name}: the paper's reference list could not be read.",
+            f"*{_WORDS.NO_REFERENCES}*",
+            _WORDS.NO_REFERENCES_FOR.format(section=section.name),
         )
 
     system, prompt = references_prompt(
@@ -2490,7 +2456,7 @@ def _write_pdf(
     except SourceViewConflict:
         raise
     except Exception as error:  # The Markdown is saved either way.
-        return None, f"The PDF could not be written: {error}"
+        return None, _WORDS.PDF_FAILED.format(error=error)
 
     context.trace.emit(
         "tool.generate_paper_summary.pdf",
@@ -2499,7 +2465,7 @@ def _write_pdf(
         turn_id=context.trace_turn_id,
     )
     if pages > 1:
-        return pdf, f"The PDF needed {pages} pages, even at a small font."
+        return pdf, _WORDS.LONG_PDF.format(pages=pages)
 
     return pdf, None
 

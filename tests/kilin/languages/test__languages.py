@@ -108,6 +108,9 @@ class TestLanguages(unittest.TestCase):
         forms = ("{number} chat", "{number} chats")
         for number, text in ((0, "0 chats"), (1, "1 chat"), (3, "3 chats")):
             self.assertEqual(languages.counted(number, forms), text)
+        self.assertEqual(languages.counted(
+            1, ("{number} chat in {project}", ""), project="Survey",
+        ), "1 chat in Survey")
 
 
 class TestDifferences(unittest.TestCase):

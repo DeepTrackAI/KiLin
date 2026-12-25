@@ -68,6 +68,10 @@ Module Structure
 
     Recognize in English what KíLín is asked to remember.
 
+- ``verdicts``
+
+    Name in English how well a source supports a statement.
+
 Examples
 --------
 >>> from kilin.languages import en
@@ -80,12 +84,12 @@ from kilin.languages.en import (
     about_chat, all_documents, answer_language, chat_answers, chats,
     citations, common_words, document_choice, document_names,
     incomplete_answers, number_words, papers, reports, routing,
-    to_remember,
+    to_remember, verdicts,
 )
 
 __all__ = [
     "about_chat", "all_documents", "answer_language", "chat_answers",
     "chats", "citations", "common_words", "document_choice",
     "document_names", "incomplete_answers", "number_words", "papers",
-    "reports", "routing", "to_remember",
+    "reports", "routing", "to_remember", "verdicts",
 ]

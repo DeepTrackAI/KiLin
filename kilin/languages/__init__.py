@@ -112,7 +112,9 @@ def of_documents(languages: Mapping[str, _Words]) -> _Words:
     return languages.get(DOCUMENT_LANGUAGE, languages[_REFERENCE])
 
 
-def counted(number: int, forms: tuple[str, str]) -> str:
+def counted(
+    number: int, forms: tuple[str, str], **places: object,
+) -> str:
     """Write how many there are of something.
 
     Parameters
@@ -122,6 +124,8 @@ def counted(number: int, forms: tuple[str, str]) -> str:
     forms: tuple[str, str]
         The text for one, and the text for any other number, such as
         ``("{number} chat", "{number} chats")``.
+    **places: object
+        What else to fill in, by the name of the place.
 
     Returns
     -------
@@ -130,7 +134,7 @@ def counted(number: int, forms: tuple[str, str]) -> str:
 
     """
 
-    return forms[number != 1].format(number=number)
+    return forms[number != 1].format(number=number, **places)
 
 
 _LANGUAGES: Final = {"en": en}
