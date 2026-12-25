@@ -330,7 +330,8 @@ class TestRememberedEntriesReplay(RememberedFixture):
     def test_changed_entry_is_no_reference(self):
         self._record()
         store = RememberedStore(self.root)
-        content = store.path.read_text(encoding="utf-8")
+        saved = store.path.read_bytes()
+        content = saved.decode("utf-8")
         for old, new in (("two lasers", "six lasers"),
                          ('"project": true', '"project": false'),
                          ('"number": 2', '"number": 1')):
@@ -339,7 +340,8 @@ class TestRememberedEntriesReplay(RememberedFixture):
                 store.path.write_text(content.replace(old, new, 1),
                                       encoding="utf-8")
                 self.assertEqual(self._issues(), {"remembered.state"})
-        store.path.write_text(content, encoding="utf-8")
+        # The revision belongs to the bytes, so the line ends have to stay.
+        store.path.write_bytes(saved)
         self._valid()
 
     def test_other_entries_are_reported(self):
