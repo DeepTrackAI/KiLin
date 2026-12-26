@@ -24,6 +24,7 @@ try:
     from pdfminer.layout import (
         LAParams, LTLayoutContainer, LTTextBoxHorizontal, LTTextGroup,
     )
+    from pypdf.errors import PdfReadError
     from kilin.sources.extensions import sources_pdf
 except ModuleNotFoundError as error:
     if error.name not in {"pdfminer", "pypdf"}:
@@ -182,7 +183,8 @@ class TestPdfReading(unittest.TestCase):
     def test_reader_os_and_pdf_errors_are_translated(self) -> None:
         """Report unreadable PDFs as ValueError with source provenance."""
 
-        for error in (OSError("read"), sources_pdf.PdfReadError("bad")):
+        for error in (OSError("read"), PdfReadError("bad"),
+                      TypeError("not a dictionary")):
             with self.subTest(error=type(error).__name__):
                 with patch.object(
                     sources_pdf, "PdfReader", side_effect=error
@@ -222,15 +224,18 @@ class TestPdfReading(unittest.TestCase):
     def test_plain_text_extraction_error_is_translated(self) -> None:
         """Expose pypdf page extraction failures as ValueError."""
 
-        page = SimpleNamespace(
-            extract_text=Mock(side_effect=sources_pdf.PdfReadError("bad"))
-        )
-        reader = SimpleNamespace(is_encrypted=False, pages=[page])
-        with (
-            patch.object(sources_pdf, "PdfReader", return_value=reader),
-            patch.object(sources_pdf, "_layout_pages", return_value=None),
-        ):
-            with self.assertRaisesRegex(ValueError, "Cannot extract PDF"):
+        for error in (PdfReadError("bad"), KeyError("/Font"),
+                      TypeError("not a dictionary")):
+            page = SimpleNamespace(extract_text=Mock(side_effect=error))
+            reader = SimpleNamespace(is_encrypted=False, pages=[page])
+            with (
+                self.subTest(error=type(error).__name__),
+                patch.object(sources_pdf, "PdfReader", return_value=reader),
+                patch.object(sources_pdf, "_layout_pages", return_value=None),
+                self.assertRaisesRegex(
+                    ValueError, "Cannot extract PDF.*paper.pdf"
+                ),
+            ):
                 sources_pdf.read_source_file(
                     Path("paper.pdf"), Path("paper.pdf")
                 )

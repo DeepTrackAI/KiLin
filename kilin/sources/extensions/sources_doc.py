@@ -142,14 +142,6 @@ _BLOCK_END: Final[re.Pattern[str]] = re.compile(r"\x07\x07|[\r\x0c]")
 _CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x08\x0f-\x1f]")
 _NON_BREAKING_HYPHEN: Final[str] = "\x1e"
 
-# Errors raised by olefile, struct, and decoding for bad files.
-_READ_ERRORS: Final[tuple[type[Exception], ...]] = (
-    IndexError,
-    OSError,
-    struct.error,
-    ValueError,
-)
-
 
 def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     """Extract the body text of one old Word file.
@@ -188,7 +180,7 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
         raw = _raw_text(target)
     except _DocumentProblem as problem:
         raise _SourceContentError(f"{problem}: {name}") from None
-    except _READ_ERRORS as error:
+    except Exception as error:  # Damage gives errors of many kinds.
         raise _read_failure(
             error, "Cannot read Word file; it may be damaged or "
             f"password-protected: {name}",

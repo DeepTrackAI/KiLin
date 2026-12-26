@@ -62,21 +62,20 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from io import BytesIO
 from pathlib import Path
 import re
 from typing import Final
-from zipfile import BadZipFile
 
 try:
     from docx import Document as _open_document
     from docx.document import Document
     from docx.opc.constants import RELATIONSHIP_TYPE
-    from docx.opc.exceptions import PackageNotFoundError
     from docx.oxml import OxmlElement, parse_xml
     from docx.oxml.ns import nsmap, qn
     from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
-    from lxml.etree import XMLSyntaxError, XPath, _Element
+    from lxml.etree import XPath, _Element
 except ModuleNotFoundError as error:
     raise ModuleNotFoundError(
         "Reading Word (.docx) files needs the python-docx package. "
@@ -153,15 +152,6 @@ _OTHER_COUNT: Final[XPath] = XPath(
     "//w:numStart[@w:val != '1'] | //w:numRestart[@w:val != 'continuous']",
     namespaces=nsmap,
 )
-# Errors raised by python-docx and its zip and XML layers for bad files.
-_READ_ERRORS: Final[tuple[type[Exception], ...]] = (
-    BadZipFile,
-    KeyError,
-    OSError,
-    PackageNotFoundError,
-    ValueError,
-    XMLSyntaxError,
-)
 
 
 def read_source_file(target: Path, relative_path: Path) -> SourceFile:
@@ -197,12 +187,14 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
         return sources_doc.read_source_file(target, relative_path)
 
     try:
-        document = _open_document(str(target))
+        # Read from memory: there, a wrong position in a damaged file gives
+        # no ``OSError`` with a number, the sign of trouble with the computer.
+        document = _open_document(BytesIO(target.read_bytes()))
         _unwrap_content(document.element.body)
         _write_symbols(document.element.body)
         _insert_notes(document)
         blocks = _block_texts(document.iter_inner_content())
-    except _READ_ERRORS as error:
+    except Exception as error:  # Damage gives errors of many kinds.
         raise _read_failure(
             error, "Cannot read Word file; it may be damaged or "
             f"password-protected: {relative_path.as_posix()}",

@@ -190,6 +190,21 @@ class TestShownText(_WordFile):
                      contents.format("Bibliographies")),
         ), "Name:\n\nSmith J. (2020) Dyes.\n")
 
+    def test_a_file_without_its_usual_elements_is_refused(self) -> None:
+        refused = self.assertRaisesRegex(
+            ValueError, "Cannot read Word file.*notes.docx"
+        )
+        document = Document()
+        document.element.remove(document.element.body)
+        document.save(str(self.path))
+        with refused:
+            sources_docx.read_source_file(self.path, Path("notes.docx"))
+
+        # A style without a name.
+        style = _around("pPr", _around("pStyle", ""))
+        with refused:
+            self._read(_paragraph(style, _run("Dyes bleach.")))
+
     def test_a_field_gives_the_text_it_shows(self) -> None:
         def mark(kind: str) -> str:
             return f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>'

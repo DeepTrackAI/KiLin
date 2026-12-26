@@ -103,20 +103,22 @@ that a valid managed import inventory proves a completed retrieval rebuild.
 ### Recoverable source failures
 
 A project refresh isolates expected file-local access failures and known
-invalid document content, including encrypted PDFs. Other valid sources
-remain available. Failed managed files stay in the workspace and in the
-semantic source selection, but their text, chunks, content identities and
-source cards are excluded from the accepted index generation. A subsequent
-refresh retries these files, including those repaired without reimporting.
-The workspace shows their paths and reasons; the index trace retains the
-underlying failures. Pages that cannot be recognized are a matter of their
-own; see [PDF OCR](#pdf-ocr).
+invalid document content, including encrypted PDFs. Damage to a Word file or a
+PDF gives errors of many kinds, so every error while it is read counts as
+invalid content; only trouble of the computer, such as too many open files,
+does not. Other valid sources remain available. Failed managed files stay in
+the workspace and in the semantic source selection, but their text, chunks,
+content identities and source cards are excluded from the accepted index
+generation. A subsequent refresh retries these files, including those repaired
+without reimporting. The workspace shows their paths and reasons; the index
+trace retains the underlying failures. Pages that cannot be recognized are a
+matter of their own; see [PDF OCR](#pdf-ocr).
 
 Standalone manifest construction, repository reading and extraction remain
-strict by default. Unsafe paths, invalid ownership, incomplete directory
-scans, unexpected reader errors and indexing infrastructure failures are
-not converted into successful partial indexes. A copy failure can still
-interrupt a multi-file import; earlier completed copies are preserved.
+strict by default. Unsafe paths, invalid ownership, incomplete directory scans,
+unexpected errors of other readers and indexing infrastructure failures are not
+converted into successful partial indexes. A copy failure can still interrupt a
+multi-file import; earlier completed copies are preserved.
 
 The optional source-card channel runs *after* ordinary chunk, semantic,
 lexical and graph indexing. It selects eligible documents, reuses cached

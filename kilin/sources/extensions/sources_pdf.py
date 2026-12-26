@@ -74,7 +74,6 @@ from pdfminer import layout as _pdfminer_layout
 from pdfminer.high_level import extract_text as _pdfminer_text
 from pdfminer.layout import LAParams
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from kilin.sources.extensions import _pdf_ocr
 from kilin.sources._extraction import OCR_MODES, _validate_page_records
@@ -274,15 +273,15 @@ def _read_native_pages(
         if pages is None:
             pages = [page.extract_text() or "" for page in reader.pages]
         clean = [_clean_extracted_text(page) for page in pages]
-    except (KeyError, PdfReadError) as error:
-        raise _SourceContentError(
-            f"Cannot extract PDF text: {relative_path.as_posix()}"
+    except Exception as error:  # Damage gives errors of many kinds.
+        raise _read_failure(
+            error, f"Cannot extract PDF text: {relative_path.as_posix()}",
         ) from error
     return pages, clean
 
 
 def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
-    """Validate the native PDF reader before accessing its physical pages.
+    """Open a PDF and find its pages.
 
     Parameters
     ----------
@@ -294,7 +293,7 @@ def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
     Returns
     -------
     PdfReader
-        Open, unencrypted PDF document.
+        Open, unencrypted PDF document, whose pages can be counted.
 
     Raises
     ------
@@ -305,12 +304,15 @@ def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
 
     try:
         reader = PdfReader(target)
-    except (OSError, PdfReadError) as error:
+        encrypted = reader.is_encrypted
+        if not encrypted:
+            len(reader.pages)
+    except Exception as error:  # Damage gives errors of many kinds.
         raise _read_failure(
             error, f"Cannot read PDF: {relative_path.as_posix()}",
         ) from error
 
-    if reader.is_encrypted:
+    if encrypted:
         raise _SourceContentError(
             f"Encrypted PDF is not supported: {relative_path.as_posix()}"
         )
