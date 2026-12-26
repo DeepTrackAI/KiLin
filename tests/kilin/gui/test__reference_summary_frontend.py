@@ -27,15 +27,7 @@ _STYLES = _ROOT / "kilin/gui/web/styles.css"
 class TestReferenceSummaryFrontend(unittest.TestCase):
     """Display summaries separately from the existing evidence count."""
 
-    def test_header_uses_saved_representation(self):
-        """Use the persisted summary and the one-based turn number."""
-
-        source = _APP.read_text(encoding="utf-8")
-        select = _function(source, "selectTurn")
-        self.assertIn("turn.parameters?.representation?.summary", select)
-        self.assertIn("Number(item.dataset.turnIndex) + 1", select)
-        self.assertIn('line.className = "reference-statistics";', select)
-        self.assertNotIn("Sources for:", select)
+    def test_statistics_stand_on_their_own_line(self):
         styles = _STYLES.read_text(encoding="utf-8")
         self.assertIn(
             ".references-panel .reference-statistics { display: block;",

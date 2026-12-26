@@ -21,6 +21,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -57,6 +58,28 @@ const quotes = [
   "*These are quotes from this chat. The documents were not searched.*",
 ].join("\n\n");
 """
+
+
+class TestAnswerFromTheChatInThePage(PageFixture):
+
+    def test_question_can_go_to_the_documents(self) -> None:
+        self.page(r"""
+const turn = { ...E.opened.turns[0], question: "Which laser?",
+  answer: "**Question 1**\n\n> We use 532 nm.", parameters: {
+    about_chat: { kind: "topic" }, chat_references: [{ number: 1,
+      conversation_id: E.opened.active_conversation_id, turn_uuid: "a" }] } };
+send("opened", { ...E.opened, turns: [turn] });
+const [answer] = page.querySelectorAll(".chat-answer");
+assert.equal(text(answer.querySelector(".chat-answer-link")), "Question 1");
+const button = at(".chat-answer-documents");
+setBusy(true);
+assert.equal(button.disabled, true);
+setBusy(false);
+click(button);
+const [[question, , settings]] = asked("askQuestion");
+assert.equal(question, "Which laser?");
+assert.equal(JSON.parse(settings)._from_documents, true);
+""")
 
 
 class TestAnswersFromTheChat(unittest.TestCase):
@@ -238,15 +261,6 @@ chosen = null; done.length = 0; askTheDocuments(item);
 assert.deepEqual(done, []);
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_page_uses_it(self) -> None:
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        self.assertLess(page.index('src="chat_answers.js"'),
-                        page.index('src="app.js"'))
-        self.assertIn("kilinChatAnswers?.show(answer, body, item, turn);",
-                      extract_function(self.source, "renderAnswer"))
-        self.assertIn(".message-branch, .chat-answer-documents",
-                      extract_function(self.source, "setBusy"))
 
 
 if __name__ == "__main__":

@@ -213,17 +213,18 @@ project-type definitions to the loader and cross-module contract tests,
 `tests/kilin/gui/_window_support.py` has the desktop window without a Qt
 application.
 
-Shared test adapters belong in private, non-discovered support modules.
-`tests/kilin/gui/_frontend_support.py` owns the existing top-level
-JavaScript function extraction and isolated Node subprocess invocation;
-individual GUI tests still check their own event/DOM behavior. The
-extractor intentionally uses the existing source terminator, not a full
-JavaScript parser. Prefer ``extract_function()`` to repeated manual
-function slicing. ``run_node()`` accepts optional ``args`` appended
-after Node's ``-e`` script (``process.argv[1:]``), plus a timeout and
-environment overrides. Tests retain their own Node-availability skip
-gates and assertions. Prefer behavioral tests over additional
-source-text checks when a future frontend refactor is considered.
+Two support modules run the scripts of the interface in Node.js, without Qt
+and without a browser:
+
+- `tests/kilin/gui/_page_support.py` runs the whole page. The engine sends its
+  events, the user clicks and types, and the test checks what the page shows
+  and what it asks the engine for. Use it when several functions work
+  together. The events are those of the real engine.
+- `tests/kilin/gui/_frontend_support.py` runs single functions.
+  ``extract_function()`` takes one from the source, up to the next line that
+  is only ``}``, and ``run_node()`` runs a script, with optional ``args``
+  (``process.argv[1:]``), a timeout and environment overrides.
+
 `tests/kilin/tools/_contract_support.py` owns common tool registry and
 packaged-default assertions; each package retains its own tests for
 invalid settings and tool-specific behavior.
@@ -243,12 +244,10 @@ also applies to fixtures imported by subprocess scripts. The architectural
 check in `tests/test__test_runner.py` rejects direct imports of discoverable
 test modules, including package-style and relative imports.
 
-Frontend behavior checks should run the actual JavaScript function or
-handler with a minimal Node-based Qt/DOM substitute when practical. Source
-text checks remain appropriate for structural contracts, such as event
-registration, but should not stand in for observable behavior. Neither
-isolated Node tests nor mocked engine tests replace the optional native
-WebEngine smoke test.
+Tests of the page run its functions. Looking for words in a script does not
+show that it works; such checks are for the layout and for the links between
+files. Neither isolated Node tests nor mocked engine tests replace the
+optional native WebEngine smoke test.
 
 Unit tests should use isolated temporary files, deterministic fake models
 and controlled clocks where appropriate. Never require model downloads for

@@ -20,41 +20,38 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 
 
+class TestCitationsInThePage(PageFixture):
+
+    def test_answer_and_references_share_the_labels(self) -> None:
+        """Links and previews still open the evidence by its own number."""
+
+        self.page(r"""
+const evidence = [1, 2, 3].map((citation) => ({
+  citation, location: `sources/p${citation}.md` }));
+send("opened", { ...E.opened, turns: [{
+  ...E.opened.turns[0], evidence, answer: "First [3]. Then [1] and [3]." }] });
+const [turn] = at("conversation").children;
+const links = turn.querySelectorAll(".answer-message button");
+assert.deepEqual(links.map((link) => link.textContent), ["1", "2", "1"]);
+assert.match(text("references-for"), /2 cited of 3 passages read$/);
+const list = at("references-list");
+assert.deepEqual(list.children.map((entry) => text(entry)),
+  ["1sources/p3.md", "2sources/p1.md"]);
+click(links[1]);
+assert.deepEqual(asked("previewReference").map((values) => values[3]), [1]);
+assert.deepEqual(list.children.map((entry) =>
+  entry.classList.contains("expanded")), [false, true]);
+""")
+
+
 class TestCitationLabelsFrontend(unittest.TestCase):
     """Show cited sources as 1, 2, 3… in reading order."""
-
-    def test_answer_and_references_share_the_labels(self):
-        """Both show the label; links and previews keep the evidence number."""
-
-        source = _APP.read_text(encoding="utf-8")
-        render = _function(source, "renderAnswer")
-        self.assertIn(
-            "turnCitationLabels.set(turn, "
-            "{ labels, cited: new Set(markers.flat()).size });",
-            render,
-        )
-        self.assertIn("link.textContent = String(labels.get(number));", render)
-        self.assertIn("selectTurn(item, turn, number);", render)
-        select = _function(source, "selectTurn")
-        self.assertIn("const { labels, cited } = labelsForTurn(turn);", select)
-        self.assertIn(
-            "const sources = referencedSources(evidence, labels, cited);",
-            select,
-        )
-        self.assertIn("for (const source of sources) {", select)
-        self.assertIn(
-            "number.textContent = "
-            "String(labels.get(Number(source.citation)));",
-            select,
-        )
-        self.assertIn(
-            "button.dataset.citation = String(source.citation);", select
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_labels_follow_reading_order(self):

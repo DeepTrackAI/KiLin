@@ -15,8 +15,39 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _APP = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
+
+
+class TestSourcePreviewInThePage(PageFixture):
+
+    def test_only_the_latest_request_is_answered(self) -> None:
+        self.page(r"""
+send("opened", { ...E.opened, turns: [{ ...E.opened.turns[0],
+  answer: "See [1] and [2].", evidence: [1, 2].map((citation) => ({
+    citation, location: `sources/${citation}.md` })) }] });
+const preview = () => text("references-list");
+const names = ["conversation_id", "turn_uuid", "turn_index", "citation",
+  "request_id"];
+const open = (index) => {
+  click(page.querySelectorAll(".reference-item")[index]);
+  const [values] = asked("previewReference");
+  return { project: E.opened.project, ...Object.fromEntries(
+    names.map((name, position) => [name, values[position]])) };
+};
+const first = open(0), second = open(1);
+const lines = [{ number: 1, text: "Saved line.", cited: true }];
+const place = { path: "sources/2.md", start_line: 1, end_line: 1, lines };
+send("reference_error", { ...first, message: "First is gone." });
+send("reference_preview", { ...first, ...place });
+assert.doesNotMatch(preview(), /gone|Saved line/);
+send("reference_preview", { ...second, ...place });
+assert.match(preview(), /Saved line/);
+const third = open(0);
+send("reference_error", { ...third, message: "It is gone." });
+assert.match(preview(), /It is gone/);
+""")
 
 
 class TestReferencePreviewFrontend(unittest.TestCase):
@@ -80,11 +111,3 @@ console.log("reference correlation passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("reference correlation passed", result.stdout)
-
-    def test_success_and_error_use_the_same_correlation_guard(self):
-        source = _APP.read_text(encoding="utf-8")
-        self.assertIn("if (!matchesReference(data)) return;",
-                      extract_function(source, "renderSourcePreview"))
-        start = source.index('data.event === "reference_error"')
-        end = source.index("data.event ===", start + 1)
-        self.assertIn("if (matchesReference(data))", source[start:end])

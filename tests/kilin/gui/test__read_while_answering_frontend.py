@@ -16,73 +16,88 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
-def _branch(source: str, event: str) -> str:
-    """Return the ``onEvent`` branch handling one event."""
+_READ = r"""
+const [chat] = E.opened.conversations;
+const conversations = [chat, { ...chat, conversation_id: "other",
+  name: "Other" }];
+const item = (name) => page.querySelectorAll(".conversation-item").find(
+  (one) => text(one) === name);
+const unread = () => page.querySelectorAll(".conversation-item.unread").map(
+  text);
+const read = () => {
+  assert.equal(item("Other").disabled, false);
+  click(item("Other"));
+  assert.deepEqual(asked("viewConversation"), [["other"]]);
+  send("conversation_viewed", { conversation_id: "other", turns: [{
+    ...E.opened.turns[0], conversation_turn_uuid: "read",
+    question: "Which laser?", answer: "This [1].",
+    evidence: [{ citation: 1, location: "sources/a.md" }] }] });
+};
+send("projects", { projects: [{ name: "Mine", project: E.opened.project,
+  type_id: "writing", available: true }] });
+send("opened", { ...E.opened, conversations });
+enter("question", "Why not?");
+click("send");
+"""
 
-    start = source.index(f'data.event === "{event}"')
-    return source[start : source.index("data.event ===", start + 1)]
+
+class TestReadingInThePage(PageFixture):
+
+    def test_only_reading_is_possible_during_an_answer(self) -> None:
+        self.page(_READ + r"""
+for (const one of [".conversation-delete", ".project-item",
+  ".message-branch"]) assert.ok(at(one).disabled, one);
+assert.equal(at("send").disabled, false);
+read();
+assert.match(text(at("conversation").children[0]), /^Which laser\?/);
+// Stop belongs to the chat that gets the answer.
+assert.ok(at("send").disabled);
+// Sources are looked up for the chat that is read, and it has no branches.
+click(at("conversation").querySelector(".answer-message button"));
+assert.deepEqual(asked("previewReference").map((values) => values.slice(0, 3)),
+  [["other", "read", 0]]);
+click(".message-branch");
+branchFromMessage(at("conversation").children[0], true, "");
+assert.deepEqual([asked("branchConversation"), asked("newConversation")],
+  [[], []]);
+""")
+
+    def test_answer_marks_its_chat_as_unread(self) -> None:
+        self.page(_READ + r"""
+read();
+const [other] = at("conversation").children;
+const selected = selectedTurn;
+send("answered", E.answered);
+// The chat that is read stays as it is.
+assert.deepEqual(at("conversation").children, [other]);
+assert.equal(selectedTurn, selected);
+assert.deepEqual(unread(), [chat.name]);
+assert.equal(busy, false);
+click(item(chat.name));
+assert.deepEqual(unread(), []);
+assert.equal(at("conversation").children.length, 3);
+// Every way to a chat ends the reading.
+for (const event of ["opened", "conversation_opened"]) {
+  send(event, { ...E.opened, conversations });
+  enter("question", "Why not?");
+  click("send");
+  read();
+  send(event, { ...E.opened, conversations });
+  assert.equal(at("conversation").children.length, 2);
+  assert.equal(at("send").disabled, false);
+}
+""")
 
 
 class TestReadWhileAnsweringFrontend(unittest.TestCase):
     """Show another chat read-only; keep the answer where it belongs."""
 
-    def test_chats_stay_clickable_while_answering(self):
-        """Only the chat list stays enabled; delete and projects do not."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        busy = _function(source, "setBusy")
-        self.assertIn(
-            'querySelectorAll(".conversation-item").forEach((item) => '
-            "{ item.disabled = (value && !answering) || !ready; });",
-            busy,
-        )
-        self.assertIn(
-            '".conversation-delete, .project-item, .project-settings, '
-            '.message-branch, .chat-answer-documents"',
-            busy,
-        )
-
-    def test_reading_never_reaches_the_engine_or_its_chat(self):
-        """No engine lookups or branches from the chat being read."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            "if (busy || reading) return;",
-            _function(source, "branchFromMessage"),
-        )
-        reference = _function(source, "openReference")
-        self.assertIn("bridge?.previewReference(conversationId, turnUuid,",
-                      reference)
-        self.assertNotIn("Open this chat to see the source lines", reference)
-        for event in ("opened", "conversation_opened"):
-            with self.subTest(event=event):
-                self.assertIn("reading = null;", _branch(source, event))
-        # Stop belongs to the chat being answered: reading shows a
-        # disabled Send.
-        send = _function(source, "updateSendButton")
-        self.assertIn("const stop = answering && !reading;", send)
-        self.assertIn(
-            'byId("send").disabled = !ready || (busy && !stop)', send
-        )
-        self.assertIn('Boolean(answerSettingsSave.pending)', send)
-        self.assertIn('answerSettingsSave.uncertain', send)
-
-    def test_answer_finished_while_reading_marks_its_chat_unread(self):
-        """No scroll or selection in the chat being read; mark unread."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        complete = _function(source, "completePendingTurn")
-        self.assertIn(
-            "unreadConversations.add(activeConversationId);", complete
-        )
-        self.assertLess(
-            complete.index("if (reading?.live) {\n    renderConversations"),
-            complete.index("selectTurn(current.item, turn);"),
-        )
+    def test_unread_chats_look_different(self):
         styles = (_WEB / "styles.css").read_text(encoding="utf-8")
         self.assertIn(".conversation-item.unread", styles)
 

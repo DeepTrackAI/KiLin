@@ -15,8 +15,31 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
+
+
+class TestAnswerSettingsInThePage(PageFixture):
+
+    def test_question_waits_until_the_settings_are_saved(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+const change = (value) => {
+  enter("temperature", value);
+  const [[request]] = asked("saveAnswerSettings");
+  assert.ok(at("send").disabled);
+  return JSON.parse(request);
+};
+const { settings, ...request } = change("0.5");
+send("answer_settings_saved", { ...request, ...settings });
+assert.equal(at("send").disabled, false);
+// Without knowing what was saved, no answer may use it.
+send("answer_settings_failed",
+  { ...change("0.6"), verified: false, message: "The disk is full." });
+assert.ok(at("send").disabled);
+assert.match(text("error"), /The disk is full/);
+""")
 
 
 class TestAnswerSettingsPersistenceFrontend(unittest.TestCase):
@@ -112,25 +135,6 @@ assert.equal(calls[1].settings.thinking_temperature, 1.4);
 """
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_correlated_saves_are_wired_through_the_real_page(self) -> None:
-        """Protect the event handlers even when Node is unavailable."""
-
-        self.assertIn(
-            'answerSettingsSaved(data);', self.source
-        )
-        self.assertIn(
-            'answerSettingsFailed(data);', self.source
-        )
-        self.assertIn(
-            'queueAnswerSettings({', self.source
-        )
-        self.assertIn(
-            '|| Boolean(answerSettingsSave.pending)', self.source
-        )
-        self.assertIn(
-            'answerSettingsSave.uncertain', self.source
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_serialized_acks_and_failure_reconciliation(self) -> None:

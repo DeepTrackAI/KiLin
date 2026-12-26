@@ -18,29 +18,47 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 _STYLES = _ROOT / "kilin/gui/web/styles.css"
 
 
+class TestAnswerSelectionInThePage(PageFixture):
+
+    def test_click_selects_a_saved_or_a_new_answer(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+enter("question", "Why not?");
+click("send");
+send("answered", { ...E.answered, turn: { ...E.answered.turn,
+  question: "Why not?\n\nAttached files:\n- sources/x.md", parameters: {} } });
+const turns = at("conversation").children;
+const selected = () => turns.map(
+  (turn) => turn.classList.contains("selected"));
+assert.deepEqual(selected(), [false, false, true]);
+// Its summary, or its question without the files.
+assert.match(text("references-for"), /^Turn 3 — Why not\? *No sources/);
+click(turns[0].querySelector(".answer-message"));
+assert.deepEqual(selected(), [true, false, false]);
+assert.match(text("references-for"), /^Turn 1 — Summary/);
+click(turns[2].querySelector(".answer-message"));
+assert.deepEqual(selected(), [false, false, true]);
+// The panels stay as the user has them.
+showWorkspace(false);
+click(turns[0].querySelector(".answer-message"));
+assert.deepEqual(selected(), [false, false, true]);
+assert.ok(!shell.classList.contains("sidebar-open"));
+""")
+
+
 class TestAnswerSelectionFrontend(unittest.TestCase):
     """Keep text selection separate from explicit reference navigation."""
 
-    def test_saved_and_completed_answers_share_one_handler(self):
-        """Both render paths use the same selection policy."""
+    def test_text_of_an_answer_can_be_marked(self):
+        """The pointer and the line height are those of a text."""
 
-        source = _APP.read_text(encoding="utf-8")
-        saved = _function(source, "addTurn")
-        completed = _function(source, "completePendingTurn")
-        self.assertIn("bindAnswerSelection(answer, item, turn);", saved)
-        self.assertIn(
-            "bindAnswerSelection(current.answer, current.item, turn);",
-            completed,
-        )
-        self.assertNotIn('answer.addEventListener("click"', saved)
-        self.assertNotIn("chooseSidePanels(true)", saved)
-        self.assertNotIn("chooseSidePanels(true)", completed)
         styles = _STYLES.read_text(encoding="utf-8")
         self.assertIn(".answer-message {", styles)
         self.assertIn("white-space: pre-wrap; cursor: text;", styles)
