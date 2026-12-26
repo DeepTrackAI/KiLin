@@ -24,7 +24,6 @@ Key Features
 Module Structure
 ----------------
 
-- ``PdfPageExtraction``: extraction metadata for a physical page.
 - ``PdfExtraction``: extracted source and ordered page metadata.
 - ``_OcrRuntime``: lazy, batch-scoped renderer and recognition resources.
 - ``_recognize_pages``: apply the explicit OCR policy to native pages.
@@ -117,7 +116,7 @@ class _OcrRuntime:
 
     Both initialization failures and successful resources are retained for
     this batch only. The next batch may try again. All methods are called
-    under the existing PDFium lock; no runtime is shared between batches.
+    under the PDFium lock; no runtime is shared between batches.
 
     """
 
@@ -452,6 +451,12 @@ def _make_engine() -> RapidOCR:
     rapidocr.RapidOCR
         Engine initialized with explicit, verified model paths.
 
+    Raises
+    ------
+    ValueError
+        If the package, a model or the character dictionary is missing or not
+        the expected one.
+
     Notes
     -----
     RapidOCR 3.10.0 bypasses its model downloader for explicit model paths.
@@ -513,6 +518,11 @@ def _recognize_image(
     tuple[str, float | None]
         Recognized lines in engine order and mean line confidence, if valid.
 
+    Raises
+    ------
+    ValueError
+        If the engine returns anything but text.
+
     """
 
     result = engine(image)
@@ -562,7 +572,7 @@ def _recognize_pages(
     mode: {"off", "auto", "force"}
         Explicit extraction policy.
     clean_text: Callable[[str], str]
-        Existing native text normalizer, also used for OCR output.
+        Cleaner of native text, also used for recognized text.
     progress_callback: Callable[[int, int], None] | None, optional
         Report the physical page number and total immediately before an
         OCR attempt. Defaults to None. Callback errors propagate.

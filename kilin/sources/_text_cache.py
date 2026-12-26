@@ -1,9 +1,9 @@
-"""Own extracted-source cache policy and its persisted representation.
+"""Keep the extracted text of the sources and decide when it is still valid.
 
 Source bytes, extracted text and retrieval vectors have distinct identities.
-This module owns the existing text-cache format and PDF extraction policy;
-retrieval coordinates reuse, while GUI and tools consume accepted metadata.
-No cached source read or status query initiates recognition.
+This module owns the format of the text cache and the identity of extracted
+PDF text; retrieval coordinates reuse, while GUI and tools consume accepted
+metadata. No cached source read or status query initiates recognition.
 
 Key Features
 ------------
@@ -85,6 +85,11 @@ def _pdf_text_cache_identity(
     str
         Stable JSON identity including local OCR resources when enabled.
 
+    Raises
+    ------
+    ValueError
+        If the mode is unknown.
+
     """
 
     if mode not in ("off", "auto", "force"):
@@ -98,14 +103,14 @@ def _pdf_text_cache_identity(
 def _source_text_cache_entry(
     source: SourceFile, digest: str, pdf_identity: str | None,
 ) -> dict[str, object]:
-    """Encode extracted text and its provenance in the existing cache.
+    """Encode extracted text and its provenance as an entry of the cache.
 
     Parameters
     ----------
     source: SourceFile
         Text and optional physical PDF page metadata.
     digest: str
-        Existing file content cache key.
+        SHA-256 of the file, for HTML read as code with a marker.
     pdf_identity: str | None
         Extraction identity for PDFs only, otherwise None.
 
@@ -260,6 +265,12 @@ def _pdf_index_metadata(
     dict[str, object]
         Format-specific index metadata; empty when PDFs are not eligible.
 
+    Raises
+    ------
+    ValueError
+        If all pages must be recognized, but the packages or models for it are
+        missing.
+
     """
 
     if ".pdf" not in extensions and not _pdf_source_names(selected):
@@ -287,7 +298,7 @@ def _extraction_settings(settings: Mapping[str, object]) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        The existing PDF policy, extractor and resource identity fields.
+        Recognition mode, text extractor and identity of the resources.
 
     """
 
@@ -305,12 +316,12 @@ def _extraction_only_change(
     previous: Mapping[str, object] | None
         Saved index settings, or None without a saved index.
     current: Mapping[str, object]
-        Expected settings of the new index.
+        Settings that the index would be built with now.
 
     Returns
     -------
     bool
-        True when unchanged non-PDF source vectors remain reusable.
+        True when the vectors of unchanged files other than PDFs stay valid.
 
     """
 
@@ -330,7 +341,7 @@ def _cache_entry_matches(
     entry: Mapping[str, object]
         Validated cache entry or empty mapping for a missing entry.
     digest: object
-        Expected file digest (including the existing HTML mode marker).
+        Expected file digest, with the marker of HTML read as code.
     pdf_identity: str | None, optional
         Expected PDF extraction identity, or None for ordinary byte reuse.
     require_pages: bool, optional
@@ -364,6 +375,11 @@ def _manifest_files(manifest: Mapping[str, object]) -> Mapping:
     -------
     Mapping
         Accepted source-relative paths and their content identities.
+
+    Raises
+    ------
+    ValueError
+        If the manifest has no mapping of files.
 
     """
 
@@ -567,13 +583,13 @@ def _extraction_hashes(
     paths: Iterable[pathlib.Path]
         Accepted physical source paths, even when no chunks are available.
     by_path: Mapping[pathlib.Path, Sequence[Chunk]]
-        Indexed chunks in their existing physical order.
+        Indexed chunks of each file, in their order.
 
     Returns
     -------
     dict[pathlib.Path, str]
-        Existing representation digest for each accepted PDF, including an
-        empty chunk sequence so failed recognition can be retried later.
+        Digest of the chunk identifiers of each accepted PDF. A PDF without
+        chunks has one too, so that a later reading with text differs.
 
     """
 

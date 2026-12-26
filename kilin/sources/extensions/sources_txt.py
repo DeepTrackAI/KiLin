@@ -133,10 +133,8 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     Returns
     -------
     list[SourceUnit]
-        Natural units in source order. A file with no blank lines at all
-        becomes a single paragraph unit covering the whole file -- the same
-        result the generic whole-file fallback would have produced, so short
-        documents are unaffected by this extension existing.
+        Natural units in source order. A file without blank lines is one
+        paragraph.
 
     """
 

@@ -2,21 +2,19 @@
 
 The specialized reader extracts page text with ``pdfminer.six`` layout
 analysis, which builds words from glyph boxes and real font metrics, so word
-spacing follows the printed page (``pypdf``'s plain mode split some
-letter-spaced words, such as acronyms, in two). ``pypdf`` still checks
-encryption and
+spacing follows the printed page (``pypdf``'s plain mode splits some
+letter-spaced words, such as acronyms, in two). ``pypdf`` checks encryption,
 counts pages, and supplies the text when ``pdfminer.six`` cannot parse a
 file. The reader cleans problematic characters and joins pages with
-form-feed separators. Extraction
-turns nonblank pages into units labeled ``Page N``. Line numbers refer to the
-extracted text within a page, not to a stable visual layout in the PDF.
+form-feed separators. Extraction turns nonblank pages into units labeled
+``Page N``. Line numbers refer to the extracted text within a page, not to a
+stable visual layout in the PDF.
 
-The native-only reader does not perform optical character recognition.
-Project indexing can use the explicit local OCR entry point instead.
-Encrypted files are rejected; automatic project ingestion can retain
-empty page records when text is unavailable.
-Image-only content, equations, columns, and reading order are limited by
-the underlying text extractor.
+``read_source_file`` takes only the text that a PDF contains.
+``read_pdf_with_ocr``, which project indexing uses, also recognizes scanned
+pages and can keep a PDF without text as empty pages. Encrypted files are
+rejected. Equations, columns, and reading order are limited by the
+underlying text extractor.
 
 Key Features
 ------------
@@ -44,7 +42,7 @@ Module Structure
 
 - ``read_pdf_with_ocr``
 
-    Explicitly extract pages with the optional local OCR adapter.
+    Extract pages, recognizing scanned ones on this computer.
 
 - ``extract_source_units``
 
@@ -59,7 +57,7 @@ Examples
 >>> report = kilin.scan_repository("/path/to/repository", extensions=[".pdf"])
 >>> units = kilin.extract_source_units(kilin.read_repository_files(report))
 
-The installed OCR runtime is loaded only when candidate pages need it.
+The packages for recognition are loaded only when a page needs them.
 
 """
 
@@ -135,7 +133,7 @@ def read_pdf_with_ocr(
     progress_callback: Callable[[int, int], None] | None = None,
     _runtime: _pdf_ocr._OcrRuntime | None = None,
 ) -> _pdf_ocr.PdfExtraction:
-    """Explicitly extract PDF text with optional local page recognition.
+    """Extract PDF text and recognize the pages that need it.
 
     Parameters
     ----------
@@ -189,8 +187,8 @@ def read_pdf_with_ocr(
         raw = clean = [""] * len(reader.pages)
     else:
         raw, clean = _read_native_pages(target, relative_path)
-        # Keep literal parser form feeds distinct from physical boundaries
-        # in this explicit API without changing legacy repository text.
+        # A form feed inside a page must not look like a page boundary:
+        # every page has a record of its own here.
         clean = [page.replace(PAGE_BREAK, "\n") for page in clean]
     pages, metadata = _pdf_ocr._recognize_pages(
         target, raw, clean, mode, _clean_extracted_text, progress_callback,

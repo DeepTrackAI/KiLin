@@ -76,8 +76,9 @@ def _markdown_headings(lines: list[str]) -> list[tuple[int, str]]:
     -----
     Fences may be indented by up to three spaces. A closing fence must use
     the opening character at least as many times, with only trailing spaces.
-    Backtick fence info strings cannot contain backticks. Heading detection
-    otherwise keeps the existing lightweight ATX syntax.
+    Backtick fence info strings cannot contain backticks. A heading is one
+    to six hashes at the start of a line, a space and a title. Hashes at the
+    end of a title are left out, also that of a name such as "C#".
 
     """
 

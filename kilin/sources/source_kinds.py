@@ -4,14 +4,14 @@ Every source unit has a ``kind``, such as ``"python_function"`` or
 ``"js_method"``. The readers that produce these kinds and the parts that
 interpret them (the code graph and retrieval's context expansion) share the
 names defined here, so a new language is described once. The values are the
-strings already saved in indexes and traces; they never change.
+strings that indexes and traces save, so they never change.
 
 The groups describe what a kind is for, not just which kinds exist: a
 callable can be named in a question and followed through calls; a method
 belongs to a class, so its plain name alone does not name it; a module
 context holds a file's own top-level code. Kinds outside these groups, such
 as those of a custom reader, still work everywhere; they only miss the
-behaviour a group gives.
+behavior a group gives.
 
 Key Features
 ------------
@@ -43,6 +43,10 @@ Module Structure
 - ``MODULE_CONTEXT_KINDS``
 
     A file's own top-level code outside its declarations.
+
+- ``CONTEXT_KINDS``
+
+    Units named after the class or file around them.
 
 - ``CODE_KIND_PREFIXES``
 

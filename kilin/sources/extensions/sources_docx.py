@@ -139,7 +139,7 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     with target.open("rb") as handle:
         start = handle.read(len(_OLE_SIGNATURE))
     if start == _OLE_SIGNATURE:
-        # Only an actual OLE file needs the legacy reader and olefile.
+        # Only an OLE file needs the ``.doc`` reader and olefile.
         from kilin.sources.extensions import sources_doc
 
         return sources_doc.read_source_file(target, relative_path)
