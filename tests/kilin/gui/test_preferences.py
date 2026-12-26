@@ -53,7 +53,7 @@ class TestGUIPreferences(unittest.TestCase):
     def test_missing_preferences_preserve_packaged_defaults(self) -> None:
         """Do not create preferences merely by reading defaults."""
 
-        self.assertEqual(preferences.preferences_file(), self.path)
+        self.assertEqual(preferences.preferences_path(), self.path)
         self.assertEqual(
             preferences.app_defaults(), preferences.built_in_defaults()
         )
@@ -61,9 +61,6 @@ class TestGUIPreferences(unittest.TestCase):
             preferences.default_search_depth(), [5, 8, 10, 15, 20]
         )
         self.assertFalse(self.path.exists())
-        self.assertEqual(
-            preferences.defaults_file(), preferences.DEFAULTS_FILE
-        )
 
     def test_instant_default_changes_without_overwriting_user_levels(
         self,
@@ -241,17 +238,21 @@ class TestGUIPreferences(unittest.TestCase):
     def test_packaged_file_and_alias_cannot_be_write_targets(self) -> None:
         """Prevent direct and symbolic-link writes to shipped resources."""
 
-        with self.assertRaisesRegex(ValueError, "read-only"):
-            preferences.write_defaults(
-                {"appearance": "dark"}, preferences.DEFAULTS_FILE
-            )
+        def write(path: Path) -> None:
+            with (
+                patch.dict("os.environ", {"KILIN_PREFERENCES_FILE":
+                                          str(path)}),
+                self.assertRaisesRegex(ValueError, "read-only"),
+            ):
+                preferences.write_defaults({"appearance": "dark"})
+
+        write(preferences.DEFAULTS_FILE)
         link = self.root / "packaged.json"
         try:
             link.symlink_to(preferences.DEFAULTS_FILE)
         except (NotImplementedError, OSError):
             self.skipTest("Symlinks unavailable")
-        with self.assertRaisesRegex(ValueError, "read-only"):
-            preferences.write_defaults({"appearance": "dark"}, link)
+        write(link)
 
     def test_write_failure_preserves_previous_preferences(self) -> None:
         """Use the existing atomic writer and propagate I/O failures."""

@@ -58,6 +58,7 @@ class FakeSession:
             ).get("turns", [])
         ]
         self.index_status = "rebuilt"
+        self.skipped_source_formats = self.source_read_failures = ()
         self.chat_session = SimpleNamespace(
             temperature=0.1,
             thinking=False,

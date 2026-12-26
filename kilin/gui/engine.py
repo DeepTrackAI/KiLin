@@ -1624,7 +1624,7 @@ class ChatEngine:
             entries = downloaded_models()
             cached = {str(item["model_id"]) for item in entries}
             root = profile_path.parent if profile_path.is_file() else None
-            levels = _effort_levels_by_backend(root, profile)
+            levels = _effort_levels_by_backend(root)
             depth = read_search_depth(root)
             routers = _router_models_by_backend(root)
             cards = self._source_card_settings(root, type_id)
@@ -1940,9 +1940,7 @@ class ChatEngine:
                 "models_applied",
                 preferences=_preference_payload(),
                 effort_levels=(
-                    _effort_levels_by_backend(
-                        self.session.project.root, profile
-                    )
+                    _effort_levels_by_backend(self.session.project.root)
                     if profile is not None
                     else None
                 ),
@@ -2420,9 +2418,7 @@ class ChatEngine:
                 effective = {
                     "profile": asdict(open_project(project.root).profile),
                     "llm_settings": read_llm_settings(project.root),
-                    "effort_levels": _effort_levels_by_backend(
-                        project.root, project.profile
-                    ),
+                    "effort_levels": _effort_levels_by_backend(project.root),
                     "router_models": _router_models_by_backend(project.root),
                     "search_depth": read_search_depth(project.root),
                     "source_cards": self._source_card_settings(
@@ -2501,9 +2497,7 @@ class ChatEngine:
             profile=asdict(project.profile),
             pdf_ocr=self._pdf_ocr_status(session),
             llm_settings=read_llm_settings(project.root),
-            effort_levels=_effort_levels_by_backend(
-                project.root, project.profile
-            ),
+            effort_levels=_effort_levels_by_backend(project.root),
             router_models=_router_models_by_backend(project.root),
             search_depth=read_search_depth(project.root),
             source_cards=self._source_card_settings(
@@ -2513,12 +2507,8 @@ class ChatEngine:
             preferences=_preference_payload(),
             usage=self._usage_totals(),
             index_status=session.index_status,
-            skipped_source_formats=list(getattr(
-                session, "skipped_source_formats", (),
-            )),
-            source_read_failures=list(getattr(
-                session, "source_read_failures", (),
-            )),
+            skipped_source_formats=list(session.skipped_source_formats),
+            source_read_failures=list(session.source_read_failures),
             turns=_turn_payloads(session.turns),
             workspace_files=list_project_files(project),
             retrieval_count=(
@@ -4853,14 +4843,12 @@ class ChatEngine:
                     workspace_files=list_project_files(self.session.project),
                     # The outline follows only after the title of a new chat.
                     **self._remembered_here(),
-                    **({
-                        "skipped_source_formats": list(
-                            self.session.skipped_source_formats
-                        ),
-                        "source_read_failures": list(
-                            self.session.source_read_failures
-                        ),
-                    } if observer is not None else {}),
+                    skipped_source_formats=list(
+                        self.session.skipped_source_formats
+                    ),
+                    source_read_failures=list(
+                        self.session.source_read_failures
+                    ),
                 )
         except GenerationCancelled:
             self._answering = False
@@ -6221,7 +6209,7 @@ def _router_models_by_backend(root: Path | None) -> dict[str, str]:
 
 
 def _effort_levels_by_backend(
-    root: Path | None, profile: object
+    root: Path | None
 ) -> dict[str, list[dict[str, object]]]:
     """Return a project's effort levels (or the preferences) by backend.
 
@@ -6229,8 +6217,6 @@ def _effort_levels_by_backend(
     ----------
     root: Path | None
         Project folder. None for the preferences.
-    profile: object
-        Current project profile, when available.
 
     Returns
     -------

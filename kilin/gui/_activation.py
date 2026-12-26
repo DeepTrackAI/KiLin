@@ -130,13 +130,8 @@ def activation_record() -> Path:
     return preferences_path().with_name(ACTIVATION_FILE)
 
 
-def activated(record: Path | None = None) -> bool:
+def activated() -> bool:
     """Return whether this user account entered the current passkey.
-
-    Parameters
-    ----------
-    record: pathlib.Path | None, optional
-        The activation file. Defaults to ``activation_record()``.
 
     Returns
     -------
@@ -147,20 +142,14 @@ def activated(record: Path | None = None) -> bool:
     """
 
     try:
-        path = record if record is not None else activation_record()
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved = json.loads(activation_record().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     return isinstance(saved, dict) and saved.get("digest") == PASSKEY_DIGEST
 
 
-def remember_activation(record: Path | None = None) -> bool:
+def remember_activation() -> bool:
     """Record the activation.
-
-    Parameters
-    ----------
-    record: pathlib.Path | None, optional
-        The activation file. Defaults to ``activation_record()``.
 
     Returns
     -------
@@ -171,7 +160,7 @@ def remember_activation(record: Path | None = None) -> bool:
     """
 
     try:
-        path = record if record is not None else activation_record()
+        path = activation_record()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
             json.dumps({"digest": PASSKEY_DIGEST}), encoding="utf-8"

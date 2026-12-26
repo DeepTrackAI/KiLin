@@ -99,22 +99,18 @@ class TestActivationRecord(unittest.TestCase):
     def setUp(self) -> None:
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.folder = Path(temporary.name)
-        self.record = self.folder / "kilin" / "activation.json"
+        self.folder = Path(temporary.name) / "kilin"
+        self.record = self.folder / "activation.json"
+        self.enterContext(patch.dict("os.environ", {
+            "KILIN_PREFERENCES_FILE": str(self.folder / "preferences.json")}))
 
     def test_record_sits_beside_preferences(self) -> None:
-        preferences = self.folder / "custom" / "preferences.json"
-        with patch.dict(
-            "os.environ", {"KILIN_PREFERENCES_FILE": str(preferences)}
-        ):
-            self.assertEqual(
-                activation_record(), preferences.with_name("activation.json")
-            )
+        self.assertEqual(activation_record(), self.record)
 
     def test_remembered_activation_is_kept(self) -> None:
-        self.assertFalse(activated(self.record))
-        self.assertTrue(remember_activation(self.record))
-        self.assertTrue(activated(self.record))
+        self.assertFalse(activated())
+        self.assertTrue(remember_activation())
+        self.assertTrue(activated())
         self.assertEqual(
             json.loads(self.record.read_text(encoding="utf-8")),
             {"digest": PASSKEY_DIGEST},
@@ -124,12 +120,11 @@ class TestActivationRecord(unittest.TestCase):
         self.record.parent.mkdir(parents=True)
         for text in ('{"digest": "old"}', "not json", "[]", ""):
             self.record.write_text(text, encoding="utf-8")
-            self.assertFalse(activated(self.record), text)
+            self.assertFalse(activated(), text)
 
     def test_unwritable_record_is_not_an_error(self) -> None:
-        blocker = self.folder / "file"
-        blocker.write_text("", encoding="utf-8")
-        self.assertFalse(remember_activation(blocker / "activation.json"))
+        self.folder.write_text("a file, not a folder", encoding="utf-8")
+        self.assertFalse(remember_activation())
 
     def test_activated_account_sees_no_dialog(self) -> None:
         with patch.object(_activation, "activated", return_value=True):
