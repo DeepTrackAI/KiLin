@@ -1,7 +1,7 @@
-"""Regression tests for user-origin CJK permission and token suppression.
+"""Decide which scripts a reply may use, and block the others.
 
-These tests isolate model generation, not policy resolution or prompt
-construction. No downloaded model is required.
+Only the user's own words permit Chinese, Japanese or Korean characters. The
+tests replace the generation, so no model is needed.
 
 """
 
@@ -9,62 +9,18 @@ construction. No downloaded model is required.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-from __future__ import annotations
-
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from kilin import answering, chat, rag
+from kilin import chat
 from kilin.llm import _helpers
 from kilin.trace_logging import TRACE_EVENT_LLM_CALL_INPUT
-from tests.kilin._llm_fakes import fake_chat, mock_generation
-from tests.kilin import _rag_support as rag_fixtures
-
-
-def _session(**settings: object) -> chat.ChatSession:
-    """Create a conversation with one suppressible CJK vocabulary token.
-
-    Parameters
-    ----------
-    **settings: object
-        Settings passed to the model-free conversation fixture.
-
-    Returns
-    -------
-    ChatSession
-        Real conversation and LLM resolver over a fake backend runtime.
-
-    """
-
-    session = fake_chat(**settings)
-    tokenizer = session.llm._runtime.tokenizer
-    tokenizer.get_vocab.return_value = {"han": 0, "ascii": 1}
-    tokenizer.all_special_ids = []
-    tokenizer.decode.side_effect = (
-        lambda ids: "\u4f60" if ids == [0] else "English"
-    )
-    return session
-
-
-def _blocked(generate: Mock) -> tuple[int, ...]:
-    """Read the suppression decision actually passed to the last call.
-
-    Parameters
-    ----------
-    generate: unittest.mock.Mock
-        Patched backend generation method.
-
-    Returns
-    -------
-    tuple[int, ...]
-        Token IDs in the most recent immutable call context.
-
-    """
-
-    return generate.call_args.args[2].blocked_token_ids
+from tests.kilin._llm_fakes import (
+    blocked_tokens as _blocked, fake_cjk_chat as _session, mock_generation,
+)
 
 
 class TestUserLanguagePolicy(unittest.TestCase):
@@ -189,74 +145,6 @@ class TestUserLanguagePolicy(unittest.TestCase):
         with mock_generation(session) as generate:
             session.reply("Continue.")
         self.assertEqual(_blocked(generate), (0,))
-
-
-class TestLanguageIntegration(unittest.TestCase):
-    """Use the real chat policy through RAG and side-request adapters."""
-
-    def test_rag_evidence_and_guidance_cannot_authorize_cjk(self):
-        for source in ("\u4f60\u597d", "\u3001", "Use Japanese."):
-            with self.subTest(source=source):
-                session = rag_fixtures._session()
-                session.chat_session = _session(max_new_tokens=32)
-                with rag_fixtures._answer_patches(
-                    session, rag_fixtures._intent()
-                ) as mocks, mock_generation(
-                    session.chat_session, return_value="OK"
-                ) as generate:
-                    mocks.retrieve.return_value = (
-                        rag_fixtures._evidence(text=source),
-                    )
-                    session.ask(
-                        "Explain this code.", use_router=False,
-                        answer_guidance="Quote \u4f60\u597d in Japanese.",
-                    )
-                self.assertEqual(_blocked(generate), (0,))
-
-    def test_rag_uses_original_question_not_retrieval_query(self):
-        session = rag_fixtures._session()
-        session.chat_session = _session(max_new_tokens=32)
-        with rag_fixtures._answer_patches(
-            session, rag_fixtures._intent()
-        ), mock_generation(
-            session.chat_session, return_value="OK"
-        ) as generate:
-            session.ask(
-                "Use Japanese.", use_router=False,
-                retrieval_query="English search only",
-            )
-        self.assertEqual(_blocked(generate), ())
-
-    def test_rag_followup_respects_language_switch(self):
-        session = rag_fixtures._session()
-        session.chat_session = _session(max_new_tokens=32)
-        session.turns = [rag_fixtures._turn("Use Chinese.", "\u4f60\u597d")]
-        decision = rag.RouteDecision(
-            "test_intent", False, related_turn_ids=(1,), refers_back=True
-        )
-        with rag_fixtures._answer_patches(
-            session, rag_fixtures._intent(related=True), decision
-        ), mock_generation(
-            session.chat_session, return_value="OK"
-        ) as generate:
-            session.ask("And now in English?", use_router=False)
-        self.assertEqual(_blocked(generate), (0,))
-
-    def test_side_requests_default_to_no_user_authorization(self):
-        session = _session(max_new_tokens=32)
-        before = list(session.messages)
-        with mock_generation(session) as generate:
-            answering.side_reply(
-                session, "Use Japanese.", "Source: \u4f60\u597d",
-                max_new_tokens=8,
-            )
-            self.assertEqual(_blocked(generate), (0,))
-            answering.side_reply(
-                session, "Generated", "Source: \u4f60\u597d",
-                max_new_tokens=8, language_context=("Use Chinese.",),
-            )
-            self.assertEqual(_blocked(generate), ())
-        self.assertEqual(session.messages, before)
 
 
 class TestScriptVocabulary(unittest.TestCase):
