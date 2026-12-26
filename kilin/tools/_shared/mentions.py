@@ -269,7 +269,7 @@ class MentionCollection:
     reply: str
         The router model's extraction reply (it may also carry
         categories).
-    services: ToolSourceServices | None
+    services: ToolSourceServices
         Bound source view for validation before publishing results.
 
     """
@@ -279,7 +279,7 @@ class MentionCollection:
     unsearchable: tuple[Path, ...]
     summary: dict[str, object]
     reply: str
-    services: ToolSourceServices | None = None
+    services: ToolSourceServices
 
 
 def collect_mentions(

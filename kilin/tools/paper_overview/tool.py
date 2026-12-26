@@ -278,7 +278,7 @@ def run(
     for index in opening[:_config.OPENING_PASSAGES] + ranked + list(
         range(len(paper))
     ):
-        if index >= len(paper) or index in picked:
+        if index in picked:
             continue
         size = estimate_tokens(paper[index].text)
         if used + size > settings.max_tokens:

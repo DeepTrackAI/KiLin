@@ -389,8 +389,7 @@ def run(
             },
             turn_id=context.trace_turn_id,
         )
-    if found.services is not None:
-        found.services.validate()
+    found.services.validate()
     classified = sorted(index for batch in runs for index in batch)
     evidence = classification_evidence(
         scan, labels, categories, settings.max_listed

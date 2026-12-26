@@ -194,7 +194,7 @@ class TestIndependentRecovery(unittest.TestCase):
                   chunk("2", "BRAPH was described in earlier work.", line=10)]
         scan = scan_mentions(pieces, ("BRAPH",))
         found = MentionCollection(scan, None, (), {"name": "batch_classify"},
-                                  "")
+                                  "", Mock())
         context = _context([
             _failure(),
             '[{"id": 2, "category": "citation", "reason": "Earlier work"}]',
