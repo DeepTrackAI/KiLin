@@ -199,6 +199,7 @@ from kilin.conversation_memory.persistence import (
 from kilin.conversation_ownership import ConversationFileLock
 from kilin.conversations import ConversationInfo, ConversationStore
 from kilin.huggingface import download_model
+from kilin.languages import MESSAGES
 from kilin._seeds import new_seed, parse_seed
 from kilin.project_type import (
     _ID_PATTERN, load_project_types, project_type, project_type_catalog,
@@ -265,6 +266,7 @@ _INDEXING_SETTINGS: Final[frozenset[str]] = frozenset(
      "overlap_tokens", "ocr_mode")
 )
 EventSink = Callable[[dict[str, object]], None]
+_WORDS: Final = MESSAGES.chats
 
 
 class _AnswerStream:
@@ -4293,7 +4295,7 @@ class ChatEngine:
         if excerpt:
             prompt += f"Answer: {excerpt}\n"
         # The router model writes titles; it stays loaded, so no switch.
-        title = self.session.router_reply(
+        reply = self.session.router_reply(
             "Create a concise conversation title. Use three to six words. "
             "Describe the topic, not the user's request. Keep abbreviations "
             "and technical terms as the user wrote them; expand one only as "
@@ -4304,32 +4306,7 @@ class ChatEngine:
             max_new_tokens=32,
             language_context=(question,),
         )
-        title = title.splitlines()[0] if title.splitlines() else ""
-        title = re.sub(r"^(?:title\s*:\s*)", "", title, flags=re.I)
-        title = re.sub(r"^\[[0-9, ]+\]\s*", "", title)
-        title = " ".join(title.strip().strip("\"'").split())
-        title = re.sub(
-            r"^help me understand\s+", "Understanding ", title, flags=re.I
-        )
-        fallback = " ".join(question.strip().rstrip("?.!").split())
-        fallback = re.sub(
-            r"^help me understand\s+",
-            "Understanding ",
-            fallback,
-            flags=re.I,
-        )
-        fallback = re.sub(
-            r"^what (?:is|are)\s+", "Understanding ", fallback, flags=re.I
-        )
-        # A reply longer than a title (a sentence) would be cut mid-phrase;
-        # the question makes a better title then.
-        if (
-            not title
-            or len(title.split()) > 6
-            or re.search(r"\bunderstand(?:ing)? me\b", title, re.I)
-        ):
-            title = fallback
-        title = " ".join(title.split()[:6])[:80]
+        title = _chat_title(reply, question)
         if not title:
             return
         renamed = self._store_name(
@@ -6240,6 +6217,66 @@ def _only_remembers(turn: ConversationTurn) -> bool:
     """
 
     return turn.parameters.get("intent") == REMEMBERING.intent_id
+
+
+def _chat_title(reply: str, question: str) -> str:
+    """Make the title of a chat from what the model wrote.
+
+    Parameters
+    ----------
+    reply: str
+        Reply of the model to the prompt for a title.
+    question: str
+        First question of the chat. It gives the title if the reply is empty,
+        a sentence, or about the user.
+
+    Returns
+    -------
+    str
+        At most six words and 80 characters. Empty if there are none.
+
+    """
+
+    lines = reply.splitlines()
+    title = _WORDS.TITLE_LABEL.sub("", lines[0] if lines else "")
+    title = re.sub(r"^\[[0-9, ]+\]\s*", "", title)
+    title = _named_topic(
+        " ".join(title.strip().strip("\"'").split()), _WORDS.HELP_ME
+    )
+    if (
+        not title
+        # A sentence would be cut in the middle.
+        or len(title.split()) > 6
+        or _WORDS.ABOUT_ME.search(title)
+    ):
+        title = " ".join(question.strip().rstrip("?.!").split())
+        for request in (_WORDS.HELP_ME, _WORDS.WHAT_IS):
+            title = _named_topic(title, request)
+    return " ".join(title.split()[:6])[:80]
+
+
+def _named_topic(title: str, request: re.Pattern[str]) -> str:
+    """Name the topic of a request instead of the request.
+
+    Parameters
+    ----------
+    title: str
+        Title, or a question that becomes one.
+    request: re.Pattern[str]
+        Request with its ``topic``, for example "Help me understand ...".
+
+    Returns
+    -------
+    str
+        "Understanding ..." with the topic, or the text itself if it is no
+        such request.
+
+    """
+
+    found = request.search(title)
+    return title if found is None else _WORDS.UNDERSTANDING.format(
+        topic=found["topic"]
+    )
 
 
 def _answer_excerpt(answer: str, limit: int) -> str:
