@@ -222,6 +222,26 @@ class TestSettingsInfo(unittest.TestCase):
             self.assertEqual(project_type("literature").id, "literature")
             self.assertIn("reference_check", registered_tools())
 
+    def test_wrong_names_in_the_help_of_a_tool_are_listed(self):
+        """Tell the author what is missing and what is too much."""
+
+        entry = {"title": "Hi", "summary": "Yes", "description": "Details"}
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "defaults.json").write_text(json.dumps({
+                "SETTINGS": {"LIMIT": 5, "MODE": "fast"},
+            }), encoding="utf-8")
+            (root / "settings_info.json").write_text(json.dumps({
+                "format": "settings-info-v1",
+                "settings": {"limit": entry, "colour": entry},
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(
+                ValueError,
+                r"disagree with example defaults: missing \['mode'\], "
+                r"unexpected \['colour'\]",
+            ):
+                _read_tool_info("example", root)
+
 
 if __name__ == "__main__":
     unittest.main()

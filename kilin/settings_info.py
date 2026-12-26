@@ -180,7 +180,7 @@ def _read_tool_info(name: str, package: Path) -> dict[str, object]:
     if set(settings) != expected:
         raise ValueError(
             f"Tool metadata keys disagree with {name} defaults: "
-            f"missing {sorted(expected - settings)}, "
+            f"missing {sorted(expected - set(settings))}, "
             f"unexpected {sorted(set(settings) - expected)}."
         )
     return settings
