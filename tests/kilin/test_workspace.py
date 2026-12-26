@@ -373,7 +373,7 @@ class TestWorkspaceInitialization(WorkspaceFixture):
     def test_unknown_project_type_id_is_rejected(self) -> None:
         """Unknown project types cannot initialize a workspace."""
 
-        with self.assertRaisesRegex(ValueError, "type_id must be one of"):
+        with self.assertRaisesRegex(ValueError, "type_id: Unknown project"):
             self._prepare([self._file("code.py")], type_id="unknown")
         self.assertFalse(self.destination.exists())
 

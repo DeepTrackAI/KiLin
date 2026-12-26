@@ -209,7 +209,7 @@ class TestProjectTypeIds(ProjectFixture):
     def test_invalid_default_profile_kind_has_clear_error(self) -> None:
         """Reject unknown types before constructing a default profile."""
 
-        with self.assertRaisesRegex(ValueError, "type_id must be one of"):
+        with self.assertRaisesRegex(ValueError, "type_id: Unknown project"):
             project.default_project_profile("unknown")
 
 
@@ -360,7 +360,7 @@ class TestProjectInitialization(ProjectFixture):
 
         directory = self._profile("wrong-type_id")
         before = (directory / "profile.ini").read_bytes()
-        with self.assertRaisesRegex(ValueError, "type_id must be one of"):
+        with self.assertRaisesRegex(ValueError, "type_id: Unknown project"):
             project.initialize_project(directory, "unregistered")
         with self.assertRaises(project.ProjectAlreadyExistsError):
             project.initialize_project(directory, "literature")
@@ -1202,7 +1202,7 @@ class TestProjectWorkspace(ProjectFixture):
     ) -> None:
         """Prevent unsupported kinds and an equal source/workspace root."""
 
-        with self.assertRaisesRegex(ValueError, "type_id must be one of"):
+        with self.assertRaisesRegex(ValueError, "type_id: Unknown project"):
             self._prepare("missing")
         with self.assertRaises(ValueError):
             project.prepare_project_workspace(

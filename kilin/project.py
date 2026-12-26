@@ -160,7 +160,7 @@ from kilin.model_defaults import (
 )
 from kilin.plugins._versioning import _require_semver
 from kilin.project_type import (
-    _ID_PATTERN, ProjectTypeId, load_project_types, project_type,
+    _ID_PATTERN, ProjectTypeId, _available_record, load_project_types,
     project_type_catalog,
 )
 from kilin.project_layout import (
@@ -326,24 +326,19 @@ _EDITABLE_SETTINGS = {
 }
 
 
-def _default_profile_text(
-    type_id: ProjectTypeId,
-    extensions: str,
-) -> str:
+def _default_profile_text(type_id: ProjectTypeId) -> str:
     """Format the built-in profile with shared core defaults.
 
     Parameters
     ----------
     type_id: ProjectTypeId
         Project category written to the profile.
-    extensions: str
-        Comma-separated source extensions written to the profile.
 
     Returns
     -------
     str
-        Complete profile text using packaged settings and optional project-
-        type defaults for thinking and temperature.
+        Complete profile text using packaged settings and the project type's
+        source extensions and optional defaults for thinking and temperature.
 
     """
 
@@ -361,7 +356,7 @@ def _default_profile_text(
     return _DEFAULT_PROFILE.format(
         type_id=type_id,
         source=PROJECT_SOURCES_DIRECTORY,
-        extensions=extensions,
+        extensions=", ".join(definition.extensions),
         max_file_bytes=definition.max_file_bytes,
         ocr_mode=_PROFILE_OCR_MODE,
         allow_download=str(_PROFILE_ALLOW_DOWNLOAD).lower(),
@@ -415,19 +410,18 @@ def _require_project_type(type_id: ProjectTypeId, field: str) -> None:
     field: str
         Setting name used for validation diagnostics.
 
+    Raises
+    ------
+    ValueError
+        If the type is unknown, with the names of those that can be chosen,
+        or unavailable, with the reason.
+
     """
 
-    available = project_type_ids()
-    if type_id in available:
-        return
     try:
-        project_type(type_id)
+        _available_record(type_id)
     except ValueError as error:
-        raise ValueError(
-            f"{field} must be one of: {', '.join(available) or '<none>'}. "
-            f"{error}"
-        ) from error
-    raise ValueError(f"{field} is not available: {type_id!r}.")
+        raise ValueError(f"{field}: {error}") from error
 
 
 def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
@@ -456,10 +450,7 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
     """
 
     _require_project_type(type_id, "type_id")
-    extensions = ", ".join(load_project_types()[type_id].extensions)
-    return _read_profile(
-        parse_profile(_default_profile_text(type_id, extensions))
-    )
+    return _read_profile(parse_profile(_default_profile_text(type_id)))
 
 
 def _apply_settings(
@@ -1087,8 +1078,7 @@ def _prepared_profile(
 
     """
 
-    extensions = ", ".join(load_project_types()[type_id].extensions)
-    parser = parse_profile(_default_profile_text(type_id, extensions))
+    parser = parse_profile(_default_profile_text(type_id))
     _apply_settings(parser, settings or {})
     profile = _read_profile(parser)
     if profile.seed is None:
@@ -1917,10 +1907,6 @@ def _read_profile(
 
     """
 
-    source = _required(parser, "project", "source")
-    if source != PROJECT_SOURCES_DIRECTORY:
-        raise ValueError("project.source must be exactly 'sources'.")
-
     type_id_value = _required(parser, "project", "type_id")
     if require_registered_type:
         _require_project_type(type_id_value, "project.type_id")
@@ -1987,19 +1973,19 @@ def _read_profile(
             raise ValueError(f"generation.{key} must not exceed 2.")
         temperatures[key] = value
 
-    ocr_mode = parser.get("pdf", "ocr_mode", fallback="auto")
-    if ocr_mode not in OCR_MODES:
-        raise ValueError("pdf.ocr_mode must be off, auto, or force.")
-
     try:
         seed = parse_seed(parser.get("generation", "seed", fallback=None))
     except ValueError as error:
         raise ValueError(f"generation.seed is invalid. {error}") from error
 
     return ProjectProfile(
-        ocr_mode=cast(OcrMode, ocr_mode),
+        ocr_mode=cast(
+            "OcrMode", parser.get("pdf", "ocr_mode", fallback="auto")
+        ),
         type_id=type_id,
-        source=cast('Literal["sources"]', source),
+        source=cast(
+            'Literal["sources"]', _required(parser, "project", "source")
+        ),
         extensions=extensions,
         max_file_bytes=_positive_integer(
             parser,
