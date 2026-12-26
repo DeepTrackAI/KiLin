@@ -11,7 +11,7 @@ from ``_session()`` takes the same way through answering as a real one.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -171,20 +171,38 @@ def _accepted_sources(
 class _Session(rag.RAGSession):
     """A session whose passages are its sources, which never change.
 
-    With a real project folder it is an ordinary session.
+    It is an ordinary session if it has made the index of its project, or if
+    the test has set ``_prepared_source_root`` and the rest of this index.
 
     """
 
-    def _has_folder(self) -> bool:
-        """Tell whether the project exists on the disk."""
-        return (self.project.root / "profile.ini").is_file()
+    def ensure_sources_current(self, *, on_organization=None):
+        """Look for changed files only if the index was made here."""
+        return (None if self._source_snapshot is None else
+                super().ensure_sources_current(
+                    on_organization=on_organization))
+
+    def _validate_source_snapshot(self):
+        """Look for changed files only if the index was made here."""
+        if self._source_snapshot is not None:
+            super()._validate_source_snapshot()
+
+    def _verify_source_paths(self, paths):
+        """Look for changed files only if the index was made here."""
+        if self._source_snapshot is not None:
+            super()._verify_source_paths(paths)
+
+    def _source_files(self):
+        """List the files of the index, if the test has described them."""
+        return ({} if self._current_index_source_state is None
+                else super()._source_files())
 
     def _source_operation_state(self):
         """Describe the files of the index, or those of all passages."""
-        if self._has_folder():
+        if self._prepared_source_root is not None:
             return super()._source_operation_state()
         indexed = {item.path for item in self.chunks}
-        state = getattr(self, "_current_index_source_state", None)
+        state = self._current_index_source_state
         if state is not None:
             return _accepted_sources({
                 path: path in indexed for path in map(Path, state["files"])})
@@ -208,11 +226,12 @@ class _Session(rag.RAGSession):
 
     def _index_generation(self):
         """Return the generation of ``_accepted_sources()``."""
-        return super()._index_generation() if self._has_folder() else "b" * 64
+        return ("b" * 64 if self._prepared_source_root is None
+                else super()._index_generation())
 
     def _current_evidence_turns(self, turns, view):
         """Keep the evidence of all files that the answer may use."""
-        if self._has_folder():
+        if self._prepared_source_root is not None:
             return super()._current_evidence_turns(turns, view)
         allowed = set(rank_members(view))
         return [replace(turn, evidence=tuple(
@@ -302,6 +321,33 @@ def _session(root: Path | None = None) -> rag.RAGSession:
     session._chat_number = None
     session._closed = False
     return session
+
+
+@contextmanager
+def _scanned_files(
+    session: rag.RAGSession, names: Sequence[str],
+) -> Iterator[None]:
+    """Let the source folder contain files that need not exist.
+
+    Parameters
+    ----------
+    session: RAGSession
+        Session that makes its index.
+    names: Sequence[str]
+        Paths of the files relative to the source folder.
+
+    """
+
+    report = {
+        "repository": str(session.project.source), "complete": True,
+        "selected_files": names, "entries": [],
+    }
+    snapshot = SimpleNamespace(names=tuple(sorted(names)), reliable=True)
+    with patch.object(rag, "scan_repository", return_value=report), \
+        patch.object(rag, "open_project", return_value=session.project), \
+        patch.object(rag, "_selected", return_value=names), \
+        patch.object(rag, "capture_snapshot", return_value=snapshot):
+        yield
 
 
 def _evidence(
@@ -416,9 +462,12 @@ def _answer_patches(
 ):
     """Isolate the real answer state machine from models and disk writes."""
     decision = decision or RouteDecision(intent.intent_id, True)
-    with patch.object(
-        rag, "project_type", return_value=_type_config(intent)
-    ), \
+    # An index can be used only with the settings that it was made with.
+    own_type = project_type(session.project.profile.type_id)
+    config = _type_config(intent)
+    config.code_graph = own_type.code_graph
+    config.document_headers = own_type.document_headers
+    with patch.object(rag, "project_type", return_value=config), \
         patch.object(rag, "resolve_documents",
                      return_value=rag.DocumentResolution("project")), \
         patch.object(session, "_route", return_value=decision) as route, \

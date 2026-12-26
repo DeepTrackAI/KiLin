@@ -263,7 +263,7 @@ class TestRAGCompletion(unittest.TestCase):
         session.chat_session.reply.side_effect = GenerationCancelled(
             "The answer was stopped."
         )
-        stop = Mock(return_value=True)
+        stop = Mock(return_value=False)
         with _answer_patches(session, _intent()):
             with self.assertRaises(GenerationCancelled):
                 session.ask("Question", use_router=False, stop_requested=stop)

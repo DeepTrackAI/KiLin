@@ -168,6 +168,8 @@ class TestOcrProgress(unittest.TestCase):
                 max_file_bytes=1000000, ocr_mode="auto",
             ))
             with patch.object(
+                rag, "open_project", return_value=session.project,
+            ), patch.object(
                 DownloadFile, "run",
                 side_effect=AssertionError("OCR download"),
             ) as download:

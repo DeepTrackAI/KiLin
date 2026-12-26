@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import unittest
-from unittest.mock import Mock
 
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest
@@ -22,7 +21,9 @@ from kilin.retrievals.source_cards.index import (
     SourceCardVector,
     SourceCardVectorIndex,
 )
-from tests.kilin._rag_support import _source_first_session as _session
+from tests.kilin._rag_support import (
+    _accepted_sources, _source_first_session as _session,
+)
 
 
 class TestToolRetrieval(unittest.TestCase):
@@ -122,7 +123,8 @@ class TestToolRetrieval(unittest.TestCase):
         original, alias = FoldedPath("a.pdf"), FoldedPath("A.pdf")
         self.assertEqual(original, alias)
         session = _session()
-        session._source_files = Mock(return_value={original: 10})
+        session._source_operation_state = lambda: _accepted_sources(
+            {original: True})
         with self.assertRaisesRegex(ValueError, "unselected"):
             session._retrieve_for_tool(RetrievalRequest(
                 "memory", EvidenceLimits(2, 1, 2, 1000), scope=(alias,),

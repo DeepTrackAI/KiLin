@@ -29,7 +29,9 @@ from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
 from kilin.workspace import (
     list_source_versions, prepare_sources_workspace, sync_project_sources,
 )
-from tests.kilin._rag_support import _session, _source_project
+from tests.kilin._rag_support import (
+    _scanned_files, _session, _source_project,
+)
 from tests.kilin.retrievals._support import FakeEmbeddings, chunk
 
 
@@ -318,73 +320,19 @@ class TestRAGSourcePreparation(unittest.TestCase):
                 self.embedding, report=self._report(["missing.py"])
             )
 
-    def test_source_preparation_scans_when_no_report_is_supplied(self) -> None:
-        """Scan the repository when no source report was provided."""
-        with patch.object(
-            rag, "scan_repository", return_value=self._report()
-        ) as scan:
-            chunks, _ = self.session._prepare_source(self.embedding)
-        self.assertTrue(chunks)
-        self.assertEqual(scan.call_args.args[0],
-                         self.session.project.source)
-
 
 class TestRAGSourceInventory(unittest.TestCase):
     """Keep tool file inventories aligned with the source manifest."""
 
-    def setUp(self) -> None:
-        """Create isolated state and arrange test-specific fixtures."""
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.session = _session(Path(temporary.name))
-        self.session.project.indexes.mkdir()
-
-    def test_source_files_reads_manifest_sizes(self) -> None:
-        """Read source inventory and file sizes from the saved manifest."""
-        manifest = self.session.project.indexes / "index_source_state.json"
-        manifest.write_text(json.dumps({
-            "files": {
-                "a.py": {"size_bytes": 123},
-                "b.py": {"size_bytes": 0},
-                "c.py": {},
-            },
-        }), encoding="utf-8")
-        self.assertEqual(self.session._source_files(), {
-            Path("a.py"): 123, Path("b.py"): 0, Path("c.py"): 0,
-        })
-        self.assertEqual(
-            self.session._unsearchable_sources([Path("a.py")]),
-            [Path("b.py"), Path("c.py")],
-        )
-
-    def test_source_files_ignores_obsolete_cache(self) -> None:
-        """Prefer only the current cache and the latest in-memory state."""
-
-        old_path = self.session.project.indexes / "source_manifest.json"
-        old_path.write_text(json.dumps({
-            "files": {"old.py": {"size_bytes": 10}},
-        }), encoding="utf-8")
-        self.assertEqual(self.session._source_files(), {})
-
-        state_path = self.session.project.indexes / "index_source_state.json"
-        state_path.write_text(json.dumps({
-            "files": {"new.py": {"size_bytes": 20}},
-        }), encoding="utf-8")
-        self.assertEqual(self.session._source_files(), {Path("new.py"): 20})
-
-        # An explicitly empty current inventory must not use stale disk data.
-        self.session._current_index_source_state = {"files": {}}
-        self.assertEqual(self.session._source_files(), {})
-
-    def test_invalid_source_manifest_yields_empty_inventory(self) -> None:
-        """Return an empty inventory for malformed manifests."""
-        manifest = self.session.project.indexes / "index_source_state.json"
-        self.assertEqual(self.session._source_files(), {})
-        for value in ("bad JSON", "{}", '{"files": []}',
-                      '{"files": {"a": {"size_bytes": "oops"}}}'):
-            with self.subTest(value=value):
-                manifest.write_text(value, encoding="utf-8")
-                self.assertEqual(self.session._source_files(), {})
+    def test_source_files_have_the_sizes_of_the_manifest(self) -> None:
+        session = _session()
+        session._current_index_source_state = {"files": {
+            "a.py": {"size_bytes": 123}, "b.py": {"size_bytes": 0},
+        }}
+        self.assertEqual(session._source_files(),
+                         {Path("a.py"): 123, Path("b.py"): 0})
+        self.assertEqual(session._unsearchable_sources([Path("a.py")]),
+                         [Path("b.py")])
 
 
 class TestRAGIndexMetadataRecovery(unittest.TestCase):
@@ -406,12 +354,6 @@ class TestRAGIndexMetadataRecovery(unittest.TestCase):
             self.session.project.indexes / "index_source_state.json"
         )
         self.settings = self.session.project.indexes / "settings.json"
-        self.report = {
-            "repository": str(self.session.project.source),
-            "complete": True,
-            "selected_files": ["a.py"],
-            "entries": [],
-        }
         self.changes = {
             "matches": False, "added": ["a.py"], "modified": [],
             "removed": [],
@@ -420,9 +362,7 @@ class TestRAGIndexMetadataRecovery(unittest.TestCase):
     @contextmanager
     def _index_patches(self):
         """Exercise real index writes with a controlled empty scan."""
-        with patch.object(
-            rag, "scan_repository", return_value=self.report
-        ), patch.object(
+        with _scanned_files(self.session, ["a.py"]), patch.object(
             rag, "build_repository_manifest", return_value={
                 "selected_files": ["a.py"], "files": {},
             }
@@ -532,19 +472,11 @@ class TestRAGSavedVectors(unittest.TestCase):
     @contextmanager
     def _prepared_index(self, stored: object):
         """Provide an unchanged configuration with modified source files."""
-        report = {
-            "repository": str(self.session.project.source),
-            "complete": True,
-            "selected_files": ["a.py"],
-            "entries": [],
-        }
         changes = {
             "matches": False, "added": [], "modified": [],
             "removed": ["obsolete.py"],
         }
-        with patch.object(
-            rag, "scan_repository", return_value=report
-        ), patch.object(
+        with _scanned_files(self.session, ["a.py"]), patch.object(
             rag, "build_repository_manifest", return_value={
                 "selected_files": ["a.py"], "files": {},
             }

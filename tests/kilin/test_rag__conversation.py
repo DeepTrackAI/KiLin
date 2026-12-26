@@ -179,6 +179,7 @@ class TestRAGLifecycle(unittest.TestCase):
         project = self.project_for_refresh()
         session = _session(project.root)
         session.project = replace(project, source=project.root)
+        session._prepared_source_root = project.source
         with patch.object(rag, "inspect_source_manifest",
                           side_effect=AssertionError("Unexpected scan")):
             with self.assertRaisesRegex(ValueError, "sources"):

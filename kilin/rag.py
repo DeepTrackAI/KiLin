@@ -1189,9 +1189,40 @@ class RAGSession:
     project: QAProject
     backend: SelectedBackend
     index_status: str
+    turns: list[ConversationTurn]
+
+    # What a session has before its project is open. ``_initialize()`` fills
+    # it step by step, so that also what cleans up after a failure can read
+    # all of it.
+    progress_callback: ProgressCallback | None = None
+    trace: TraceSink = NullTraceLogger()
+    project_trace: TraceSink | None = None
+    _owns_trace: bool = False
+    _owns_project_trace: bool = False
+    _conversation_ownership: ConversationFileLock | None = None
+    _checkpoint_id: str | None = None
+    embedding_session: EmbeddingSession | None = None
+    chat_session: ChatSession | None = None
+    router_model: str | None = None
+    _router_session: ChatSession | None = None
+    source_cards: SourceCardIndex | None = None
+    source_card_vectors: SourceCardVectorIndex | None = None
     skipped_source_formats: tuple[str, ...] = ()
     source_read_failures: tuple[dict[str, str], ...] = ()
-    turns: list[ConversationTurn]
+    # The files as they were when the index was made, and the checks of an
+    # answer that they are still the same.
+    _source_snapshot: SourceSnapshot | None = None
+    _current_index_source_state: dict[str, object] | None = None
+    _previous_index_source_state: dict[str, object] | None = None
+    _prepared_index_metadata: dict[str, object] | None = None
+    _prepared_source_root: Path | None = None
+    _source_refresh_failed: bool = False
+    _frozen_source_state: (
+        tuple[SourceManifestInspection, SourceInventory] | None
+    ) = None
+    _verified_source_paths: set[str] | None = None
+    _content_verified: tuple | None = None
+    _content_scope: bool = False
 
     def __init__(
         self: RAGSession,
@@ -1249,9 +1280,6 @@ class RAGSession:
 
         """
 
-        self._conversation_ownership: ConversationFileLock | None = None
-        self._owns_trace = False
-        self._owns_project_trace = False
         try:
             self._initialize(
                 project_directory,
@@ -1264,7 +1292,7 @@ class RAGSession:
         except BaseException as error:
             ownership = self._conversation_ownership
             try:
-                if getattr(self, "_owns_trace", False):
+                if self._owns_trace:
                     try:
                         self.trace.close()
                     except BaseException as cleanup_error:
@@ -1333,12 +1361,6 @@ class RAGSession:
         self._progress_last_emit: dict[str, float] = {}
         self._progress_last_trace_percent: dict[str, float] = {}
         self.project = open_project(project_directory)
-        self._source_snapshot = None
-        self._source_refresh_failed = False
-        self._frozen_source_state = None
-        self._verified_source_paths = None
-        self._content_verified = None
-        self._content_scope = False
         _source_records(self.project.root, allow_mirror=True)
         self.conversation_path = self._resolve_conversation_path(
             conversation_path
@@ -1459,8 +1481,7 @@ class RAGSession:
                     or source_changes.get("removed")):
                 self._trace_external_sources(
                     "open", organization, changes=source_changes,
-                    before=getattr(self, "_previous_index_source_state",
-                                   None),
+                    before=self._previous_index_source_state,
                     semantic_before=previous_semantics,
                 )
             self._emit_progress(
@@ -1521,7 +1542,6 @@ class RAGSession:
             self.source_changes = source_changes
             self.turns = turns
             self.router_model = resolved_router_model
-            self._router_session: ChatSession | None = None
             # Keep the pool with its passages and router model. A GUI read
             # of saved words does not cache an empty fallback as a generated
             # pool.
@@ -1582,9 +1602,8 @@ class RAGSession:
 
         """
 
-        return getattr(
-            self, "project_trace", getattr(self, "trace", NullTraceLogger())
-        )
+        return (self.trace if self.project_trace is None
+                else self.project_trace)
 
     def _flush_project_diagnostics(self: RAGSession) -> None:
         """Publish pending project events without changing conversation I/O.
@@ -1726,7 +1745,7 @@ class RAGSession:
                 data=asdict(event),
             )
             self._progress_last_trace_percent[stage] = float(percent)
-        callback = getattr(self, "progress_callback", None)
+        callback = self.progress_callback
         if callback is not None:
             callback(event)
 
@@ -2036,22 +2055,19 @@ class RAGSession:
                 "replaces must name the last turn, with the same question."
             )
 
-        checking_sources = getattr(self, "_source_snapshot", None) is not None
-        if checking_sources and stop_requested is not None:
-            if stop_requested():
-                raise GenerationCancelled("Stopped by the user.")
+        if stop_requested is not None and stop_requested():
+            raise GenerationCancelled("Stopped by the user.")
         with self._flush_project_diagnostics_on_error():
             outcome = self.ensure_sources_current(
                 on_organization=on_organization,
             )
         # Hand the content check just made to this answer's operation only.
-        verified_content = getattr(self, "_content_verified", None)
+        verified_content = self._content_verified
         self._content_verified = None
         if outcome is not None and on_sources_synchronized is not None:
             on_sources_synchronized(outcome)
-        if checking_sources and stop_requested is not None:
-            if stop_requested():
-                raise GenerationCancelled("Stopped by the user.")
+        if stop_requested is not None and stop_requested():
+            raise GenerationCancelled("Stopped by the user.")
         timeline_recorder = _AnswerTimelineRecorder()
         # Worker progress callbacks can arrive concurrently. Keep the
         # reported, traced, and stored activity order identical.
@@ -2126,7 +2142,7 @@ class RAGSession:
         # Every model this answer may call checks the same Stop request.
         for session in (
             self.chat_session,
-            getattr(self, "_router_session", None),
+            self._router_session,
         ):
             if session is not None:
                 session.stop_requested = stop_requested
@@ -2135,7 +2151,7 @@ class RAGSession:
         committed_messages = [
             dict(message) for message in self.chat_session.messages
         ]
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         turn_id = trace.new_id(f"turn-{len(self.turns) + 1:04d}")
         history_roles = [
             str(message.get("role", ""))
@@ -2207,10 +2223,7 @@ class RAGSession:
                 )
 
             effective = self._parameters(retrieval_count)
-            if getattr(self, "_source_snapshot", None) is not None:
-                effective["source_index_generation"] = (
-                    self._index_generation()
-                )
+            effective["source_index_generation"] = self._index_generation()
             type_id = effective.get("project_type_id")
             if isinstance(type_id, str):
                 identity = _project_type_identity(type_id)
@@ -3866,9 +3879,8 @@ class RAGSession:
         current = {
             **self._parameters(retrieval_count),
             **self._behavior_revision(),
+            "source_index_generation": self._index_generation(),
         }
-        if getattr(self, "_source_snapshot", None) is not None:
-            current["source_index_generation"] = self._index_generation()
         intent = self._behavior_config().intents.get(
             turn.parameters.get("intent"))
         if intent is not None:
@@ -3960,7 +3972,7 @@ class RAGSession:
         if self.turns and turn_uuid not in (None, state.turn_uuid):
             reason = "not_last"
         if reason is not None:
-            getattr(self, "trace", NullTraceLogger()).emit(
+            self.trace.emit(
                 "turn.regeneration.refused", component="rag",
                 data={"turn_uuid": turn_uuid or state.turn_uuid,
                       "reason": reason},
@@ -3994,7 +4006,7 @@ class RAGSession:
         state = compare_answer_settings(
             turn.conversation_turn_uuid, turn.parameters, effective,
         )
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "turn.regeneration.started", component="rag",
             data={
                 "replaced_turn_uuid": turn.conversation_turn_uuid,
@@ -4029,7 +4041,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         replaced = turn.parameters[REPLACES_FIELD]
         try:
             store = FeedbackStore(self.project.root)
@@ -4146,7 +4158,7 @@ class RAGSession:
         self.chat_session.start_turn(
             seed, source="project_override" if source == "model" else "turn",
         )
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "turn.seed.resolved",
             component="rag",
             data={
@@ -4208,15 +4220,14 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
-        project_trace = getattr(self, "project_trace", None)
         if (
-            project_trace is not None
-            and project_trace.enabled != trace.enabled
+            self.project_trace is not None
+            and self.project_trace.enabled != trace.enabled
         ):
             raise ValueError("Project and conversation tracing must agree.")
         target_path = self._resolve_conversation_path(conversation_path)
         _check_conversation_trace(trace, target_path)
-        old_ownership = getattr(self, "_conversation_ownership", None)
+        old_ownership = self._conversation_ownership
         target_ownership: ConversationFileLock | None = None
         if not trace.enabled:
             if (
@@ -4255,7 +4266,7 @@ class RAGSession:
         self._conversation_ownership = target_ownership
         self.chat_session.trace = trace
         self.embedding_session.trace = trace
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         if router is not None:
             router.trace = trace
         self.conversation_path = target_path
@@ -4311,8 +4322,8 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
-        archived_checkpoint_id = getattr(self, "_checkpoint_id", None)
-        trace = getattr(self, "trace", NullTraceLogger())
+        archived_checkpoint_id = self._checkpoint_id
+        trace = self.trace
         if (
             isinstance(trace, TraceLogger)
             and trace.sequence_scope == "project"
@@ -4360,15 +4371,15 @@ class RAGSession:
         """
 
         errors: list[BaseException] = []
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         self._router_session = None
         try:
             _close_chat_resources(
-                getattr(self, "chat_session", None), router,
+                self.chat_session, router,
             )
         except BaseException as error:
             errors.append(error)
-        embedding = getattr(self, "embedding_session", None)
+        embedding = self.embedding_session
         if embedding is not None:
             try:
                 embedding.close()
@@ -4399,7 +4410,7 @@ class RAGSession:
         if self._closed:
             return
         self._closed = True
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         project_trace = self._project_diagnostics()
         errors = self._close_model_sessions()
         try:
@@ -4415,17 +4426,17 @@ class RAGSession:
         except BaseException as error:
             errors.append(error)
         try:
-            if getattr(self, "_owns_trace", False):
+            if self._owns_trace:
                 trace.close()
         except BaseException as error:
             errors.append(error)
         finally:
-            if getattr(self, "_owns_project_trace", False):
+            if self._owns_project_trace:
                 try:
                     project_trace.close()
                 except BaseException as error:
                     errors.append(error)
-            ownership = getattr(self, "_conversation_ownership", None)
+            ownership = self._conversation_ownership
             if ownership is not None:
                 self._conversation_ownership = None
                 try:
@@ -4481,7 +4492,7 @@ class RAGSession:
 
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
-        if getattr(self, "_frozen_source_state", None) is not None:
+        if self._frozen_source_state is not None:
             raise SourceViewConflict(
                 "Cannot refresh sources during an active answer."
             )
@@ -4491,26 +4502,21 @@ class RAGSession:
         project = open_project(project.root)
         _source_records(project.root, allow_mirror=True)
         self.project = project
-        prepared = hasattr(self, "_source_snapshot")
-        if prepared:
-            self._source_refresh_failed = True
+        self._source_refresh_failed = True
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
         )
         _report_lifecycle(organization, on_organization)
-        if prepared and organization.error:
+        if organization.error:
             raise SourceViewConflict(organization.error)
         self._suggestion_pool = None
         self._progress_last_trace_percent.clear()
         identity_fields = (
             "_current_index_source_state", "_prepared_index_metadata",
-            "_prepared_source_root", "skipped_source_formats",
-            "source_read_failures",
+            "_prepared_source_root", "_source_snapshot",
+            "skipped_source_formats", "source_read_failures",
         )
-        previous = {name: getattr(self, name, None)
-                    for name in identity_fields}
-        if prepared:
-            previous["_source_snapshot"] = self._source_snapshot
+        previous = {name: getattr(self, name) for name in identity_fields}
         try:
             with self._project_embedding_diagnostics():
                 with self._project_diagnostics().span(
@@ -4536,8 +4542,7 @@ class RAGSession:
         self.source_changes = source_changes
         self.source_cards = cards
         self.source_card_vectors = vectors
-        if prepared:
-            self._source_refresh_failed = False
+        self._source_refresh_failed = False
         return organization
 
     def refresh_source_metadata(self: RAGSession) -> SourceMetadataRefresh:
@@ -4680,7 +4685,7 @@ class RAGSession:
         }
         project_settings = previous.project_generation_settings
         totals = (previous.input_token_total, previous.output_token_total)
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         self._router_session = None
         self.chat_session = None
         try:
@@ -4779,11 +4784,11 @@ class RAGSession:
         project_settings = old.project_generation_settings
         # Release the old model first so two large models are never loaded
         # together, unless it is also the router, which must stay loaded.
-        keep_old = old_model_id == getattr(self, "router_model", None)
+        keep_old = old_model_id == self.router_model
         if not keep_old:
             _close_chat_resources(old)
 
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         replacement = None
         try:
             if router is not None and router.model_id == model_id:
@@ -5102,7 +5107,7 @@ class RAGSession:
     def _prepare_source(
         self: RAGSession,
         embedding_session: EmbeddingSession,
-        report: dict[str, object] | None = None,
+        report: dict[str, object],
         cached_chunks: dict[Path, list[Chunk]] | None = None,
         *,
         pdf_ocr_mode: OcrMode = "off",
@@ -5117,9 +5122,8 @@ class RAGSession:
         ----------
         embedding_session: EmbeddingSession
             Loaded embedding session, whose tokenizer measures the chunks.
-        report: dict[str, object] | None, optional
-            Scan report with the selected files. Defaults to ``None``, which
-            scans the source folder with the settings of the profile.
+        report: dict[str, object]
+            Scan report with the selected files.
         cached_chunks: dict[pathlib.Path, list[Chunk]] | None, optional
             Chunks of unchanged files from the saved index, by path; these
             files are not chunked again. Defaults to ``None`` (chunk every
@@ -5166,16 +5170,6 @@ class RAGSession:
         """
 
         profile = self.project.profile
-        if report is None:
-            report = scan_repository(
-                self.project.source,
-                extensions=profile.extensions,
-                max_file_bytes=profile.max_file_bytes,
-                exclude_paths=source_scan_exclusions(
-                    self.project.root, self.project.source
-                ),
-            )
-            report = include_explicit_imports(self.project, report)
         cached_chunks = dict(cached_chunks or {})
         selected = list(report.get("selected_files", []))
         use_code_graph = self._behavior_config().code_graph is not False
@@ -5616,26 +5610,23 @@ class RAGSession:
                 data={"path": name},
             )
 
-        snapshot = None
-        if hasattr(self, "_source_snapshot"):
-            snapshot = capture_snapshot(self.project, _selected(self.project))
-            if snapshot.names != tuple(sorted(report["selected_files"])):
-                raise SourceViewConflict("Selection changed; refresh again.")
+        snapshot = capture_snapshot(self.project, _selected(self.project))
+        if snapshot.names != tuple(sorted(report["selected_files"])):
+            raise SourceViewConflict("Selection changed; refresh again.")
 
         def check_snapshot() -> None:
             """Reject a moving selection before accepting index artifacts."""
-            if snapshot is not None:
-                current = open_project(self.project.root)
-                if capture_snapshot(current, _selected(current)) != snapshot:
-                    raise SourceViewConflict(
-                        "Sources changed while indexing; refresh again."
-                    )
-                if not snapshot.reliable:
-                    verify_content(
-                        current, snapshot, current_manifest,
-                        tuple(name for name in current_manifest["files"]
-                              if name not in failures),
-                    )
+            current = open_project(self.project.root)
+            if capture_snapshot(current, _selected(current)) != snapshot:
+                raise SourceViewConflict(
+                    "Sources changed while indexing; refresh again."
+                )
+            if not snapshot.reliable:
+                verify_content(
+                    current, snapshot, current_manifest,
+                    tuple(name for name in current_manifest["files"]
+                          if name not in failures),
+                )
 
         current_manifest = build_repository_manifest(
             report, _on_unreadable=unavailable,
@@ -5676,8 +5667,7 @@ class RAGSession:
             saved_manifest = None
             changes = compare_repository_manifests(None, current_manifest)
 
-        if snapshot is not None:
-            self._previous_index_source_state = saved_manifest
+        self._previous_index_source_state = saved_manifest
         if metadata_path.is_file():
             try:
                 value = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -5696,8 +5686,7 @@ class RAGSession:
                 for key, value in expected_metadata.items()
             )
             check_snapshot()
-            if snapshot is not None:
-                self._source_snapshot = snapshot
+            self._source_snapshot = snapshot
             result = self._empty_retrieval(changes, current_manifest)
             self._prepared_index_metadata = expected_metadata
             self._prepared_source_root = self.project.source.resolve()
@@ -5794,8 +5783,7 @@ class RAGSession:
                     "Saved retrieval index loaded.",
                 )
                 check_snapshot()
-                if snapshot is not None:
-                    self._source_snapshot = snapshot
+                self._source_snapshot = snapshot
                 self.source_read_failures = tuple(failures.values())
                 self._current_index_source_state = current_manifest
                 self._prepared_index_metadata = expected_metadata
@@ -5875,9 +5863,8 @@ class RAGSession:
             report=report,
             cached_chunks=cached_chunks,
             on_unreadable=unavailable,
-            **({"_expected_hashes": current_manifest["files"],
-                "_validate_sources": check_snapshot}
-               if snapshot is not None else {}),
+            _expected_hashes=current_manifest["files"],
+            _validate_sources=check_snapshot,
             **({"pdf_ocr_mode": pdf_mode, "pdf_identity": pdf_identity}
                if pdf_mode != "off" else {}),
         )
@@ -5900,8 +5887,7 @@ class RAGSession:
                 metadata_path.unlink(missing_ok=True)
             self.source_read_failures = tuple(failures.values())
             check_snapshot()
-            if snapshot is not None:
-                self._source_snapshot = snapshot
+            self._source_snapshot = snapshot
             result = self._empty_retrieval(changes, current_manifest)
             self._prepared_index_metadata = expected_metadata
             self._prepared_source_root = self.project.source.resolve()
@@ -6061,8 +6047,7 @@ class RAGSession:
             "Retrieval index saved.",
         )
         check_snapshot()
-        if snapshot is not None:
-            self._source_snapshot = snapshot
+        self._source_snapshot = snapshot
         self.source_read_failures = tuple(failures.values())
         self._current_index_source_state = current_manifest
         self._prepared_index_metadata = expected_metadata
@@ -6130,8 +6115,8 @@ class RAGSession:
 
         """
         data = {
-            "state": getattr(self, "_current_index_source_state", None),
-            "settings": getattr(self, "_prepared_index_metadata", None),
+            "state": self._current_index_source_state,
+            "settings": self._prepared_index_metadata,
             "fingerprint": self.indexes.fingerprint,
             "embedding_model": getattr(
                 self.indexes, "embedding_model_identity", None
@@ -6160,8 +6145,8 @@ class RAGSession:
 
         return _pdf_ocr_summary(
             self.project.indexes,
-            getattr(self, "_current_index_source_state", None) or {},
-            getattr(self, "_prepared_index_metadata", None) or {},
+            self._current_index_source_state or {},
+            self._prepared_index_metadata or {},
         )
 
     def _cached_pdf_source(
@@ -6196,7 +6181,7 @@ class RAGSession:
         try:
             return _cached_pdf_source(
                 self.project.indexes,
-                getattr(self, "_prepared_index_metadata", None) or {},
+                self._prepared_index_metadata or {},
                 path, digest,
             )
         except ValueError as error:
@@ -6230,9 +6215,7 @@ class RAGSession:
                 "reason": reason, "semantic_changed": organization.changed,
                 "error": organization.error,
                 "previous_source_state": before,
-                "source_state": getattr(
-                    self, "_current_index_source_state", None,
-                ),
+                "source_state": self._current_index_source_state,
                 "changes": changes,
                 "previous_semantic_revision": (
                     semantic_before.manifest.revision
@@ -6290,11 +6273,9 @@ class RAGSession:
         """
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
-        snapshot = getattr(self, "_source_snapshot", None)
-        if snapshot is None:
-            return None
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        snapshot = self._source_snapshot
         # Each new operation verifies the content again from scratch.
         self._content_verified = None
         try:
@@ -6387,9 +6368,7 @@ class RAGSession:
             cannot be checked.
 
         """
-        snapshot = getattr(self, "_source_snapshot", None)
-        if snapshot is None:
-            return
+        snapshot = self._source_snapshot
         try:
             project = open_project(self.project.root)
             current = capture_snapshot(project, _selected(project))
@@ -6403,7 +6382,7 @@ class RAGSession:
                 # at intermediate checkpoints only. Publication boundaries
                 # invalidate that check; outside an answer every check hashes
                 # the accepted files again.
-                scoped = getattr(self, "_content_scope", False)
+                scoped = self._content_scope
                 key = self._content_key(snapshot)
                 if not scoped or self._content_verified != key:
                     verify_content(
@@ -6460,16 +6439,14 @@ class RAGSession:
             If the bytes of a file are not those that were indexed.
 
         """
-        snapshot = getattr(self, "_source_snapshot", None)
-        if snapshot is None:
-            return
+        snapshot = self._source_snapshot
         self._validate_source_snapshot()
         verified = self._verified_source_paths
         names = {path.as_posix() for path in paths}
         if verified is not None:
             names -= verified
         if (not snapshot.reliable
-                and getattr(self, "_content_scope", False)
+                and self._content_scope
                 and self._content_verified == self._content_key(snapshot)):
             # The operation's full pass already hashed every accepted file
             # under these stamps. Unaccepted names are still checked below.
@@ -6515,9 +6492,6 @@ class RAGSession:
         evidence must refer to the current accepted source bytes.
 
         """
-        if getattr(self, "_source_snapshot", None) is None:
-            return
-
         historical = ()
         if use.name == "show_source":
             historical = result.summary.get("historical_passages", ())
@@ -6581,9 +6555,6 @@ class RAGSession:
             If another operation is active, or the sources change.
 
         """
-        if getattr(self, "_source_snapshot", None) is None:
-            yield
-            return
         if self._frozen_source_state is not None:
             raise SourceViewConflict("Another source operation is active.")
         # A content check is reused only within this operation.
@@ -6623,7 +6594,7 @@ class RAGSession:
             If the sources are not those with which the operation began.
 
         """
-        frozen = getattr(self, "_frozen_source_state", None)
+        frozen = self._frozen_source_state
         if frozen is not None and rehash:
             self._content_verified = None
         if frozen is not None and self._source_operation_state() != frozen:
@@ -6648,7 +6619,7 @@ class RAGSession:
             If the loaded index and current source binding disagree.
 
         """
-        if getattr(self, "_source_refresh_failed", False):
+        if self._source_refresh_failed:
             raise SourceViewConflict("Source refresh required; retry.")
         self._validate_source_snapshot()
         validate_project_sources(self.project.root, self.project.source)
@@ -6657,20 +6628,14 @@ class RAGSession:
             raise SourceViewConflict("Saved source root is inconsistent.")
         binding = inspection.source_root
         source = (self.project.root / binding.path).resolve()
-        if source != getattr(self, "_prepared_source_root",
-                             self.project.source.resolve()):
+        if source != self._prepared_source_root:
             raise SourceViewConflict("Source root changed; refresh sources.")
-        state = getattr(self, "_current_index_source_state", None)
-        if not isinstance(state, Mapping):
-            raise SourceViewConflict(
-                "No captured index state; refresh sources."
-            )
         inventory = capture_source_inventory(
-            inspection, state, {chunk.path for chunk in self.chunks},
-            self._index_generation(),
+            inspection, self._current_index_source_state,
+            {chunk.path for chunk in self.chunks}, self._index_generation(),
         )
         result = inspection, inventory
-        frozen = getattr(self, "_frozen_source_state", None)
+        frozen = self._frozen_source_state
         if frozen is not None and result != frozen:
             raise SourceViewConflict(
                 "Source organization changed; restart the operation."
@@ -7023,7 +6988,7 @@ class RAGSession:
             count = source_limits.max_passages
         report("Formatting the search query")
         query_text = self._format_query(question)
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         query_data: dict[str, object] = {
             "query_format": self.project.profile.query_format,
             "retrieval_count": count,
@@ -7070,7 +7035,7 @@ class RAGSession:
         ):
             report("Embedding the query and running semantic search")
             # Source-card ranking reuses the semantic query embedding.
-            vector_index = getattr(self, "source_card_vectors", None)
+            vector_index = self.source_card_vectors
             query_vector = (
                 _query_vectors.get(query_text)
                 if _query_vectors is not None
@@ -7578,7 +7543,7 @@ class RAGSession:
                 if grouped else coverage_report((), (), mode=limits.coverage)
             )
             coverage.update(scope_mode="restricted", scope_operands=[])
-            getattr(self, "trace", NullTraceLogger()).emit(
+            self.trace.emit(
                 "retrieval.tool.coverage", component="retrieval",
                 data=coverage, turn_id=trace_turn_id,
             )
@@ -7667,7 +7632,7 @@ class RAGSession:
             scope_mode=request.scope_mode,
             scope_operands=[path.as_posix() for path in request.scope],
         )
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "retrieval.tool.coverage",
             component="retrieval",
             data=coverage,
@@ -7757,7 +7722,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         rng = Random() if rng is None else rng
         source_host = ToolSourceHost(self, trace_turn_id)
         self._validate_frozen_sources()
@@ -8205,30 +8170,18 @@ class RAGSession:
     def _source_files(self: RAGSession) -> dict[Path, int]:
         """Return selected files and sizes from the index source state.
 
-        Prefer the current in-memory scan, including an empty collection,
-        over an older saved manifest. A missing or unreadable manifest gives
-        an empty mapping; tools use this for inventories and coverage reports.
-
         Returns
         -------
         dict[pathlib.Path, int]
-            Manifest source paths mapped to their file sizes in bytes, or an
-            empty mapping if the manifest is unavailable or unreadable.
+            Paths of the files of the current index, mapped to their sizes in
+            bytes, for the inventories and coverage reports of tools.
 
         """
 
-        state_path = self.project.indexes / "index_source_state.json"
-        try:
-            current = getattr(self, "_current_index_source_state", None)
-            if current is None:
-                current = json.loads(state_path.read_text(encoding="utf-8"))
-            files = current["files"]
-            return {
-                Path(name): int(entry.get("size_bytes", 0))
-                for name, entry in files.items()
-            }
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return {}
+        return {
+            Path(name): entry["size_bytes"] for name, entry
+            in self._current_index_source_state["files"].items()
+        }
 
     def _unsearchable_sources(
         self: RAGSession, indexed: list[Path]
@@ -8274,10 +8227,9 @@ class RAGSession:
             item.path for item in view.operation.inventory.files
             if item.indexed and item.path in view.candidates
         }
-        records = getattr(getattr(self, "source_cards", None), "records", ())
         merged: dict[Path, dict[str, str]] = {}
-        for record in records or ():
-            card = getattr(record.result, "card", None)
+        for record in getattr(self.source_cards, "records", ()):
+            card = record.result.card
             if card is None or card.path not in eligible:
                 continue
             fields = merged.setdefault(card.path, {})
@@ -8307,11 +8259,10 @@ class RAGSession:
 
         if not document_candidate(path):
             return None
-        records = getattr(getattr(self, "source_cards", None), "records", ())
         fields: dict[str, str] = {}
         found = False
-        for record in records or ():
-            card = getattr(record.result, "card", None)
+        for record in getattr(self.source_cards, "records", ()):
+            card = record.result.card
             if card is None or card.path != path:
                 continue
             found = True
@@ -8480,7 +8431,7 @@ class RAGSession:
                     "unrelated_sources": tuple(unrelated),
                 }
             )
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         trace.emit(
             "retrieval.sources.ranked",
             component="retrieval",
@@ -8631,7 +8582,7 @@ class RAGSession:
 
         if view.operation.policy.grouped:
             raise ValueError("Grouped views require source-first retrieval.")
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         if not self.chunks:
             return None
         self._check_index_generation(view)
@@ -8989,7 +8940,7 @@ class RAGSession:
             found.entries, asks=found.asks,
             refused=not found.entries or not again
             and there + len(found.entries) > MOST_ENTRIES)
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "turn.to_remember.recognized",
             component="rag",
             data={
@@ -9067,7 +9018,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         try:
             state = conversation_state(read_conversation_json(
                 self.conversation_path.read_text(encoding="utf-8")))
@@ -9118,7 +9069,7 @@ class RAGSession:
             asked, self.project.root, self.turns, config,
             conversation_id=str(saved.get("conversation_id") or ""),
         )
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         trace.emit(
             "turn.about_chat.recognized",
             component="rag",
@@ -9206,7 +9157,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         started = perf_counter()
         turns = self.turns[:turn_count]
         if not use_router:
@@ -9277,7 +9228,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         data: dict[str, object] = {
             "classification": {
                 "intent": decision.intent,
@@ -9320,7 +9271,7 @@ class RAGSession:
         """
 
         sessions = [self.chat_session]
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         if router is not None and router is not self.chat_session:
             sessions.append(router)
         return [
@@ -9456,7 +9407,7 @@ class RAGSession:
             settled=settled,
         )
         if added:
-            getattr(self, "trace", NullTraceLogger()).emit(
+            self.trace.emit(
                 "answer.citations.added",
                 component="rag",
                 data={"citations": [
@@ -9635,10 +9586,6 @@ class RAGSession:
 
         """
 
-        profile = getattr(self.project, "profile", None)
-        type_id = getattr(profile, "type_id", None)
-        if type_id is None:
-            return False
         return self._behavior_config().document_headers
 
     def _document_infos(
@@ -9725,7 +9672,7 @@ class RAGSession:
 
         """
 
-        manifest = getattr(self, "_current_index_source_state", None) or {}
+        manifest = self._current_index_source_state or {}
         started = perf_counter()
 
         def report(current: int, total: int) -> None:
@@ -9769,7 +9716,7 @@ class RAGSession:
             force_regenerate=force_regenerate,
             generation_guard=(
                 self._card_generation_guard
-                if getattr(self, "chat_session", None) is not None
+                if self.chat_session is not None
                 else None
             ),
         )
@@ -9803,7 +9750,7 @@ class RAGSession:
         return {
             **self._index_metadata(),
             **_extraction_settings(
-                getattr(self, "_prepared_index_metadata", None) or {},
+                self._prepared_index_metadata or {},
             ),
             "project_type_id": profile.type_id,
             "source": str(self.project.source),
@@ -9933,7 +9880,7 @@ class RAGSession:
             "system_prompt": self._system_prompt(),
             "turns": [_turn_to_data(turn) for turn in turns],
         }
-        parent_checkpoint_id = getattr(self, "_checkpoint_id", None)
+        parent_checkpoint_id = self._checkpoint_id
         checkpoint_snapshot = {
             "project": {
                 "root": str(self.project.root),
@@ -10041,10 +9988,9 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", None)
-        if isinstance(trace, TraceLogger):
-            return trace._file_lock
-        return getattr(self, "_conversation_ownership", None)
+        if isinstance(self.trace, TraceLogger):
+            return self.trace._file_lock
+        return self._conversation_ownership
 
     def _archive_conversation(self: RAGSession) -> Path | None:
         """Rename the active conversation log with a readable UTC time.

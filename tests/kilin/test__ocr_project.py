@@ -120,6 +120,8 @@ class TestProjectOcrIndex(unittest.TestCase):
                 ),
                 patch.object(rag, "_ocr_environment_identity",
                              return_value={"available": True}) as environment,
+                patch.object(rag, "open_project",
+                             side_effect=lambda root: session.project),
             ):
                 native, _, status, _ = session._prepare_retrieval(embedding)
                 self.assertEqual(status, "rebuilt")

@@ -27,11 +27,16 @@ from kilin.retrievals import model_identity
 from kilin.retrievals.model_identity import embedding_model_identity
 from kilin.retrievals.persistence import load_indexes
 from kilin.trace_logging import NullTraceLogger
-from tests.kilin._rag_support import _source_project
+from tests.kilin._rag_support import _scanned_files, _source_project
 from tests.kilin.retrievals._support import FakeEmbeddings, chunk
 
 # Code passages are embedded with their file path in front.
 _CODE_TEXT = "src/example.py\n\nphysics diffusion"
+
+
+def _manifest(*names: str) -> dict[str, object]:
+    """Return the state of an index of these files, without their hashes."""
+    return {"selected_files": list(names), "files": {}}
 
 
 class TestRAGIndexProvenance(unittest.TestCase):
@@ -63,7 +68,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         self.graph = CodeGraph((), ())
         # Scan reports carry relative POSIX strings, not Path objects.
         self.selected: list[str] = ["src/example.py"]
-        self.manifest = {"selected_files": ["src/example.py"]}
+        self.manifest = _manifest("src/example.py")
 
     def _embedding(self) -> FakeEmbeddings:
         """Create a fresh adapter representing the model on local disk.
@@ -144,13 +149,6 @@ class TestRAGIndexProvenance(unittest.TestCase):
 
         """
 
-        report = {
-            "repository": str(self.source),
-            "complete": True,
-            "selected_files": self.selected,
-            "entries": [],
-        }
-
         def compare(saved: dict | None, current: dict) -> dict:
             """Describe files changed relative to the saved manifest.
 
@@ -179,7 +177,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
                 "removed": sorted(previous - selected),
             }
 
-        with patch("kilin.rag.scan_repository", return_value=report), \
+        with _scanned_files(coordinator, self.selected), \
             patch(
                 "kilin.rag.build_repository_manifest",
                 return_value=self.manifest,
@@ -195,7 +193,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         """
 
         self.selected = []
-        self.manifest = {"selected_files": []}
+        self.manifest = _manifest()
         coordinator = self._coordinator([])
         embedding = self._embedding()
         chunks, indexes, status, _ = self._prepare(coordinator, embedding)
@@ -209,7 +207,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         self.assertFalse(hasattr(embedding, "_retrieval_model_identity"))
 
         self.selected = ["src/example.py"]
-        self.manifest = {"selected_files": ["src/example.py"]}
+        self.manifest = _manifest("src/example.py")
         _, _, status, _ = self._prepare(self._coordinator(), embedding)
         self.assertEqual(status, "rebuilt")
         self.assertEqual(embedding.calls, [[_CODE_TEXT]])
@@ -220,7 +218,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         }
 
         self.selected = []
-        self.manifest = {"selected_files": []}
+        self.manifest = _manifest()
         fresh = self._embedding()
         chunks, indexes, status, changes = self._prepare(
             self._coordinator([]), fresh
@@ -235,7 +233,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
             for path in self.index_directory.iterdir() if path.is_file()
         })
         self.selected = ["src/example.py"]
-        self.manifest = {"selected_files": ["src/example.py"]}
+        self.manifest = _manifest("src/example.py")
         _, _, status, _ = self._prepare(self._coordinator(), fresh)
         self.assertEqual(status, "reused")
         self.assertEqual(fresh.calls, [])
@@ -322,7 +320,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         )
 
         self.selected = []
-        self.manifest = {"selected_files": []}
+        self.manifest = _manifest()
         coordinator = self._coordinator([])
         coordinator.project_trace = diagnostics
         self._prepare(coordinator, self._embedding())
@@ -489,9 +487,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         self._prepare(self._coordinator(), self._embedding())
         new_chunk = chunk("second", "chemistry", path="src/new.py")
         self.selected.append("src/new.py")
-        self.manifest = {"selected_files": [
-            "src/example.py", "src/new.py",
-        ]}
+        self.manifest = _manifest("src/example.py", "src/new.py")
         second = self._embedding()
         _, result, status, changes = self._prepare(
             self._coordinator([self.source_chunk, new_chunk]), second

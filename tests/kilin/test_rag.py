@@ -703,6 +703,8 @@ class TestRAGSessionConstruction(unittest.TestCase):
                 [chunk("a")], sentinel.indexes, "rebuilt", {"added": []}
             )
         ) as prepared, patch.object(
+            rag.RAGSession, "_validate_source_snapshot"
+        ), patch.object(
             rag.RAGSession, "_load_conversation", return_value=state
         ) as loaded:
             chat.return_value.llm = llm.return_value

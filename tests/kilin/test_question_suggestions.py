@@ -36,6 +36,7 @@ from kilin.question_suggestions import (
     suggestion_words,
     welcome_prompts,
 )
+from kilin.retrievals.source_cards import SourceCardIndex
 from tests.kilin.tools._shared._support import chunk
 
 TEMPLATES = (
@@ -557,7 +558,7 @@ class TestSessionPool(unittest.TestCase):
             _closed=False,
             _suggestion_pool=None,
             chunks=list(CHUNKS),
-            source_cards=None,
+            source_cards=SourceCardIndex(()),
             project=SimpleNamespace(
                 indexes=Path("/unused"),
                 profile=SimpleNamespace(type_id="literature"),
@@ -617,7 +618,7 @@ class TestSessionPool(unittest.TestCase):
             _closed=False,
             _suggestion_pool=None,
             chunks=list(CHUNKS),
-            source_cards=None,
+            source_cards=SourceCardIndex(()),
             project=SimpleNamespace(
                 indexes=Path("/unused"),
                 profile=SimpleNamespace(type_id="literature"),
@@ -687,7 +688,7 @@ class TestSessionPool(unittest.TestCase):
 
         session = SimpleNamespace(
             chunks=list(CHUNKS),
-            source_cards=None,
+            source_cards=SourceCardIndex(()),
             project=SimpleNamespace(
                 indexes=Path("/unused"),
                 profile=SimpleNamespace(type_id="literature"),
