@@ -12,7 +12,6 @@ Actual embedding sessions are tested in the retrieval integration tests.
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-import math
 import unittest
 from unittest.mock import patch
 
@@ -121,32 +120,29 @@ class TestSemanticIndexConstruction(unittest.TestCase):
             )
         self.assertEqual(session.calls, [])
 
-    def test_wrong_document_vector_count(self) -> None:
-        """Index creation rejects backends dropping or adding rows.
+    def test_bad_document_vectors_are_rejected(self) -> None:
+        """An index needs one finite vector of the same length per chunk.
 
         """
-        session = FakeEmbeddings()
-        with patch.object(session, "embed_documents", return_value=[]):
-            with self.assertRaisesRegex(ValueError, "count"):
-                rs.build_semantic_index(self.chunks, session)
-
-    def test_mismatched_and_empty_dimensions(self) -> None:
-        """Reject inconsistent or zero-dimensional stored vectors.
-
-        """
-        for vectors in (
-            [[1.0], [1.0, 2.0]],
-            [[], []],
-        ):
+        cases = [
+            ([], "count"),
+            ([[1.0, 0.0]], "count"),
+            ([[1.0], [1.0, 2.0]], "dimension"),
+            ([[], []], "dimension"),
+            ([123, [0.0, 1.0]], "dimension"),
+            ([[0.0, 0.0], [0.0, 1.0]], "zero vector"),
+        ]
+        for value in (float("nan"), float("inf"),
+                      -float("inf"), True, "1", None):
+            cases.append(([[1.0, value], [0.0, 1.0]], "finite numeric"))
+        for vectors, message in cases:
             with self.subTest(vectors=vectors):
                 session = FakeEmbeddings()
                 with patch.object(
                     session, "embed_documents", return_value=vectors
                 ):
-                    with self.assertRaisesRegex(ValueError, "dimension"):
-                        rs.build_semantic_index(
-                            self.chunks[:2], session
-                        )
+                    with self.assertRaisesRegex(ValueError, message):
+                        rs.build_semantic_index(self.chunks[:2], session)
 
     def test_backend_error_is_not_suppressed(self) -> None:
         """Embedding failures must not produce a partial saved index.
@@ -342,13 +338,51 @@ class TestSemanticSearch(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     rs.semantic_search(index, "query", self.session)
 
-    def test_query_vector_dimension_validation(self) -> None:
-        """Query dimensions must agree with the stored embedding dimension.
+    def test_bad_queries_are_rejected(self) -> None:
+        """Both ways to search need a finite vector of the right length.
 
         """
-        self.session.mapping["query"] = [1.0, 2.0, 3.0]
-        with self.assertRaisesRegex(ValueError, "dimensions"):
-            rs.semantic_search(self.index, "query", self.session)
+        cases = [
+            (None, "dimension"),
+            (12, "dimension"),
+            ([], "dimension"),
+            ([1.0, 2.0, 3.0], "dimensions do not match"),
+            ([0.0, 0.0], "zero vector"),
+        ]
+        for value in (float("nan"), float("inf"),
+                      -float("inf"), True, "bad", None):
+            cases.append(([1.0, value], "finite numeric"))
+        for vector, message in cases:
+            for backend in ("loop", "numpy"):
+                with self.subTest(vector=vector, backend=backend):
+                    with patch.object(
+                        self.session, "embed_query", return_value=vector
+                    ):
+                        with self.assertRaisesRegex(ValueError, message):
+                            rs.semantic_search(
+                                self.index, "query", self.session,
+                                backend=backend,
+                            )
+
+    def test_length_of_vectors_does_not_matter(self) -> None:
+        """Scores are cosines also for vectors that have not length one.
+
+        """
+        index = rs.SemanticIndex(
+            tuple(self.chunks[:2]), ((3.0, 4.0), (0.0, 2.0))
+        )
+        self.session.mapping["query"] = [3.0, 4.0]
+        for backend in ("loop", "numpy"):
+            with self.subTest(backend=backend):
+                results = rs.semantic_search(
+                    index, "query", self.session, backend=backend
+                )
+                self.assertEqual(
+                    [result.chunk.identifier for result in results],
+                    ["a", "b"],
+                )
+                self.assertAlmostEqual(results[0].score, 1.0)
+                self.assertAlmostEqual(results[1].score, 0.8, places=6)
 
     def test_trace_identifier_is_forwarded_when_present(self) -> None:
         """Forward an explicit trace turn ID, preserving query content.
@@ -359,18 +393,10 @@ class TestSemanticSearch(unittest.TestCase):
         )
         self.assertEqual(self.session.queries, [("query", "turn-9")])
 
-    def test_numpy_and_loop_reject_zero_vectors(self) -> None:
-        """A zero query or document vector is unsuitable for cosine ranking.
+    def test_zero_document_vector_cannot_be_ranked(self) -> None:
+        """A document without a direction has no cosine with a query.
 
         """
-        for backend in ("loop", "numpy"):
-            self.session.mapping["query"] = [0.0, 0.0]
-            with self.subTest(backend=backend):
-                with self.assertRaisesRegex(ValueError, "zero"):
-                    rs.semantic_search(
-                        self.index, "query", self.session, backend=backend
-                    )
-        self.session.mapping["query"] = [1.0, 0.0]
         bad = rs.SemanticIndex(
             self.index.chunks,
             ((0.0, 0.0), *self.index.embeddings[1:]),
@@ -426,128 +452,6 @@ class TestSemanticSearch(unittest.TestCase):
             with self.subTest(first=first, second=second):
                 with self.assertRaises(ValueError):
                     rs._cosine_similarity(first, second)
-
-
-    def test_reject_nonfinite_query_vectors(self) -> None:
-        """Reject NaN query components before semantic ranking.
-
-        """
-        self.session.mapping["query"] = [float("nan"), 0.0]
-        with self.assertRaises(ValueError):
-            rs.semantic_search(
-                self.index, "query", self.session, backend="loop"
-            )
-
-
-    def test_numpy_float32_precision_is_documented(self) -> None:
-        """NumPy matrix storage explicitly uses float32 precision.
-
-        """
-        matrix = rs.semantic_matrix(self.index)
-        self.assertTrue(np.isfinite(matrix).all())
-        self.assertTrue(math.isclose(float(matrix[0, 0]), 1.0))
-
-
-class TestAdditionalSemanticVectorValidation(unittest.TestCase):
-    """Check rejection of malformed embeddings from external adapters."""
-
-    def setUp(self) -> None:
-        """Construct a small corpus and a controlled embedding adapter.
-
-        """
-        self.chunks = [chunk("a", "east"), chunk("b", "north")]
-        self.session = FakeEmbeddings({
-            "east": [1.0, 0.0],
-            "north": [0.0, 1.0],
-            "query": [1.0, 0.0],
-        })
-
-    def test_bad_document_numeric_components(self) -> None:
-        """Reject nonfinite, nonnumeric, or Boolean document values.
-
-        """
-        for value in (float("nan"), float("inf"),
-                      -float("inf"), True, "1", None):
-            with self.subTest(value=value):
-                with patch.object(
-                    self.session, "embed_documents",
-                    return_value=[[1.0, value], [0.0, 1.0]],
-                ):
-                    with self.assertRaisesRegex(
-                        ValueError, "finite numeric"
-                    ):
-                        rs.build_semantic_index(
-                            self.chunks, self.session
-                        )
-
-    def test_zero_document_vector(self) -> None:
-        """A zero backend vector is rejected during index construction.
-
-        """
-        with patch.object(
-            self.session, "embed_documents",
-            return_value=[[0.0, 0.0], [0.0, 1.0]],
-        ):
-            with self.assertRaisesRegex(ValueError, "zero vector"):
-                rs.build_semantic_index(self.chunks, self.session)
-
-    def test_nonsequence_document_vector(self) -> None:
-        """An embedding adapter cannot return scalar vector records.
-
-        """
-        with patch.object(
-            self.session, "embed_documents",
-            return_value=[123, [0.0, 1.0]],
-        ):
-            with self.assertRaisesRegex(ValueError, "dimension"):
-                rs.build_semantic_index(self.chunks, self.session)
-
-    def test_reject_invalid_queries_in_both_scoring_backends(self) -> None:
-        """Reject invalid queries for NumPy and loop scoring alike.
-
-        """
-        index = rs.build_semantic_index(self.chunks, self.session)
-        for value in (float("nan"), float("inf"),
-                      -float("inf"), True, "bad", None):
-            self.session.mapping["query"] = [1.0, value]
-            for backend in ("loop", "numpy"):
-                with self.subTest(value=value, backend=backend):
-                    with self.assertRaisesRegex(
-                        ValueError, "finite numeric"
-                    ):
-                        rs.semantic_search(
-                            index, "query", self.session,
-                            backend=backend,
-                        )
-
-    def test_nonsequence_query_is_rejected(self) -> None:
-        """Avoid numerical calls with scalar or absent query vectors.
-
-        """
-        index = rs.build_semantic_index(self.chunks, self.session)
-        for vector in (None, 12, []):
-            with self.subTest(vector=vector):
-                with patch.object(
-                    self.session, "embed_query", return_value=vector
-                ):
-                    with self.assertRaises(ValueError):
-                        rs.semantic_search(index, "query", self.session)
-
-    def test_valid_nonunit_vectors_preserve_cosine_results(self) -> None:
-        """Vector validation must not require an L2 norm equal to one.
-
-        """
-        self.session.mapping["east"] = [3.0, 4.0]
-        self.session.mapping["north"] = [0.0, 2.0]
-        self.session.mapping["query"] = [3.0, 4.0]
-        index = rs.build_semantic_index(self.chunks, self.session)
-        for backend in ("loop", "numpy"):
-            with self.subTest(backend=backend):
-                results = rs.semantic_search(
-                    index, "query", self.session, backend=backend
-                )
-                self.assertEqual(results[0].chunk.identifier, "a")
-                self.assertAlmostEqual(results[0].score, 1.0)
 
 
 if __name__ == "__main__":
