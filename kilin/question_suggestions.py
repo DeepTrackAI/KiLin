@@ -88,9 +88,6 @@ Module Structure
 
     Write fresh welcome headings from the pool in the same way.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> from kilin.question_suggestions import SuggestionWords, fill_templates
@@ -248,7 +245,7 @@ def suggestion_files(
     prefer_code: bool, optional
         When True, prefer files with code symbols. When False, prefer
         document files, falling back to other non-code files, then code.
-        Defaults to True for direct callers.
+        Defaults to True.
 
     Returns
     -------

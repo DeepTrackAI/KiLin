@@ -32,10 +32,9 @@ Key Features
 
 - **New-project generation defaults**
 
-    A type may set ``generation.thinking`` or
-    ``generation.temperature`` for new project profiles. Omitted values
-    inherit packaged defaults. Saved profiles and explicit creation
-    settings take precedence.
+    A type may set thinking, the two temperatures and the longest answer for
+    new project profiles, under ``generation``. Omitted values inherit packaged
+    defaults. Saved profiles and explicit creation settings take precedence.
 
 - **Independent conversation-memory policy**
 
@@ -54,8 +53,9 @@ Key Features
 
     A type may declare roles, relationship behaviors and deterministic
     discovery defaults. Ordinary intents may declare separate linked
-    evidence and lookup policies. These immutable records are validated
-    before tool binding and do not yet drive workspace or retrieval IO.
+    evidence and lookup policies. These immutable records are validated before
+    the tools are bound. A new project takes them over into its source
+    manifest, and searches follow the policies of the intent.
 
 - **Validated on load**
 
@@ -124,6 +124,10 @@ Module Structure
 - ``CodeGraphSetting``
 
     Type alias for ``True``, ``False``, or ``"auto"``.
+
+- ``CompactContextSettings``
+
+    Validated settings for excerpts from earlier turns of the active chat.
 
 - ``ConversationMemorySettings``
 
@@ -440,6 +444,11 @@ def _parse_compact_context(
     -------
     CompactContextSettings
         Validated settings with packaged fallbacks for missing keys.
+
+    Raises
+    ------
+    ValueError
+        If a field is unknown or its value is invalid.
 
     """
 
@@ -824,16 +833,16 @@ def _texts(type_id: str, data: dict, field: str) -> tuple[str, ...]:
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
-        Structured input to inspect or forward.
+        JSON object that holds the field.
     field: str
-        Field name in the JSON configuration.
+        Field name.
 
     Returns
     -------
     tuple[str, ...]
-        a list of nonblank texts, stripped; missing reads as empty.
+        The texts in file order; empty when the field is missing.
 
     Raises
     ------
@@ -861,7 +870,7 @@ def _suggestion_templates(
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
         Project-type JSON object.
     intents: dict[str, Intent]
@@ -905,7 +914,7 @@ def _welcome_templates(type_id: str, data: dict) -> tuple[str, ...]:
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
         Project-type JSON object.
 
@@ -929,12 +938,12 @@ def _welcome_templates(type_id: str, data: dict) -> tuple[str, ...]:
 
 
 def _check_template(type_id: str, where: str, template: object) -> None:
-    """Check one fill-in suggested question.
+    """Check one fill-in question or heading.
 
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     where: str
         Location for errors, such as ``suggestion_templates.paper_overview``.
     template: object
@@ -969,16 +978,16 @@ def _object(type_id: str, data: dict, field: str) -> dict:
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
-        Structured input to inspect or forward.
+        JSON object that holds the field.
     field: str
-        Field name in the JSON configuration.
+        Field name.
 
     Returns
     -------
     dict
-        a nested JSON object; missing reads as empty.
+        The nested object; empty when the field is missing.
 
     Raises
     ------
@@ -1012,6 +1021,11 @@ def _tool_reference(where: str, data: object) -> ToolUse:
         Unbound reference carrying raw settings. Never execute it before
         binding to the registered tool and validating those settings.
 
+    Raises
+    ------
+    ValueError
+        If the value is not an object with a valid tool name.
+
     """
 
     if not isinstance(data, dict):
@@ -1037,6 +1051,11 @@ def _schema_version(data: dict) -> int:
     -------
     int
         Explicit supported schema generation.
+
+    Raises
+    ------
+    ValueError
+        If the field is missing or another generation is declared.
 
     """
 
@@ -1069,6 +1088,11 @@ def _relation_policy(
     -------
     tuple[str, ...]
         Unique declared relation IDs in their supplied order.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a list of different, declared relation IDs.
 
     """
     if not isinstance(value, list) or not all(
@@ -1104,8 +1128,9 @@ def _parse_intent(
     organization: SourceOrganization
         Enclosing type's declared relation vocabulary.
     bind_tools: bool, optional
-        Validate settings against installed tools. False validates only
-        the reference shape; the result must not be used for execution.
+        Validate settings against installed tools. False validates only the
+        reference shape; the result must not be used for execution. Defaults to
+        ``True``.
 
     Returns
     -------
@@ -1340,8 +1365,8 @@ def _parse_project_type(
     data: object
         Parsed JSON value of the file.
     bind_tools: bool, optional
-        Resolve and validate tool settings. False checks the declarative
-        schema without requiring the tools to be installed.
+        Resolve and validate tool settings. False checks the declarative schema
+        without requiring the tools to be installed. Defaults to ``True``.
 
     Returns
     -------
@@ -1657,12 +1682,26 @@ class ProjectTypeInfo:
 
     @property
     def available(self) -> bool:
-        """Report whether the definition can be selected for execution."""
+        """Report whether the definition can be selected for execution.
+
+        Returns
+        -------
+        bool
+            True if the tools were resolved and no error was found.
+
+        """
 
         return self.error is None and self.bound
 
     def identity(self) -> dict[str, object]:
-        """Return portable provenance without an absolute user path."""
+        """Return portable provenance without an absolute user path.
+
+        Returns
+        -------
+        dict[str, object]
+            ID, origin, version, schema generation and digest.
+
+        """
 
         return {
             "type_id": self.type_id, "origin": self.origin,
@@ -1693,12 +1732,18 @@ def _read_type_json(path: Path, content: bytes | None = None) -> dict:
     path: pathlib.Path
         Project-type definition file.
     content: bytes | None, optional
-        Captured bytes, if already read by the catalog builder.
+        Captured bytes, if already read by the catalog builder. Defaults to
+        ``None``, reading the file.
 
     Returns
     -------
     dict
         Parsed JSON object before tool binding.
+
+    Raises
+    ------
+    ValueError
+        If the file is not valid JSON, repeats a key, or is not an object.
 
     """
 
@@ -1727,6 +1772,11 @@ def _bind_tools(definition: ProjectType) -> ProjectType:
     -------
     ProjectType
         Fully bound definition with validated settings.
+
+    Raises
+    ------
+    ValueError
+        If a tool is not available or refuses its settings.
 
     """
 
@@ -1765,6 +1815,7 @@ def _type_record(
         Storage scope of the candidate.
     bind_tools: bool, optional
         Resolve tool references and settings after structural validation.
+        Defaults to ``True``.
 
     Returns
     -------
@@ -1823,9 +1874,11 @@ def _build_project_type_catalog(
     directory: pathlib.Path
         Folder containing JSON definitions.
     origin: str, optional
-        Storage scope of discovered definitions.
+        Storage scope of discovered definitions. Defaults to
+        ``"distribution"``.
     reserved: frozenset[str], optional
-        IDs already owned by the distribution. Do not bind duplicates.
+        IDs already owned by the distribution. Do not bind duplicates. Defaults
+        to an empty set.
 
     Returns
     -------
@@ -1856,7 +1909,20 @@ _rejected_types: tuple[ProjectTypeInfo, ...] = ()
 
 
 def _runtime_catalog() -> dict[str, _ProjectTypeRecord]:
-    """Initialize exactly one process-local catalog, on first use."""
+    """Initialize exactly one process-local catalog, on first use.
+
+    Returns
+    -------
+    dict[str, _ProjectTypeRecord]
+        The entries by ID, the packaged ones first. Rejected files are kept in
+        ``_rejected_types``.
+
+    Raises
+    ------
+    RuntimeError
+        If a tool asks for the catalog while it is being built.
+
+    """
 
     global _catalog, _catalog_initializing, _rejected_types
     # Tool discovery precedes type discovery, including lock acquisition.
@@ -1915,7 +1981,14 @@ def project_type_catalog() -> Mapping[str, ProjectTypeInfo]:
 
 
 def _project_type_infos() -> tuple[ProjectTypeInfo, ...]:
-    """Return discovered entries and rejected ID conflicts for inspection."""
+    """Return discovered entries and rejected ID conflicts for inspection.
+
+    Returns
+    -------
+    tuple[ProjectTypeInfo, ...]
+        The entries of the catalog, then the rejected ones.
+
+    """
 
     return tuple(record.info for record in _runtime_catalog().values()) + (
         _rejected_types
@@ -1953,6 +2026,11 @@ def _available_record(type_id: ProjectTypeId) -> _ProjectTypeRecord:
     -------
     _ProjectTypeRecord
         Entry with both a raw and a fully bound definition.
+
+    Raises
+    ------
+    ValueError
+        If the type is unknown or unavailable.
 
     """
 
@@ -2014,12 +2092,26 @@ class _AvailableProjectTypes(Mapping[str, ProjectType]):
         return deepcopy(self._records[key].definition)
 
     def __iter__(self) -> Iterator[str]:
-        """Iterate available type IDs in discovery order."""
+        """Iterate available type IDs in discovery order.
+
+        Returns
+        -------
+        Iterator[str]
+            The IDs, the packaged types first.
+
+        """
 
         return iter(self._records)
 
     def __len__(self) -> int:
-        """Return the number of available types."""
+        """Return the number of available types.
+
+        Returns
+        -------
+        int
+            Number of available types.
+
+        """
 
         return len(self._records)
 

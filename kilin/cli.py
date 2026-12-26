@@ -34,9 +34,6 @@ Module Structure
 
     Launch the selected KíLín interface.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin.cli
@@ -83,7 +80,7 @@ def _ensure_gui_environment(backend: Backend) -> None:
 
     Parameters
     ----------
-    backend: str
+    backend: Backend
         Requested backend name: auto, mlx, or torch. Auto selects the platform
         default for dependency preparation.
 

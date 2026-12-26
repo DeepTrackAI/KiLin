@@ -8,8 +8,6 @@ selection remains an override, not a persistent configuration change.
 
 The GUI may use a different application-wide preference when first saving
 settings for a project. Once saved, the project value is authoritative.
-Only the current profile supplies saved router selections. Historical
-sidecars are neither read nor modified.
 
 Key Features
 ------------
@@ -45,6 +43,10 @@ Module Structure
 - ``SourceCardGenerationSettings``
 
     Validated, immutable settings for dedicated card inference.
+
+- ``default_source_card_generation_settings``
+
+    Return the packaged settings for a selected backend.
 
 - ``read_source_card_generation_settings`` and
   ``write_source_card_generation_settings``
@@ -202,9 +204,8 @@ def read_router_model(
 
     Notes
     -----
-    This reader does not read historical sidecars or write project files.
-    A model selection made through the GUI is respected by a core-only
-    session without first initializing a GUI engine.
+    Nothing is written. A session without the GUI uses the router that was
+    chosen in the GUI.
 
     """
 
@@ -362,7 +363,7 @@ def default_source_card_generation_settings(
     Returns
     -------
     SourceCardGenerationSettings
-        Qwen3-8B model selection and the packaged inference parameters.
+        Packaged model for the backend and packaged inference parameters.
 
     Raises
     ------

@@ -103,7 +103,7 @@ def _plugin_inventory() -> dict:
 
 
 def _persistent_formats() -> dict[str, int | str]:
-    """Collect the existing format identifiers from their owning modules.
+    """Collect the format identifiers from the modules that own them.
 
     Returns
     -------

@@ -7,10 +7,10 @@ implementation detail. Shared descriptions live in
 ``settings_info.json`` beside its ``defaults.json`` file.
 
 Only titles and explanatory text are stored here: defaults, accepted types,
-precedence, and runtime validation remain with their existing owners.
-Loading the metadata never initializes a project or model, and failures do
-not affect answering or tool execution unless a caller explicitly requests
-settings information.
+precedence, and runtime validation belong to the modules that use the settings.
+Loading the metadata never initializes a project or model, and failures do not
+affect answering or tool execution unless a caller explicitly requests settings
+information.
 
 Key Features
 ------------
@@ -159,6 +159,12 @@ def _read_tool_info(name: str, package: Path) -> dict[str, object]:
     dict[str, object]
         Validated descriptions, or an empty mapping when absent.
 
+    Raises
+    ------
+    ValueError
+        If the file is invalid, or its keys are not those of the tool's
+        ``SETTINGS``.
+
     """
 
     if not (package / "settings_info.json").exists():
@@ -186,7 +192,6 @@ def _read_tool_info(name: str, package: Path) -> dict[str, object]:
     return settings
 
 
-
 @lru_cache(maxsize=None)
 def _tool_info(name: str) -> dict[str, object]:
     """Resolve metadata from the registered package.
@@ -200,6 +205,11 @@ def _tool_info(name: str) -> dict[str, object]:
     -------
     dict[str, object]
         Descriptions, empty for absent or rejected optional user help.
+
+    Raises
+    ------
+    ValueError
+        If the tool is unknown or its file is invalid.
 
     """
 
@@ -294,6 +304,11 @@ def get_setting_info(key: str) -> dict[str, str] | None:
     -------
     dict[str, str] | None
         Independent descriptive record, or None for an unknown identifier.
+
+    Raises
+    ------
+    TypeError
+        If the identifier is not text.
 
     """
 

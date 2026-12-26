@@ -29,6 +29,10 @@ Module Structure
 
     Canonical string values for the two model purposes used by KíLín.
 
+- ``ModelRole``
+
+    Type alias for the two model purposes.
+
 - ``MODEL_ROLE_CHOICES``
 
     Ordered collection of the supported model-purpose values.
