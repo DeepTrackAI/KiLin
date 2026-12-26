@@ -752,6 +752,8 @@ function fileTypes() {
  * List the file types the new project copies: its type's own and the extra
  * types typed in Settings. The preview offers only these, so every file the
  * user can tick is one project creation accepts.
+ *
+ * @returns File name endings, each once.
  */
 function projectFileTypes() {
   return [...new Set([...profile.extensions, ...fileTypes()])];
@@ -1082,6 +1084,8 @@ function currentLevels() {
 
 /**
  * Return the saved search-depth steps (passages per step).
+ *
+ * @returns Five numbers of passages, or nothing before settings load.
  */
 function currentDepth() {
   return savedDepth || defaultDepth;
@@ -1089,6 +1093,8 @@ function currentDepth() {
 
 /**
  * Return the saved intent router model for the active backend.
+ *
+ * @returns Model ID, or empty before settings load.
  */
 function currentRouter() {
   return savedRouters[activeBackend] || defaultRouters[activeBackend] || "";
@@ -1126,6 +1132,7 @@ function roleModelIds(role, current) {
  * @param value Currently chosen model ID.
  * @param label Accessible label of the model selector.
  * @param markThinking Whether to add the template-switch probe label.
+ * @returns The ``select`` element.
  */
 function modelSelect(ids, value, label, markThinking = false) {
   const select = document.createElement("select");
@@ -1174,6 +1181,7 @@ function thinkingMark(id) {
  * Show a Download button under a row whose model is not cached.
  * @param id Model identifier shown by this row.
  * @param installed Whether the chosen backend is installed.
+ * @returns Note with a button, or null if nothing can be downloaded.
  */
 function downloadNotice(id, installed) {
   if (!id || cachedModels.has(id) || id.startsWith("/") || id.startsWith(".")) return null;
@@ -1197,6 +1205,7 @@ function downloadNotice(id, installed) {
  * Build a model group heading with its Restore defaults button.
  * @param role Model role whose defaults can be restored.
  * @param title Visible model-group heading.
+ * @returns The heading element.
  */
 function modelGroupHeader(role, title) {
   const header = document.createElement("div");
@@ -1421,6 +1430,8 @@ function refreshRestoreButtons() {
 
 /**
  * Return the built-in embedding model for the active backend.
+ *
+ * @returns Model ID.
  */
 function defaultEmbeddingModel() {
   // From defaults.json (sent by the engine); the catalog is a fallback.
@@ -1482,6 +1493,9 @@ function restoreDefaultModels(role) {
 
 /**
  * Return the selected answering model and available inspection identities.
+ *
+ * @returns The open project, backend, chosen model, all models by backend,
+ *   thinking mode and temperatures.
  */
 function modelGenerationContext() {
   const levels = currentLevels();
@@ -2793,6 +2807,8 @@ function currentModelSettings() {
 
 /**
  * Report whether Settings hold edits that are not saved yet.
+ *
+ * @returns Whether the shown settings differ from the saved ones.
  */
 function modelEditsPending() {
   const settings = currentModelSettings();
@@ -2817,6 +2833,7 @@ function hideModels() {
  * Explain the first invalid effort level, or return an empty string.
  * @param levels Current draft effort-level settings.
  * @param depth Current draft retrieval-depth steps.
+ * @returns What is wrong, for the user, or empty.
  */
 function levelProblem(levels, depth) {
   for (const [index, level] of levels.entries()) {
@@ -2835,6 +2852,7 @@ function levelProblem(levels, depth) {
  *
  * @param closeAfter Whether to close Settings after applying the changes.
  * @param explicitDownload Model ID to download, or null for ordinary edits.
+ * @returns Whether the engine was asked to apply them.
  */
 async function applyModelEdits(closeAfter = false, explicitDownload = null) {
   if (busy || !bridge) return false;
@@ -3205,6 +3223,8 @@ function indexingEdits() {
 
 /**
  * Explain the first invalid indexing value, or return an empty string.
+ *
+ * @returns What is wrong, for the user, or empty.
  */
 function indexingProblem() {
   const [size, target, most, overlap] = ["max-file-bytes", "target-tokens", "max-tokens", "overlap-tokens"]
@@ -4137,6 +4157,7 @@ let lastSourceDropBounds = "";
 /**
  * The visible part of an element, clipped by scrolling parents, or null.
  * @param target DOM element whose visible rectangle is needed.
+ * @returns ``x``, ``y``, ``width`` and ``height`` in the window, or null.
  */
 function visibleRect(target) {
   const rect = target?.getBoundingClientRect();
@@ -7725,6 +7746,7 @@ function formatTokens(count) {
 /**
  * Total tokens of a usage record (read plus written).
  * @param usage Input and output token-count record.
+ * @returns Number of tokens. Missing counts are zero.
  */
 function usageSum(usage) {
   return (Number(usage?.input_tokens) || 0) + (Number(usage?.output_tokens) || 0);
@@ -8115,6 +8137,7 @@ function splitThinking(raw) {
  * @param text Thinking text.
  * @param label Summary line, such as "Thought for 12s".
  * @param open Whether the box starts expanded.
+ * @returns The ``details`` element.
  */
 function thoughtsBlock(text, label, open = false) {
   const details = document.createElement("details");
@@ -9346,6 +9369,7 @@ function showProjectSettings() {
  * Return a project's name: the last part of its folder path.
  *
  * @param path The project folder.
+ * @returns Name, or empty for an empty path.
  */
 function projectName(path) {
   return path.split(/[\\/]/).filter(Boolean).pop() || "";
