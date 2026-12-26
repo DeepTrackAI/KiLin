@@ -463,6 +463,17 @@ class TestCharacterSplitting(unittest.TestCase):
             [c.identifier for c in repeated],
         )
 
+    def test_blank_parts_of_a_long_line_are_omitted(self) -> None:
+        """A run of spaces longer than a chunk gives no empty passage."""
+
+        chunks = chunk_source_units(
+            [make_unit("ab" + " " * 8 + "cd")], count_tokens=len,
+            target_tokens=3, max_tokens=3, overlap_tokens=0,
+        )
+        self.assertEqual(
+            [chunk.text for chunk in chunks], ["ab ", " cd"]
+        )
+
     def test_unicode_line_split_at_character_boundaries(self) -> None:
         """Character budgets split Unicode without breaking characters."""
 
