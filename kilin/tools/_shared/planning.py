@@ -5,8 +5,9 @@ estimate the work. When the tool's confirmation policy asks for it, the
 plan is offered to the caller, who chooses to continue, run a quick
 non-exhaustive version, or cancel. Callers without a confirmation callback
 (notebooks, scripts) run the full plan. Tools that need one choice from the
-user (which paper, save a list or show it) ask through ``ask_choice``;
-without a choice callback they receive None and use their best guess.
+user (which paper, save a list or show it) ask through ``ask_choice``.
+Without a choice callback they receive None and do not guess: the answer
+says what the question has to name, or shows the list in the chat.
 
 Every plan, question, and answer is traced, so a conversation trace shows
 what the user was offered and what they chose. Durations are rough
@@ -210,9 +211,9 @@ class ToolPlan:
         One line under ``quick_label`` saying what it covers (for example
         "6 passages mention “XYZ”"). Defaults to ``""``.
     operation: str, optional
-        ``"model"`` for the existing model-call plan or ``"network"``
-        for explicitly approved bibliographic requests. Defaults to
-        ``"model"`` and is omitted from serialized ordinary plans.
+        What the user decides on: ``"model"`` for calls of the model, or
+        ``"network"`` for bibliographic requests over the internet.
+        Defaults to ``"model"``, which ``to_dict()`` leaves out.
 
     """
 
@@ -410,10 +411,11 @@ def _record_choice(
         Prompt shown to the caller.
     options: tuple[str, ...]
         Ordered option labels shown to the caller.
-    choose: Callable | None
-        Existing user-choice callback, or None for automatic behavior.
+    choose: Callable[[str, tuple[str, ...]], int | None] | None
+        Asks the user, as ``ToolContext.choose``; None when nobody can be
+        asked.
     notify: Callable[[], None]
-        Existing presentation callback invoked before the choice.
+        Shows the question before the user is asked.
     trace: TraceSink
         Owning conversation trace.
     turn_id: str | None

@@ -73,7 +73,7 @@ def selected_numbers(reply: str, allowed: Collection[int]) -> list[int]:
     -------
     list[int]
         Sorted unique valid identifiers. Out-of-batch numbers are ignored
-        when at least one valid identifier remains, as in earlier tools.
+        when at least one valid identifier remains.
 
     Raises
     ------

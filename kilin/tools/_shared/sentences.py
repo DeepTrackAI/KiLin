@@ -1,21 +1,32 @@
 """Split indexed text into distinct sentences with source positions.
 
-Algorithms shared by registered tools belong here rather than in
-another executable tool. The module has no GUI dependency.
+Indexed passages overlap, and those of a PDF stop at the end of its pages, so
+the text of a sentence can stand in two passages or be cut by a page number, a
+running head or a figure caption. This module puts such sentences together
+and gives each one the passage and the line where it starts.
 
 Key Features
 ------------
 
-- **Source-aware sentence splitting**
+- **Each sentence once**
 
-    Deterministic operations reusable by multiple tool packages.
+    A sentence that two passages share is taken from the first of them.
+
+- **Joined only on evidence**
+
+    Passages of a PDF are joined when their pages and lines follow each
+    other; a caption or footer in between is not part of the sentence.
 
 Module Structure
 ----------------
 
-- ``Sentence and split_sentences``
+- ``Sentence``
 
-    Public operations shared within the tools package.
+    A sentence with its passage and line.
+
+- ``split_sentences``
+
+    Split passages into sentences.
 
 Examples
 --------
@@ -148,7 +159,6 @@ def split_sentences(
         Passages in physical file, page and line order when joining is
         enabled. Ranked or independently selected passages must disable
         joining.
-
     min_words: int, optional
         Minimum number of words. Defaults to ``4``.
     join_across_chunks: bool, optional
@@ -493,8 +503,8 @@ def _adjacent(left: Chunk | None, right: Chunk) -> bool:
     -------
     bool
         Same file, and for PDF passages, verified consecutive pages or
-        forward, contiguous/overlapping ranges on the same page. Other
-        source formats retain their existing same-file behavior.
+        forward, contiguous/overlapping ranges on the same page. In other
+        source formats, passages of one file always follow each other.
 
     """
 
@@ -510,8 +520,8 @@ def _adjacent(left: Chunk | None, right: Chunk) -> bool:
     if _line_overlap(left, right) is not None:
         return True
     # The chunker may split one very long line by character count, with
-    # no character offsets in Chunk. Require an exact shared word range
-    # before allowing the legacy overlap reconstruction in that case.
+    # no character offsets in Chunk. Only an exact shared word range then
+    # shows that the second passage follows the first.
     if left.start_line == left.end_line == right.start_line == right.end_line:
         before, after = left.text.split(), right.text.split()
         return any(

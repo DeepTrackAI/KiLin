@@ -17,13 +17,13 @@ verdict, the passage sentence it rests on, and a short critical comment:
   about the sentence (the relevant part of the paper may not have been
   retrieved).
 
-The model can be wrong, so its answer is checked in Python: the quote must
-be found in the passages it was given (its words in order; citation
-numbers and whitespace aside, with key scientific values and
-qualifiers preserved), and is then shown in the
-passage's own words, or it is dropped and the comment says what the model
-quoted; and a reference is called **contradicted** only with a confirmed
-quote, otherwise **not supported**.
+The model can be wrong, so its answer is checked in Python. The quote must
+be found in the passages it was given: its words in order, with the same key
+values and qualifiers; citation numbers and whitespace do not matter. It is
+then shown in the passage's own words, or it is dropped and the comment says
+what the model quoted. A reference is called **contradicted** only with a
+confirmed quote, otherwise **not supported**.
+
 An answer that names no verdict is **unclear**; a failed model call is
 **failed**; a file without searchable text is **no text**, with no model
 call. Only a sample of each cited paper is read, so "no matching passage"
@@ -53,13 +53,23 @@ Key Features
 Module Structure
 ----------------
 
-- ``VERDICTS``, the ``VERDICT_*`` values and ``verdict_label``
+- ``VERDICTS`` and ``verdict_label``
 
     The possible verdicts, and the words shown for them.
+
+- ``VERDICT_SUPPORTED``, ``VERDICT_PARTLY``, ``VERDICT_NOT_SUPPORTED``,
+  ``VERDICT_CONTRADICTED``, ``VERDICT_BACKGROUND``, ``VERDICT_NOT_FOUND``,
+  ``VERDICT_UNCLEAR``, ``VERDICT_FAILED`` and ``VERDICT_NO_TEXT``
+
+    One verdict each, as recorded.
 
 - ``Claim`` and ``Verdict``
 
     A citing sentence with one cited file, and its judgement.
+
+- ``focus_claims``, ``focus_prompt`` and ``parse_focus``
+
+    Ask what to look for in each of several works cited together.
 
 - ``claim_passages``
 
@@ -77,6 +87,10 @@ Module Structure
 
     The same judgement for a statement and a work it does not cite yet,
     for suggesting references.
+
+- ``quote_line_range``
+
+    Find the lines of a confirmed quote.
 
 Examples
 --------

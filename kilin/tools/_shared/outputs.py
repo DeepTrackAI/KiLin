@@ -463,6 +463,8 @@ def publish_output_file(
         If the name or staging-file location is unsafe.
     OSError
         If publication fails for reasons other than a name collision.
+    RuntimeError
+        If no free name is found.
 
     """
 

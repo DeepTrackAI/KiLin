@@ -4,7 +4,7 @@ A retrieval rank measures relative similarity among search hits, and is
 not a calibrated probability that a paper supports a statement. Both
 reference verification and citation suggestion use the same rubric. This
 module gives eligible citations a deterministic half-star rating. The
-existing support verdict sets the rating band; confirmed quotations
+model's verdict on the support sets the rating band; confirmed quotations
 and overlap of distinctive statement words with the cited passage
 provide evidence within that band.
 
@@ -41,6 +41,10 @@ Module Structure
 - ``citation_suitability``
 
     Calculate an evidence-aware rating for an eligible citation.
+
+- ``suitability_stars``
+
+    Show a rating as stars.
 
 - ``unconfirmed``
 

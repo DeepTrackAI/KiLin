@@ -1,8 +1,10 @@
 """Resolve physical or documentary scope for exhaustive search tools.
 
-Use the accepted source generation before any passage ranking or scan.
-Physical requests retain file-level counts; paper requests enumerate only
-independent current document targets. Explicit restrictions never widen.
+A request about papers searches the documents of their own; one about files
+searches every selected file, with supplements and bibliographies. The files
+are determined before any passage is ranked or scanned. A file that the
+request names and that cannot be used stops the search; it never widens to
+other files.
 
 Key Features
 ------------
@@ -98,6 +100,7 @@ def record_resolution(
         Positive or negative documentary interpretation.
 
     """
+
     if context.record_source_resolution is not None:
         context.record_source_resolution(decision)
 
@@ -154,6 +157,7 @@ def search_policies(
         The document policy and the lookup policy.
 
     """
+
     return (
         SourcePolicy(purpose="document", related_evidence=related),
         SourcePolicy(purpose="lookup", related_lookup=related),
@@ -176,6 +180,7 @@ def linked_parents(
         Linked files with their anchors, in view order.
 
     """
+
     parents: dict[Path, list[Path]] = {}
     for group in services.view.groups:
         for member in dict.fromkeys((*group.evidence, *group.lookup)):
@@ -217,6 +222,7 @@ def resolved_search_sources(
     files. Bibliographies are never read as linked files of a document.
 
     """
+
     documents, lookup = search_policies(related)
     by_wording = policy is None
     if by_wording:
@@ -250,4 +256,5 @@ def unindexed_sources(services: ToolSourceServices) -> tuple[Path, ...]:
         Selected members lacking indexed text.
 
     """
+
     return tuple(item.path for item in services.files if not item.indexed)

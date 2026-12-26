@@ -10,14 +10,21 @@ Key Features
 
 - Read only the two known report namespaces, never arbitrary plugin files.
 - Recognize exact qualified paths and explicit document or project scope.
-- Keep existing report-name matching and deterministic diagnostics.
+- Prefer the longest name that a request contains, and say which names are
+  possible when several remain.
 
 Module Structure
 ----------------
 
 - ``shipped_templates``: the packaged templates for a new project.
+- ``ReportEntry`` and ``OwnedReportEntry``: a template file with its
+  problem, if any, and the report tool it belongs to.
 - ``report_entries`` and ``sibling_report_entries``: inspect namespaces.
+- ``qualified_references`` and ``without_report_references``: find the
+  template paths in a request, or take them out before looking for sources.
 - ``report_matches`` and ``select_report_matches``: resolve named requests.
+- ``TEMPLATE_CHOOSE``: the setting that leaves the template to the request
+  and the user.
 - ``ReportSelectionMessages``, ``choose_report_template``: select a
   template using its owner's validation and diagnostic policy.
 - ``report_routing``: construct dynamic template cues and descriptions.
@@ -248,7 +255,7 @@ def _qualified_mentions(
 
     Returns
     -------
-    list of tuple
+    list[tuple[str, str, tuple[int, int]]]
         Owner, case-folded stem, and span of each reference, including
         delimiters. An unclosed delimiter produces an empty stem.
 
@@ -297,8 +304,8 @@ def qualified_references(question: str) -> tuple[tuple[str, str], ...]:
     -------
     tuple[tuple[str, str], ...]
         Tool IDs and normalized, case-folded stems in mention order. A
-        malformed quoted path retains its owner with an empty stem so
-        routing can return a diagnostic instead of selecting a default.
+        malformed quoted path gives its owner with an empty stem, so that
+        the answer can name the problem instead of using a default.
 
     """
 
@@ -406,14 +413,14 @@ def report_matches(
     Returns
     -------
     list[OwnedReportEntry]
-        Matched entries, retaining namespace identity. Exact qualified
-        paths take precedence; a scope phrase resolves cross-tool ties.
+        Matched entries with their owners. Exact qualified paths take
+        precedence; a scope phrase resolves cross-tool ties.
 
     Raises
     ------
     ValueError
-    If a qualified path is malformed, ambiguous, belongs to another
-    tool, or does not identify an existing report template.
+        If a qualified path is malformed, ambiguous, belongs to another
+        tool, or does not identify a report template of the project.
 
     """
 
@@ -769,9 +776,10 @@ def report_intent_override(
 
     Returns
     -------
-    str or None
-        Explicitly selected report intent, otherwise None (keep existing
-        cue ordering). No model or filesystem operation is performed.
+    str | None
+        The report intent that the question selects; None when it leaves
+        the choice to the order of the cues. Neither a model nor a file is
+        read for this.
 
     """
 
@@ -784,8 +792,8 @@ def report_intent_override(
     action = without_source_filenames(without_report_references(question))
     if (_WORDS.LIST_TEMPLATES.search(action)
             or _WORDS.CHECK_TEMPLATE.search(action)):
-        # The existing inventory/check operation belongs to the document
-        # tool but may describe both namespaces without running a report.
+        # Listing and checking templates belongs to the tool for single
+        # papers. It describes both namespaces and runs no report.
         if qualified or any(key in matched for key, _ in
                             by_owner[TOOL_GENERATE_PAPER_SUMMARY]):
             candidates = by_owner[TOOL_GENERATE_PAPER_SUMMARY]

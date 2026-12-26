@@ -1,7 +1,8 @@
 """Plan source-ordered reading of one authorized logical document.
 
-The host resolves relationships. This module only chooses an anchor and
-orders its physical members, preserving original chunks and citation numbers.
+A document can consist of several files, such as a paper with its
+supplement. The host knows these relations; this module chooses the main
+file, the anchor, and puts the passages of all files in reading order.
 
 Key Features
 ------------
@@ -104,7 +105,13 @@ def reading_policy(
     related_evidence: tuple[str, ...]
         Permitted direct evidence relationships.
 
+    Returns
+    -------
+    SourcePolicy
+        The policy; an empty tuple of roles does not restrict them.
+
     """
+
     return SourcePolicy(
         target_roles=target_roles or None,
         evidence_roles=evidence_roles or None,
@@ -151,10 +158,16 @@ class GroupReading:
         ----------
         limit: int
             Estimated token target for each physical reading part.
-        indices: Sequence[int] | None
-            Optional global passage indices to include.
+        indices: Sequence[int] | None, optional
+            Indices of the passages to include. Defaults to all.
+
+        Returns
+        -------
+        list[list[int]]
+            Passage indices of each part, file by file.
 
         """
+
         selected = list(range(len(self.chunks))) if indices is None else (
             sorted(set(indices))
         )
@@ -174,7 +187,15 @@ class GroupReading:
         read: Iterable[int]
             Global indices of successfully processed passages.
 
+        Returns
+        -------
+        list[dict[str, object]]
+            Per file its path, whether it is the anchor, its passages, how
+            many of them were read, why it is unavailable, and whether it
+            was read completely.
+
         """
+
         indices = set(read)
         paths = tuple(dict.fromkeys((*self.members, *(
             item.path for item in self.unavailable
@@ -205,7 +226,14 @@ class GroupReading:
         read: Iterable[int]
             Global indices of successfully processed passages.
 
+        Returns
+        -------
+        str
+            One sentence for the answer; empty for a single file that was
+            read completely.
+
         """
+
         rows = self.coverage(read)
         if len(rows) == 1 and rows[0]["complete"]:
             return ""
@@ -232,7 +260,14 @@ class GroupReading:
         notes: Sequence[tuple[int, list[str]]]
             Successfully processed part numbers and their notes.
 
+        Returns
+        -------
+        str
+            Lines for the prompt that writes the answer; empty for a
+            document of one file.
+
         """
+
         if len(self.members) == 1:
             return ""
         lines = [f"Part {n}: {self.chunks[parts[n - 1][0]].path.as_posix()}"
@@ -261,7 +296,13 @@ def bind_group(
     reason: str
         Description of how the document was selected.
 
+    Returns
+    -------
+    GroupReading
+        The file with the members that the policy permits.
+
     """
+
     service = require_source_services(
         context, policy, SourceScope("restricted", (anchor,)),
     )
@@ -282,10 +323,10 @@ def choose_group(
 ) -> GroupReading | str:
     """Choose an eligible anchor or an explicitly named physical file.
 
-    An explicit dependent or retained file is a single-file operation,
-    not an independent publication candidate. Role restrictions remain
-    binding. Bibliography files are permitted only for non-paper reading.
-    Unindexed anchors may be chosen when their permitted members have text.
+    A supplement or another dependent file that the question names is read
+    on its own. A tool that restricts the roles, or reads only papers, does
+    not accept it. A document without indexed text can be chosen, because
+    its other files may have text.
 
     Parameters
     ----------
@@ -299,12 +340,18 @@ def choose_group(
         Prompt for choosing an ambiguous document.
     example: str
         Example of an explicitly named request.
-    prefer: tuple[str, ...]
-        Preferred filename suffixes for selection.
-    paper_only: bool
-        Whether bibliography containers must be excluded.
+    prefer: tuple[str, ...], optional
+        Preferred filename suffixes for selection. Defaults to none.
+    paper_only: bool, optional
+        Whether bibliography files are excluded. Defaults to ``False``.
+
+    Returns
+    -------
+    GroupReading | str
+        The document, or the answer when none could be chosen.
 
     """
+
     discovery = SourcePolicy(target_roles=policy.target_roles)
     # Discover names and roles without opening all candidate passages.
     view, known, cards = discover_documents(context, discovery)

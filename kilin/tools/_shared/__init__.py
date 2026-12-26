@@ -1,10 +1,9 @@
 """Private services shared by registered KíLín tools.
 
-These modules implement document selection, saved-output handling,
-planning, list presentation, mention scanning, source-path
-disambiguation, sentence splitting, reference lists, claim checking, and
-term filtering. They are internal
-services, not executable tools or externally configurable plugins.
+An operation that several tools need stands here once: choosing documents,
+reading them in parts, checking what the model says, or planning a long run.
+These modules are internal services, not executable tools or externally
+configurable plugins, and none of them imports a tool.
 
 Key Features
 ------------
@@ -20,19 +19,39 @@ Key Features
 Module Structure
 ----------------
 
-- ``choose_document``, ``document_notes``, ``long_lists``,
-  ``outputs``, ``planning``, ``term_filter``, and ``terms``
+- ``choose_document``, ``search_sources``, ``source_access`` and
+  ``group_reading``
 
-    Private support modules used by multiple registered tools.
+    The documents that a request is about, with their passages and files.
 
-- ``mentions``, ``paths``, ``scan_settings``,
-  ``sentences``, and ``earlier_turns``
+- ``earlier_turns``
 
-    Shared source and follow-up algorithms.
+    The passages that an earlier answer listed.
 
-- ``references`` and ``claims``
+- ``terms``, ``term_filter``, ``mentions`` and ``scan_settings``
 
-    A paper's reference list, and whether a paper supports a sentence.
+    The exact terms of a question, and where the documents mention them.
+
+- ``document_notes``, ``sentences``, ``enough_evidence``,
+  ``model_results`` and ``citations``
+
+    Notes and selections of the model, and checks of what it returns.
+
+- ``planning``, ``long_lists``, ``outputs`` and ``paths``
+
+    The plan of a long run and the user's choices, saved files, and short
+    names of files.
+
+- ``report_templates``, ``report_selection``, ``report_headlines`` and
+  ``report_numbers``
+
+    Templates of reports, and checks of a written report.
+
+- ``references``, ``author_year``, ``latex_text``, ``claims`` and
+  ``_rating``
+
+    A paper's reference list and its citations, and whether a paper
+    supports a sentence.
 
 Examples
 --------

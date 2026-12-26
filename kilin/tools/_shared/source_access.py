@@ -30,6 +30,10 @@ Module Structure
 
     Resolve one authorized source without searching elsewhere.
 
+- ``optional_source_bytes``
+
+    Read the original bytes of a source, if it is available.
+
 Examples
 --------
 >>> from pathlib import Path
@@ -93,6 +97,7 @@ def optional_source_bytes(
         identity or unauthorized member is an error, not a fallback.
 
     """
+
     if any(item.path.as_posix() == path.as_posix()
            and item.reason == "raw_unavailable"
            for item in services.view.unavailable):

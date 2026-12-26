@@ -192,9 +192,14 @@ class DocumentNumbers:
 
     Attributes
     ----------
-    texts: dataclasses.InitVar[Iterable[str]]
+    texts: Iterable[str]
         The document's passages, and other text that a report may take
-        numbers from, such as its file name.
+        numbers from, such as its file name. They are read once, when the
+        object is made, and not kept.
+    _written: set[str]
+        The numbers as the texts write them.
+    _values: list[float]
+        Their values in ascending order.
 
     """
 

@@ -1,8 +1,8 @@
 """Choose a single current documentary operand without guessing.
 
-Use the shared typed resolver before asking the user to select among
-eligible alternatives. Only an unambiguous or explicitly confirmed
-operand authorizes the subsequent reading operation.
+A tool that reads one document needs to know which. A document that the
+question names is taken; otherwise the user chooses. Only a document that is
+unambiguous or that the user confirmed is read.
 
 When nothing names or points back to a document, the user chooses from at
 most four eligible files, the likeliest first, each with why it is offered:
@@ -98,11 +98,13 @@ def choose_document(
         Require independent documents even for an explicit bibliography
         operand. Defaults to False (explicit file lookup is permitted).
     allow_unindexed: bool, optional
-        Include eligible anchors without indexed passages for group reading.
+        Whether a file without indexed text can be chosen, because files
+        that are linked to it may have some. Defaults to ``False``.
     policy: SourcePolicy | None, optional
-        Accepted role and purpose restrictions.
+        The files that the tool may choose. Defaults to papers, or to all
+        files when the question asks for a bibliography.
     decision: DocumentResolution | None, optional
-        Previously resolved operands for this operation.
+        What the question names, if the tool has determined it already.
 
     Returns
     -------
@@ -223,6 +225,7 @@ def _ranked_options(
         the question", "matches the question" or "in this project".
 
     """
+
     known = set(eligible)
     candidates: list[tuple[Path, str]] = []
     for turn in request.earlier:

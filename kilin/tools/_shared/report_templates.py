@@ -89,18 +89,17 @@ Module Structure
     A tool's limits: how far word limits may be missed, and the smallest
     ``max_words``.
 
-- ``SectionSource``
+- ``SectionSource``, ``SECTION_SOURCE_NOTES``,
+  ``SECTION_SOURCE_CITATION``, ``SECTION_SOURCE_REFERENCES``,
+  ``SECTION_SOURCE_DOCUMENTS``, ``SECTION_SOURCE_KEY_DOCUMENTS``,
+  ``SECTION_SOURCE_PER_DOCUMENT`` and ``SECTION_SOURCE_CHOICES``
 
-    Type alias for ``"notes"``, ``"citation"``, or ``"references"``.
+    Where the content of a section comes from: the type, its values, and
+    all of them in order.
 
-- ``SECTION_SOURCE_NOTES``, ``SECTION_SOURCE_CITATION``, and
-  ``SECTION_SOURCE_REFERENCES``
+- ``TemplateScope``, ``SCOPE_DOCUMENT`` and ``SCOPE_PROJECT``
 
-    Canonical string values for where a section's content comes from.
-
-- ``SECTION_SOURCE_CHOICES``
-
-    Ordered collection of the section sources.
+    What a template reports on: one document or a whole project.
 
 - ``TemplateSection``
 
@@ -257,9 +256,10 @@ _PER_DOCUMENT: Final[str] = "per document"
 _MAX_PER_DOCUMENT_SECTIONS: Final[int] = 26
 _TABLE: Final[str] = "table"
 _ALL_DOCUMENTS: Final[str] = "all documents"
+# The setting that names a template: its file name without ".md".
+_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 # "When:" and "Do:" lines of a per-document section; a "Do:" line's
 # optional word limit for each entry: "(max 40 words)", "(20-40 words)".
-_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _WHEN = re.compile(r"^when\s*:\s*(.*)$", re.I)
 _DO = re.compile(r"^do\s*:\s*(.*)$", re.I)
 _ENTRY_LIMIT = re.compile(

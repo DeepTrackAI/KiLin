@@ -68,13 +68,11 @@ _WORDS: Final = MESSAGES.document_names
 # More terms would make one answer hard to read; ask again for others.
 MAX_TERMS: Final[int] = 5
 
-# Settings shared by tools that collect mentions.
 # Phrases in double quotes, curly quotes, or backticks. Single quotes are
 # not used because they also serve as apostrophes.
 _QUOTED: Final[re.Pattern[str]] = re.compile(
     r'"([^"\n]{1,80})"|“([^”\n]{1,80})”|`([^`\n]{1,80})`'
 )
-
 
 # Quotes and punctuation a model may leave around a term it copied.
 _TERM_EDGES: Final[str] = " '\"`“”?.,;:"

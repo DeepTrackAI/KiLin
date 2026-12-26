@@ -598,9 +598,9 @@ def take_notes(
         True when the parts cover the whole document; False for a quick
         reading of its most relevant passages. Defaults to ``True``.
     failures: list[dict[str, object]] | None, optional
-        Collect independent failed parts and continue when supplied. Failed
-        parts are omitted from notes, never represented as NOTHING. None
-        retains strict failure propagation.
+        Gets every failed part, so that the reading goes on without it.
+        Such a part is left out of the notes, never represented as
+        NOTHING. With ``None``, the default, a failed part raises.
     paths: Sequence[Path] | None, optional
         Physical identity for each passage. Group-reading callers plan
         parts within a single member and retain global citation numbers.
