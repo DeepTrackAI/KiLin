@@ -23,7 +23,6 @@ from kilin._chat_context import CompactChatContext, build_chat_context
 from kilin.project_type import (
     HISTORY_POLICY_RECENT,
     HISTORY_POLICY_RELEVANT,
-    project_type,
 )
 from kilin.retrievals.document_reading import estimate_tokens
 from tests.kilin._rag_support import _evidence, _turn
@@ -31,15 +30,11 @@ from tests.kilin._rag_support import _evidence, _turn
 
 class TestCompactChatContext(unittest.TestCase):
 
-    def setUp(self):
-        self.project = project_type("code")
-
     def build(self, turns, **options) -> CompactChatContext:
         """Construct a section with deterministic default test inputs."""
 
         return build_chat_context(
             turns,
-            self.project,
             **{
                 "history_policy": HISTORY_POLICY_RELEVANT,
                 "max_tokens": 512,
@@ -215,57 +210,28 @@ class TestCompactChatContext(unittest.TestCase):
         self.assertEqual(result.turn_ids, (1,))
         self.assertIn("Saved summary", result.text)
 
-    def test_saved_intent_semantics_take_precedence(self):
+    def test_small_talk_is_told_by_the_saved_properties(self):
+        """The name of the intent does not matter."""
         turns = [
-            _turn(
-                "Ignored saved route",
-                "A",
-                parameters={
-                    "intent": "code_explanation",
-                    "intent_history_policy": "none",
-                    "intent_retrieval_mode": "none",
-                    "intent_tool_used": False,
-                },
-            ),
-            _turn(
-                "Ignored current fallback",
-                "A",
-                parameters={
-                    "intent": "small_talk",
-                },
-            ),
-            _turn(
-                "Eligible saved route",
-                "A",
-                parameters={
-                    "intent": "small_talk",
-                    "intent_history_policy": "relevant",
-                    "intent_retrieval_mode": "none",
-                    "intent_tool_used": False,
-                },
-            ),
-            _turn(
-                "Eligible tool",
-                "A",
-                parameters={
-                    "intent_history_policy": "none",
-                    "intent_retrieval_mode": "none",
-                    "intent_tool_used": True,
-                },
-            ),
-            _turn(
-                "Eligible unknown intent",
-                "A",
-                parameters={
-                    "intent": "retired_intent",
-                },
-            ),
+            _turn(f"Question {number}", "A", parameters={
+                "intent": intent, "intent_history_policy": policy,
+                "intent_retrieval_mode": mode, "intent_tool_used": tool,
+            }) for number, (intent, policy, mode, tool) in enumerate((
+                ("small_talk", "none", "none", False),
+                ("code_explanation", "none", "none", False),
+                ("small_talk", "relevant", "none", False),
+                ("small_talk", "none", "search", False),
+                ("small_talk", "none", "none", True),
+            ), 1)
         ]
+        turns.append(_turn("Question 6", "A",
+                           parameters={"intent": "small_talk"}))
         result = self.build(turns)
-        self.assertEqual(result.turn_ids, (3, 4, 5))
+        self.assertEqual(result.turn_ids, (3, 4, 5, 6))
         self.assertEqual(result.omitted_count, 2)
-        self.assertNotIn("Ignored", result.text)
-        self.assertIn("Eligible tool", result.text)
+        self.assertNotIn("Question 1", result.text)
+        self.assertNotIn("Question 2", result.text)
+        self.assertIn("Question 5", result.text)
 
     def test_actual_history_pairs_expose_original_restored_positions(self):
         turns = [

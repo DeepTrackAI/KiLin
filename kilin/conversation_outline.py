@@ -49,9 +49,7 @@ Examples
 --------
 >>> from kilin.conversation_memory.feedback import FeedbackSnapshot
 >>> from kilin.conversation_outline import outline_conversation
->>> from kilin.project_type import project_type
->>> outline_conversation([], project_type("literature"),
-...                      FeedbackSnapshot("", {})).topics
+>>> outline_conversation([], FeedbackSnapshot("", {})).topics
 ()
 
 """
@@ -73,7 +71,6 @@ from kilin.chat import ASSISTANT_ROLE, USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackSnapshot
 from kilin.conversation_memory.remembered import RememberedSnapshot
 from kilin.languages import MESSAGES
-from kilin.project_type import ProjectType
 from kilin.regeneration import replaced_turns
 from kilin.remembering import REMEMBERING, ListedEntry, forgotten_turns
 from kilin.tools._registry import (
@@ -495,7 +492,6 @@ def _status(turn: SimpleNamespace, result: str) -> str:
 
 def outline_conversation(
     turns: Sequence[Mapping[str, object] | object],
-    project: ProjectType,
     ratings: FeedbackSnapshot,
     remembered: RememberedSnapshot = RememberedSnapshot(),
 ) -> ConversationOutline:
@@ -506,8 +502,6 @@ def outline_conversation(
     turns: Sequence[Mapping[str, object] | object]
         All turns in their saved order, as records of the conversation file
         or as loaded turns.
-    project: ProjectType
-        Effective project type. It tells which intents are small talk.
     ratings: FeedbackSnapshot
         The user's marks. A disliked message, or one that is excluded from the
         memory, takes its turn out of the outline.
@@ -560,7 +554,7 @@ def outline_conversation(
                 confirmed.append(OutlineEntry(
                     number, turn.conversation_turn_uuid, turn.question, ""))
             continue
-        if (_ignores_conversation(turn, project)
+        if (_ignores_conversation(turn)
                 or _tool(parameters) == TOOL_ASSISTANT_GUIDE
                 or about_chat and not related):
             left_out.append(number)

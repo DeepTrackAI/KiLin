@@ -56,7 +56,6 @@ from kilin.project_type import (
     HISTORY_POLICY_CHOICES,
     HISTORY_POLICY_RECENT,
     HistoryPolicy,
-    ProjectType,
 )
 from kilin.retrievals.document_reading import estimate_tokens
 
@@ -152,11 +151,7 @@ def _render_pair(number: int, question: str, summary: str) -> str:
     )
 
 
-def _compact_pair(
-    turn: object,
-    number: int,
-    project: ProjectType,
-) -> str | None:
+def _compact_pair(turn: object, number: int) -> str | None:
     """Read one eligible representation without changing the saved turn.
 
     Parameters
@@ -165,8 +160,6 @@ def _compact_pair(
         Committed turn with its original question, answer and parameters.
     number: int
         Original one-based position of this turn in the active branch.
-    project: ProjectType
-        Effective project configuration, with its intents.
 
     Returns
     -------
@@ -193,7 +186,7 @@ def _compact_pair(
         or not isinstance(answer, str)
         or not isinstance(parameters, dict)
         or not isinstance(parameters.get("completion", {}), dict)
-        or _ignores_conversation(turn, project)
+        or _ignores_conversation(turn)
         or _history_answer(turn) is None
     ):
         return None
@@ -216,7 +209,6 @@ def _compact_pair(
 
 def build_chat_context(
     turns: Sequence[object],
-    project: ProjectType,
     *,
     history_policy: HistoryPolicy,
     max_tokens: int,
@@ -232,8 +224,6 @@ def build_chat_context(
     ----------
     turns: Sequence[object]
         Only committed turns in the active branch, in original order.
-    project: ProjectType
-        Effective project configuration, with its intents.
     history_policy: HistoryPolicy
         Current resolved history policy. Relevant may include earlier
         turns regardless of standalone classification; recent is
@@ -325,7 +315,7 @@ def build_chat_context(
         identity = getattr(turn, "conversation_turn_uuid", None)
         if isinstance(identity, str) and identity in remembered:
             continue
-        rendered = _compact_pair(turn, number, project)
+        rendered = _compact_pair(turn, number)
         if rendered is None:
             continue
         candidate = section + "\n\n" + rendered

@@ -56,11 +56,8 @@ def _turn(number, question, answer="An answer. It goes on.", *, related=(),
 
 class TestConversationOutline(unittest.TestCase):
 
-    def setUp(self) -> None:
-        self.project = project_type("literature")
-
     def _outline(self, turns, marks=None, entries=()):
-        return outline_conversation(turns, self.project, FeedbackSnapshot(
+        return outline_conversation(turns, FeedbackSnapshot(
             "", {_uuid(number): {role: MessageFeedback(**mark)}
                  for (number, role), mark in (marks or {}).items()}),
             RememberedSnapshot("revision", entries=tuple(
@@ -130,14 +127,15 @@ class TestConversationOutline(unittest.TestCase):
         self.assertEqual(self._numbers(turns[:2]), ([[1, 2]], []))
 
     def test_small_talk_and_questions_about_kilin(self) -> None:
-        quiet = {"intent_history_policy": "none",
-                 "intent_retrieval_mode": "none"}
+        quiet = {"intent": "small_talk", "intent_history_policy": "none",
+                 "intent_retrieval_mode": "none", "intent_tool_used": False}
         turns = [
-            _turn(1, "Hello!", intent="small_talk", **quiet),
+            _turn(1, "Hello!", **quiet),
             _turn(2, "What can you do?", tool={"name": "assistant_guide"},
-                  intent="assistant_help", **quiet, intent_tool_used=True),
+                  **{**quiet, "intent": "assistant_help",
+                     "intent_tool_used": True}),
             _turn(3, "Which lasers are there?"),
-            _turn(4, "Thanks!", intent="small_talk", **quiet),
+            _turn(4, "Thanks!", **quiet),
             # It goes on with the question, not with the thanks.
             _turn(5, "And for the camera?"),
         ]
@@ -406,7 +404,7 @@ class TestSavedSentence(unittest.TestCase):
 
 class TestSessionOutline(unittest.TestCase):
 
-    def test_session_uses_its_project_and_marks(self) -> None:
+    def test_session_uses_the_marks_of_its_project(self) -> None:
         session = object.__new__(RAGSession)
         records = [_turn(1, "Which lasers are there?"),
                    _turn(2, "How many samples are planned?")]
@@ -415,11 +413,7 @@ class TestSessionOutline(unittest.TestCase):
         session.project = SimpleNamespace(root=Path("project"))
         marks = FeedbackSnapshot("", {_uuid(1): {
             "assistant": MessageFeedback(reaction="disliked")}})
-        with (
-            patch.object(RAGSession, "_behavior_config",
-                         return_value=project_type("literature")),
-            patch.object(FeedbackStore, "load", return_value=marks),
-        ):
+        with patch.object(FeedbackStore, "load", return_value=marks):
             outline = session.outline()
         self.assertEqual([topic.title for topic in outline.topics],
                          ["How many samples are planned?"])

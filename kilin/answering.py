@@ -941,7 +941,7 @@ def route_question(
             if index in excluded_turn_ids
             else {
                 **_stored_representation(turn, index),
-                "skip": _ignores_conversation(turn, project),
+                "skip": _ignores_conversation(turn),
             }
         )
         for index, turn in enumerate(turns, 1)
@@ -1886,52 +1886,31 @@ def _representation_text(representation: dict[str, object]) -> str:
     )
 
 
-def _ignores_conversation(turn: object, project: ProjectType) -> bool:
+def _ignores_conversation(turn: object) -> bool:
     """Whether a turn's intent neither reads history nor retrieves.
 
     Such turns (small talk) are not listed to the router and are never
-    related turns. A turn with an unknown intent does not ignore the
-    conversation.
+    related turns.
 
     Parameters
     ----------
     turn: object
         Conversation turn to inspect.
-    project: ProjectType
-        Current project and its associated metadata.
 
     Returns
     -------
     bool
-        True if the turn neither uses history nor retrieves evidence.
+        True if the values that are saved with the turn say that its intent
+        neither uses history, nor retrieves evidence, nor has a tool.
 
     """
 
     parameters = getattr(turn, "parameters", None)
-    if not isinstance(parameters, dict):
-        return False
-    policy = parameters.get("intent_history_policy")
-    mode = parameters.get("intent_retrieval_mode")
-    uses_tool = parameters.get("intent_tool_used")
-    if (
-        isinstance(policy, str) and isinstance(mode, str)
-        and type(uses_tool) is bool
-    ):
-        return (
-            not uses_tool and policy == HISTORY_POLICY_NONE
-            and mode == RETRIEVAL_MODE_NONE
-        )
-    intent_id = parameters.get("intent")
-    intent = (
-        project.intents.get(intent_id)
-        if isinstance(intent_id, str)
-        else None
-    )
     return (
-        intent is not None
-        and intent.tool is None
-        and intent.history_policy == HISTORY_POLICY_NONE
-        and intent.retrieval_mode == RETRIEVAL_MODE_NONE
+        isinstance(parameters, dict)
+        and parameters.get("intent_tool_used") is False
+        and parameters.get("intent_history_policy") == HISTORY_POLICY_NONE
+        and parameters.get("intent_retrieval_mode") == RETRIEVAL_MODE_NONE
     )
 
 

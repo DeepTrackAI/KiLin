@@ -33,7 +33,8 @@ def _turn(
     citations: tuple[int, ...], optional
         Evidence citation numbers. Defaults to ``(1,)``.
     intent: str | None, optional
-        Stored intent identifier. Defaults to ``None``.
+        Stored intent identifier. Small talk is saved with the properties of
+        that intent, as in a session. Defaults to ``None``.
 
     Returns
     -------
@@ -47,6 +48,10 @@ def _turn(
         for number in citations
     )
     parameters = {"intent": intent} if intent is not None else {}
+    if intent == "small_talk":
+        parameters.update(
+            intent_history_policy="none", intent_retrieval_mode="none",
+            intent_tool_used=False)
     return SimpleNamespace(
         question=question,
         answer=answer,

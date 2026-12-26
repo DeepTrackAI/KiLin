@@ -3324,8 +3324,7 @@ class RAGSession:
         """
 
         return outline_conversation(
-            self.turns, self._behavior_config(),
-            FeedbackStore(self.project.root).load(),
+            self.turns, FeedbackStore(self.project.root).load(),
             RememberedStore(self.project.root).load(),
         )
 
@@ -8849,7 +8848,7 @@ class RAGSession:
         saved = conversation_state(read_conversation_json(
             path.read_text(encoding="utf-8"))) if path.is_file() else {}
         told = answer_from_chats(
-            asked, self.project.root, self.turns, config,
+            asked, self.project.root, self.turns,
             conversation_id=str(saved.get("conversation_id") or ""),
         )
         trace = self.trace
@@ -9225,7 +9224,6 @@ class RAGSession:
             )
             compact = build_chat_context(
                 self.turns,
-                config,
                 history_policy=intent.history_policy,
                 max_tokens=settings.max_tokens,
                 recent_turn_ids=recent,
