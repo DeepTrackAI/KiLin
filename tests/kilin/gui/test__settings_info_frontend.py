@@ -24,8 +24,49 @@ from unittest.mock import patch
 from kilin.gui.engine import ChatEngine
 from kilin.settings_info import get_setting_info, get_settings_info
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
+
+
+class TestSettingsHelpInThePage(PageFixture):
+
+    def test_every_setting_that_the_page_draws_is_explained(self) -> None:
+        self.page(r"""
+assert.equal(asked("requestSettingsInfo").length, 1);
+for (const name of ["settings_info", "settings", "opened", "tool_settings",
+  "project_behavior", "model_generation_settings"]) send(name, E[name]);
+click("open-models");
+const { settings } = E.settings_info.catalog;
+const labels = page.querySelectorAll("[data-settings-key]");
+const drawn = new Set(labels.map(({ dataset }) =>
+  dataset.settingsKey.split(".").slice(0, 2).join(".")));
+for (const group of ["project.profile", "tools.writing_check",
+  "project_behavior.global", "project_behavior.intents",
+  "model_settings.effort_levels", "model_settings.search_depth"]) {
+  assert.ok(drawn.has(group), group);
+}
+for (const label of labels) {
+  const info = settings[label.dataset.settingsKey];
+  assert.ok(info, label.dataset.settingsKey);
+  const help = label.querySelector(".setting-help-popup");
+  assert.equal(help.textContent, info.summary);
+}
+""")
+
+    def test_settings_work_without_their_explanations(self) -> None:
+        self.page(r"""
+const warned = [];
+console.warn = (...parts) => { warned.push(parts.join(" ")); };
+send("settings_info_failed", { message: "Invalid metadata" });
+assert.match(warned.join(), /Invalid metadata/);
+for (const name of ["settings", "opened", "tool_settings",
+  "project_behavior"]) send(name, E[name]);
+click("open-models");
+assert.ok(shown("project-title"));
+assert.ok(!shown("error"));
+assert.deepEqual(page.querySelectorAll(".setting-help-popup"), []);
+""")
 
 
 class TestSettingsInfoFrontend(unittest.TestCase):
@@ -43,34 +84,6 @@ class TestSettingsInfoFrontend(unittest.TestCase):
         )
         # Every marked field must refer to a known metadata identifier.
         self.assertFalse(set(keys) - set(catalog))
-
-    def test_dynamic_fields_are_scoped_to_core_and_tool_owners(self):
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'label.dataset.settingsKey = `tools.${toolName}.${key}`;',
-            extract_function(source, "toolSettingField"),
-        )
-        self.assertIn(
-            '`project_behavior.${scope === "global" ? '
-            '"global" : "intents"}.${path}`',
-            extract_function(source, "createBehaviorEditor"),
-        )
-        self.assertIn(
-            'heading.dataset.settingsKey = '
-            '`model_settings.${groupKeys[role]}`;',
-            extract_function(source, "modelGroupHeader"),
-        )
-        self.assertIn(
-            '"model_settings.effort_levels.name"',
-            extract_function(source, "renderModelsPanel"),
-        )
-        self.assertIn(
-            '"model_settings.effort_levels.model"',
-            extract_function(source, "renderModelsPanel"),
-        )
-        self.assertIn('bridge.requestSettingsInfo();', source)
-        self.assertIn('data.event === "settings_info"', source)
-        self.assertIn('data.event === "settings_info_failed"', source)
 
     def test_protocol_metadata_is_independent_of_an_open_project(self):
         events = []

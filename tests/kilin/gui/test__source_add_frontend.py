@@ -20,29 +20,36 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 
 
+class TestAddingSourcesInThePage(PageFixture):
+
+    def test_checked_files_are_shown_before_they_are_added(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+addSources(["/notes/a.md"]);
+assert.deepEqual(asked("checkProjectSources"), [['["/notes/a.md"]']]);
+send("sources_checked", { sources: ["/notes/a.md"], files: [],
+  add: [{ name: "a.md", kind: "file", files: 1, state: "new" }],
+  skipped_folders: [],
+  changes: { added: [], changed: [], deleted: [], edited: [] } });
+assert.ok(shown("source-add") && !busy);
+assert.match(text("source-add-files"), /To adda\.md/);
+""")
+
+
 class TestSourceAddFrontend(unittest.TestCase):
     """Show what adding sources would copy, then add on confirmation."""
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_drop_checks_first_and_add_confirms(self):
         """Check with the backend first; add only on explicit confirmation."""
 
         source = _APP.read_text(encoding="utf-8")
-        if not shutil.which("node"):
-            add_sources = _function(source, "addSources")
-            self.assertIn(
-                "bridge.checkProjectSources(JSON.stringify(paths));",
-                add_sources,
-            )
-            self.assertNotIn("bridge.addProjectSources", add_sources)
-            start = source.index('byId("source-add-confirm")')
-            confirm = source[start:source.index("});", start)]
-            self.assertIn("bridge.addProjectSources(", confirm)
-            return
         start = source.index('byId("source-add-confirm").addEventListener')
         handler = source[start:source.index("});", start) + 3]
         script = r"""
@@ -114,14 +121,6 @@ console.log("source confirmation passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("source confirmation passed", result.stdout)
-
-    def test_sources_checked_opens_selection_dialog(self):
-        """Keep the event-to-dialog dispatch contract visible."""
-
-        source = _APP.read_text(encoding="utf-8")
-        start = source.index('data.event === "sources_checked"')
-        end = source.index('} else if (data.event', start)
-        self.assertIn("showSourceAdd(data);", source[start:end])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_summary_and_reasons(self):

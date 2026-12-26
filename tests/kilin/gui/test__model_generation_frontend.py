@@ -9,6 +9,7 @@ import shutil
 from unittest import TestCase, skipUnless
 
 from tests.kilin.gui._frontend_support import run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 _HARNESS = r'''
@@ -76,6 +77,47 @@ const reply = (extra = {}) => panel.accept({ ...requests.at(-1), preview,
 const text = element => [element.textContent,
   ...element.children.map(text)].join(" ");
 '''
+
+
+class TestModelSettingsInThePage(PageFixture):
+
+    def test_setting_of_the_chosen_model_is_overridden_and_saved(self):
+        """The effort menu leads to them, in the tab Models."""
+
+        self.page(r"""
+send("settings", E.settings);
+send("opened", E.opened);
+click("effort-button");
+click("effort-model-settings");
+assert.ok(shown("models-panel") && shown("model-generation-editor"));
+const requests = () => asked("modelGenerationSettings").map(
+  ([request]) => JSON.parse(request));
+const [inspect] = requests();
+assert.deepEqual([inspect.operation, inspect.project, inspect.model_id],
+  ["inspect", E.opened.project, currentLevels()[DEFAULT_LEVEL].model]);
+send("model_generation_settings", {
+  ...E.model_generation_settings, ...inspect });
+const { parameters } = E.model_generation_settings.preview;
+const fields = () => page.querySelectorAll("[data-model-override-field]");
+assert.equal(fields().length, parameters.length);
+const index = parameters.findIndex(({ name }) => name === "top_k");
+assert.ok(fields()[index].disabled && at("model-generation-save").disabled);
+click(page.querySelectorAll("[data-model-override-action]")[index]);
+enter(fields()[index], "20");
+click("model-generation-save");
+const [save] = requests();
+// A whole number is sent as it was typed.
+assert.deepEqual([save.operation, save.changes], ["save", { top_k: "20" }]);
+""")
+
+    def test_answer_names_the_settings_it_had(self) -> None:
+        self.page(r"""
+send("opened", { ...E.opened, turns: [{ ...E.opened.turns[0], seed: null,
+  timeline: null, parameters: { generation_applied: { temperature: 0.2 },
+    generation_provenance: { temperature: "project" } } }] });
+assert.match(text(".answer-duration"),
+  /^Recorded generation settings.*temperature: 0\.2 \(project\)/);
+""")
 
 
 class TestModelGenerationFrontend(TestCase):
@@ -176,15 +218,3 @@ assert.ok(!("draft" in requests.at(-1)));
             _WEB / "model_generation_panel.js"
         ),))
         self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_models_tab_and_quick_controls_are_connected(self):
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn('src="model_generation_panel.js"', page)
-        models = page[page.index('class="settings-section models-section"'):]
-        self.assertIn('id="model-generation-save"', models)
-        self.assertIn('id="effort-max-new-tokens"', page)
-        self.assertIn('id="effort-model-settings"', page)
-        self.assertIn('data.event === "model_generation_settings"', source)
-        self.assertIn('generation_provenance', source)
-        self.assertIn('Recorded generation settings', source)

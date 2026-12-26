@@ -15,20 +15,29 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
-class TestPdfOcrDiagnosticFrontend(unittest.TestCase):
+class TestDiagnosticsInThePage(PageFixture):
 
-    def test_diagnostics_button_opens_indexing_details(self):
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        script = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn('id="pdf-ocr-open-details"', page)
-        self.assertIn('byId("pdf-ocr-open-details").addEventListener("click",',
-                      script)
-        self.assertIn('showSettingsTab("indexing");\n  openModels();\n'
-                      '  byId("pdf-ocr-details").open = true;', script)
+    def test_button_at_the_files_leads_to_the_details(self) -> None:
+        self.page(r"""
+const page_diagnostics = [{ path: "a.pdf", page: 3, severity: "warning",
+  message: "No text was recognized." }];
+send("opened", { ...E.opened,
+  profile: { ...E.opened.profile, extensions: [".md", ".pdf"] },
+  pdf_ocr: { ...E.opened.pdf_ocr, page_diagnostics } });
+assert.ok(shown("pdf-ocr-warning"));
+click("pdf-ocr-open-details");
+assert.ok(shown("pdf-ocr-details") && at("pdf-ocr-details").open);
+assert.equal(text("pdf-ocr-diagnostics"),
+  "a.pdf · Page 3: Warning: No text was recognized.");
+""")
+
+
+class TestPdfOcrDiagnosticFrontend(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_runtime_warning_is_grouped_and_info_does_not_flag_sources(self):

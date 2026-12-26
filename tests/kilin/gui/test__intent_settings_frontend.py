@@ -10,68 +10,130 @@ engine tests check core validation and index recovery.
 # pylint: disable=C0103:invalid-name
 
 from pathlib import Path
-import re
 import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
-class TestIntentSettingsFrontend(unittest.TestCase):
+class TestIntentsInThePage(PageFixture):
 
-    def test_editor_panel_and_protocol_are_connected(self):
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn('data-tab="intents">Intents</button>', page)
-        self.assertIn('data-settings-tab="intents"', page)
-        self.assertIn('id="intent-settings"', page)
-        self.assertIn('bridge.requestProjectBehavior()', source)
-        self.assertIn('bridge.saveProjectBehavior(', source)
-        self.assertIn('data.event === "project_behavior"', source)
-        self.assertIn('save.textContent = "Save settings"', source)
-        self.assertIn('restore.textContent = "Restore defaults"', source)
-        self.assertNotIn(
-            'innerHTML', extract_function(source, 'renderProjectBehavior')
-        )
-        for key in (
-            'code-graph', 'document-headers', 'save-index-capabilities',
-            'reset-index-capabilities', 'index-capabilities-status',
-        ):
-            self.assertIn(f'id="{key}"', page)
+    def test_values_of_a_scope_are_changed_saved_and_restored(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+click("open-models");
+click('.settings-tab[data-tab="intents"]');
+send("project_behavior", E.project_behavior);
+const { behavior } = E.project_behavior;
+const [first] = behavior.intents;
+const editors = () => at("intent-settings").querySelectorAll(
+  ".behavior-editor");
+assert.deepEqual(editors().map((editor) => editor.dataset.intentId),
+  ["", ...behavior.intents.map(({ id }) => id)]);
+const button = (editor, name) => editor.querySelectorAll("button").find(
+  (item) => text(item) === name);
+const change = () => enter(editors()[1].querySelector(
+  '[data-behavior-path="description"]'), "Answer <b>briefly</b>");
+change();
+click(button(editors()[1], "Save settings"));
+const [request] = asked("saveProjectBehavior");
+assert.deepEqual(request.slice(0, 3), [E.opened.project, "intent", first.id]);
+assert.equal(JSON.parse(request[3]).description, "Answer <b>briefly</b>");
+assert.equal(request[4], behavior.revision);
+// The saved values are shown as text.
+const saved = structuredClone(behavior);
+saved.intents[0].values.description = "Answer <b>briefly</b>";
+send("project_behavior", { behavior: saved, request_id: request[5],
+  saved: true, scope: "intent", intent_id: first.id });
+assert.equal(editors()[1].querySelector(
+  '[data-behavior-path="description"]').value, "Answer <b>briefly</b>");
+assert.equal(at("intent-settings").querySelector("b"), null);
+click(button(editors()[1], "Restore defaults"));
+assert.equal(asked("saveProjectBehavior")[0][2], first.id);
+""")
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
-    def test_description_labels_are_specific_to_editor_scope(self):
-        """Check the actual GUI label expression for both editor scopes."""
+    def test_capabilities_of_the_index_are_saved(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+send("project_behavior", E.project_behavior);
+const { values } = E.project_behavior.behavior.capabilities;
+assert.equal(values.code_graph, "auto");
+assert.equal(at("code-graph").value, "auto");
+assert.equal(at("document-headers").checked, values.document_headers);
+enter("code-graph", "off");
+click("save-index-capabilities");
+await answer("confirm");
+const [request] = asked("saveProjectBehavior");
+assert.deepEqual(request.slice(0, 3),
+  [E.opened.project, "capabilities", ""]);
+assert.deepEqual(JSON.parse(request[3]), { ...values, code_graph: false });
+assert.ok(busy);
+""")
 
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        editor = extract_function(source, "createBehaviorEditor")
-        match = re.search(
-            r'const descriptionLabel = scope === "global".*?;',
-            editor,
-            flags=re.DOTALL,
-        )
-        self.assertIsNotNone(match)
-        self.assertIn(
-            'behaviorField("description", descriptionLabel', editor
-        )
-        script = r"""
-const assert = require("node:assert/strict");
-for (const [scope, expected] of [
-  ["global", "Project description (for routing)"],
-  ["intent", "Intent description (for routing)"],
-]) {
-"""
-        script += match.group(0) + "\n"
-        script += r"""
-  assert.equal(descriptionLabel, expected);
+    def test_fields_of_an_editor_are_sent_as_the_core_reads_them(self):
+        self.page(r"""
+send("opened", E.opened);
+click("open-models");
+send("project_behavior", E.project_behavior);
+const editor = () => at('[data-behavior-scope="global"]');
+const change = (path, value) => enter(
+  editor().querySelector(`[data-behavior-path="${path}"]`), value);
+const save = () => {
+  click(editor().querySelectorAll("button").find(
+    (button) => text(button) === "Save settings"));
+  return asked("saveProjectBehavior").map(([,,, values]) => {
+    send("project_behavior", { ...E.project_behavior, error: "Not now." });
+    return JSON.parse(values);
+  })[0];
+};
+change("history.compact_context.enabled", false);
+change("history.compact_context.max_tokens", "0");
+for (const kind of ["_conditional", "_conditional_answer"]) {
+  change(`${kind}_mode.evidence_available`, "custom");
+  change(`${kind}_text.evidence_available`, "  My text. ");
+  change(`${kind}_mode.evidence_unavailable`, "off");
+  change(`${kind}_mode.multiple_sources`, "inherit");
 }
-console.log("description labels passed");
-"""
-        result = run_node(script)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("description labels passed", result.stdout)
+change("_conditional_mode.incomplete_coverage", "default");
+const { history, conditional_prompts, conditional_answer_guidance } = save();
+assert.deepEqual(history.compact_context, { enabled: false, max_tokens: 0 });
+const { global } = E.project_behavior.behavior;
+const own = { evidence_available: "My text.", evidence_unavailable: false };
+assert.deepEqual(conditional_prompts, { ...own, incomplete_coverage: true });
+assert.deepEqual(conditional_answer_guidance, { ...own, incomplete_coverage:
+  global.values.conditional_answer_guidance.incomplete_coverage });
+// What cannot be read is refused, and nothing is sent.
+for (const [path, value, message] of [
+  ["history.compact_context.max_tokens", "1.5", /valid whole number/],
+  ["_conditional_text.evidence_available", " ", /cannot be empty/],
+  ["_conditional_answer_text.evidence_available", " ", /cannot be empty/],
+]) {
+  send("project_behavior", E.project_behavior);
+  change(path, value);
+  const mode = path.replace("_text.", "_mode.");
+  if (mode !== path) change(mode, "custom");
+  assert.equal(save(), undefined);
+  assert.match(text(editor()), message);
+}
+""")
+
+    def test_descriptions_say_what_they_describe(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+click("open-models");
+send("project_behavior", E.project_behavior);
+const labels = ["global", "intent"].map((scope) => text(at(
+  `[data-behavior-scope="${scope}"] [data-behavior-path="description"]`)
+  .closest("label")));
+assert.deepEqual(labels, ["Project description (for routing)",
+  "Intent description (for routing)"]);
+""")
+
+
+class TestIntentSettingsFrontend(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_editor_values_and_revision_aware_saving(self):
@@ -138,105 +200,6 @@ console.log("intent editor passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("intent editor passed", result.stdout)
-
-    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
-    def test_compact_context_global_editor_serialization(self):
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'behaviorField("history.compact_context.enabled"', source
-        )
-        self.assertIn(
-            'behaviorField("history.compact_context.max_tokens"', source
-        )
-        script = r"""
-const assert = require("node:assert/strict");
-const controls = [
-  {dataset: {behaviorPath: "history.compact_context.enabled",
-    behaviorKind: "checkbox"}, checked: false},
-  {dataset: {behaviorPath: "history.compact_context.max_tokens",
-    behaviorKind: "number"}, value: "0", checkValidity: () => true},
-];
-const editor = {dataset: {behaviorScope: "global", initial: JSON.stringify({
-  history: {recent_turns: 2,
-    compact_context: {enabled: true, max_tokens: 512}},
-})}, querySelectorAll: () => controls};
-function settingLabel(key) { return key; }
-"""
-        script += extract_function(source, "behaviorValues")
-        script += r"""
-assert.deepEqual(behaviorValues(editor), {
-  history: {recent_turns: 2, compact_context: {enabled: false, max_tokens: 0}},
-});
-controls[1].value = "1.5";
-assert.throws(() => behaviorValues(editor), /valid whole number/);
-"""
-        result = run_node(script)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
-    def test_conditional_editor_serializes_all_four_modes(self):
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        script = r"""
-const assert = require("node:assert/strict");
-const controls = new Map();
-function field(name, value) {
-  controls.set(name, {dataset: {behaviorPath: name, behaviorKind: "text"},
-    value});
-}
-field("_conditional_mode.evidence_available", "custom");
-field("_conditional_text.evidence_available", "  My citation text.  ");
-field("_conditional_mode.evidence_unavailable", "off");
-field("_conditional_mode.multiple_sources", "inherit");
-field("_conditional_mode.incomplete_coverage", "default");
-const base = {conditional_prompts: {multiple_sources: true}};
-const editor = {dataset: {initial: JSON.stringify(base),
-  behaviorScope: "global"}, querySelectorAll: () => [...controls.values()],
-  querySelector: (selector) => controls.get(selector.split('"')[1])};
-"""
-        script += extract_function(source, "behaviorValues")
-        script += r"""
-assert.deepEqual(behaviorValues(editor), {conditional_prompts: {
-  evidence_available: "My citation text.", evidence_unavailable: false,
-  incomplete_coverage: true}});
-controls.get("_conditional_text.evidence_available").value = " ";
-assert.throws(() => behaviorValues(editor), /cannot be empty/);
-console.log("conditional editor passed");
-"""
-        result = run_node(script)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("conditional editor passed", result.stdout)
-
-    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
-    def test_conditional_guidance_editor_serializes_text_and_false(self):
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        script = r"""
-const assert = require("node:assert/strict");
-const controls = new Map();
-function field(name, value) {
-  controls.set(name, {dataset: {behaviorPath: name, behaviorKind: "text"},
-    value});
-}
-field("_conditional_answer_mode.evidence_available", "custom");
-field("_conditional_answer_text.evidence_available", "  My guidance. ");
-field("_conditional_answer_mode.evidence_unavailable", "off");
-field("_conditional_answer_mode.multiple_sources", "inherit");
-const base = {conditional_prompts: {multiple_sources: true},
-  conditional_answer_guidance: {multiple_sources: "Old text"}};
-const editor = {dataset: {initial: JSON.stringify(base),
-  behaviorScope: "global"}, querySelectorAll: () => [...controls.values()],
-  querySelector: (selector) => controls.get(selector.split('"')[1])};
-"""
-        script += extract_function(source, "behaviorValues")
-        script += r"""
-assert.deepEqual(behaviorValues(editor), {
-  conditional_prompts: {multiple_sources: true},
-  conditional_answer_guidance: {
-    evidence_available: "My guidance.", evidence_unavailable: false}});
-controls.get("_conditional_answer_text.evidence_available").value = " ";
-assert.throws(() => behaviorValues(editor), /cannot be empty/);
-"""
-        result = run_node(script)
-        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_indexing_capabilities_are_confirmed_and_serialized(self):

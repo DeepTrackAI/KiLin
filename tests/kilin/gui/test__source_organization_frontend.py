@@ -212,7 +212,9 @@ assert.deepEqual(bounds, {folders: []});
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_pending_attachment_preserves_unsent_question(self):
+    def test_files_without_a_role_keep_the_question_unsent(self):
+        """Whether they are attached or were imported before."""
+
         source = (_ROOT / "app.js").read_text(encoding="utf-8")
         function = extract_function(source, "sendQuestion")
         result = run_node(function + r'''
@@ -224,19 +226,26 @@ const activeConversationId = "chat";
 const setQuestionDraft = text => {draft = text;};
 const setQuestionSeed = text => {seed = text;};
 const error = {textContent: "", classList: {remove() {}}};
-globalThis.kilinSourceOrganizationPanel = {
-  pendingAttachments: () => ["manuscript.md"],
-  open: section => {opened = section;},
-};
-sendQuestion({question: "Check this", files: ["sources/manuscript.md"],
-  leftOut: ["missing.pdf"], seed: "77"});
-assert.equal(draft, "Check this\n\nAttached files:\n- sources/manuscript.md");
-assert.equal(seed, "77");
-assert.equal(unansweredQuestion, "");
-assert.equal(unansweredSeed, "");
-assert.equal(answeringConversationId, "");
-assert.equal(opened, "pending");
-assert.match(error.textContent, /Not added: missing.pdf/);
+for (const [attached, imported, message] of [
+  [["manuscript.md"], [], /Some attached files need source roles/],
+  [[], ["supplement.md"], /Newly imported files need source roles/],
+]) {
+  globalThis.kilinSourceOrganizationPanel = {
+    pendingAttachments: () => attached, newPendingPaths: () => imported,
+    open: (...args) => {opened = args;},
+  };
+  sendQuestion({question: "Check this", files: ["sources/manuscript.md"],
+    leftOut: ["missing.pdf"], seed: "77"});
+  assert.equal(draft,
+    "Check this\n\nAttached files:\n- sources/manuscript.md");
+  assert.equal(seed, "77");
+  assert.equal(unansweredQuestion, "");
+  assert.equal(unansweredSeed, "");
+  assert.equal(answeringConversationId, "");
+  assert.deepEqual(opened, ["pending", "", [...attached, ...imported]]);
+  assert.match(error.textContent, message);
+  assert.match(error.textContent, /Not added: missing.pdf/);
+}
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -399,32 +408,6 @@ panel.inspection.active_relations = [];
 panel.decorateWorkspace();
 assert.equal(dependent.querySelector(".source-org-chain"), undefined);
 ''')
-
-
-    def test_pending_import_preserves_question_with_assigned_attachments(self):
-        source = (_ROOT / "app.js").read_text(encoding="utf-8")
-        function = extract_function(source, "sendQuestion")
-        result = run_node(function + r'''
-const assert = require("node:assert/strict");
-const answerSettingsSave = {pending: false, uncertain: false};
-let unansweredQuestion, unansweredSeed, answeringConversationId;
-let draft, seed, opened;
-const activeConversationId = "chat";
-const setQuestionDraft = text => {draft = text;};
-const setQuestionSeed = text => {seed = text;};
-const error = {textContent: "", classList: {remove() {}}};
-globalThis.kilinSourceOrganizationPanel = {
-  pendingAttachments: () => [],
-  newPendingPaths: () => ["supplement.md"],
-  open: (...args) => {opened = args;},
-};
-sendQuestion({question: "Check this", files: ["sources/manuscript.md"],
-  leftOut: []});
-assert.equal(draft, "Check this\n\nAttached files:\n- sources/manuscript.md");
-assert.deepEqual(opened, ["pending", "", ["supplement.md"]]);
-assert.match(error.textContent, /Newly imported files need source roles/);
-''')
-        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_discovery_controls_edit_the_same_declaration_draft(self):
         self._run(r'''
