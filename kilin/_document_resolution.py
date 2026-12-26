@@ -38,7 +38,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 import unicodedata
 
 from kilin.languages import MESSAGES
@@ -341,10 +341,33 @@ def _names_document(question: str, phrase: str) -> bool:
     )
 
 
+class _Mention(NamedTuple):
+    """Words of a request that name or describe a document.
+
+    Attributes
+    ----------
+    start: int
+        Where the words begin in the normalized request.
+    end: int
+        Where they end.
+    paths: tuple[pathlib.Path, ...]
+        The documents that they can mean. None of them fits if it is empty.
+    described: bool
+        Whether they describe the document ("the 2017 paper") instead of
+        naming it. Defaults to ``False``.
+
+    """
+
+    start: int
+    end: int
+    paths: tuple[Path, ...] = ()
+    described: bool = False
+
+
 def _mentions(
     question: str, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], authors: bool,
-) -> tuple[str, list[tuple[int, int, tuple[Path, ...], str]]]:
+) -> tuple[str, list[_Mention]]:
     """Collect independently matched spans without flattening ambiguity.
 
     Parameters
@@ -360,19 +383,16 @@ def _mentions(
 
     Returns
     -------
-    tuple[str, list[tuple[int, int, tuple[pathlib.Path, ...], str]]]
-        Normalized wording and ordered spans, each with its start, its end,
-        the alternative paths, and ``named`` or ``described``. An unmatched
-        explicit operand has no alternatives.
+    tuple[str, list[_Mention]]
+        Normalized wording and the mentions in their order. An unmatched
+        explicit operand has no paths.
 
     """
     text = _normalize(question)
     output = _WORDS.OUTPUT_CLAUSE.search(text)
     if output:
         text = text[:output.start()]
-    explicit = [(a, b, paths, "named")
-                for a, b, paths in _explicit_mentions(text, known)]
-    mentions = list(explicit)
+    mentions = [_Mention(*item) for item in _explicit_mentions(text, known)]
 
     def overlaps(a: int, b: int) -> bool:
         """Whether a stronger accepted mention already occupies a span.
@@ -390,8 +410,7 @@ def _mentions(
             Whether it intersects an accepted span.
 
         """
-        return any(a < right and left < b
-                   for left, right, _, _ in mentions)
+        return any(a < item.end and item.start < b for item in mentions)
 
     # Recognize document descriptions before weaker stem/author inference,
     # but those that fit no source at the end, because the name in them can
@@ -410,9 +429,9 @@ def _mentions(
         ):
             continue
         if paths:
-            mentions.append((a, b, paths, "described"))
+            mentions.append(_Mention(a, b, paths, described=True))
         elif _names_document(question, phrase):
-            unknown.append((a, b, (), "described"))
+            unknown.append(_Mention(a, b, described=True))
     stems: dict[tuple[int, int], list[Path]] = {}
     for path in known:
         stem = _normalize(path.stem)
@@ -426,7 +445,7 @@ def _mentions(
         stems.items(), key=lambda item: (item[0][0] - item[0][1], item[0][0])
     ):
         if not overlaps(a, b):
-            mentions.append((a, b, tuple(paths), "named"))
+            mentions.append(_Mention(a, b, tuple(paths)))
     if authors:
         by_word: dict[str, tuple[Path, ...]] = {}
         for match in _AUTHOR.finditer(text):
@@ -439,13 +458,13 @@ def _mentions(
                     cards.get(path, {}).get("authors", "")))
             if by_word[word]:
                 end = _NAMES.AFTER_NAME.match(text, match.end()).end()
-                mentions.append((match.start(), end, by_word[word], "named"))
+                mentions.append(_Mention(match.start(), end, by_word[word]))
     mentions += [item for item in unknown if not overlaps(*item[:2])]
     for match in _FILE.finditer(text):
         if (overlaps(*match.span())
                 or _WORDS.ABSENT.search(text[:match.start()])):
             continue
-        mentions.append((*match.span(), (), "named"))
+        mentions.append(_Mention(*match.span()))
     return text, sorted(mentions, key=lambda item: item[:2])
 
 
@@ -506,17 +525,16 @@ def _antecedent(
         else:
             universe = _unique((*known, *turn.paths))
             _, matches = _mentions(turn.question, universe, cards, authors)
-            has_match = any(opts for _, _, opts, _ in matches)
-            if any(not opts and (kind == "named" or has_match)
-                   for _, _, opts, kind in matches):
+            has_match = any(item.paths for item in matches)
+            if any(not item.paths and (has_match or not item.described)
+                   for item in matches):
                 return DocumentResolution(
                     "unresolved", reason=_TEXTS.UNKNOWN_DOCUMENT.format(
                         number=turn.number), antecedents=(turn.number,),
                 )
             if has_match:
                 paths = _unique(tuple(
-                    path for _, _, opts, _ in matches for path in opts
-                ))
+                    path for item in matches for path in item.paths))
             else:
                 paths = _unique(turn.paths)
         if not paths:
@@ -638,29 +656,27 @@ def resolve_documents(
     """
     cards = cards or {}
     text, matches = _mentions(request.question, known, cards, authors)
-    spellings = tuple(text[a:b] for a, b, _, _ in matches)
-    paths = _unique(tuple(
-        path for _, _, options, _ in matches for path in options
-    ))
-    reason = (_TEXTS.NAMED if any(m[3] == "named" for m in matches)
-              else _TEXTS.DESCRIBED)
-    if (matches and _asks_for_project(text)
-            and not _WORDS.COMPARISON.search(text)
-            and all(kind == "described" for _, _, _, kind in matches)):
+    spellings = tuple(text[item.start:item.end] for item in matches)
+    paths = _unique(tuple(path for item in matches for path in item.paths))
+    described = all(item.described for item in matches)
+    reason = _TEXTS.DESCRIBED if described else _TEXTS.NAMED
+    if (matches and described and _asks_for_project(text)
+            and not _WORDS.COMPARISON.search(text)):
         # "Summarize this collection. Distinguish ... the KíLín article":
         # descriptions name parts of the requested whole, matched or not,
         # and neither narrow nor block it. A named file still does.
         return DocumentResolution(
             "project", reason="project-wide request", mentions=spellings,
         )
-    missing_mentions = [text[a:b] for a, b, opts, _ in matches if not opts]
+    missing_mentions = [
+        text[item.start:item.end] for item in matches if not item.paths]
     if missing_mentions:
         names = ", ".join(missing_mentions)
         return DocumentResolution(
             "unresolved", paths, _TEXTS.UNKNOWN_SOURCE.format(
                 names=names), mentions=spellings,
         )
-    if any(len(options) > 1 for _, _, options, _ in matches):
+    if any(len(item.paths) > 1 for item in matches):
         return DocumentResolution(
             "ambiguous", paths, _TEXTS.SEVERAL_FILES,
             mentions=spellings,
@@ -788,12 +804,12 @@ def resolve_documents(
             # What else they are compared with stands in front of the first
             # one or behind the last one.
             end = max(
-                matches[-1][1] if matches else 0,
+                matches[-1].end if matches else 0,
                 _WORDS.COMPARE_BACK.search(text).end() if back else 0,
                 plural_back.end() if set_back and plural_back else 0,
             )
             other = _compared_with(
-                text[:matches[0][0]] if matches and not back else "",
+                text[:matches[0].start] if matches and not back else "",
                 text[end:], len(paths) == 1)
             against_all = (len(paths) == 1 and project_wide
                            and not _WORDS.WITHIN.search(text))
