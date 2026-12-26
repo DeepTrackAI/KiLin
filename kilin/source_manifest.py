@@ -436,6 +436,36 @@ def _serialize(manifest: SourceManifest) -> str:
     return text
 
 
+def _publish(
+    path: Path, manifest: SourceManifest, *, create: bool = False,
+) -> SourceManifestSnapshot:
+    """Write a manifest and return what a reader of the file would get.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Canonical manifest path.
+    manifest: SourceManifest
+        State in the order of the file, as ``reconcile_discovery`` returns it.
+    create: bool, optional
+        Refuse to replace a file. Defaults to ``False``.
+
+    Returns
+    -------
+    SourceManifestSnapshot
+        The state with the checksum of its text.
+
+    """
+    text = _serialize(manifest)
+    if create:
+        atomic_create_text(path, text)
+    else:
+        atomic_write_text(path, text)
+    return SourceManifestSnapshot(
+        manifest, sha256(text.encode("utf-8")).hexdigest(),
+    )
+
+
 def _current_project(project: QAProject) -> QAProject:
     """Refresh saved profile identity without constructing a model or catalog.
 
@@ -552,7 +582,6 @@ def _retained_versions(
     return tuple(sorted(names.intersection(selected)))
 
 
-
 def _accepted(project: QAProject) -> AcceptedOrganization:
     """Capture today's installed type only during explicit acceptance.
 
@@ -636,10 +665,8 @@ def _initialize_during_creation(
 
     """
     manifest, discovery, selected = _initial_manifest(project, revision=0)
-    text = _serialize(manifest)
-    atomic_create_text(project.root / SOURCE_MANIFEST_FILE, text)
-    snapshot = SourceManifestSnapshot(
-        manifest, sha256(text.encode("utf-8")).hexdigest(),
+    snapshot = _publish(
+        project.root / SOURCE_MANIFEST_FILE, manifest, create=True,
     )
     return SourceLifecycleResult(
         _inspection(project, snapshot, selected), manifest.files,
@@ -762,13 +789,9 @@ def initialize_source_manifest(
             return SourceManifestResult(_read_manifest_file(path), False)
         current = _current_project(project)
         manifest, discovery, _ = _initial_manifest(current, revision=1)
-        text = _serialize(manifest)
-        atomic_create_text(path, text)
-        snapshot = SourceManifestSnapshot(
-            parse_manifest(manifest_data(manifest)),
-            sha256(text.encode("utf-8")).hexdigest(),
+        return _notify(
+            _publish(path, manifest, create=True), None, trace, discovery,
         )
-        return _notify(snapshot, None, trace, discovery)
 
 
 def read_source_manifest(project: QAProject) -> SourceManifestSnapshot:
@@ -1347,16 +1370,11 @@ def _commit_preview(
     before = preview.before.snapshot
     if not preview.changed:
         return SourceManifestResult(before, False, discovery=preview.discovery)
-    text = _serialize(preview.after)
     # Protect against exact-byte changes made by noncooperating writers.
     if _read_manifest_file(path) != before:
         raise SourceManifestConflict("Source manifest changed; preview again.")
-    atomic_write_text(path, text)
-    snapshot = SourceManifestSnapshot(
-        preview.after, sha256(text.encode("utf-8")).hexdigest(),
-    )
-    return _notify(snapshot, before, trace, preview.discovery,
-                   event_type=event_type)
+    return _notify(_publish(path, preview.after), before, trace,
+                   preview.discovery, event_type=event_type)
 
 
 def refresh_source_manifest(
