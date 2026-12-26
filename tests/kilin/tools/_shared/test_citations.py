@@ -126,7 +126,7 @@ class TestWordedCitations(unittest.TestCase):
         )
 
     def test_recorded_answers_without_a_link(self) -> None:
-        """Link the answers to 130 Q2, 130 Q6 and 250 Q3."""
+        """Link citations that a model wrote in words."""
 
         for answer, available, before, after in (
             (
@@ -170,7 +170,7 @@ class TestWordedCitations(unittest.TestCase):
         """Leave a copied location alone if its number is linked already."""
 
         for answer in (
-            # 150 Q1 with 0.1.0b3, and 130 Q6 with 0.1.0b4 at 068b3df.
+            # These have a link already.
             "described as [3] (source coordinates: citation 3: paper_a.md | "
             "Section: Limitations | Lines 9-12).",
             "the acquisition temperature is described in the linked "

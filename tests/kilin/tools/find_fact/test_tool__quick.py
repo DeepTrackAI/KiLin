@@ -104,7 +104,7 @@ class TestQuickAnswer(unittest.TestCase):
         self.assertIn("No passage mentions", plan.quick_note)
 
     def test_quick_answer_from_a_note_that_cites_the_page(self) -> None:
-        """Answer 250 Q2, whose only note cites page 3 for passage 2."""
+        """Answer from the only note, which cites page 3 for passage 2."""
 
         passages = [
             replace(chunk(str(page), text, path="ocr_pages.pdf"),
@@ -139,7 +139,7 @@ class TestQuickAnswer(unittest.TestCase):
         )
 
     def test_quick_answer_reads_closest_to_an_absent_term(self) -> None:
-        """150 Q1: the paper words "exposure time" as "37 ms exposure"."""
+        """The paper words "exposure time" as "37 ms exposure"."""
 
         texts = ("The authors thank the workshop.",
                  "Images used a 37 ms exposure.",

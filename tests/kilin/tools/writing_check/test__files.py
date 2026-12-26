@@ -5,7 +5,7 @@ of a PDF, with its page breaks, line ends and headings. ``paper.pdf`` is an
 invented paper of two pages. It has a bold abstract line, numbered sections,
 a figure caption with panels, the noun "analyses", two acronyms that need
 later letters of a word, a URL and the name of a script. Every name in it is
-fictional. System test IU040 asks real models about the same file.
+fictional.
 
 """
 

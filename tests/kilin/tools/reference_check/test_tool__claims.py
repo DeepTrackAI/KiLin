@@ -151,7 +151,7 @@ class TestClaims(ReferenceCheckFixture):
         attempts = {"count": 0}
 
         def answer(system: str, prompt: str, tokens: object) -> str:
-            """Fail focusing, then complete the original verification."""
+            """Fail when asked for the focus, then judge the claim."""
 
             attempts["count"] += 1
             if "citing several references" in prompt:
@@ -504,7 +504,7 @@ class TestClaims(ReferenceCheckFixture):
         ))
 
     def test_second_look_quote_decides_rated_or_to_check(self) -> None:
-        """A recovered verdict keeps its own quote check (issue 133)."""
+        """The verdict of a second look keeps its own quote check."""
 
         self.chunks[1:] = [
             chunk(f"b{n}", f"Passage {n} about brain graphs and networks.\n",

@@ -45,7 +45,7 @@ class TestAnswer(RatingFixture):
         self.assertEqual(len(evidence), 2)
 
     def test_support_to_check_is_listed_but_not_counted(self) -> None:
-        # Issue 133: a mixed batch, then a batch with nothing confirmed.
+        # Papers with and without a quote, then only papers without one.
         found = self._support("supported", evidence_status="exact")
         unfound = Support(
             statement=STATEMENT, cited=Path("unfound.md"),

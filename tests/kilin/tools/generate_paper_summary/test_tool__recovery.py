@@ -1,7 +1,7 @@
 """Keep independently completed report sections after model failures.
 
-Exercise real Markdown publication and existing validation, without a model,
-PDF renderer or network. A partial report never replaces a completed report.
+The report is really checked and saved, without a model, PDF renderer or
+network. A partial report never replaces a completed report.
 
 """
 
@@ -120,7 +120,7 @@ class TestReportRecovery(unittest.TestCase):
         self.assertIn("Not completed:", text)
 
     def test_part_at_the_output_limit_does_not_make_a_partial_report(self):
-        """Complete 120 Q8's kind of report from the halves of a part."""
+        """Complete the report from the halves of a part."""
 
         passages = [chunk("1", "First observation."),
                     chunk("2", "Second observation.", line=10)]

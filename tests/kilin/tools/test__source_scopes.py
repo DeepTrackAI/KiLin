@@ -61,7 +61,7 @@ class TestSourceScopes(unittest.TestCase):
         )
 
     def _request(self, question):
-        """Build a standalone request with identical original wording."""
+        """Build a request for a question without earlier turns."""
         return ToolRequest(question, question)
 
     def test_document_and_physical_scopes_are_distinct(self) -> None:

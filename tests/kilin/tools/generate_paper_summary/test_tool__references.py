@@ -56,7 +56,7 @@ class TestUnavailableReferences(ReportCompletionFixture):
         ))
 
     def test_approved_omission_preserves_report_and_pdf(self):
-        """Save the existing report without inventing reference entries."""
+        """Save the report beside earlier ones, without invented entries."""
 
         def render(text, staged, *, label):
             self.assertEqual(label, self.template.title)

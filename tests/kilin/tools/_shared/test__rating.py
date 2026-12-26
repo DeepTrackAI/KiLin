@@ -41,8 +41,8 @@ class TestSuitabilityRating(RatingFixture):
 
     def test_unchecked_quote_is_capped_below_five(self) -> None:
         # A result built without a quotation check is rated from passage
-        # overlap, below the band's top. Since issue 133, a checked quote
-        # that was not found gives no rating at all (tested below).
+        # overlap, below the band's top. A checked quote that was not found
+        # gives no rating at all (tested below).
         result = citation_suitability(
             self._support("supported", quote=False)
         )
@@ -50,7 +50,7 @@ class TestSuitabilityRating(RatingFixture):
         self.assertLess(result.score, 85)
 
     def test_support_without_a_found_quote_is_unrated(self) -> None:
-        # Issue 133: the verdict rests on the model alone.
+        # The verdict rests on the model alone.
         for verdict in ("supported", "partly supported", "background"):
             for status in ("missing", "rejected"):
                 with self.subTest(verdict=verdict, status=status):

@@ -402,10 +402,11 @@ Do: name what was reported.
 
 
 class TestRecordedTables(unittest.TestCase):
-    """Replies of Qwen3-8B to the literature table, 120 Q6 and 150 Q12.
+    """Replies of Qwen3-8B to the template of the literature table.
 
-    Many values were copied from the source card, which is part of the excerpt
-    but was written by the model itself. The table stayed empty.
+    Many values are copied from the source card, which is part of the excerpt
+    but was written by the model itself. They have to be compared with the
+    passages.
 
     """
 

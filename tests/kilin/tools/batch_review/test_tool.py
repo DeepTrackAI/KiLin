@@ -73,7 +73,8 @@ class TestBatchReview(unittest.TestCase):
         self.assertIn("cite passage numbers", system)
         self.assertIn("[4] evidence", question)
         self.assertIn("Short answer", question)
-        # 110 Q8 repeated all 13 notes. The project's guidance comes last.
+        # Without this sentence, a model repeated all 13 notes. The guidance
+        # of the project comes last.
         self.assertIn("Leave out details the question does not ask\nfor.\n\n"
                       "Short answer", question)
         empty_system, empty_question = tool.answer_prompt(

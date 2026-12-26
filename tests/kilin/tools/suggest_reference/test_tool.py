@@ -145,7 +145,7 @@ class TestStatement(unittest.TestCase):
                     tool.request_of(question, Mock(return_value=reply)),
                     (question.strip(), ""),
                 )
-        # A statement reply is used as before.
+        # A reply with a statement is taken for the statement.
         self.assertEqual(
             tool.request_of(
                 topic, Mock(return_value="anomalous diffusion in cells")
@@ -227,7 +227,7 @@ class TestSuggestReferenceRun(unittest.TestCase):
         # A verbatim match alone is not grounds to exclude a source.
         self.assertEqual(context.ask_model.call_count, 4)
         # repeat.md gives no quote: its partial support is to check,
-        # listed but not counted as confirmed (issue 133).
+        # listed but not counted as confirmed.
         self.assertEqual(result.summary["suggested"], 1)
         self.assertEqual(result.summary["unconfirmed"], 1)
         answer = result.answer
@@ -267,7 +267,7 @@ class TestSuggestReferenceRun(unittest.TestCase):
         result, context = self._run()
         ratings = result.summary["suitability"]
         self.assertEqual(ratings["review.md"], {"stars": 5, "score": 96})
-        # Support without a quote is not rated (issue 133).
+        # Support without a quote is not rated.
         self.assertNotIn("repeat.md", ratings)
         self.assertIn("\u2605\u2605\u2605\u2605\u2605 (96/100)", result.answer)
         self.assertNotIn("(54/100)", result.answer)

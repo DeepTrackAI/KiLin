@@ -178,10 +178,10 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertIn("raw", emit.call_args.kwargs["data"])
 
     def test_notes_do_not_receive_behavioral_instructions(self) -> None:
-        """Send only the reading prompt, as 130 Q2 reads background.md.
+        """Send only the reading prompt.
 
-        With the project instructions in front, the model wrapped the
-        sentinel in a bullet there, and the part was reported as failed.
+        With the project instructions in front, a model wrapped the word for
+        an empty part in a bullet, and the part was reported as failed.
 
         """
 
@@ -230,7 +230,7 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertNotIn("raw", event)
 
     def test_bulleted_sentinel_is_an_empty_part(self) -> None:
-        """Accept the reply 130 Q2 gave on background.md, "- NOTHING"."""
+        """Accept a bullet in front: "- NOTHING"."""
 
         context = SimpleNamespace(
             ask_model=Mock(side_effect=[
@@ -252,11 +252,11 @@ class TestDocumentNotes(unittest.TestCase):
 
 
 class TestPagesCitedAsPassages(unittest.TestCase):
-    """Follow 250: ocr_pages.pdf has text on pages 1, 3 and 4.
+    """A scanned document has text on pages 1, 3 and 4 only.
 
-    These are its passages 1, 2 and 3. The model cites the page of a passage
-    that it reads alone, so the only notes on Q2, Q3 and Q5 were rejected and
-    the questions had no answer.
+    These are its passages 1, 2 and 3. A model cites the page of a passage
+    that it reads alone. Such a note counts for the passage on this page;
+    otherwise the question would have no answer.
 
     """
 
@@ -426,7 +426,7 @@ class TestPagesCitedAsPassages(unittest.TestCase):
                 self.assertEqual(page_citations(reply, pages)[0], expected)
 
     def test_replies_that_cite_passages_stay_as_they_are(self) -> None:
-        """Take no stray number for a page, as in 120 Q8's second part."""
+        """Take no other number for a page."""
 
         # Passages 20-24 of patil25deep.pdf are on pages 11-13.
         pages = {20: 11, 21: 12, 22: 12, 23: 13, 24: 13}
@@ -547,10 +547,9 @@ class TestNeighbouringPassages(unittest.TestCase):
 
 
 class TestPartsAtTheOutputLimit(unittest.TestCase):
-    """Follow 120 Q8's second part: passages 20-38 of patil25deep.pdf.
+    """Notes on passages 20-38 of a paper reach the limit on passage 29.
 
-    Its notes reached the 4,096-token limit while on passage 29, so the
-    popular-science report was partial and had no PDF.
+    Read in halves, the part is complete, and so is the report on it.
 
     """
 

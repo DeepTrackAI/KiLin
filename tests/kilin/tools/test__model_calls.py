@@ -57,7 +57,7 @@ class TestModelCallSettings(unittest.TestCase):
             policy = load_model_call_settings(path)
             self.assertEqual(policy, ModelCallSettings("inherit"))
             self.assertIs(load_model_call_settings(path), policy)
-            # Existing defaults are deliberately cached until restart.
+            # Packaged defaults are read once, until KíLín starts again.
             path.write_text("not json", encoding="utf-8")
             self.assertIs(load_model_call_settings(path), policy)
 

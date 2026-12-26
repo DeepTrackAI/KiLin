@@ -156,8 +156,8 @@ class TestRun(ProjectReportFixture):
         self.assertEqual(result.evidence[0]["path"], Path("a.md"))
         self.assertIn("*Saved to `outputs/lab_overview_project_report.md`",
                       result.answer)
-        # Three documents, one section, one choice, one headline.
-        # Source-grounding repairs use the existing bounded repair policy.
+        # Three documents, one section, one choice and one headline, and two
+        # repairs of the section: "[1, 3]" does not tell what each one says.
         self.assertEqual(context.ask_model.call_count, 8)
 
     def test_failed_document_and_groups(self) -> None:

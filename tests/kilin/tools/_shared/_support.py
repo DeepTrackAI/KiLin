@@ -131,18 +131,18 @@ def bind_sources(context, *, selected=None, links=(), roles=None):
     Parameters
     ----------
     context: object
-        Existing fixture exposing physical chunks and rank callback.
+        A context with ``chunks`` and ``rank``.
     selected: Iterable[pathlib.Path] | None, optional
-        Explicit selection, or indexed paths by default.
+        The selected files. Defaults to those of the chunks.
     links: Iterable[tuple[str, str, str]], optional
-        Accepted dependency/association triples.
+        Links between files: file, target and relation. Defaults to none.
     roles: Mapping[str, str] | None, optional
-        Explicit role assignments; other paths use the literature default.
+        Roles of files. Defaults to those of the literature type.
 
     Notes
     -----
-    Resolve real immutable views against synthetic captured identities.
-    Existing workspace fixtures still exercise verified raw-file access.
+    The views are those of the real resolver, for invented contents of the
+    files. Tests that read files use a workspace on the disk.
 
     """
     from hashlib import sha256

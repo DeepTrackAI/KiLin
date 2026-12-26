@@ -88,8 +88,8 @@ class TestCitingSentences(ReferenceCheckFixture):
         self.assertIn("passages", publication)
 
     def test_context_of_a_sentence_joined_across_a_page(self) -> None:
-        # Reproduced in issue 213: the citing sentence starts at the end
-        # of page 3 and goes on, after a figure caption, on page 4.
+        # The citing sentence starts at the end of page 3 and goes on, after
+        # a figure caption, on page 4.
         head = "I.-u. Tiunn et al.\n\nSoftwareX 35 (2026) 102791\n\n"
         pages = (
             chunk("p2", f"{head}Second page text here.\n\n"),

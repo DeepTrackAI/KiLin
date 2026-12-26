@@ -1,9 +1,8 @@
 """Verify the ranked document choice list of single-document tools.
 
-The fixture mirrors 080_interactive_tools Q1, "Give me a short overview of
-one paper in this collection.", with its three files and the paper
-overview's choice question. Ranking is a deterministic stub; the scoped
-source services are the real resolver's.
+"Give me a short overview of one paper in this collection." leaves open which
+of three files is meant, so the user chooses. Ranking is a deterministic stub;
+the scoped source services are the real resolver's.
 
 """
 
@@ -30,10 +29,9 @@ DIVA = Path("patil25deep.pdf")
 QUESTION = "Give me a short overview of one paper in this collection."
 CHOICE = "Which paper should I summarize?"
 EXAMPLE = "give me a short summary of smith2020.pdf"
-# The 0.1.0b3 reference's options for 080 Q1.
-B3_OPTIONS = ("tiunn26braph2.pdf (best match for the question)",
-              "study_a.txt (matches the question)",
-              "patil25deep.pdf (in this project)")
+OPTIONS = ("tiunn26braph2.pdf (best match for the question)",
+           "study_a.txt (matches the question)",
+           "patil25deep.pdf (in this project)")
 
 
 def ranking(*hits):
@@ -53,8 +51,8 @@ class TestRankedChoice(unittest.TestCase):
                   for path in files for i in range(4)]
         by_id = {item.identifier: item for item in chunks}
         if hits is None:
-            # 080 Q1 in 0.1.0b3: four BRAPH passages and one study_a
-            # passage in the top five; patil25deep.pdf ranks below them.
+            # Four passages of the first file and one of the second are the
+            # best five; the third file ranks below them.
             hits = ("tiunn26braph2-0", "tiunn26braph2-1", "study_a-0",
                     "tiunn26braph2-2", "tiunn26braph2-3", "patil25deep-0")
         context = SimpleNamespace(
@@ -81,7 +79,7 @@ class TestRankedChoice(unittest.TestCase):
     def test_080_q1_offers_the_b3_options(self):
         context = self.context()
         reading = self.overview(context)
-        context.choose.assert_called_once_with(CHOICE, B3_OPTIONS)
+        context.choose.assert_called_once_with(CHOICE, OPTIONS)
         self.assertEqual(reading.anchor, BRAPH)
         self.assertEqual(reading.reason,
                          "chosen by you (best match for the question)")
@@ -126,7 +124,7 @@ class TestRankedChoice(unittest.TestCase):
                 self.assertEqual(decision.paths, (BRAPH, STUDY, DIVA))
 
     def test_named_paper_is_not_ranked(self):
-        """080 Q5 names its paper: no list, no ranking."""
+        """The question names the paper: no list, no ranking."""
         context = self.context()
         reading = self.overview(
             context, "Give me a short overview of patil25deep.pdf.",

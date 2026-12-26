@@ -252,7 +252,7 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertNotIn("Evans", body[0].text)
 
     def test_heading_still_wins(self) -> None:
-        # A paper with a heading is read from its heading, as before.
+        # A paper with a heading is read from its heading.
         text = (UNTITLED_BODY + "References\n"
                 + UNTITLED_ENTRIES.replace("[6] J. Kurchan", "[6] J. Kurch"))
         found = reference_lists([chunk("a", text)], LAYOUT)

@@ -344,7 +344,7 @@ class TestValues(unittest.TestCase):
 
 
 class TestRepairPrompts(unittest.TestCase):
-    """Repairs recorded in the reports of 120 Q7, 150 Q12 and 200 Q10."""
+    """Repairs of sections that Qwen3-8B wrote."""
 
     def setUp(self) -> None:
         self.sections = {
@@ -358,8 +358,8 @@ class TestRepairPrompts(unittest.TestCase):
         }
 
     def test_left_out_document_comes_with_its_note(self) -> None:
-        # 200 Q10. Without this note, the model wrote that [2] "addresses
-        # the ethical implications of AI deployment".
+        # Without this note, the model wrote that [2] "addresses the ethical
+        # implications of AI deployment".
         content = (
             "The main themes across the documents include the development of "
             "private AI assistants [1]. Another set of themes focuses on "
@@ -389,9 +389,9 @@ class TestRepairPrompts(unittest.TestCase):
                 self.assertEqual("existing [n] IDs" in prompt, logical)
 
     def test_named_documents_are_cited_without_the_notes(self) -> None:
-        # 150 Q12. With the notes, the model began each sentence with a
-        # citation, as the notes do, and added a sentence on Study C that
-        # ended with [3]. Study C is document 4.
+        # With the notes, the model began each sentence with a citation, as
+        # the notes do, and added a sentence on Study C that ended with [3].
+        # Study C is document 4.
         overview = (
             "The table includes original research documents on ALDER imaging "
             "calibration, differing in methods, data, and findings. Document "
@@ -422,8 +422,8 @@ class TestRepairPrompts(unittest.TestCase):
                 )
 
     def test_no_example_number_can_be_copied(self) -> None:
-        # 120 Q7 covers three documents. The model copied the example "as
-        # [2] or [1, 4]" onto the four sentences of the scope section.
+        # The report covers three documents. The model copied the example
+        # "as [2] or [1, 4]" onto the four sentences of the scope section.
         scope = (
             "The collection explores synthetic image drift correction{}. It "
             "examines how temperature labels affect apparent drift in "

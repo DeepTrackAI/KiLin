@@ -1,7 +1,7 @@
 """Test which texts of a project report the original passages confirm.
 
-Most texts are table values that Qwen3-8B wrote in the system tests, 120 Q6 and
-150 Q12, with the passages of their papers. No model is called.
+Most texts are table values that Qwen3-8B wrote for real and for invented
+papers, with the passages of these papers. No model is called.
 
 """
 

@@ -44,7 +44,7 @@ class TestLinkedFiles(unittest.TestCase):
         return files, context, result
 
     def test_linked_supplement_is_read_with_its_paper(self) -> None:
-        """130 Q6 names the paper; the temperature is in the supplement."""
+        """The question names the paper; the supplement has the answer."""
 
         question = (
             "Using only paper_a.md and its currently linked supplement, "

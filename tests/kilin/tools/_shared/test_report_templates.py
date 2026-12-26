@@ -236,7 +236,7 @@ class TestTemplateRules(unittest.TestCase):
 
 
 class TestCopiedRequest(unittest.TestCase):
-    """The Puzzle in 080 Q4 and 120 Q2 of the system tests."""
+    """A section that begins with lines of the request, as models write it."""
 
     TEXT = ("The study addresses a common issue in microscopic imaging: "
             "apparent drift in synthetic recordings.")

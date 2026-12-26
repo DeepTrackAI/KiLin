@@ -153,7 +153,7 @@ class TestReportCompletion(ReportCompletionFixture):
         self.assertIn("Summary has 1 words", self.save.call_args.args[2])
 
     def test_unknown_numbers_are_an_approvable_warning(self):
-        # 216 Q9: the plan has no results, the template asks for findings.
+        # A plan has no results, but the template asks for findings.
         self.section.return_value = (
             "In water, the diffusion coefficient was measured at 1.2 [1].", [],
         )

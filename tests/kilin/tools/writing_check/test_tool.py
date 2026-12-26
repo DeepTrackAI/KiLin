@@ -326,11 +326,11 @@ class TestWritingCheckRun(WritingCheckFixture):
         )
 
     def test_project_text_does_not_add_a_false_finding(self):
-        """Check IU040 Q2's paragraph as the writing project type does.
+        """Check a paragraph without the instructions of the project.
 
-        The fake model replies as Qwen3-8B did: with the writing
-        assistant's instructions it flagged the correct plural "analyses",
-        without them it found nothing to change.
+        The fake model replies as Qwen3-8B did: with the instructions of the
+        writing assistant it flagged the correct plural "analyses", without
+        them it found nothing to change.
 
         """
 

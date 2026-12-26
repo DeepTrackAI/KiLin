@@ -87,7 +87,7 @@ class TestFindFact(unittest.TestCase):
         self.assertEqual([e["citation"] for e in result.evidence], [1])
 
     def test_answer_that_names_its_citation_keeps_its_evidence(self) -> None:
-        """Show the evidence of 130 Q2, which copies the word "citation"."""
+        """Link an answer that writes "Citation: 2" instead of "[2]"."""
 
         passages = [
             chunk("a", "ALDER uses a 37 ms exposure.", path="paper_a.md"),
@@ -161,7 +161,7 @@ class TestFindFact(unittest.TestCase):
                 self.assertEqual([e["citation"] for e in result.evidence], [1])
 
     def test_only_the_answer_receives_project_instructions(self) -> None:
-        """Read 130 Q2's files literally; compose only the final answer."""
+        """Take notes without them; compose only the final answer."""
 
         question = (
             "What maintenance interval is reported for ALDER in the linked "
