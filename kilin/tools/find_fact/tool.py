@@ -100,6 +100,7 @@ KíLín supplies the required tool context and conversation state.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain, zip_longest
@@ -569,7 +570,10 @@ def _passages(sources: ToolSourceServices, part_tokens: int) -> _Passages:
 
     """
 
-    files = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
+    by_file: dict[Path, list[Chunk]] = defaultdict(list)
+    for chunk in sources.chunks:
+        by_file[chunk.path].append(chunk)
+    files = list(by_file)
     documents = {group.anchor for group in sources.view.groups}
     linked = [path for path in files if path not in documents]
     files = [path for path in files if path in documents] + linked
@@ -584,7 +588,7 @@ def _passages(sources: ToolSourceServices, part_tokens: int) -> _Passages:
     chunks: list[Chunk] = []
     parts: list[tuple[Path, list[list[int]]]] = []
     for path in files:
-        own = [chunk for chunk in sources.chunks if chunk.path == path]
+        own = by_file[path]
         offset = len(chunks)
         parts.append((path, [
             [offset + index for index in part]

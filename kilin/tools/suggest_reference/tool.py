@@ -155,7 +155,9 @@ from kilin.tools._shared.claims import (
     quote_line_range,
     verdict_label,
 )
-from kilin.tools._shared.group_reading import reading_policy, role_fields
+from kilin.tools._shared.group_reading import (
+    group_passages, reading_policy, role_fields,
+)
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -808,9 +810,10 @@ def run(
     candidates = require_source_services(context, replace(
         policy, related_evidence=(), evidence_roles=None,
     ))
+    papers = frozenset(candidates.view.candidates)
     by_file: dict[Path, list[Chunk]] = defaultdict(list)
     for chunk in candidates.chunks:
-        if chunk.path in candidates.view.candidates:
+        if chunk.path in papers:
             by_file[chunk.path].append(chunk)
     if not by_file:
         context.done("No paper to check", evidence_count=0)
@@ -897,11 +900,7 @@ def run(
     support_sources = require_source_services(
         context, policy, SourceScope("restricted", tuple(to_check)),
     )
-    supporting = {
-        group.anchor: [chunk for chunk in support_sources.chunks
-                       if chunk.path in group.evidence]
-        for group in support_sources.view.groups
-    }
+    supporting = group_passages(support_sources)
     support_rank = cache(support_sources.rank)
     supports: list[Support] = []
     for index, path in enumerate(to_check, start=1):

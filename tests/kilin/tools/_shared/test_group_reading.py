@@ -17,11 +17,12 @@ import unittest
 from unittest.mock import Mock
 
 from kilin.source_views import SourcePolicy
-from kilin.tools import ToolRequest
+from kilin.tools import ToolRequest, require_source_services
 from kilin.tools._shared.group_reading import (
     GroupReading,
     bind_group,
     choose_group,
+    group_passages,
     reading_policy,
     role_fields,
 )
@@ -128,6 +129,54 @@ class TestReading(unittest.TestCase):
         saved = GroupReading(Path("a.md"), (), (Path("a.md"),), (), "saved")
         saved.validate()
         self.assertFalse(saved.coverage(())[0]["complete"])
+
+
+class TestPassages(unittest.TestCase):
+    """Sort the passages of a project by document."""
+
+    def _passages(self, *links, related=RELATED):
+        """Sort the passages of two papers and their files.
+
+        Parameters
+        ----------
+        *links
+            Pairs of a file and the paper that it supplements.
+        related: tuple[str, ...], optional
+            Links to follow. Defaults to those of a supplement.
+
+        Returns
+        -------
+        dict[str, str]
+            The identifiers of the passages by the name of the paper.
+
+        """
+
+        context = tool_context(chunks=[
+            chunk(name, "Text", path=f"{file}.md")
+            for name, file in zip("12345", ("x", "a", "b", "x", "a"))
+        ])
+        bind_sources(
+            context, selected=[Path(f"{file}.md") for file in "abx"],
+            links=[(f"{file}.md", f"{paper}.md", "supplement_to")
+                   for file, paper in links],
+            roles={"x.md": "supplementary"},
+        )
+        passages = group_passages(require_source_services(
+            context, reading_policy(("document",), (), related)
+        ))
+        return {path.stem: "".join(c.identifier for c in own)
+                for path, own in passages.items()}
+
+    def test_file_of_one_paper(self) -> None:
+        self.assertEqual(self._passages(("x", "a")), {"a": "1245", "b": "3"})
+
+    def test_file_of_two_papers(self) -> None:
+        self.assertEqual(self._passages(("x", "a"), ("x", "b")),
+                         {"a": "1245", "b": "134"})
+
+    def test_link_that_the_tool_does_not_follow(self) -> None:
+        self.assertEqual(self._passages(("x", "a"), related=()),
+                         {"a": "25", "b": "3"})
 
 
 class TestChoice(unittest.TestCase):

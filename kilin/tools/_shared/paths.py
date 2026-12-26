@@ -29,6 +29,7 @@ Examples
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -53,16 +54,17 @@ def short_names(paths: Sequence[Path]) -> dict[Path, str]:
 
     """
 
+    files = dict.fromkeys(paths)
+    endings = Counter(
+        path.parts[-size:]
+        for path in files for size in range(1, len(path.parts) + 1)
+    )
     names: dict[Path, str] = {}
-    for path in paths:
+    for path in files:
         parts = path.parts
-        for size in range(1, len(parts) + 1):
-            ending = parts[-size:]
-            if not any(
-                other != path and other.parts[-size:] == ending
-                for other in paths
-            ):
-                break
-        names[path] = "/".join(ending)
+        size = 1
+        while size < len(parts) and endings[parts[-size:]] > 1:
+            size += 1
+        names[path] = "/".join(parts[-size:])
 
     return names

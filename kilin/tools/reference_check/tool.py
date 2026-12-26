@@ -173,7 +173,9 @@ from kilin.tools._shared.claims import (
     verify_claim,
     quote_line_range,
 )
-from kilin.tools._shared.group_reading import reading_policy, role_fields
+from kilin.tools._shared.group_reading import (
+    group_passages, reading_policy, role_fields,
+)
 from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
@@ -1135,9 +1137,10 @@ def run(
     candidates = require_source_services(context, replace(
         support_policy, related_evidence=(), evidence_roles=None,
     ))
+    papers = frozenset(candidates.view.candidates) - {path}
     by_file: dict[Path, list[Chunk]] = defaultdict(list)
     for chunk in candidates.chunks:
-        if chunk.path in candidates.view.candidates and chunk.path != path:
+        if chunk.path in papers:
             by_file[chunk.path].append(chunk)
     others = [
         paper_identity(
@@ -1153,9 +1156,8 @@ def run(
         SourceScope("restricted", tuple(by_file)),
     )
     by_file = {
-        group.anchor: [chunk for chunk in support.chunks
-                       if chunk.path in group.evidence and chunk.path != path]
-        for group in support.view.groups
+        document: [chunk for chunk in chunks if chunk.path != path]
+        for document, chunks in group_passages(support).items()
     }
 
     context.progress(f"Finding the reference lists of {path.name}")

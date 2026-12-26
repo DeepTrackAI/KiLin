@@ -17,6 +17,7 @@ Module Structure
 - ``GroupReading``: chosen anchor, physical passages and member coverage.
 - ``choose_group`` and ``bind_group``: choose a document with the linked
   files that belong to it, or read them for a document already chosen.
+- ``group_passages``: the passages of every document with its linked files.
 - ``role_fields`` and ``reading_policy``: check the settings that name roles
   and relations of files, and build the policy for reading from them.
 
@@ -30,6 +31,7 @@ Examples
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,8 +51,8 @@ from .document_notes import plan_parts
 from .search_sources import discover_documents, record_resolution
 
 __all__ = [
-    "GroupReading", "bind_group", "choose_group", "reading_policy",
-    "role_fields",
+    "GroupReading", "bind_group", "choose_group", "group_passages",
+    "reading_policy", "role_fields",
 ]
 
 _TEXTS: Final = MESSAGES.incomplete_answers
@@ -278,6 +280,35 @@ class GroupReading:
         """Reject stale source operations before publishing their results."""
         if self.services is not None:
             self.services.validate()
+
+
+def group_passages(services: ToolSourceServices) -> dict[Path, list[Chunk]]:
+    """Return the passages of every document with its linked files.
+
+    Parameters
+    ----------
+    services: ToolSourceServices
+        The files that the request may read.
+
+    Returns
+    -------
+    dict[Path, list[Chunk]]
+        By main file, its passages and those of the linked files that the
+        policy permits as evidence, in index order. A file that belongs to
+        several documents is in each of them.
+
+    """
+
+    passages: dict[Path, list[Chunk]] = {}
+    documents: dict[Path, list[list[Chunk]]] = defaultdict(list)
+    for group in services.view.groups:
+        own = passages[group.anchor] = []
+        for path in set(group.evidence):
+            documents[path].append(own)
+    for chunk in services.chunks:
+        for own in documents.get(chunk.path, ()):
+            own.append(chunk)
+    return passages
 
 
 def bind_group(
