@@ -536,16 +536,20 @@ missing file notes.pdf" still names one.
 
 Named and described targets are combined. For comparisons, all reliably
 identified sources are retained, including the earlier turn's document
-when the question says "it". The `document_scope()` helper can withhold a
-narrow scope when only one comparison target is recognized. The final
-`RAGSession._ordinary_source_view()` resolution preserves explicitly named
-operands rather than losing them in that intermediate result. When a
-comparison search resolves to one eligible documentary operand,
-it uses a preferred scope so other eligible targets can still be discovered.
-This includes one named file compared across all, every, each, other or
-remaining papers or studies ("How does study_c.txt change the comparison
-... across all three fictional studies?"); a demonstrative group ("these
-studies") must be established by earlier turns instead.
+when the question says "it". If a comparison names only one document, the
+rest of the project can still be needed. Its scope is then *preferred*: this
+document comes first, and the others are searched too. There are two cases:
+
+- One named file is compared across all, every, each, other or remaining
+  papers or studies ("How does study_c.txt change the comparison ... across
+  all three fictional studies?"). A demonstrative group ("these studies")
+  must be established by earlier turns instead.
+- An answer by search compares something with it: "Compare our draft with the
+  Smith paper", also with "to", "against", "versus", "differ from" and
+  "between ... and". A tool that reads one document takes it alone.
+
+"Compare the Smith paper with our results" asks for the second document, and
+"Compare the strengths and weaknesses of the Smith paper" stays with the one.
 Otherwise, a nonempty resolved scope is restricted to its authorized
 membership. No scope resolution guarantees that every requested source fits
 the evidence budget.

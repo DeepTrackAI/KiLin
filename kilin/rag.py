@@ -6831,8 +6831,9 @@ class RAGSession:
             to ``False``.
         route_scope: bool, optional
             Let the router model resolve what the words of the request leave
-            open. Only a search needs it, not reading a document or reusing
-            evidence. Defaults to ``False``.
+            open, and search the project if a comparison names only one
+            document. Only a search needs it, not reading a document or
+            reusing evidence. Defaults to ``False``.
         record: dict[str, object] | None, optional
             Turn parameters to receive the resolution and generation.
             Defaults to ``None``.
@@ -6858,6 +6859,7 @@ class RAGSession:
             request, self._ask_router, known, selected=selected,
             cards=self._card_metadata(view=project_view),
             authors=not intent.prefer_source_code, route=route_scope,
+            widen=route_scope,
         )
         if record is not None:
             record["source_resolution"] = resolution.record(

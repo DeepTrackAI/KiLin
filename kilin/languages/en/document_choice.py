@@ -27,7 +27,8 @@ from typing import Final
 
 __all__ = [
     "ABSENT", "ADDITION", "AGAINST", "ANOTHER", "BACK", "BIBLIOGRAPHY_WORDS",
-    "BOTH", "COMPARES", "COMPARE_BACK", "COMPARISON", "DOCUMENT_REFERENT",
+    "BOTH", "COMPARED_WITH", "COMPARES", "COMPARE_BACK", "COMPARISON",
+    "DOCUMENT_REFERENT",
     "FIRST_RESULT", "LOCATIVE", "LOOKUP_WORDS", "ONE_MORE", "ORPHAN_BACK",
     "OUTPUT_CLAUSE", "PAPER_WORDS", "PLURAL", "PROJECT", "REMAINDER",
     "RESULT_BACK", "REVISION", "SET_BACK", "SEVERAL_DOCUMENTS", "TOPIC_NOUN",
@@ -173,6 +174,15 @@ ANOTHER: Final[re.Pattern[str]] = re.compile(
     r"(?!explain\b|describe\b|summari[sz]e\b|present\b|use\b"
     r"|(?:the )?(?:same )?criteria\b|(?:an? )?emphasis\b"
     r"|respect to\b|details\b|grade\b|rank\b)")
+# In front of the named document: "Compare our draft with", "How do our
+# results differ from the file", "the difference between our results and".
+COMPARED_WITH: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:with|to|against|versus|vs\.?|differ\w*\s+from"
+    r"|between\b[^.?!]*\sand)\s+"
+    r"(?:(?:the|this|that|my|our|your)\s+)?"
+    r"(?:(?:paper|article|study|document|manuscript|draft|file)\s+)?$",
+    re.I,
+)
 # "Compare the methods within A" has one document.
 WITHIN: Final[re.Pattern[str]] = re.compile(r"\b(?:in|within|of)\s+")
 # "Compare A with ..." has two.

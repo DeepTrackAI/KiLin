@@ -547,7 +547,7 @@ def resolve_documents(
     eligible: Sequence[Path] | None = None,
     cards: Mapping[Path, Mapping[str, str]] | None = None,
     authors: bool = True, route: bool = True,
-    allow_revision: bool = True,
+    allow_revision: bool = True, widen: bool = False,
 ) -> DocumentResolution:
     """Resolve documentary intent using the typed question, not search text.
 
@@ -576,6 +576,10 @@ def resolve_documents(
         Whether the router model may be asked. Defaults to ``True``.
     allow_revision: bool, optional
         Recognize standalone answer revisions. Defaults to ``True``.
+    widen: bool, optional
+        Whether "Compare our draft with A" searches the project, A first,
+        because the draft can be anywhere. Defaults to ``False``, for what
+        reads one document.
 
     Returns
     -------
@@ -748,6 +752,10 @@ def resolve_documents(
         external = comparison and bool(_WORDS.ANOTHER.search(tail))
         single_vs_set = (len(paths) == 1 and comparison and project_wide
                          and not _WORDS.WITHIN.search(text))
+        if (widen and len(paths) == 1 and comparison and not project_wide
+                and matches and not back
+                and _WORDS.COMPARED_WITH.search(text[:matches[0][0]])):
+            remainder = True
         if (not remainder and not external and single_vs_set
                 and _WORDS.UNIVERSAL.search(text)
                 and not _WORDS.SET_BACK.search(text)):

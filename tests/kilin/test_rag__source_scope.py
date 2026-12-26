@@ -923,6 +923,23 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(view.operation.policy.purpose, "lookup")
         self.assertEqual(view.lookup, (self.si,))
 
+    def test_comparison_with_one_document_searches_the_project(self):
+        intent = replace(_intent(), retrieval_strategy="source_first")
+        for question, search, mode in (
+            ("Compare our draft with manuscript.md.", True, "preferred"),
+            ("Compare our draft with manuscript.md.", False, "restricted"),
+            ("Compare the parts of manuscript.md.", True, "restricted"),
+        ):
+            with self.subTest(question=question, search=search):
+                view = self.session._ordinary_source_view(
+                    ToolRequest(question, "memory"), intent,
+                    route_scope=search,
+                )
+                self.assertEqual(view.operation.scope.mode, mode)
+                self.assertEqual(view.operation.scope.paths, (self.a,))
+                self.assertEqual(self.b in view.candidates,
+                                 mode == "preferred")
+
     def test_explicit_linked_sources_in_ordinary_answers(self):
         """Rank only the named files, without creating paper candidates."""
 

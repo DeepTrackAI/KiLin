@@ -803,6 +803,43 @@ class TestComparisonFollowUps(_SystemTestCase):
         self.assertEqual((decision.status, decision.paths),
                          ("restricted", _F020))
 
+    def test_comparison_of_something_with_one_document(self):
+        """What a document is compared with can be anywhere in the project."""
+        known = _paths("smith2020.pdf", "lee21.pdf", "draft.md")
+        for question, status, names in (
+            ("Compare our results with smith2020.pdf.", "preferred", 1),
+            ("Compare our results to the Smith paper.", "preferred", 1),
+            ("Compare the draft against the file smith2020.pdf and tell me "
+             "what is missing.", "preferred", 1),
+            ("Our approach versus smith2020.pdf?", "preferred", 1),
+            ("How do our results differ from smith2020.pdf?",
+             "preferred", 1),
+            ("What is the difference between our results and the Smith "
+             "paper?", "preferred", 1),
+            ("Compare draft.md with the Smith paper.", "restricted", 2),
+            ("Compare the strengths and weaknesses of the Smith paper.",
+             "restricted", 1),
+            ("Compare the values in smith2020.pdf.", "restricted", 1),
+            ("Agree with smith2020.pdf.", "restricted", 1),
+            ("Compare smith2020.pdf with our results.", "unresolved", 1),
+            ("Compare these studies with smith2020.pdf.", "unresolved", 1),
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(question, known, widen=True)
+                self.assertEqual((decision.status, len(decision.paths)),
+                                 (status, names))
+                router.assert_not_called()
+                # A tool that reads a document takes the named one alone.
+                decision, _ = self.decide(question, known)
+                self.assertNotEqual(decision.status, "preferred")
+        # With an earlier document both are compared.
+        decision, _ = self.decide(
+            "Compare it with smith2020.pdf.", known,
+            (EarlierTurn(1, "Read lee21.pdf.", _paths("lee21.pdf")),),
+            widen=True)
+        self.assertEqual((decision.status, len(decision.paths)),
+                         ("restricted", 2))
+
     def test_named_file_against_all_studies_is_preferred(self):
         """200 Q3, the first turn of a new chat."""
         decision, router = self.decide(
