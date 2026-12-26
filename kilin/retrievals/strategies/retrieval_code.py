@@ -94,8 +94,8 @@ _OPERATOR_DUNDERS: dict[str, tuple[str, ...]] = {
     "//": ("__floordiv__", "__rfloordiv__"),
     "==": ("__eq__",),
     "!=": ("__ne__",),
-    "<=": ("__le__", "__rle__"),
-    ">=": ("__ge__", "__rge__"),
+    "<=": ("__le__",),
+    ">=": ("__ge__",),
     "&": ("__and__", "__rand__"),
     "|": ("__or__", "__ror__"),
     "^": ("__xor__", "__rxor__"),
@@ -104,8 +104,8 @@ _OPERATOR_DUNDERS: dict[str, tuple[str, ...]] = {
     "*": ("__mul__", "__rmul__"),
     "/": ("__truediv__", "__rtruediv__"),
     "%": ("__mod__", "__rmod__"),
-    "<": ("__lt__", "__rlt__"),
-    ">": ("__gt__", "__rgt__"),
+    "<": ("__lt__",),
+    ">": ("__gt__",),
     "~": ("__invert__",),
 }
 # Reflected dunders (the second name for any operator with two): only
@@ -600,8 +600,6 @@ def _chunk_symbol_matches(entity: str, chunk: Chunk) -> bool:
 
     """
 
-    if chunk.symbol is None:
-        return False
     if chunk.kind == "r_function":
         return entity in {
             f"{module}.{chunk.symbol}" for module in module_names(chunk.path)

@@ -111,38 +111,11 @@ def _node_start(node: ast.AST) -> int:
     return min(lines)
 
 
-def _node_end(node: ast.AST) -> int:
-    """Return the final line of a Python definition.
-
-    Parameters
-    ----------
-    node: ast.AST
-        Function or class definition.
-
-    Returns
-    -------
-    int
-        Last one-based source line.
-
-    Raises
-    ------
-    ValueError
-        If Python does not report an ending line.
-
-    """
-
-    end_line = getattr(node, "end_lineno", None)
-    if not isinstance(end_line, int):
-        raise ValueError("Python did not report the definition's final line.")
-
-    return end_line
-
-
 def _python_class_unit(
     path: Path,
     lines: list[str],
     node: ast.ClassDef,
-) -> SourceUnit:
+) -> SourceUnit | None:
     """Build one class unit with complete, non-overlapping child units.
 
     Parameters
@@ -156,18 +129,13 @@ def _python_class_unit(
 
     Returns
     -------
-    SourceUnit
+    SourceUnit | None
         Complete class unit.
-
-    Raises
-    ------
-    ValueError
-        If the class source slice is unexpectedly empty.
 
     """
 
     start_line = _node_start(node)
-    end_line = _node_end(node)
+    end_line = node.end_lineno
     methods = sorted(
         (
             child
@@ -196,14 +164,14 @@ def _python_class_unit(
             path,
             lines,
             method_start,
-            _node_end(method),
+            method.end_lineno,
             kind=kinds.PYTHON_METHOD,
             symbol=f"{node.name}.{method.name}",
         )
         if method_unit is not None:
             children.append(method_unit)
 
-        cursor = _node_end(method) + 1
+        cursor = method.end_lineno + 1
 
     tail = _source_unit(
         path,
@@ -216,7 +184,7 @@ def _python_class_unit(
     if tail is not None:
         children.append(tail)
 
-    unit = _source_unit(
+    return _source_unit(
         path,
         lines,
         start_line,
@@ -225,10 +193,6 @@ def _python_class_unit(
         symbol=node.name,
         children=tuple(children),
     )
-    if unit is None:
-        raise ValueError("A parsed Python class unexpectedly had no text.")
-
-    return unit
 
 
 def _python_units(path: Path, lines: list[str]) -> list[SourceUnit]:
@@ -290,20 +254,19 @@ def _python_units(path: Path, lines: list[str]) -> list[SourceUnit]:
             units.append(context)
 
         if isinstance(node, ast.ClassDef):
-            units.append(_python_class_unit(path, lines, node))
+            unit = _python_class_unit(path, lines, node)
         else:
-            function = _source_unit(
+            unit = _source_unit(
                 path,
                 lines,
                 start_line,
-                _node_end(node),
+                node.end_lineno,
                 kind=kinds.PYTHON_FUNCTION,
                 symbol=node.name,
             )
-            if function is not None:
-                units.append(function)
-
-        cursor = _node_end(node) + 1
+        if unit is not None:
+            units.append(unit)
+        cursor = node.end_lineno + 1
 
     tail = _source_unit(
         path,

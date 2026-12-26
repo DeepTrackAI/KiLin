@@ -164,8 +164,6 @@ def _source_from_text_cache(
     """
 
     text = entry["text"]
-    if not isinstance(text, str):
-        raise ValueError("Invalid cached source text.")
     if "pdf_pages" not in entry:
         return SourceFile(path, text)
     records = entry["pdf_pages"]

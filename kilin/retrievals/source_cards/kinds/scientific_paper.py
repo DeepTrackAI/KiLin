@@ -580,10 +580,6 @@ def generate_card(
     if not selected:
         return _failed(source, "Input budget cannot fit source excerpts.")
     system, prompt = card_prompt(source.title, selected)
-    if _prompt_tokens(source.title, selected) > (
-        generator.settings.max_input_tokens
-    ):
-        return _failed(source, "Source-card prompt exceeds input budget.")
     try:
         reply = generator.generate(system, prompt)
     except Exception as error:

@@ -862,9 +862,6 @@ def _split_unit(
                 lines[end - 1][1],
             )
         )
-        if end == len(lines):
-            break
-
         start = _overlap_start(
             lines,
             start,

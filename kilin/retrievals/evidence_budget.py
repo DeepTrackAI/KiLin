@@ -482,8 +482,6 @@ def allocate_group_evidence(
 
     # Do not let long attachments consume the initial anchor reservation.
     for anchor in anchors:
-        if any(index in used for index in by_path.get(anchor, ())):
-            continue
         for index in by_path.get(anchor, ()):
             if add(index):
                 break

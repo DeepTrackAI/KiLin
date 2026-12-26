@@ -445,9 +445,6 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
         _validate_page_records(source_file.text, metadata)
     for page_number, page in enumerate(pages, start=1):
         lines = page.splitlines(keepends=True)
-        if page and not lines:
-            lines = [page]
-
         unit = _source_unit(
             source_file.path,
             lines,

@@ -394,20 +394,15 @@ def _progress_tqdm(
             Returns
             -------
             bool | None
-                The progress-bar update status.
+                Always True: the counts were reported.
 
             """
 
-            # tqdm skips its counter entirely while disabled. Keep the counter
-            # ourselves so GUI downloads stay silent but still expose bytes.
-            if self.disable:
-                self.n += n or 0
-                self._kilin_report()
-                return True
-
-            result = super().update(n)
+            # tqdm does not count while its output is off. Count here, so
+            # that downloads stay silent but still report their bytes.
+            self.n += n or 0
             self._kilin_report()
-            return result
+            return True
 
         def _kilin_report(self) -> None:
             """Send completed and expected bytes for the aggregate bar."""

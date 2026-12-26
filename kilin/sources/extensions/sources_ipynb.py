@@ -121,9 +121,6 @@ def _notebook_units(source_file: SourceFile) -> list[SourceUnit]:
             continue
 
         lines = cell_text.splitlines(keepends=True)
-        if not lines:
-            lines = [cell_text]
-
         section: str | None = None
         if cell_type == "markdown":
             headings = _markdown_headings(lines)
