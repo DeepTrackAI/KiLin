@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="934" viewBox="0 0 1280 934" role="img" aria-labelledby="figure-title figure-description">
+<title id="figure-title">From the model’s text to checked citations</title>
+<desc id="figure-description">Five steps follow each other after a reply. First, a reply that is cut off or repeats itself is replaced by a notice, and the turn has no evidence. Then citations written as words become numbers, already while the answer is written. In direct answers, a citation behind something that the user has settled is removed if its passage does not say it, and an answer without any citation gets the numbers of the passages that its statements repeat. At last, numbers without a passage are noted, and the answer is not changed for them. The answer, its passages and the notes are saved with the turn, and the app opens the saved passage of a number.</desc>
+<defs>
+  <marker id="arrow-indigo" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#4F46E5" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-green" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-blue" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#0284C7" stroke-width="1.4" stroke-linecap="round"/></marker>
+</defs>
+<style>
+  text { font-family: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif; }
+  .heading { font-size: 16px; font-weight: 700; fill: #475569; }
+  .name { font-size: 20px; font-weight: 700; fill: #0F172A; }
+  .detail { font-size: 17px; fill: #475569; }
+  .label { font-size: 15px; font-weight: 700; }
+  .text { font-size: 16px; fill: #334155; font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .key { font-size: 15px; fill: #475569; font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+</style>
+<rect width="1280" height="934" fill="#FFFFFF"/>
+<rect width="1280" height="9" fill="#4F46E5"/>
+<text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">From the model’s text to checked citations</text>
+<text x="46" y="76" font-size="18" fill="#64748B">Numbers and words are compared. No step tells whether a statement is true.</text>
+<line x1="43" y1="93" x2="1237" y2="93" stroke="#E2E8F0" stroke-width="1.5"/>
+<text class="heading" x="60" y="124">After a reply</text>
+<text class="heading" x="520" y="124">For example</text>
+<text class="heading" x="972" y="124">Noted in the turn</text>
+<g id="complete">
+  <rect x="60" y="140" width="1160" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="140" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="173">Is the reply complete?</text>
+  <text class="detail" x="82" y="202">Not if it is cut off, still thinking</text>
+  <text class="detail" x="82" y="228">or repeating itself</text>
+  <text class="text" x="520" y="181">“Dyes fade after [1</text>
+  <text class="text" x="520" y="216">→ A notice, without evidence</text>
+  <text class="key" x="972" y="181">completion</text>
+  <text class="key" x="972" y="207">incomplete_answer</text>
+</g>
+<polyline id="to-numbers" points="270,244 270,266" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<g id="numbers">
+  <rect x="60" y="268" width="1160" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="268" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="301">Numbers for words</text>
+  <text class="detail" x="82" y="330">Not in code, and already while</text>
+  <text class="detail" x="82" y="356">the answer is written</text>
+  <text class="text" x="520" y="309">“Dyes fade [source 3].”</text>
+  <text class="text" x="520" y="344">→ “Dyes fade [3].”</text>
+</g>
+<polyline id="to-settled" points="270,372 270,394" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<g id="settled">
+  <rect x="60" y="396" width="1160" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="396" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="429">What the user has settled</text>
+  <text class="detail" x="82" y="458">A citation goes if its passage</text>
+  <text class="detail" x="82" y="484">does not say it</text>
+  <text class="text" x="520" y="437">“The lake is 4 m deep [2].”</text>
+  <text class="text" x="520" y="472">→ “The lake is 4 m deep.”</text>
+  <text class="label" x="972" y="429" fill="#92400E">Direct answers only</text>
+  <text class="key" x="972" y="458">remembered.uncited</text>
+</g>
+<polyline id="to-missing" points="270,500 270,522" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<g id="missing">
+  <rect x="60" y="524" width="1160" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="524" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="557">No citation at all?</text>
+  <text class="detail" x="82" y="586">The words show which passage a</text>
+  <text class="detail" x="82" y="612">statement repeats</text>
+  <text class="text" x="520" y="565">“Ten sites were sampled.”</text>
+  <text class="text" x="520" y="600">→ “Ten sites were sampled [1].”</text>
+  <text class="label" x="972" y="557" fill="#92400E">Direct answers only</text>
+  <text class="key" x="972" y="586">added_citations</text>
+</g>
+<polyline id="to-unknown" points="270,628 270,650" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<g id="unknown">
+  <rect x="60" y="652" width="1160" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="652" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="685">Numbers without a passage</text>
+  <text class="detail" x="82" y="714">Only noted: nothing is changed or</text>
+  <text class="detail" x="82" y="740">written again</text>
+  <text class="text" x="520" y="693">“The values rise [9].”</text>
+  <text class="text" x="520" y="728">→ “The values rise [9].” stays</text>
+  <text class="key" x="972" y="693">invalid_citations</text>
+</g>
+<polyline id="to-saved" points="270,756 270,778" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="saved-to-preview" points="660,816 778,816" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<g id="saved-turn">
+  <rect x="60" y="780" width="600" height="72" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="780" width="6" height="72" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="813">Saved turn</text>
+  <text class="detail" x="82" y="837">Answer, passages with their places, and these notes</text>
+</g>
+<g id="preview">
+  <rect x="780" y="780" width="440" height="72" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="780" y="780" width="6" height="72" rx="3" fill="#0284C7"/>
+  <text class="name" x="802" y="813">App</text>
+  <text class="detail" x="802" y="837">A click on [1] opens the saved passage</text>
+</g>
+<rect y="880" width="1280" height="54" fill="#F8FAFC"/>
+<line x1="44" y1="880" x2="1236" y2="880" stroke="#E2E8F0"/>
+<text x="45" y="913" font-size="16" fill="#475569">Answers of tools take the steps without a label too · tools number and check their passages themselves first</text>
+<text x="1235" y="913" text-anchor="end" font-size="14" fill="#64748B">KíLín</text>
+</svg>

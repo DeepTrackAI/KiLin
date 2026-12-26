@@ -34,11 +34,39 @@ tools. These services do not grant arbitrary filesystem or command access;
 trusted Python plugins themselves execute with the user's permissions.
 The tool API is not a Python sandbox.
 
+## Which way a message takes
+
+![A message is confirmed if it only asks to remember something, answered with quotes if it is about the chat itself, and otherwise gets an intent, whose tool or the answering model writes the answer. Only the last two use models and documents.](figures/message-ways.svg)
+
+*Figure: The first way that fits is taken. Only the last two use a model or the documents.*
+
+`ask()` looks at a message in this order:
+
+1. **It only asks to remember something** ("From now on, all lengths are in
+   micrometres."). KíLín confirms it with a fixed text and saves the entry
+   with the turn; see [What is remembered](#what-is-remembered).
+2. **It is a question about the chat or the project itself** ("What did we
+   decide about the laser?"). The answer quotes what the saved turns tell
+   about it; see [Questions about the chat](#questions-about-the-chat). If
+   they tell nothing, the question goes on.
+3. **Everything else gets an intent,** by a shortcut or cue of the project type
+   or by the router model; see
+   [Intent routing and fallback](#intent-routing-and-fallback). If the intent
+   has a tool, the tool writes the answer, with the model calls and documents
+   that it needs. Otherwise the answering model gives a direct answer, with
+   searched passages, one document, reused evidence or none.
+
+A message that asks to remember something and also asks a question goes on,
+and its sentence is remembered with the turn. A message that an intent of the
+project type recognizes by its wording goes straight to the third way, and so
+does a call with `from_documents=True`, `reuse_evidence=True` or a
+`retrieval_query`.
+
 ## One turn, in execution order
 
-![Sequence of routing, evidence acquisition, a single model or tool answer producer, citation checks and an atomic completed-turn checkpoint.](figures/answer-sequence.svg)
+![A caller asks RAGSession, which reads the project, gets an intent, passages and optional earlier messages, has a model or a tool write the answer, checks the citations and saves one completed turn. Something to remember and questions about the chat skip these steps.](figures/answer-sequence.svg)
 
-*Figure: A high-level view of a successful turn. The detailed sequence below also identifies optional conversation-memory retrieval and the router-generated representation.*
+*Figure: A high-level view of a successful turn. The sequence below has more details, such as the router's summary of the answer.*
 
 ```text
 ask(question, options)
@@ -62,11 +90,13 @@ ask(question, options)
    |         -> preflight actual template and output allowance
    |         -> ChatSession.reply() with accepted context, history and evidence
    +-- validate completion or retain an explicitly incomplete result
+   +-- remove citations behind what the user has settled (direct answer)
    +-- add missing citations (direct answer with evidence)
    +-- normalize citations and check citation IDs
    +-- prepare optional router-generated summary; collect token usage
    +-- freeze core activity timeline; form ConversationTurn + representation
    +-- persist checkpoint; append committed turn
+   +-- save what the message asks to remember
    `-- notify completed phase (observer)
 ```
 
@@ -787,6 +817,21 @@ untagged text alone. The internal thinking recovery remains restricted to
 thinking calls terminated by the output limit.
 
 ## Citation checks and answer truthfulness
+
+![After a reply, five steps follow each other: completeness, numbers instead of words, statements that the user has settled, missing citations, and numbers without a passage. The answer is then saved with its passages and the notes of these steps.](figures/citation-checks.svg)
+
+*Figure: What happens to the citations of an answer before it is saved.*
+
+1. A reply that is cut off, still thinking or repeating itself is replaced by a
+   notice, and the turn keeps no evidence; see
+   [Model-output completion](#model-output-completion-and-bounded-recovery).
+2. Citations written as words become numbers.
+3. In a direct answer, a citation behind something that the user has settled is
+   removed if its passage does not say it; see
+   [In later answers](#in-later-answers).
+4. A direct answer that cites none of its passages gets the numbers of those
+   whose words it repeats; see [Missing citations](#missing-citations).
+5. Numbers without a passage are noted. The answer stays as it is.
 
 Prose citations such as `[source 3]` or `[Citation 3]` are normalized to `[3]`
 in streamed and saved answers without rewriting inline or fenced Markdown code

@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-Twelve editable SVG schematics illustrate implemented KíLín components,
+Fourteen editable SVG schematics illustrate implemented KíLín components,
 execution paths and ownership boundaries. Each figure belongs to one
 technical reference. The diagrams complement the documented contracts;
 they do not describe unimplemented capabilities.
@@ -31,7 +31,9 @@ necessarily a normal part of an offline RAG operation.
 | [workspace-ownership.svg](figures/workspace-ownership.svg) | [Project workspaces](project_workspaces.md) | What is packaged, user-wide, or per-project? |
 | [source-ingestion.svg](figures/source-ingestion.svg) | [Source pipeline](source_pipeline.md) | How do selection, imports and chunks differ? |
 | [retrieval-indexes.svg](figures/retrieval-indexes.svg) | [Retrieval](retrieval_pipeline.md) | How does three-channel hybrid passage retrieval work? |
+| [message-ways.svg](figures/message-ways.svg) | [Answering](answering_pipeline.md) | Which messages need no model, and what answers the others? |
 | [answer-sequence.svg](figures/answer-sequence.svg) | [Answering](answering_pipeline.md) | Which stages precede a committed answer? |
+| [citation-checks.svg](figures/citation-checks.svg) | [Answering](answering_pipeline.md) | What happens to the citations of an answer? |
 | [model-lifetimes.svg](figures/model-lifetimes.svg) | [Model management](model_management.md) | What is loaded, reused, or released? |
 | [gui-processes.svg](figures/gui-processes.svg) | [GUI architecture](gui_architecture.md) | What crosses Qt and subprocess boundaries? |
 | [configuration-precedence.svg](figures/configuration-precedence.svg) | [Configuration](configuration.md) | How do creation defaults differ from saved settings? |
