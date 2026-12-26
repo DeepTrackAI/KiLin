@@ -11,6 +11,7 @@ and file names; headings come from synthetic passages.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -96,6 +97,11 @@ class TestDocumentInfo(unittest.TestCase):
         self.assertEqual(
             document_search.document_info(Path("."), note.path, [note]),
             DocumentInfo("Sleep and age", None),
+        )
+        named = replace(note, text="# Introduction to C# ##\n")
+        self.assertEqual(
+            document_search.document_info(Path("."), note.path, [named]),
+            DocumentInfo("Introduction to C#", None),
         )
         self.assertEqual(
             document_search.document_info(Path("."), Path("a/b.txt"), []),

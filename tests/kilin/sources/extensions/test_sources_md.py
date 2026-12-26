@@ -86,14 +86,20 @@ class TestMarkdownExtraction(unittest.TestCase):
         self.assertTrue(all(not unit.children for unit in units))
 
     def test_heading_title_strips_closing_hashes(self) -> None:
-        """Normalize heading labels without rewriting source text."""
+        """Hashes after a space close a heading, others belong to a name."""
 
-        text = "## Heading ###\nContent\n"
-        units = sources_md.extract_source_units(
-            SourceFile(Path("notes.md"), text)
-        )
-        self.assertEqual(units[0].section, "Heading")
-        self.assertEqual(units[0].text, text)
+        for heading, title in (
+            ("## Heading ###", "Heading"),
+            ("# C#", "C#"),
+            ("## F# and C# ##  ", "F# and C#"),
+        ):
+            with self.subTest(heading=heading):
+                text = heading + "\nContent\n"
+                units = sources_md.extract_source_units(
+                    SourceFile(Path("notes.md"), text)
+                )
+                self.assertEqual(units[0].section, title)
+                self.assertEqual(units[0].text, text)
 
     def test_headings_inside_backtick_fences_are_not_sections(self) -> None:
         """Keep fenced Python comments inside the surrounding section."""

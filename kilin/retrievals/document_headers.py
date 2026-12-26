@@ -122,7 +122,7 @@ _NUMBERED_HEADING: Final[re.Pattern[str]] = re.compile(
 # Most words in a numbered heading; longer lines are sentences.
 _HEADING_MAX_WORDS: Final[int] = 10
 _MARKDOWN_TITLE: Final[re.Pattern[str]] = re.compile(
-    r"^#[ \t]+(.+?)[ \t#]*$", re.MULTILINE
+    r"^#(?![ \t#]*$)[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE
 )
 _AUTHOR_SEPARATORS: Final[re.Pattern[str]] = re.compile(
     rf"\s*(?:;|,|\b{_COMMON.AND}\b|&)\s*"

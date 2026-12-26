@@ -51,6 +51,8 @@ __all__ = [
 ]
 
 MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+# Hashes that close a heading stand after a space, unlike the one of "C#".
+_CLOSING_HASHES = re.compile(r"(?:^|\s+)#+$")
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 # Word files and web pages become Markdown text: the blank line between two
@@ -98,8 +100,8 @@ def _markdown_headings(lines: list[str]) -> list[tuple[int, str]]:
     Fences may be indented by up to three spaces. A closing fence must use
     the opening character at least as many times, with only trailing spaces.
     Backtick fence info strings cannot contain backticks. A heading is one
-    to six hashes at the start of a line, a space and a title. Hashes at the
-    end of a title are left out, also that of a name such as "C#".
+    to six hashes at the start of a line, a space and a title. More hashes
+    can close it after another space; they do not belong to the title.
 
     """
 
@@ -126,7 +128,7 @@ def _markdown_headings(lines: list[str]) -> list[tuple[int, str]]:
 
         match = MARKDOWN_HEADING.match(line)
         if match is not None:
-            title = match.group(2).strip().rstrip("#").rstrip()
+            title = _CLOSING_HASHES.sub("", match.group(2)).strip()
             headings.append((line_number, title))
 
     return headings
