@@ -287,7 +287,6 @@ from .regeneration import Regeneration, RegenerationRefused
 from .repository import (
     build_repository_manifest,
     compare_repository_manifests,
-    detect_repository_changes,
     scan_repository,
 )
 from .retrievals.requests import SourceGroupCoverage, group_coverage
@@ -501,7 +500,6 @@ __all__ = [
     "create_llm",
     "describe_llm",
     "inspect_llm_settings",
-    "detect_repository_changes",
     "download_model",
     "expand_retrieval_context",
     "extract_source_units",
