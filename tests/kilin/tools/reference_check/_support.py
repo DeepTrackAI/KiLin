@@ -1,9 +1,21 @@
-"""Provide shared synthetic paper and reference text.
+"""Provide a synthetic paper, its references and runs of the tool.
 
-Use stable citation and bibliography examples for full tool execution
-and independent recovery tests.
+The full runs of the reference check, and the tests of recovery after
+failed calls, use the same citation and bibliography examples.
 
 """
+
+from __future__ import annotations
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from kilin.tools import reference_check as tool
+from kilin.tools._contract import ToolRequest
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
 PAPER = """Introduction
@@ -38,3 +50,79 @@ BRAPH 2: A flexible, open-source framework for network analyses
 in neurosciences
 Iok-ui Tiunn, Blanca Zufiria-Gerboles
 """
+
+
+class ReferenceCheckFixture(unittest.TestCase):
+    """Run the tool on a small Markdown project with a stand-in model."""
+
+    def setUp(self) -> None:
+        self.folder = TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        self.chunks = [
+            chunk("p1", PAPER, path="paper.md"),
+            chunk("b1", BRAPH, path="braph.md"),
+            chunk("c1", BRAPH2, path="braph2.md"),
+        ]
+
+    def tearDown(self) -> None:
+        self.folder.cleanup()
+
+    def _run(
+        self, chosen: object, choice: str = "continue",
+        question: str = "check the references of paper.md",
+        interactive: bool = True, choose: object = None,
+        ask: object = None, model_attempt_count: object = None,
+        **settings: object
+    ) -> tuple[object, SimpleNamespace]:
+        def ask_model(system: str, prompt: str, tokens: int) -> str:
+            # Reference [2] is quoted from its file; [3] is called
+            # contradicted without a quote.
+            if "reference [2]" in prompt:
+                return (
+                    "VERDICT: partly supported\nQUOTE: Mite Mijalkov, Ehsan "
+                    "Kakaei, Joana B. Pereira\nCOMMENT: Names the authors."
+                )
+            return "VERDICT: contradicted\nQUOTE: NONE\nCOMMENT: Disagrees."
+
+        context = SimpleNamespace(
+            project_root=self.root, chunks=self.chunks,
+            progress=Mock(), done=Mock(), choose=choose,
+            rank=Mock(side_effect=lambda text: [
+                SimpleNamespace(chunk=c) for c in self.chunks
+            ]),
+            ask_model=Mock(side_effect=ask or ask_model),
+            model_attempt_count=model_attempt_count,
+            confirm=Mock(return_value=choice),
+            trace=SimpleNamespace(emit=Mock()), trace_turn_id=None,
+        )
+        bind_sources(context)
+        request = ToolRequest(question, question)
+        if not interactive:
+            context.confirm = None
+        values = {"max_listed": 1, "confirmation": "always", **settings}
+        with patch(
+            "kilin.tools.reference_check.tool.choose_document",
+            return_value=chosen,
+        ):
+            return tool.run(
+                tool.ReferenceCheckSettings(**values), request, context
+            ), context
+
+    def _run_with_choice(
+        self, choose: object, question: str, **settings: object
+    ) -> tuple[object, SimpleNamespace]:
+        """Run with a ``choose`` callback for the reference-list choice."""
+
+        return self._run(
+            (Path("paper.md"), "named", False), question=question,
+            choose=choose, **settings,
+        )
+
+    def _run_model(
+        self, ask_model: object, **settings: object
+    ) -> tuple[object, SimpleNamespace]:
+        """Run on paper.md with another fake answering model."""
+
+        return self._run(
+            (Path("paper.md"), "named", False), ask=ask_model, **settings
+        )
