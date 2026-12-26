@@ -204,6 +204,15 @@ Treat indexed data and host-owned records as read-only.
 | `write_pdf(markdown, path, label=...)` | Optional PDF renderer; returns actual page count. |
 | `suggestions()`, `fixed_suggestions` | Optional current suggested questions and fixed example requests. |
 
+Compact chat context is a direct-answer feature, not a tool callback
+capability. Enabling `history.compact_context` does not add excerpts to
+`ToolRequest`, `instruct()`, `ask_model()`, `write()`, `ask_router()` or
+`ask_check()`. The existing `ToolRequest.text` and `earlier` lineage
+remain unchanged. Do not copy the direct-answer section into tool prompts,
+including final synthesis; tool-specific conditional final guidance also
+remains unchanged. This keeps parser inputs, evidence authorization and
+tool-owned prompt budgets independent of optional prior-chat context.
+
 Optional callbacks may be `None` in notebooks or headless tests. A tool must
 handle their absence according to the documented operation rather than assume
 that a user or renderer is available.

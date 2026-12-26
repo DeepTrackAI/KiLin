@@ -218,6 +218,8 @@ project-type fields take precedence. They do not overwrite project profiles.
 | Key | Current value | Meaning |
 | --- | --- | --- |
 | `DEFAULT_RECENT_TURNS` | `2` | Recent conversation turns included when a project type omits `history.recent_turns`. |
+| `DEFAULT_COMPACT_CONTEXT_ENABLED` | `true` | Enable compact prior-chat excerpts when omitted from a type definition. |
+| `DEFAULT_COMPACT_CONTEXT_MAX_TOKENS` | `512` | Aggregate additional prompt budget (integer 0–4096; zero disables). |
 | `DOCUMENT_MAX_TOKENS` | `30000` | Estimated-token budget used when a document-reading intent omits `retrieval.max_tokens`. |
 
 The recent-turn default is a nonnegative exact integer no greater than 100,

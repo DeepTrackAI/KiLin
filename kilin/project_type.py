@@ -219,6 +219,7 @@ from kilin._instructions import (
 )
 from kilin.defaults import (
     load_defaults_section,
+    require_default_bool,
     require_default_int,
     require_default_nonnegative_int,
 )
@@ -260,6 +261,7 @@ __all__ = [
     "RETRIEVAL_STRATEGY_SOURCE_FIRST",
     "SUGGESTION_PLACEHOLDERS",
     "CodeGraphSetting",
+    "CompactContextSettings",
     "ConversationMemorySettings",
     "HistoryPolicy",
     "Intent",
@@ -315,6 +317,19 @@ _MAX_RECENT_TURNS: Final[int] = 100
 if _DEFAULT_RECENT_TURNS > _MAX_RECENT_TURNS:
     raise ValueError(
         "PROJECT_TYPES.DEFAULT_RECENT_TURNS cannot exceed 100."
+    )
+
+_DEFAULT_COMPACT_ENABLED: Final[bool] = require_default_bool(
+    _PROJECT_TYPE_DEFAULTS, "DEFAULT_COMPACT_CONTEXT_ENABLED", "PROJECT_TYPES"
+)
+_DEFAULT_COMPACT_TOKENS: Final[int] = require_default_nonnegative_int(
+    _PROJECT_TYPE_DEFAULTS, "DEFAULT_COMPACT_CONTEXT_MAX_TOKENS",
+    "PROJECT_TYPES",
+)
+_MAX_COMPACT_TOKENS: Final[int] = 4096
+if _DEFAULT_COMPACT_TOKENS > _MAX_COMPACT_TOKENS:
+    raise ValueError(
+        "PROJECT_TYPES.DEFAULT_COMPACT_CONTEXT_MAX_TOKENS exceeds 4096."
     )
 
 # How an intent obtains evidence for its answer.
@@ -387,6 +402,57 @@ MEMORY_INDEXING_CHOICES: Final[tuple[MemoryIndexingPolicy, ...]] = (
 _MEMORY_MAX_HITS_LIMIT: Final[int] = 20
 _MEMORY_MIN_TOKENS: Final[int] = 128
 _MEMORY_MAX_TOKENS: Final[int] = 20_000
+
+
+@dataclass(frozen=True, slots=True)
+class CompactContextSettings:
+    """Project-wide budget for compact excerpts from the active chat.
+
+    Attributes
+    ----------
+    enabled: bool
+        Whether eligible direct answers may use compact excerpts.
+    max_tokens: int
+        Aggregate additional prompt-token budget; zero disables excerpts.
+
+    """
+
+    enabled: bool = _DEFAULT_COMPACT_ENABLED
+    max_tokens: int = _DEFAULT_COMPACT_TOKENS
+
+
+def _parse_compact_context(
+    value: object, where: str,
+) -> CompactContextSettings:
+    """Validate a possibly sparse compact-context configuration.
+
+    Parameters
+    ----------
+    value: object
+        Untrusted configuration object.
+    where: str
+        Field location for validation errors.
+
+    Returns
+    -------
+    CompactContextSettings
+        Validated settings with packaged fallbacks for missing keys.
+
+    """
+
+    if not isinstance(value, dict):
+        raise ValueError(f"{where} must be an object.")
+    reject_unknown(where, value, ("enabled", "max_tokens"))
+    enabled = value.get("enabled", _DEFAULT_COMPACT_ENABLED)
+    budget = value.get("max_tokens", _DEFAULT_COMPACT_TOKENS)
+    if type(enabled) is not bool:
+        raise ValueError(f"{where}.enabled must be boolean.")
+    if type(budget) is not int or not 0 <= budget <= _MAX_COMPACT_TOKENS:
+        raise ValueError(
+            f"{where}.max_tokens must be a whole number from "
+            f"0 to {_MAX_COMPACT_TOKENS}."
+        )
+    return CompactContextSettings(enabled, budget)
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,6 +653,8 @@ class ProjectType:
     exclude_disliked_answers: bool
         Whether rejected answers are omitted from conversational context.
         Does not delete the original saved question or answer.
+    compact_context: CompactContextSettings
+        Optional compact context from the active conversation only.
     conversation_memory: ConversationMemorySettings
         Independent memory settings and retrieval budget.
     default_intent: str
@@ -670,6 +738,7 @@ class ProjectType:
     source_organization: SourceOrganization = DEFAULT_SOURCE_ORGANIZATION
     conditional_prompts: ConditionalPrompts = ()
     conditional_answer_guidance: ConditionalPrompts = ()
+    compact_context: CompactContextSettings = CompactContextSettings()
 
     @property
     def label(self) -> str:
@@ -1436,7 +1505,7 @@ def _parse_project_type(
     history = _object(type_id, data, "history")
     reject_unknown(
         f"{type_id}.history", history,
-        ("recent_turns", "exclude_disliked_answers"),
+        ("recent_turns", "exclude_disliked_answers", "compact_context"),
     )
     if "exclude_disliked_answers" not in history:
         raise ValueError(
@@ -1458,6 +1527,11 @@ def _parse_project_type(
             f"Project type {type_id!r} history.recent_turns must be a whole "
             f"number from 0 to {_MAX_RECENT_TURNS}."
         )
+
+    compact_context = _parse_compact_context(
+        history.get("compact_context", {}),
+        f"{type_id}.history.compact_context",
+    )
 
     if "conversation_memory" not in data:
         raise ValueError(
@@ -1585,6 +1659,7 @@ def _parse_project_type(
         recent_turns=recent_turns,
         exclude_disliked_answers=exclude_disliked,
         conversation_memory=memory_settings,
+        compact_context=compact_context,
         default_intent=default_intent,
         intents=intents,
         answer_guidance=_text(

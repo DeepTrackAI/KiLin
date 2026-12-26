@@ -72,6 +72,46 @@ JSON files itself. This resource does not supersede the separately owned
 
 ## Project behavior overrides
 
+Compact chat context is configured in Global behavior, under History:
+`history.compact_context.enabled` and `history.compact_context.max_tokens`.
+All bundled types and existing projects without overrides inherit true and
+512 tokens. Disable it explicitly or set the budget to zero to compare with
+the previous direct-answer behavior. Saved overrides take precedence;
+Restore defaults removes them. No migration or source reindexing is needed.
+The 4096-token validation bound limits optional prompt growth. This setting
+does not control cross-chat memory, feedback or semantic summarization.
+Compact context is optional: when the loaded model uses Auto and reserves
+all remaining context for its output, adding positive input tokens would
+reduce the existing output allowance, so the section is omitted. All six
+bundled creation defaults currently use Auto; a compatible explicit output
+limit with enough context left over is needed for additional excerpts.
+This preserves the existing generation and evidence budgets.
+
+For a reproducible headless comparison, use a dedicated replay workspace
+and preserve the rest of the global editor values:
+
+```python
+from kilin import project_behavior_settings, save_project_behavior
+
+settings = project_behavior_settings(workspace)
+values = settings["global"]["values"]
+values["history"]["compact_context"]["enabled"] = False
+save_project_behavior(
+    workspace, "global", values, expected_revision=settings["revision"],
+)
+```
+
+To restore the registered compact defaults without resetting unrelated
+settings, reload the editor and set
+`values["history"]["compact_context"]` to
+`settings["global"]["defaults"]["history"]["compact_context"]`, then save
+with the newly loaded revision. To test explicit enablement, instead set
+`enabled` to true with the same budget in both runs. Behavior settings
+apply on subsequent requests; compare fresh workspaces and identical
+generation settings, including a fixed explicit output limit for a
+positive compact-context test. Inspect the
+[compact trace metadata](trace_recording.md#compact-context).
+
 Each existing project's optional `project_behavior.json` changes only that
 project's shared and per-intent behavior. The registered project-type
 definition is not modified. `profile.ini` still owns backend, model, indexing

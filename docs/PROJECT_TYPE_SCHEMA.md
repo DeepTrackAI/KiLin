@@ -45,6 +45,14 @@ independent of the Python tool API and the application version.
 
 `history.recent_turns` is optional (integer 0–100; defaults to
 `PROJECT_TYPES.DEFAULT_RECENT_TURNS` in `kilin_defaults.json`, currently 2).
+`history.compact_context` is an optional object with two optional keys:
+`enabled` (boolean, default true) and `max_tokens` (integer 0–4096,
+default 512). Missing fields inherit the corresponding packaged defaults.
+Zero disables excerpts. The budget limits additional direct-answer prompt
+tokens including provenance overhead; it does not replace full history,
+memory or documentary evidence. The upper bound limits optional prompt
+growth; the model context window may impose a tighter limit.
+
 Conversation memory is distinct from recent or related turns and source
 retrieval. The memory object accepts exactly:
 
@@ -386,7 +394,10 @@ are still necessary project-wide fields even for a deterministic tool.
   "retrieval_instruction": "Find relevant notes.",
   "system_prompt": "Describe the selected project files.",
   "capabilities": {"code_graph": false},
-  "history": {"exclude_disliked_answers": true},
+  "history": {
+    "exclude_disliked_answers": true,
+    "compact_context": {"enabled": true, "max_tokens": 512}
+  },
   "conversation_memory": {
     "enabled": false,
     "questions": "all",

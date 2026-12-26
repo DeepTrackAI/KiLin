@@ -63,6 +63,7 @@ from kilin.project import open_project
 from kilin.project_type import (
     Intent,
     ProjectType,
+    _parse_compact_context,
     _parse_project_type,
     _unique_keys,
     project_type,
@@ -134,7 +135,13 @@ def _global_values(definition: ProjectType) -> dict[str, object]:
         ),
         "answer_guidance": definition.answer_guidance,
         "retrieval_instruction": definition.retrieval_instruction,
-        "history": {"recent_turns": definition.recent_turns},
+        "history": {
+            "recent_turns": definition.recent_turns,
+            "compact_context": {
+                "enabled": definition.compact_context.enabled,
+                "max_tokens": definition.compact_context.max_tokens,
+            },
+        },
         "default_intent": definition.default_intent,
         "welcome_prompts": list(definition.welcome_prompts),
         "suggestions": list(definition.suggestions),
@@ -301,6 +308,32 @@ def _check_keys(value: object, allowed: frozenset[str], where: str) -> dict:
     return value
 
 
+def _check_global_history(value: object) -> dict:
+    """Check optional nested history fields before merging overrides.
+
+    Parameters
+    ----------
+    value: object
+        Untrusted global history settings.
+
+    Returns
+    -------
+    dict
+        Checked mapping, possibly sparse.
+
+    """
+
+    history = _check_keys(
+        value, frozenset(("recent_turns", "compact_context")),
+        "Project history",
+    )
+    if "compact_context" in history:
+        _parse_compact_context(
+            history["compact_context"], "Project history.compact_context"
+        )
+    return history
+
+
 def _check_override_shape(saved: dict, defaults: ProjectType) -> None:
     """Reject edits to tool assignments or unregistered intent IDs.
 
@@ -321,10 +354,7 @@ def _check_override_shape(saved: dict, defaults: ProjectType) -> None:
             _check_keys(global_values[key], frozenset(CONDITIONAL_PROMPTS),
                         f"Behavior global {key}")
     if "history" in global_values and global_values["history"] != _DELETE:
-        _check_keys(
-            global_values["history"], frozenset(("recent_turns",)),
-            "Behavior global history",
-        )
+        _check_global_history(global_values["history"])
     _check_keys(
         saved.get("capabilities", {}), _CAPABILITY_FIELDS,
         "Behavior indexing capabilities",
@@ -684,9 +714,21 @@ def save_project_behavior(
         parse_conditional_answer_guidance(
             values["conditional_answer_guidance"], "Global",
         )
-        _check_keys(values["history"], frozenset(("recent_turns",)),
-                    "Project history")
-        saved["global"] = _diff(_global_values(defaults), values)
+        history = _check_global_history(values["history"])
+        # Older callers may save only recent_turns. Preserve any settings
+        # they cannot edit; explicit restore uses the complete defaults.
+        default_values = _global_values(defaults)
+        current = _merge(default_values, saved["global"]).get(
+            "history", {}
+        ).get("compact_context", default_values["history"]["compact_context"])
+        history = {
+            **history,
+            "compact_context": {
+                **current, **history.get("compact_context", {}),
+            },
+        }
+        values = {**values, "history": history}
+        saved["global"] = _diff(default_values, values)
     elif scope == "capabilities" and intent_id is None:
         if set(values) != _CAPABILITY_FIELDS:
             raise ValueError("Supply all indexing capability fields.")
