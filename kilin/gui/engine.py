@@ -6418,9 +6418,7 @@ def _effort_indexes(effort: object) -> tuple[int, int] | None:
         except ValueError:
             effort = None
     if isinstance(effort, dict):
-        # "retrieval" is the name earlier pages used for search depth.
-        depth = effort.get("search_depth", effort.get("retrieval"))
-        indexes = (effort.get("model"), depth)
+        indexes = (effort.get("model"), effort.get("search_depth"))
         if all(
             type(index) is int and 0 <= index < LEVEL_COUNT
             for index in indexes

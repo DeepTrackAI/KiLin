@@ -127,6 +127,19 @@ class TestRefusedRequests(EngineRecordingFixture):
                 self.assertIn(
                     "Invalid answer-settings request ID.", event["message"])
 
+    def test_effort_of_an_answer(self) -> None:
+        self._check_errors("ask", [
+            (("Why?", None, None, effort),
+             "Choose an effort level and a search depth.")
+            for effort in (
+                "quick", "{", [2, 2], {}, {"model": 2}, {"search_depth": 2},
+                {"model": 5, "search_depth": 2},
+                {"model": 2, "search_depth": -1},
+                {"model": True, "search_depth": 2},
+                {"model": 2, "search_depth": "2"},
+            )])
+        self.assertEqual(self.engine.session.turns, [])
+
     def test_sampling_of_a_model(self) -> None:
         request = {
             "project": self.project, "request_id": 3, "model_id": "a/model",
