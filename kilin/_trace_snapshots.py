@@ -9,6 +9,11 @@ Key Features
 
 Module Structure
 ----------------
+- ``SOURCE_SNAPSHOT_FIELDS`` names the shared fields of each source event,
+  and ``SOURCE_SNAPSHOT_REFERENCE`` the field that replaces them.
+- ``SEMANTIC_SNAPSHOT_EVENTS`` and ``SEMANTIC_SNAPSHOT_WRITERS`` name the
+  events with a manifest and those that can refer to one, with
+  ``SEMANTIC_SNAPSHOT_REFERENCE``.
 - ``snapshot_bytes`` and ``snapshot_reference`` encode snapshots and their
   direct references.
 - ``is_snapshot_reference`` checks the form of a reference.
@@ -63,8 +68,9 @@ SEMANTIC_SNAPSHOT_WRITERS: Final[frozenset[str]] = frozenset({
     "source_organization.reconciled",
     "gui.source_organization.apply.completed",
 })
-# Opening observations retain their existing whole-group compaction. They
-# may supply a full manifest, but never acquire an indirect group reference.
+# An opening observation is compacted as a whole group. It can supply the full
+# manifest for the others, but has no reference to a manifest itself: a
+# reference to its group would then be indirect.
 SEMANTIC_SNAPSHOT_EVENTS: Final[frozenset[str]] = (
     SEMANTIC_SNAPSHOT_WRITERS | {"gui.source_organization.observed"}
 )
@@ -75,7 +81,7 @@ def snapshot_bytes(snapshot: Mapping[str, object]) -> bytes:
 
     Parameters
     ----------
-    snapshot: mapping of str to object
+    snapshot: Mapping[str, object]
         Complete snapshot data, with JSON-compatible values.
 
     Returns
@@ -148,7 +154,7 @@ def source_snapshot(event_type: str, details: Mapping[str, object]) -> dict:
     ----------
     event_type: str
         Physical scan, index check, or semantic observation event type.
-    details: mapping of str to object
+    details: Mapping[str, object]
         Full observation payload. Operation-specific fields are not extracted.
 
     Returns
@@ -203,7 +209,7 @@ def resolve_source_reference(
         Compact observation, including its independent inline fields.
     sequence: int
         Sequence number of the current observation.
-    latest: tuple of int and dict or None
+    latest: tuple[int, dict] | None
         Latest preceding complete observation of this type, not a reference.
 
     Returns
@@ -248,7 +254,7 @@ def semantic_snapshot(
     ----------
     event_type: str
         Semantic commit, reconciliation, application or opening observation.
-    details: mapping of str to object
+    details: Mapping[str, object]
         Original payload. Revisions, command inputs, inspection results and
         operation outcomes remain separate from the shared manifest.
 
@@ -290,7 +296,7 @@ def resolve_semantic_reference(
         Compact payload with all independent operation details still inline.
     sequence: int
         Sequence number of the current event.
-    latest: tuple of int, str and dict or None
+    latest: tuple[int, str, dict] | None
         Number, type and full details of the most recent eligible semantic
         observation. A compact event never becomes a reference target.
 

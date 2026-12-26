@@ -18,7 +18,7 @@ Key Features
 
 - **Strict persisted structure**
 
-    Reject obsolete fields, conflicting sessions, and malformed state without
+    Reject unknown fields, conflicting sessions, and malformed state without
     modifying the input document.
 
 - **Explicit creation**
@@ -47,8 +47,8 @@ Module Structure
 
 - ``decode_conversation_json`` and ``read_conversation_json``
 
-    Reject duplicate keys before interpreting records. Diagnostic numbers
-    retain their existing representation; resumable values must be finite.
+    Reject duplicate keys before interpreting records. Diagnostics may contain
+    nonfinite numbers; resumable values must be finite.
 
 The names are internal to persistence and are not exported by ``kilin``.
 
@@ -191,9 +191,9 @@ def conversation_state(
     -----
     Both modes reject invalid envelopes before making any change. Unrelated
     trace sessions and top-level metadata are retained. This construction
-    helper does not validate complete
-    resumable state; persisted readers use ``validate_conversation_payload``
-    or ``read_conversation_json`` before interpreting it.
+    helper does not validate complete resumable state; persisted readers use
+    ``validate_conversation_payload`` or ``read_conversation_json`` before
+    interpreting it.
 
     """
 
@@ -325,7 +325,7 @@ def _parse_utc_timestamp(value: object) -> datetime:
 def validate_conversation_metadata(
     state: dict[str, object],
 ) -> dict[str, object]:
-    """Require the complete current registration metadata group.
+    """Require the complete group of registration metadata.
 
     Parameters
     ----------
@@ -428,8 +428,9 @@ def _validate_evidence(value: object) -> None:
     Parameters
     ----------
     value: object
-        Candidate evidence mapping with the required fields and optional
-        page, source-unit kind and section. Earlier records remain valid.
+        Candidate evidence mapping with the required fields. The page with its
+        extraction record, the kind of the source unit and the section are
+        optional.
 
     Raises
     ------
@@ -438,7 +439,7 @@ def _validate_evidence(value: object) -> None:
 
     Notes
     -----
-    Historical source paths are descriptive references, not permission to
+    A source path only describes where the passage was; it is no permission to
     access the filesystem. Validation does not require sources to still exist.
 
     """
@@ -496,7 +497,7 @@ def validate_conversation_turn(value: object) -> dict[str, object]:
     Parameters
     ----------
     value: object
-        Candidate turn mapping containing the seven required current fields.
+        Candidate turn mapping with the seven required fields.
 
     Returns
     -------
@@ -559,8 +560,8 @@ def _validate_checkpoint(state: dict[str, object]) -> None:
     Notes
     -----
     The checkpoint identifier also depends on original runtime data that is
-    not persisted here. Only the saved conversation content hash can be
-    recomputed, using precisely the existing writer's serialization.
+    not persisted here. Only the hash of the saved conversation can be
+    recomputed, with the same serialization as when it was written.
 
     """
 
@@ -596,7 +597,7 @@ def _validate_checkpoint(state: dict[str, object]) -> None:
 
 
 def validate_conversation_state(value: object) -> dict[str, object]:
-    """Require one complete current lifecycle state without altering it.
+    """Require one complete lifecycle state without altering it.
 
     Parameters
     ----------
@@ -689,7 +690,7 @@ def decode_conversation_json(text: str) -> dict[str, object]:
     -------
     dict[str, object]
         Parsed document. Its lifecycle schema is not interpreted here.
-        Diagnostic nonfinite numbers retain the current trace representation.
+        Diagnostics may contain nonfinite numbers.
 
     Raises
     ------
@@ -710,7 +711,7 @@ def decode_conversation_json(text: str) -> dict[str, object]:
 
 
 def read_conversation_json(text: str) -> dict[str, object]:
-    """Decode and validate a complete current conversation document.
+    """Decode and validate a complete conversation document.
 
     Parameters
     ----------

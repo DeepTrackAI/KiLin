@@ -3,7 +3,7 @@
 The standard JSON encoder remains responsible for every value, escape and
 validation rule. A formatting pass groups long integer arrays into rows of
 sixteen values while retaining the ordinary two-space layout elsewhere.
-Only whitespace changes; readers and canonical event digests are unchanged.
+Only whitespace differs, so readers and the digests of events are not affected.
 
 Key Features
 ------------

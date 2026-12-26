@@ -42,9 +42,6 @@ Module Structure
 
     Manage named JSON conversation records for one project.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin.conversations
@@ -101,32 +98,6 @@ class ConversationInfo:
     branch metadata, but does not independently validate timestamp syntax or
     identifier uniqueness.
 
-    Parameters
-    ----------
-    conversation_id: str
-        Identifier of a conversation already discovered or created by this
-        store.
-    name: str
-        Display name. Renaming collapses whitespace after string conversion and
-        requires 1 to 80 characters.
-    parent_conversation_id: str | None
-        Parent conversation identifier for a branch, or None for a new
-        independent conversation.
-    origin_checkpoint_id: str | None
-        Saved parent checkpoint identifier, or None when no checkpoint was
-        available.
-    created_at_utc: str
-        Creation timestamp as an ISO 8601 UTC string.
-    updated_at_utc: str
-        Last metadata-update timestamp as an ISO 8601 UTC string.
-    origin_turn_count: int | None
-        Number of the parent's turns a branch kept, or None for a new
-        independent conversation. The field is always persisted explicitly.
-    number: int | None, optional
-        Number of the conversation in its project, from 1 in the order of
-        creation. It is given once and never changes, whatever happens to
-        the file. None for a conversation from before they were numbered.
-
     Attributes
     ----------
     conversation_id: str
@@ -150,8 +121,9 @@ class ConversationInfo:
         independent conversation. The field is always persisted explicitly.
     number: int | None
         Number of the conversation in its project, from 1 in the order of
-        creation. It is given once and never changes, whatever happens to
-        the file. None for a conversation from before they were numbered.
+        creation. It is given once and never changes, whatever happens to the
+        file. A conversation from before they were numbered has none. Defaults
+        to ``None``.
 
     """
 
@@ -372,8 +344,9 @@ class ConversationStore:
             them. None keeps every turn. Requires ``branch_from``. Defaults
             to ``None``.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock for the parent conversation when branching. The
-            new destination always acquires its own short-lived lock.
+            Borrowed lock for the parent conversation when branching. The new
+            destination always acquires its own short-lived lock. Defaults to
+            ``None``.
 
         Returns
         -------
@@ -387,18 +360,20 @@ class ConversationStore:
             invalid, or ``turn_count`` is outside its saved turns.
         OSError
             If the new conversation cannot be written.
+        FileExistsError
+            If another program takes the chosen file name in the meantime.
 
         Notes
         -----
         A branch copies non-metadata fields from the parent resume state and
         records parent/checkpoint identity and the number of turns kept. A
         branch that keeps fewer turns omits the parent's checkpoint fields,
-        which describe all of its turns. Old trace operations are not
-        copied. Every new conversation, a branch included, gets the next
-        free number of the project. The new filename avoids existing paths
-        and retained lock companions at the moment it is chosen; each
-        candidate is locked and checked before creation. A collision detected
-        after selection raises rather than overwriting.
+        which describe all of its turns. Trace operations are not copied. Every
+        new conversation, a branch included, gets the next free number of the
+        project. The new filename avoids existing paths and retained lock
+        companions at the moment it is chosen; each candidate is locked and
+        checked before creation. A collision detected after selection raises
+        rather than overwriting.
 
         """
 
@@ -500,8 +475,9 @@ class ConversationStore:
             Display name. Renaming collapses whitespace after string conversion
             and requires 1 to 80 characters.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock held by an active session for this file. Without
-            one, the store acquires and releases its own exclusive lock.
+            Borrowed lock held by an active session for this file. Without one,
+            the store acquires and releases its own exclusive lock. Defaults to
+            ``None``.
         state_writer: Callable[[Mapping[str, object]], None] | None, optional
             Writer for the same JSON file, such as an active trace logger's
             ``update_conversation``. Requires borrowed ownership and replaces
@@ -551,8 +527,9 @@ class ConversationStore:
             Identifier of a conversation already discovered or created by this
             store.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock held by an active session for this file. Without
-            one, the store acquires and releases its own exclusive lock.
+            Borrowed lock held by an active session for this file. Without one,
+            the store acquires and releases its own exclusive lock. Defaults to
+            ``None``.
         state_writer: Callable[[Mapping[str, object]], None] | None, optional
             Writer for the same JSON file, such as an active trace logger's
             ``update_conversation``. Requires borrowed ownership and replaces
@@ -626,8 +603,8 @@ class ConversationStore:
             Identifier of a conversation already discovered or created by this
             store.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock for archiving the currently owned conversation.
-            Other files are locked independently before moving.
+            Borrowed lock for archiving the currently owned conversation. Other
+            files are locked independently before moving. Defaults to ``None``.
 
         Returns
         -------
@@ -705,7 +682,7 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the stored turn list is not in the current format.
+            If the saved file of the conversation is invalid.
 
         Notes
         -----
@@ -944,6 +921,7 @@ class ConversationStore:
             the store.
         ownership: ConversationFileLock | None, optional
             Borrowed exclusive write lock for this record, when already held.
+            Defaults to ``None``.
         state_writer: Callable[[Mapping[str, object]], None] | None, optional
             Coordinated writer for the same conversation file. Requires an
             active borrowed owner; the store updates its registry only after
@@ -1166,7 +1144,7 @@ def _read_json(path: Path) -> dict[str, object]:
     Parameters
     ----------
     path: pathlib.Path
-        Path of the conversation JSON file to read or write.
+        Conversation JSON file.
 
     Returns
     -------
@@ -1193,7 +1171,7 @@ def _write_json(path: Path, payload: object) -> None:
     Parameters
     ----------
     path: pathlib.Path
-        Path of the conversation JSON file to read or write.
+        Conversation JSON file to create or replace.
     payload: object
         Decoded or serializable JSON document containing conversation data.
 

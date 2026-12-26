@@ -25,12 +25,12 @@ checkpoint.
 
 Reopening an exact output path preserves previously saved readable turns and
 conversation-level operations. New records start above the highest saved
-number, including gaps in the existing numbering. Numbering is fixed for the
+number, also if the saved numbers have gaps. Numbering is fixed for the
 lifetime of each logger, so rewriting its accumulated events does not append
 duplicate records. Turn identifiers group events within a logger run; reusing
 an identifier in a later run creates a separate readable turn rather than
-modifying a saved one. Event sequence numbers are shared across managed
-project traces and remain local to a run for standalone loggers.
+modifying a saved one. Event sequence numbers are shared across managed project
+traces and remain local to a run for standalone loggers.
 
 Key Features
 ------------
@@ -74,6 +74,10 @@ Module Structure
 
     Canonical event identifiers interpreted across KíLín components.
 
+- ``TRACE_FORMAT_VERSION``
+
+    Generation of the trace format, declared in ``kilin._trace_project``.
+
 - ``NullTraceLogger``
 
     No-op trace used when structured tracing is disabled.
@@ -101,9 +105,6 @@ Module Structure
 - ``trace_text_preview``
 
     Return three opening and three closing words for trace inspection.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Examples
 --------
@@ -213,10 +214,10 @@ TRACE_EVENT_PROGRESS_UPDATED: Final[str] = "progress.updated"
 
 # Seconds between rewrites of progress and answer-activity events.
 _READABLE_INTERVAL: Final[float] = 0.5
-# Rewriting the shared project trace is proportional to its full history
-# (issue 223). Ordinary events trigger publication only when the interval
-# since the last successful publication has elapsed. Checkpoints, failures,
-# GUI events and explicit flushes bypass this interval; there is no timer.
+# Rewriting the shared project trace takes longer as its history grows.
+# Ordinary events trigger publication only when the interval since the last
+# successful publication has elapsed. Checkpoints, failures, GUI events and
+# explicit flushes bypass this interval; there is no timer.
 _PROJECT_REWRITE_INTERVAL: Final[float] = 2.0
 _PROJECT_CHECKPOINTS: Final[frozenset[str]] = frozenset({
     "trace.started",
@@ -267,36 +268,21 @@ _EXACT_CONTENT_SECTIONS = {
 class TraceConfig:
     """Settings for one KíLín execution trace.
 
-    Parameters
-    ----------
-    enabled: bool, optional
-        Whether events should be written. Defaults to ``False``.
-    output_path: str | pathlib.Path | None, optional
-        Exact conversation ``.json`` file or folder for the trace. ``None``
-        uses the caller's project-specific default folder.
-    include_embedding_vectors: bool, optional
-        Whether callers are allowed to attach complete embedding vectors.
-        Defaults to ``False``.
-    failure_policy: FailurePolicy, optional
-        Event-write I/O handling: warn disables later event writes and emits a
-        warning, while raise converts the failure to RuntimeError. Direct
-        conversation-state writes do not use this policy. Defaults to
-        ``'warn'``.
-
     Attributes
     ----------
     enabled: bool
-        Whether events should be written.
+        Whether events should be written. Defaults to ``False``.
     output_path: str | pathlib.Path | None
-        Exact conversation ``.json`` file or folder for the trace. ``None``
-        uses the caller's project-specific default folder.
+        Exact conversation ``.json`` file or folder for the trace. ``None``,
+        the default, uses the caller's project-specific folder.
     include_embedding_vectors: bool
-        Whether callers are allowed to attach complete embedding vectors.
-        This is the only optional diagnostic payload category.
+        Whether callers are allowed to attach complete embedding vectors, the
+        only optional part of a trace. Defaults to ``False``.
     failure_policy: FailurePolicy
         Event-write I/O handling: warn disables later event writes and emits a
         warning, while raise converts the failure to RuntimeError. Direct
-        conversation-state writes do not use this policy.
+        conversation-state writes do not use this policy. Defaults to
+        ``"warn"``.
 
     Raises
     ------
@@ -407,7 +393,7 @@ class TraceLogger:
         Keep an exact payload inline so the conversation stays portable.
     update_conversation(data)
         Merge resumable conversation state into this same JSON document.
-    reset_conversation_state()
+    reset_conversation_state(*, archived=False)
         Clear retained conversation state and readable conversation records.
     flush()
         Publish pending diagnostic events without rewriting a clean trace.
@@ -462,6 +448,7 @@ class TraceLogger:
             exact JSON file.
         project_directory: str | pathlib.Path | None, optional
             Explicit project root; otherwise infer it from the trace path.
+            Defaults to ``None``.
         scope: {"conversation", "project"}, optional
             Conversation checkpoint or shared project diagnostic trace.
             Defaults to "conversation".
@@ -1118,15 +1105,18 @@ class TraceLogger:
         Parameters
         ----------
         data: Mapping[str, object]
-            Partial current conversation-state mapping. Omitted fields are
+            Fields of the conversation state to change. Omitted fields are
             retained; the complete merged state must satisfy its schema.
 
         Raises
         ------
         ValueError
-            If the merged state violates the current persisted schema.
+            If the merged state violates its schema, or this is a project
+            trace.
         OSError
             If the direct state rewrite fails.
+        RuntimeError
+            If the logger is closed.
 
         Notes
         -----
@@ -1171,6 +1161,8 @@ class TraceLogger:
         ------
         RuntimeError
             If the trace logger has already been closed.
+        ValueError
+            If this is a project trace.
 
         Notes
         -----
@@ -1271,9 +1263,9 @@ class TraceLogger:
         event: dict[str, object]
             Structured event dictionary used for storage or readable
             projection.
-        publish_project: ProjectTracePublisher or None, optional
-            Publisher for a snapshot observation under an already held
-            project lease. Otherwise the ordinary write path is used.
+        publish_project: ProjectTracePublisher | None, optional
+            Publisher for a snapshot observation under an already held project
+            lease. Defaults to ``None``, the ordinary write path.
 
         Notes
         -----
@@ -1329,9 +1321,10 @@ class TraceLogger:
 
         Parameters
         ----------
-        publish_project: ProjectTracePublisher or None, optional
-            Publisher for a snapshot observation whose project lease is
-            already held. Ordinary project writes acquire their own lease.
+        publish_project: ProjectTracePublisher | None, optional
+            Publisher for a snapshot observation whose project lease is already
+            held. Defaults to ``None``: ordinary project writes acquire their
+            own lease.
 
         Notes
         -----
@@ -1486,15 +1479,13 @@ class TraceLogger:
             readable["artifact_content"] = resolved
         return readable
 
-
     def _handle_io_failure(self, error: OSError) -> None:
         """Apply the configured policy after trace storage fails.
 
         Parameters
         ----------
         error: OSError
-            Exception whose type, message, and formatted traceback are recorded
-            or handled.
+            Write failure.
 
         Raises
         ------
@@ -1725,7 +1716,7 @@ class TraceTextStream:
 
     Parameters
     ----------
-    trace: TraceSink | Callable
+    trace: TraceSink | Callable[[], TraceSink]
         Fixed sink or zero-argument callable returning the currently active
         sink.
     stream_name: str
@@ -1761,7 +1752,7 @@ class TraceTextStream:
 
         Parameters
         ----------
-        trace: TraceSink | Callable
+        trace: TraceSink | Callable[[], TraceSink]
             Fixed sink or zero-argument callable returning the currently active
             sink.
         stream_name: str
@@ -1780,7 +1771,7 @@ class TraceTextStream:
         Parameters
         ----------
         text: str
-            Text to buffer, preview, or package as specified by the operation.
+            Output of the backend, which may end within a line.
 
         Returns
         -------
@@ -1899,6 +1890,11 @@ def _project_trace_logger(
     TraceLogger | NullTraceLogger
         Caller-owned sink; disabled configurations perform no I/O.
 
+    Raises
+    ------
+    ValueError
+        If the configuration names another output path.
+
     """
 
     if not config.enabled:
@@ -1964,7 +1960,7 @@ def _safe_name(value: str) -> str:
     Parameters
     ----------
     value: str
-        Python value to convert or package as trace content.
+        Name to sanitize.
 
     Returns
     -------
@@ -2023,7 +2019,7 @@ def trace_text_preview(text: str) -> str:
     Parameters
     ----------
     text: str
-        Text to buffer, preview, or package as specified by the operation.
+        Text to shorten.
 
     Returns
     -------
@@ -2088,7 +2084,6 @@ _TURN_STAGE_TITLES = {
     "llm_input": "Exact input for one LLM call",
     "generation": "One LLM call, exact output, and saved checkpoint",
 }
-
 
 
 def _numbered_record_offset(
@@ -2380,7 +2375,7 @@ def _event_metadata(event: Mapping[str, object]) -> dict[str, object]:
 
     Parameters
     ----------
-    event: mapping of str to object
+    event: Mapping[str, object]
         Structured trace event.
 
     Returns

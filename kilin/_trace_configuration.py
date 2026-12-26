@@ -59,7 +59,7 @@ def configuration_content_bytes(configuration: Mapping[str, object]) -> bytes:
 
     Parameters
     ----------
-    configuration: mapping of str to object
+    configuration: Mapping[str, object]
         Complete JSON-ready effective configuration. The ``behavior`` mapping
         must contain ``project``; absence never means a null or empty path.
 
@@ -128,7 +128,7 @@ def resolve_configuration_reference(
         Compact payload of the current configuration observation.
     sequence: int
         Sequence number of that observation.
-    latest: tuple of int and dict or None
+    latest: tuple[int, dict] | None
         Sequence and details of the most recent preceding full observation in
         this project trace. References do not replace this candidate.
 

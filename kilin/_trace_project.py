@@ -31,6 +31,10 @@ Module Structure
 - ``write_project_trace``
 
   Update the shared project trace under short-lived ownership.
+- ``ProjectTracePublisher``
+
+    Type of the function that publishes the sessions of one run.
+
 - ``project_trace_publication``
 
   Coordinate a snapshot observation with a single publication lease.
@@ -117,9 +121,9 @@ def project_trace_directory(
     output_path: pathlib.Path
         Path of the trace to be written.
     project_directory: str | pathlib.Path | None, optional
-        Explicit workspace root, including a reserved project that does
-        not yet have its profile. Otherwise infer an existing workspace
-        from its logs directory and profile.
+        Explicit workspace root, including a reserved project that does not yet
+        have its profile. Defaults to ``None``: infer the workspace from its
+        logs directory and profile.
 
     Returns
     -------
@@ -314,13 +318,14 @@ class ProjectTraceSequence:
         any supported JSON filename. Canonical trace names remain strict;
         malformed unrelated JSON is ignored. Unreadable or linked candidates
         and history directories cannot establish that history is absent, so
-        they block initialization. Existing counters require no history scan.
+        they block initialization. The history is not scanned if there is a
+        counter.
 
         """
 
         if not self.path.exists():
-            # Never recycle numbers if the counter disappeared. Older,
-            # unversioned diagnostic traces do not certify a sequence.
+            # Never use numbers again if the counter disappeared. Only a trace
+            # with project-wide numbers shows that there was one.
             logs = self.path.parent.parent
             if logs.is_symlink():
                 raise OSError(f"Linked trace directory: {logs}")
@@ -406,7 +411,7 @@ def compact_project_configuration(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Shared project trace read under the current publication lease.
     configuration: dict
         Complete JSON-ready effective configuration for the new event.
@@ -459,18 +464,18 @@ def _latest_full_record(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Project trace read under the current publication lease.
-    event_types: frozenset of str
+    event_types: frozenset[str]
         Event types sharing this snapshot's namespace.
     sequence: int
         New allocation under the project publication lease.
-    reference_fields: tuple of str
+    reference_fields: tuple[str, ...]
         Reserved reference markers. Compact nodes never become targets.
 
     Returns
     -------
-    tuple of int, str and dict or None
+    tuple[int, str, dict] | None
         Number, event type and details of the latest full record. None if
         there is none, if that one was not completed, or if the numbers of
         such records are not usable.
@@ -529,11 +534,11 @@ def _with_reference(
         Type of the new event.
     details: dict
         Full details of the new event.
-    latest: tuple of int, str and dict or None
+    latest: tuple[int, str, dict] | None
         Result of ``_latest_full_record``.
     key: str
         Name of the reference in the details.
-    snapshot_of: callable
+    snapshot_of: Callable[[str, Mapping[str, object]], dict]
         Returns the fields of the snapshot from an event type and details,
         and raises ``ValueError`` if they are not complete.
 
@@ -570,7 +575,7 @@ def compact_project_source_snapshot(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Project trace read under the current publication lease.
     event_type: str
         Source observation type. References never cross event types.
@@ -605,7 +610,7 @@ def compact_project_semantic_snapshot(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Project trace read under the current publication lease.
     event_type: str
         Supported semantic commit, reconciliation or application event.
@@ -647,9 +652,15 @@ def project_trace_publication(
 
     Yields
     ------
-    tuple of dict and ProjectTracePublisher
+    tuple[dict, ProjectTracePublisher]
         Persisted trace (empty on first publication) and a publisher for one
         logger run. The publisher is used only within this context.
+
+    Raises
+    ------
+    OSError
+        If the lease cannot be obtained, or the saved trace is not a project
+        trace of this format.
 
     Notes
     -----
@@ -684,10 +695,15 @@ def project_trace_publication(
             ----------
             trace_id: str
                 Unique identifier of the publishing logger run.
-            sessions: mapping of str to object
+            sessions: Mapping[str, object]
                 Current hierarchical sessions of that run.
-            metadata: mapping of str to object
+            metadata: Mapping[str, object]
                 Trace header and current run's event counts.
+
+            Raises
+            ------
+            ValueError
+                If the trace header has another format version.
 
             """
 
@@ -728,9 +744,9 @@ def write_project_trace(
         Shared ``project.json`` trace path.
     trace_id: str
         Unique identifier of this logger run.
-    sessions: mapping of str to object
+    sessions: Mapping[str, object]
         Hierarchical sessions projected from this run's events.
-    metadata: mapping of str to object
+    metadata: Mapping[str, object]
         Trace header including the current run's event counts.
 
     Notes
