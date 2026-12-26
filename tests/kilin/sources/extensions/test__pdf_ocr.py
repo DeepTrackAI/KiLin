@@ -1,8 +1,7 @@
-"""Check shared OCR runtime failures and source-owned diagnostic reporting.
+"""Check the choice and the recognition of pages, and one runtime per batch.
 
-Use two temporary physical PDFs and deterministic recognition responses.
-These checks preserve the raw page records and exercise the real repository
-reader rather than a separate diagnostic-only ingestion path.
+The batches read two temporary PDFs through the real repository reader, with
+fixed replies instead of a recognition model.
 
 """
 
@@ -11,95 +10,131 @@ reader rather than a separate diagnostic-only ingestion path.
 # pylint: disable=C0103:invalid-name
 
 import builtins
+from hashlib import sha256
 from importlib.util import find_spec
+import math
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from pypdf import PdfWriter
 
-from kilin.sources import SourceFile, read_repository_files
-from kilin.sources._extraction import PdfPageExtraction, _page_from_data
+from kilin.sources import read_repository_files
 from kilin.sources._text_cache import _source_extraction_report
 from kilin.sources.extensions import _pdf_ocr, sources_pdf
 
 
-class TestOcrDiagnosticPolicy(unittest.TestCase):
+class TestPageRecognition(unittest.TestCase):
+    """Check which pages are recognized, how, and with which local files."""
 
-    def test_legacy_missing_renderer_is_one_shared_failure(self):
-        sources = []
-        # The reported incident: 46 affected physical pages across nine PDFs.
-        for name, count in zip("abcdefghi", (2, 1, 2, 5, 8, 2, 20, 3, 3)):
-            records = tuple(PdfPageExtraction(
-                page, "empty", diagnostic=(
-                    f"OCR failed on page {page}: "
-                    + ("OCR unavailable: PDF renderer: " if name == "i"
-                       else "")
-                    + "No module named 'pypdfium2'"
-                ),
-            ) for page in range(1, count + 1))
-            sources.append(SourceFile(Path(name + ".pdf"),
-                                      "\f" * (count - 1), records))
-        report = _source_extraction_report(sources)
-        self.assertEqual(len(report["diagnostics"]), 46)
-        self.assertEqual(report["page_diagnostics"], [])
-        groups = report["environment_diagnostics"]
-        self.assertEqual(len(groups), 1)
-        self.assertEqual(groups[0], {
-            "message": "No module named 'pypdfium2'", "severity": "error",
-            "page_count": 46, "sources": [
-                {"path": source.path.as_posix(),
-                 "pages": [record.page for record in source.pdf_pages]}
-                for source in sources
-            ],
-        })
-        self.assertEqual(report["recognized_pages"], 0)
+    def test_quality_checks(self) -> None:
+        self.assertTrue(_pdf_ocr._needs_assessment("", ""))
+        self.assertTrue(_pdf_ocr._needs_assessment("4", "4"))
+        self.assertTrue(_pdf_ocr._needs_assessment("Title", "Title"))
+        good = "An ordinary scientific text with several words."
+        self.assertFalse(_pdf_ocr._needs_assessment(good, good))
+        raw = good + "(cid:123)" * 80
+        self.assertTrue(_pdf_ocr._needs_assessment(raw, good))
 
-    def test_page_outcomes_remain_distinct_from_runtime_failures(self):
-        source = SourceFile(Path("paper.pdf"), "Text\f\f\f\f", (
-            PdfPageExtraction(1, "native"),
-            PdfPageExtraction(2, "empty", "OCR recognized no text."),
-            PdfPageExtraction(3, "empty", "OCR failed on page 3: bad PDF"),
-            PdfPageExtraction(4, "empty", "OCR failed on page 4: "
-                              "OCR unavailable: Recognition engine: error"),
-            PdfPageExtraction(5, "empty", "OCR recognized no text; "
-                              "native text may be corrupted."),
+    def test_render_resolution_and_limits(self) -> None:
+        self.assertAlmostEqual(_pdf_ocr._render_scale(400, 500), 300 / 72)
+        for width, height in ((10000, 10000), (1e7, 100), (100, 1e7)):
+            scale = _pdf_ocr._render_scale(width, height)
+            w, h = math.ceil(width * scale), math.ceil(height * scale)
+            self.assertLessEqual(max(w, h), _pdf_ocr._MAX_SIDE)
+            self.assertLessEqual(w * h, _pdf_ocr._MAX_PIXELS)
+        for width in (0, -1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                _pdf_ocr._render_scale(width, 10)
+
+    def test_image_overlap_does_not_inflate_coverage(self) -> None:
+        obj = Mock()
+        obj.get_bounds.return_value = (0, 0, 50, 50)
+        page = Mock()
+        page.get_bbox.return_value = (0, 0, 100, 100)
+        page.get_objects.return_value = iter([obj] * 10)
+        self.assertFalse(_pdf_ocr._needs_ocr(page, "4", "4", 3))
+
+    def test_recognition_output_and_confidence(self) -> None:
+        engine = Mock(return_value=SimpleNamespace(
+            txts=("First", " ", "Second\fline"), scores=(0.8, 0.9, 1.0),
         ))
-        empty = SourceFile(Path("scan.pdf"), "", (
-            PdfPageExtraction(1, "empty", "OCR recognized no text."),
-        ))
-        report = _source_extraction_report((source, empty))
-        self.assertEqual(len(report["diagnostics"]), 5)
-        self.assertEqual(report["page_diagnostics"], [
-            {"path": "paper.pdf", "page": 2, "severity": "info",
-             "message": "OCR recognized no text."},
-            {"path": "paper.pdf", "page": 3, "severity": "error",
-             "message": "bad PDF"},
-            {"path": "paper.pdf", "page": 5, "severity": "warning",
-             "message": "OCR recognized no text; native text may be "
-                        "corrupted."},
-            {"path": "scan.pdf", "page": 1, "severity": "warning",
-             "message": "OCR recognized no text."},
-        ])
-        self.assertEqual(report["environment_diagnostics"], [{
-            "message": "Recognition engine: error", "severity": "error",
-            "page_count": 1, "sources": [{"path": "paper.pdf", "pages": [4]}],
-        }])
-        self.assertEqual(source.pdf_pages[2].diagnostic,
-                         "OCR failed on page 3: bad PDF")
+        text, confidence = _pdf_ocr._recognize_image(engine, object())
+        self.assertEqual(text, "First\nSecond\nline")
+        self.assertAlmostEqual(confidence, 0.9)
+        engine.return_value.scores = (0.8, 0.9, float("nan"))
+        self.assertIsNone(_pdf_ocr._recognize_image(engine, object())[1])
 
-    def test_historical_page_schema_is_unchanged(self):
-        from dataclasses import asdict
+    def test_missing_and_corrupt_local_models_fail_closed(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "model.onnx"
+            dist = Mock(version=_pdf_ocr.RAPIDOCR_VERSION)
+            dist.locate_file.return_value = path
+            models = (("Rec", "model.onnx", sha256(b"good").hexdigest()),)
+            with (
+                patch.object(_pdf_ocr, "distribution", return_value=dist),
+                patch.object(_pdf_ocr, "_MODEL_FILES", models),
+            ):
+                with self.assertRaisesRegex(ValueError, "model missing"):
+                    _pdf_ocr._local_model_paths()
+                path.write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    _pdf_ocr._local_model_paths()
+                path.write_bytes(b"good")
+                self.assertEqual(
+                    _pdf_ocr._local_model_paths(), {"Rec": path}
+                )
 
-        page = PdfPageExtraction(1, "empty", "OCR recognized no text.")
-        data = asdict(page)
-        self.assertEqual(set(data), {
-            "page", "method", "diagnostic", "engine_version", "model_id",
-            "render_dpi", "confidence",
-        })
-        self.assertEqual(_page_from_data(data), page)
+    def test_engine_uses_local_paths_and_cpu(self) -> None:
+        paths = {
+            stage: Path(f"{stage}.onnx") for stage in ("Det", "Cls", "Rec")
+        }
+        ort = ModuleType("onnxruntime")
+        ort.SessionOptions = Mock(return_value=SimpleNamespace())
+        ort.InferenceSession = Mock()
+        session = ort.InferenceSession.return_value
+        session.get_modelmeta.return_value = SimpleNamespace(
+            custom_metadata_map={"character": "A\nB\nC"},
+        )
+        rapid = ModuleType("rapidocr")
+        rapid.EngineType = SimpleNamespace(ONNXRUNTIME="onnxruntime")
+        rapid.RapidOCR = Mock()
+        with (
+            patch.object(_pdf_ocr, "_local_model_paths", return_value=paths),
+            patch.dict(sys.modules, {"onnxruntime": ort, "rapidocr": rapid}),
+        ):
+            self.assertIs(_pdf_ocr._make_engine(), rapid.RapidOCR.return_value)
+        params = rapid.RapidOCR.call_args.kwargs["params"]
+        for stage, path in paths.items():
+            self.assertEqual(params[f"{stage}.model_path"], str(path))
+            self.assertEqual(params[f"{stage}.engine_type"], "onnxruntime")
+        for backend in ("cuda", "dml", "cann", "coreml"):
+            self.assertFalse(params[f"EngineConfig.onnxruntime.use_{backend}"])
+        self.assertEqual(ort.InferenceSession.call_args.kwargs["providers"],
+                         ["CPUExecutionProvider"])
+
+    def test_missing_dictionary_prevents_engine_initialization(self) -> None:
+        ort = ModuleType("onnxruntime")
+        ort.SessionOptions = Mock(return_value=SimpleNamespace())
+        ort.InferenceSession = Mock()
+        session = ort.InferenceSession.return_value
+        session.get_modelmeta.return_value = SimpleNamespace(
+            custom_metadata_map={},
+        )
+        rapid = ModuleType("rapidocr")
+        rapid.RapidOCR = Mock()
+        with (
+            patch.object(_pdf_ocr, "_local_model_paths", return_value={
+                "Rec": Path("recognizer.onnx"),
+            }),
+            patch.dict(sys.modules, {"onnxruntime": ort, "rapidocr": rapid}),
+        ):
+            with self.assertRaisesRegex(ValueError, "dictionary is missing"):
+                _pdf_ocr._make_engine()
+        rapid.RapidOCR.assert_not_called()
 
 
 class TestBatchOcrRuntime(unittest.TestCase):

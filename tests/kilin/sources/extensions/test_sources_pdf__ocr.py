@@ -12,13 +12,11 @@ separately when all optional dependencies are installed.
 
 from __future__ import annotations
 
-from hashlib import sha256
 from importlib.util import find_spec
-import math
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -33,16 +31,7 @@ _HAS_OCR = _HAS_RENDERER and all(
 
 
 class TestOcrPolicy(unittest.TestCase):
-    """Verify native-text decisions and bounded rendering."""
-
-    def test_quality_checks(self) -> None:
-        self.assertTrue(_pdf_ocr._needs_assessment("", ""))
-        self.assertTrue(_pdf_ocr._needs_assessment("4", "4"))
-        self.assertTrue(_pdf_ocr._needs_assessment("Title", "Title"))
-        good = "An ordinary scientific text with several words."
-        self.assertFalse(_pdf_ocr._needs_assessment(good, good))
-        raw = good + "(cid:123)" * 80
-        self.assertTrue(_pdf_ocr._needs_assessment(raw, good))
+    """Check how the reader combines native text with recognized pages."""
 
     def test_invalid_mode_is_rejected_before_io(self) -> None:
         with patch.object(sources_pdf, "PdfReader") as reader:
@@ -51,103 +40,6 @@ class TestOcrPolicy(unittest.TestCase):
                     FIXTURE, RELATIVE, mode="invalid"
                 )
         reader.assert_not_called()
-
-    def test_render_resolution_and_limits(self) -> None:
-        self.assertAlmostEqual(_pdf_ocr._render_scale(400, 500), 300 / 72)
-        for width, height in ((10000, 10000), (1e7, 100), (100, 1e7)):
-            scale = _pdf_ocr._render_scale(width, height)
-            w, h = math.ceil(width * scale), math.ceil(height * scale)
-            self.assertLessEqual(max(w, h), _pdf_ocr._MAX_SIDE)
-            self.assertLessEqual(w * h, _pdf_ocr._MAX_PIXELS)
-        for width in (0, -1, float("nan"), float("inf")):
-            with self.assertRaises(ValueError):
-                _pdf_ocr._render_scale(width, 10)
-
-    def test_image_overlap_does_not_inflate_coverage(self) -> None:
-        obj = Mock()
-        obj.get_bounds.return_value = (0, 0, 50, 50)
-        page = Mock()
-        page.get_bbox.return_value = (0, 0, 100, 100)
-        page.get_objects.return_value = iter([obj] * 10)
-        self.assertFalse(_pdf_ocr._needs_ocr(page, "4", "4", 3))
-
-    def test_recognition_output_and_confidence(self) -> None:
-        engine = Mock(return_value=SimpleNamespace(
-            txts=("First", " ", "Second\fline"), scores=(0.8, 0.9, 1.0),
-        ))
-        text, confidence = _pdf_ocr._recognize_image(engine, object())
-        self.assertEqual(text, "First\nSecond\nline")
-        self.assertAlmostEqual(confidence, 0.9)
-        engine.return_value.scores = (0.8, 0.9, float("nan"))
-        self.assertIsNone(_pdf_ocr._recognize_image(engine, object())[1])
-
-    def test_missing_and_corrupt_local_models_fail_closed(self) -> None:
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "model.onnx"
-            dist = Mock(version=_pdf_ocr.RAPIDOCR_VERSION)
-            dist.locate_file.return_value = path
-            models = (("Rec", "model.onnx", sha256(b"good").hexdigest()),)
-            with (
-                patch.object(_pdf_ocr, "distribution", return_value=dist),
-                patch.object(_pdf_ocr, "_MODEL_FILES", models),
-            ):
-                with self.assertRaisesRegex(ValueError, "model missing"):
-                    _pdf_ocr._local_model_paths()
-                path.write_bytes(b"corrupt")
-                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-                    _pdf_ocr._local_model_paths()
-                path.write_bytes(b"good")
-                self.assertEqual(
-                    _pdf_ocr._local_model_paths(), {"Rec": path}
-                )
-
-    def test_engine_uses_local_paths_and_cpu(self) -> None:
-        paths = {
-            stage: Path(f"{stage}.onnx") for stage in ("Det", "Cls", "Rec")
-        }
-        ort = ModuleType("onnxruntime")
-        ort.SessionOptions = Mock(return_value=SimpleNamespace())
-        ort.InferenceSession = Mock()
-        session = ort.InferenceSession.return_value
-        session.get_modelmeta.return_value = SimpleNamespace(
-            custom_metadata_map={"character": "A\nB\nC"},
-        )
-        rapid = ModuleType("rapidocr")
-        rapid.EngineType = SimpleNamespace(ONNXRUNTIME="onnxruntime")
-        rapid.RapidOCR = Mock()
-        with (
-            patch.object(_pdf_ocr, "_local_model_paths", return_value=paths),
-            patch.dict(sys.modules, {"onnxruntime": ort, "rapidocr": rapid}),
-        ):
-            self.assertIs(_pdf_ocr._make_engine(), rapid.RapidOCR.return_value)
-        params = rapid.RapidOCR.call_args.kwargs["params"]
-        for stage, path in paths.items():
-            self.assertEqual(params[f"{stage}.model_path"], str(path))
-            self.assertEqual(params[f"{stage}.engine_type"], "onnxruntime")
-        for backend in ("cuda", "dml", "cann", "coreml"):
-            self.assertFalse(params[f"EngineConfig.onnxruntime.use_{backend}"])
-        self.assertEqual(ort.InferenceSession.call_args.kwargs["providers"],
-                         ["CPUExecutionProvider"])
-
-    def test_missing_dictionary_prevents_engine_initialization(self) -> None:
-        ort = ModuleType("onnxruntime")
-        ort.SessionOptions = Mock(return_value=SimpleNamespace())
-        ort.InferenceSession = Mock()
-        session = ort.InferenceSession.return_value
-        session.get_modelmeta.return_value = SimpleNamespace(
-            custom_metadata_map={},
-        )
-        rapid = ModuleType("rapidocr")
-        rapid.RapidOCR = Mock()
-        with (
-            patch.object(_pdf_ocr, "_local_model_paths", return_value={
-                "Rec": Path("recognizer.onnx"),
-            }),
-            patch.dict(sys.modules, {"onnxruntime": ort, "rapidocr": rapid}),
-        ):
-            with self.assertRaisesRegex(ValueError, "dictionary is missing"):
-                _pdf_ocr._make_engine()
-        rapid.RapidOCR.assert_not_called()
 
     def test_form_feed_in_native_fallback_is_not_a_page_boundary(self) -> None:
         reader = SimpleNamespace(is_encrypted=False, pages=[

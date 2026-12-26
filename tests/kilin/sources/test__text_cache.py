@@ -20,7 +20,9 @@ from kilin.repository import build_repository_manifest
 from kilin.sources import SourceFile
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.sources import _text_cache as cache
+from kilin.sources._text_cache import _source_extraction_report
 from kilin.source_views import SourceViewConflict
+from tests.kilin._ocr_support import _sample_source
 from tests.kilin._rag_support import _session
 from tests.kilin.tools._shared._support import chunk
 
@@ -140,6 +142,83 @@ class TestOcrCacheBoundary(unittest.TestCase):
         self.assertNotEqual(hashes, cache._extraction_hashes(
             (item.path,), {},
         ))
+
+    def test_cache_invalid_metadata_is_discarded(self):
+        entry = rag._source_text_cache_entry(_sample_source(), "hash", "id")
+        self.assertEqual(rag._source_from_text_cache(Path("paper.pdf"), entry),
+                         _sample_source())
+        entry["pdf_pages"][2]["method"] = "native"
+        with TemporaryDirectory() as folder:
+            indexes = Path(folder)
+            rag._write_text_cache(indexes, {
+                "paper.pdf": entry, "notes.txt": {"sha256": "h", "text": "x"},
+            })
+            self.assertEqual(set(rag._read_text_cache(indexes)), {"notes.txt"})
+
+
+class TestSourceExtractionReport(unittest.TestCase):
+
+    def test_legacy_missing_renderer_is_one_shared_failure(self):
+        sources = []
+        # The reported incident: 46 affected physical pages across nine PDFs.
+        for name, count in zip("abcdefghi", (2, 1, 2, 5, 8, 2, 20, 3, 3)):
+            records = tuple(PdfPageExtraction(
+                page, "empty", diagnostic=(
+                    f"OCR failed on page {page}: "
+                    + ("OCR unavailable: PDF renderer: " if name == "i"
+                       else "")
+                    + "No module named 'pypdfium2'"
+                ),
+            ) for page in range(1, count + 1))
+            sources.append(SourceFile(Path(name + ".pdf"),
+                                      "\f" * (count - 1), records))
+        report = _source_extraction_report(sources)
+        self.assertEqual(len(report["diagnostics"]), 46)
+        self.assertEqual(report["page_diagnostics"], [])
+        groups = report["environment_diagnostics"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0], {
+            "message": "No module named 'pypdfium2'", "severity": "error",
+            "page_count": 46, "sources": [
+                {"path": source.path.as_posix(),
+                 "pages": [record.page for record in source.pdf_pages]}
+                for source in sources
+            ],
+        })
+        self.assertEqual(report["recognized_pages"], 0)
+
+    def test_page_outcomes_remain_distinct_from_runtime_failures(self):
+        source = SourceFile(Path("paper.pdf"), "Text\f\f\f\f", (
+            PdfPageExtraction(1, "native"),
+            PdfPageExtraction(2, "empty", "OCR recognized no text."),
+            PdfPageExtraction(3, "empty", "OCR failed on page 3: bad PDF"),
+            PdfPageExtraction(4, "empty", "OCR failed on page 4: "
+                              "OCR unavailable: Recognition engine: error"),
+            PdfPageExtraction(5, "empty", "OCR recognized no text; "
+                              "native text may be corrupted."),
+        ))
+        empty = SourceFile(Path("scan.pdf"), "", (
+            PdfPageExtraction(1, "empty", "OCR recognized no text."),
+        ))
+        report = _source_extraction_report((source, empty))
+        self.assertEqual(len(report["diagnostics"]), 5)
+        self.assertEqual(report["page_diagnostics"], [
+            {"path": "paper.pdf", "page": 2, "severity": "info",
+             "message": "OCR recognized no text."},
+            {"path": "paper.pdf", "page": 3, "severity": "error",
+             "message": "bad PDF"},
+            {"path": "paper.pdf", "page": 5, "severity": "warning",
+             "message": "OCR recognized no text; native text may be "
+                        "corrupted."},
+            {"path": "scan.pdf", "page": 1, "severity": "warning",
+             "message": "OCR recognized no text."},
+        ])
+        self.assertEqual(report["environment_diagnostics"], [{
+            "message": "Recognition engine: error", "severity": "error",
+            "page_count": 1, "sources": [{"path": "paper.pdf", "pages": [4]}],
+        }])
+        self.assertEqual(source.pdf_pages[2].diagnostic,
+                         "OCR failed on page 3: bad PDF")
 
 
 if __name__ == "__main__":

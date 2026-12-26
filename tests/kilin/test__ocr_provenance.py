@@ -35,9 +35,7 @@ from kilin.retrievals import persistence
 from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.strategies.retrieval_lexical import build_lexical_index
 from kilin.retrievals.strategies.retrieval_semantic import SemanticIndex
-from kilin.sources._extraction import _page_from_data
 from kilin.sources.extensions import _pdf_ocr
-from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
 from kilin.tools._shared.mentions import _units
 from kilin.tools.show_source.tool import _window
 from tests.kilin._ocr_support import FIXTURE, OCR, _sample_source
@@ -86,20 +84,6 @@ class TestOcrProvenance(unittest.TestCase):
         self.assertNotEqual(original.identifier, native.identifier)
         self.assertNotEqual(_exact_evidence_identity(original),
                             _exact_evidence_identity(native))
-
-    def test_metadata_must_match_page_order_and_empty_text(self):
-        source = _sample_source()
-        for pages in (source.pdf_pages[:-1], tuple(reversed(source.pdf_pages)),
-                      (PdfPageExtraction(1, "empty"), *source.pdf_pages[1:])):
-            with self.subTest(pages=pages), self.assertRaises(ValueError):
-                kilin.extract_source_units([replace(source, pdf_pages=pages)])
-
-    def test_metadata_rejects_nonfinite_or_inconsistent_fields(self):
-        for change in ({"confidence": float("nan")}, {"render_dpi": False},
-                       {"render_dpi": 0}, {"page": True}, {"method": "native"},
-                       {"engine_version": None}, {"confidence": 1.01}):
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                _page_from_data({**asdict(OCR), **change})
 
     def test_persistent_index_preserves_metadata(self):
         chunks = _chunks()
@@ -177,18 +161,6 @@ class TestOcrProvenance(unittest.TestCase):
             "Recognized", re.search("Recognized", units[1].text), 0,
         )
         self.assertEqual(mention.evidence(1)["pdf_extraction"], OCR)
-
-    def test_cache_invalid_metadata_is_discarded(self):
-        entry = rag._source_text_cache_entry(_sample_source(), "hash", "id")
-        self.assertEqual(rag._source_from_text_cache(Path("paper.pdf"), entry),
-                         _sample_source())
-        entry["pdf_pages"][2]["method"] = "native"
-        with TemporaryDirectory() as folder:
-            indexes = Path(folder)
-            rag._write_text_cache(indexes, {
-                "paper.pdf": entry, "notes.txt": {"sha256": "h", "text": "x"},
-            })
-            self.assertEqual(set(rag._read_text_cache(indexes)), {"notes.txt"})
 
 
 @unittest.skipUnless(_HAS_RENDERER, "Optional PDFium renderer unavailable")
