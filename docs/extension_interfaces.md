@@ -241,9 +241,9 @@ and [scientific-paper cards](retrieval_pipeline.md#scientific-paper-cards).
 
 ## Implementing a built-in tool
 
-![Validated project intents resolve registered distribution and user tools, which consume ToolRequest and ToolContext and return ToolResult for checkpointing.](figures/tool-contract.svg)
+![An intent names a tool, the registry finds it, its run function gets a ToolRequest and a ToolContext, and returns a ToolResult that becomes a turn of the chat.](figures/tool-contract.svg)
 
-*Figure: The tool registry, request/context contract, optional confirmation callbacks and answer persistence are explicitly owned interfaces.*
+*Figure: What a tool gets, what it does, and what it returns.*
 
 An intent of a project type names a tool and its settings. The registry finds
 the tool and checks the settings. Its `run()` gets the request and the services
@@ -315,6 +315,10 @@ model calls makes a `ToolPlan` and asks with it, as its settings say; see
 [Asking before a run](tool_packages.md#asking-before-a-run).
 
 ### Available built-in tools
+
+![Five ways in which tools use the documents of a project: some passages, one whole document, a part of every document, every whole document, or no document.](figures/tool-reading.svg)
+
+*Figure: How much of the documents each tool reads.*
 
 The request decides how much a tool reads, and so how long it takes and what it
 can miss:
