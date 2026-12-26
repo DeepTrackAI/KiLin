@@ -86,7 +86,10 @@ class TestIntentRoleBoundaries(unittest.TestCase):
                       session.chat_session.reply.call_args.args[0])
         self.assertEqual(session.chat_session.reply.call_count, 1)
 
-    def _model_input(self, type_id, intent_id, evidence):
+    def _model_input(
+        self, type_id, intent_id, evidence,
+        question="Address the research question",
+    ):
         """Capture a direct answer's composed system and user messages."""
 
         config = project_type(type_id)
@@ -100,7 +103,7 @@ class TestIntentRoleBoundaries(unittest.TestCase):
             ) as mocks,
         ):
             mocks.retrieve.return_value = evidence
-            session.ask("Address the research question", use_router=False)
+            session.ask(question, use_router=False)
         session.chat_session.reply.assert_called_once()
         messages = session.chat_session.restore_history.call_args.args[0]
         return (messages[0]["content"],
@@ -157,27 +160,90 @@ class TestIntentRoleBoundaries(unittest.TestCase):
                 system, prompt = self._model_input(
                     "writing", "grounded_writing", evidence,
                 )
-                self.assertIn("Keep numbered retrieval citations out", system)
-                self.assertIn('"Manuscript draft"', prompt)
-                self.assertIn('"Evidence notes"', prompt)
+                # The sections are part of the task, not only of the format.
+                self.assertIn("Provide two separate sections", system)
+                for text in (system, prompt):
+                    self.assertIn('"Manuscript draft"', text)
+                    self.assertIn('"Evidence notes"', text)
+                self.assertIn(
+                    "Never put numbered retrieval citations inside the "
+                    "manuscript draft", system,
+                )
+                # Citations are asked for, and shown, only with evidence.
                 self.assertEqual(
-                    "In the Evidence notes, restate" in system,
-                    bool(evidence),
+                    "with the evidence number immediately after the claim"
+                    in system, bool(evidence),
                 )
                 self.assertEqual(
-                    "In the Evidence notes, attribute" in system,
-                    len(evidence) > 1,
+                    "markers such as [1] in the Evidence notes only"
+                    in prompt, bool(evidence),
                 )
+                self.assertEqual("Cite only the evidence numbers" in prompt,
+                                 bool(evidence))
                 self.assertNotIn(CONDITIONAL_PROMPTS["evidence_available"],
-                                 system)
-                self.assertNotIn(CONDITIONAL_PROMPTS["multiple_sources"],
                                  system)
                 self.assertEqual(
                     CONDITIONAL_PROMPTS["evidence_unavailable"] in system,
                     not evidence,
                 )
-                self.assertEqual("Cite only the evidence numbers" in prompt,
-                                 bool(evidence))
+                # The numbers in the notes identify the sources.
+                self.assertNotIn(CONDITIONAL_PROMPTS["multiple_sources"],
+                                 system)
+                self.assertNotIn("each physical source", prompt)
+
+    def test_grounded_writing_system_test_questions(self):
+        """Ask for both sections and numbered notes in every request.
+
+        With the earlier text, these questions of the system tests lost a
+        section or every citation, or repeated sentences until the output
+        limit (070 Q5, 090 Q1, 170 Q1, Q2 and Q6).
+        """
+
+        evidence = (_evidence(path="article.tex"),
+                    _evidence(2, path="SI.tex"))
+        for question in (
+            "Write a limitations paragraph for study_a.txt. Distinguish the "
+            "tested fixed beads from living organisms and avoid claims of "
+            "generalization.",
+            "Suggest two calibration checks for a sensor. Separate facts in "
+            "calibration.txt from proposed checks.",
+            "Suggest a clearer abstract for article.tex, keeping its "
+            "scientific meaning and LaTeX commands. Do not introduce "
+            "capabilities or results absent from the manuscript.",
+            "Rewrite the paragraph about retrieval-augmented generation in "
+            "article.tex for clarity. Preserve every citation key and LaTeX "
+            "command in the quoted passage.",
+            "Suggest a concise LaTeX paragraph linking the main article to "
+            "the supplementary evaluation details in SI.tex, using "
+            "article.tex and SI.tex. Use only existing labels and state if "
+            "an appropriate label is absent.",
+        ):
+            with self.subTest(question=question):
+                system, prompt = self._model_input(
+                    "writing", "grounded_writing", evidence, question,
+                )
+                self.assertIn("Provide two separate sections", system)
+                self.assertIn(
+                    "retain existing LaTeX commands, mathematics, and "
+                    "bibliography keys", system,
+                )
+                self.assertIn(
+                    "map each source-dependent claim in the manuscript draft "
+                    "to the numbered evidence that supports it", system,
+                )
+                for text in (system, prompt):
+                    self.assertNotIn("restate", text)
+                    self.assertNotIn("which source reports each", text)
+                # The notation comes after the evidence instructions, near
+                # the request, which has the last word on length and format.
+                notation = prompt.index("markers such as [1]")
+                self.assertGreater(
+                    notation, prompt.index("Cite only the evidence numbers"),
+                )
+                self.assertGreater(
+                    prompt.index("Answer this question as asked"), notation,
+                )
+                self.assertTrue(prompt.endswith(question))
 
 
 if __name__ == "__main__":

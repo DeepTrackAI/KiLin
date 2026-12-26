@@ -147,7 +147,7 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         packaged = record["defaults"]["conditional_prompts"]
         self.assertIn("In the Evidence notes",
                       packaged["evidence_available"])
-        self.assertIn("In the Evidence notes", packaged["multiple_sources"])
+        self.assertIs(packaged["multiple_sources"], False)
         config = effective_project_type(workspace)
         self.assertEqual(dict(config.intents[name].conditional_prompts),
                          packaged)

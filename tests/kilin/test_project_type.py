@@ -293,8 +293,8 @@ class TestPackagedProjectTypes(unittest.TestCase):
                             self.assertIs(guidance[name], False)
         writing = project_type("writing").intents["grounded_writing"]
         guidance = dict(writing.conditional_answer_guidance)
-        for name in ("evidence_available", "multiple_sources"):
-            self.assertIn("Evidence notes", guidance[name])
+        self.assertIn("Evidence notes", guidance["evidence_available"])
+        self.assertIs(guidance["multiple_sources"], False)
 
     def test_brainstorming_guidance_is_scoped_to_the_intent(self) -> None:
         """Keep divergent ideation separate from refinement and evaluation."""
