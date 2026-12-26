@@ -10,10 +10,13 @@ Node executes the relevant production functions using a minimal DOM adapter.
 
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
 
-from tests.kilin.gui._frontend_support import PAGE_DOM
+from tests.kilin.gui._frontend_support import (
+    PAGE_DOM,
+    extract_function,
+    run_node,
+)
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -26,16 +29,8 @@ class TestNestedWorkspaceFrontend(unittest.TestCase):
         """Extract production functions and execute the Node harness."""
 
         source = (_ROOT / "kilin/gui/web/app.js").read_text(encoding="utf-8")
-        functions = []
-        for name in names:
-            start = source.index(f"function {name}(")
-            functions.append(source[start:source.index("\n}\n", start) + 3])
-        result = subprocess.run(
-            ["node", "-e", "eval(require('node:fs').readFileSync(0, 'utf8'))"],
-            input="\n".join(functions) + "\n" + script,
-            capture_output=True, text=True, encoding="utf-8", check=False,
-            timeout=15,
-        )
+        result = run_node("".join(
+            extract_function(source, name) for name in names) + script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_empty_nested_folders_have_paths(self):

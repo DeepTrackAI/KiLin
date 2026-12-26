@@ -8,7 +8,6 @@ The tests need PySide6, but no Qt application.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-import importlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,6 +19,7 @@ from tests.kilin._conversation_support import (
     resumable_state,
     saved_turn,
 )
+from tests.kilin.gui._window_support import window_module
 
 
 class TestSavedConversationTurns(unittest.TestCase):
@@ -27,14 +27,7 @@ class TestSavedConversationTurns(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        try:
-            cls.read = staticmethod(importlib.import_module(
-                "kilin.gui.window"
-            ).saved_conversation_turns)
-        except ModuleNotFoundError as error:
-            if error.name and error.name.startswith("PySide6"):
-                raise unittest.SkipTest("PySide6 is not installed") from error
-            raise
+        cls.read = staticmethod(window_module().saved_conversation_turns)
 
     def _save(self, root: Path, name: str, state: dict) -> None:
         """Write one conversation file in the canonical format."""

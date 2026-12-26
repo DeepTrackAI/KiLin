@@ -82,9 +82,6 @@ class TestPasskey(unittest.TestCase):
         digest = passkey_digest("Test Key")
         for typed in ("test key", "  TEST KEY \n"):
             self.assertEqual(passkey_digest(typed), digest)
-
-    def test_other_passkeys_are_rejected(self) -> None:
-        digest = passkey_digest("Test Key")
         for typed in ("", "Test", "TestKey", "Test Key 2"):
             self.assertNotEqual(passkey_digest(typed), digest)
 
@@ -126,14 +123,14 @@ class TestActivationRecord(unittest.TestCase):
         self.folder.write_text("a file, not a folder", encoding="utf-8")
         self.assertFalse(remember_activation())
 
-    def test_activated_account_sees_no_dialog(self) -> None:
-        with patch.object(_activation, "activated", return_value=True):
-            self.assertTrue(ask_passkey())  # PySide6 is never imported.
-
-    def test_empty_digest_asks_no_one(self) -> None:
-        with patch.object(_activation, "PASSKEY_DIGEST", ""), \
-                patch.object(_activation, "activated", return_value=False):
-            self.assertTrue(ask_passkey())
+    def test_dialog_is_not_shown_without_need(self) -> None:
+        for digest, before in ((PASSKEY_DIGEST, True), ("", False)):
+            with (
+                self.subTest(activated=before),
+                patch.object(_activation, "PASSKEY_DIGEST", digest),
+                patch.object(_activation, "activated", return_value=before),
+            ):
+                self.assertTrue(ask_passkey())  # PySide6 is never imported.
 
 
 @unittest.skipUnless(

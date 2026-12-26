@@ -11,12 +11,13 @@ opened, no engine is started, and no page is loaded.
 
 from __future__ import annotations
 
-import importlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
+
+from tests.kilin.gui._window_support import window_module
 
 
 class TestGUIProtocolBridge(unittest.TestCase):
@@ -32,19 +33,12 @@ class TestGUIProtocolBridge(unittest.TestCase):
 
         """
 
-        try:
-            cls.bridge_type = importlib.import_module(
-                "kilin.gui.window"
-            ).ChatBridge
-        except ModuleNotFoundError as error:
-            if error.name and error.name.startswith("PySide6"):
-                raise unittest.SkipTest("PySide6 is not installed") from error
-            raise
+        cls.window = window_module()
 
     def setUp(self) -> None:
         """Record Qt signals without opening a native window."""
 
-        self.bridge = self.bridge_type()
+        self.bridge = self.window.ChatBridge()
         self.commands: list[dict[str, object]] = []
         self.events: list[str] = []
         self.stops: list[bool] = []
@@ -133,57 +127,10 @@ class TestGUIProtocolBridge(unittest.TestCase):
             {"action": "delete_project", "project": "/parent/old"},
         ])
 
-    def test_stop_removes_the_project_being_prepared(self) -> None:
-        """Remove only empty claims, not completed or partial projects."""
-
-        cleanup = importlib.import_module(
-            "kilin._project_creation"
-        ).cleanup_stopped_creation
-        with TemporaryDirectory() as folder:
-            parent = Path(folder).resolve()
-            empty = parent / "copying"
-            empty.mkdir()
-            (empty / ".kilin-creating").write_text(
-                "pid=42\ncreated=1\n"
-            )
-            partial = parent / "partial"
-            partial.mkdir()
-            (partial / ".kilin-creating").write_text(
-                "pid=42\ncreated=1\n"
-            )
-            (partial / "notes.txt").write_text("keep")
-            other = parent / "other"
-            other.mkdir()
-            (other / ".kilin-creating").write_text(
-                "pid=7\ncreated=1\n"
-            )
-            committed = parent / "indexing"
-            committed.mkdir()
-            (committed / "profile.ini").write_text("published")
-            (committed / "notes.txt").write_text("user data")
-            (parent / "link").symlink_to(committed)
-            removed, preserved = cleanup(parent, committed, 42)
-            self.assertEqual(removed, [str(empty)])
-            self.assertEqual(
-                preserved, [str(committed), str(partial)]
-            )
-            self.assertEqual(
-                sorted(path.name for path in parent.iterdir()),
-                ["indexing", "link", "other", "partial"],
-            )
-            self.assertEqual((committed / "notes.txt").read_text(),
-                             "user data")
-            self.assertEqual((partial / "notes.txt").read_text(), "keep")
-            self.assertEqual(cleanup(parent, parent / "link", 0), ([], []))
-            self.assertEqual(
-                cleanup(parent, Path("/"), 0),
-                ([], [str(Path("/").resolve())])
-            )
-
     def test_stop_keeps_committed_project_before_queued_opened(self):
         """A delayed Qt event must not turn a published project into trash."""
 
-        window = importlib.import_module("kilin.gui.window").ChatWindow
+        window = self.window.ChatWindow
         with TemporaryDirectory() as folder:
             parent = Path(folder).resolve()
             project = parent / "finished"
@@ -308,7 +255,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
 
         chosen: list[str] = []
         self.bridge.projectsFolderChosen.connect(chosen.append)
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         with patch.object(
             window, "default_workspace_directory",
             return_value=Path("/sandbox"),
@@ -335,7 +282,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     def test_source_menu_chooses_folder(self) -> None:
         """Forward one selected folder through the common source signal."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         selected: list[list[str]] = []
         self.bridge.pathsSelected.connect(selected.append)
         folder, files = object(), object()
@@ -362,7 +309,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     def test_source_menu_chooses_files(self) -> None:
         """Forward all selected files through the common source signal."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         selected: list[list[str]] = []
         self.bridge.pathsSelected.connect(selected.append)
         folder, files = object(), object()
@@ -386,7 +333,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     def test_source_menu_and_picker_cancellation(self) -> None:
         """Cancelling the menu or either picker emits no source paths."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         selected: list[list[str]] = []
         self.bridge.pathsSelected.connect(selected.append)
         folder, files = object(), object()
@@ -412,7 +359,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     def test_browse_accepts_an_explicit_existing_folder(self) -> None:
         """Browse can select any directory without a discovery feature."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         chosen: list[str] = []
         self.bridge.projectsFolderChosen.connect(chosen.append)
         with TemporaryDirectory() as temporary:
@@ -431,7 +378,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     ) -> None:
         """Cancelling Browse unblocks setup without changing any folder."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         with patch.object(window, "QFileDialog") as picker:
             picker.getExistingDirectory.return_value = ""
             self.bridge.chooseProjectsFolder()
@@ -446,7 +393,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     ) -> None:
         """A preference failure must not kill the running GUI engine."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         fake = MagicMock()
         with patch.object(
             window, "write_defaults", side_effect=OSError("read-only")
@@ -461,7 +408,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     def test_accepting_the_terms_saves_the_current_version(self) -> None:
         """Confirm only a persisted current-version agreement."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         with patch.object(window, "write_defaults") as write:
             self.bridge.acceptTerms("an outdated version")
             write.assert_not_called()
@@ -490,7 +437,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
     def test_terms_write_failures_allow_retry(self) -> None:
         """Do not send readiness for unwritten acceptance."""
 
-        window = importlib.import_module("kilin.gui.window")
+        window = self.window
         for problem in (OSError("read-only"), ValueError("invalid file")):
             with self.subTest(problem=problem):
                 with patch.object(

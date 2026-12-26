@@ -19,15 +19,15 @@ from unittest.mock import MagicMock, patch
 
 from kilin._model_completion import GenerationCancelled
 from kilin.gui import engine
+from kilin.project import default_project_profile
+from kilin.repository_reason_codes import SELECTION_REASON_CODES
 
 
 class TestGUIProtocolEvents(unittest.TestCase):
     """Check the payloads of lightweight real events."""
 
-    def test_settings_include_canonical_selection_reason_codes(self) -> None:
-        """Pass the packaged code vocabulary through the settings event."""
-
-        from kilin.repository_reason_codes import SELECTION_REASON_CODES
+    def test_settings_without_a_project_are_those_of_the_core(self) -> None:
+        """How to answer, and the codes of files that are left out."""
 
         events: list[dict[str, object]] = []
         worker = engine.ChatEngine.__new__(engine.ChatEngine)
@@ -43,16 +43,13 @@ class TestGUIProtocolEvents(unittest.TestCase):
             worker.settings("code", "")
 
         worker._report_error.assert_not_called()
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["event"], "settings")
-        self.assertEqual(
-            events[0]["selection_reason_codes"],
-            dict(SELECTION_REASON_CODES),
-        )
-        self.assertEqual(
-            json.loads(json.dumps(events[0]))["selection_reason_codes"],
-            dict(SELECTION_REASON_CODES),
-        )
+        (event,) = json.loads(json.dumps(events))
+        self.assertEqual(event["event"], "settings")
+        self.assertEqual(event["selection_reason_codes"],
+                         dict(SELECTION_REASON_CODES))
+        core = default_project_profile("code")
+        for name in ("thinking", "temperature", "max_new_tokens"):
+            self.assertEqual(event["profile"][name], getattr(core, name))
 
     def test_settings_without_a_usable_project_type(self) -> None:
         """Say why no project can be created, and offer the other types."""

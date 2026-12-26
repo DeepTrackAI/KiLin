@@ -10,9 +10,10 @@ The tests need PySide6, but no Qt application: the window is a stand-in.
 
 from __future__ import annotations
 
-import importlib
 import unittest
 from unittest.mock import MagicMock, call
+
+from tests.kilin.gui._window_support import window_module
 
 
 class TestWindowShutdown(unittest.TestCase):
@@ -20,12 +21,7 @@ class TestWindowShutdown(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        try:
-            cls.window = importlib.import_module("kilin.gui.window")
-        except ModuleNotFoundError as error:
-            if error.name and error.name.startswith("PySide6"):
-                raise unittest.SkipTest("PySide6 is not installed") from error
-            raise
+        cls.window = window_module()
 
     def _window(self, state):
         fake = MagicMock()

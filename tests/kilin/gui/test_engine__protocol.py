@@ -15,7 +15,7 @@ import io
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from kilin.gui import engine
 
@@ -236,17 +236,18 @@ class TestGUIProtocolCommands(unittest.TestCase):
         )
 
     def test_answer_settings_are_saved_on_their_own(self) -> None:
-        """Forward Thinking from the menu without asking a question."""
+        """Without a question, and with the number and project of a request."""
 
+        action = "save_answer_settings"
         worker, _ = self._run([
-            json.dumps({
-                "action": "save_answer_settings",
-                "settings": {"thinking": False},
-            }),
+            json.dumps({"action": action, "settings": {"thinking": False}}),
+            json.dumps({"action": action, "settings": {"thinking": True},
+                        "request_id": 17, "project": "/saved/project"}),
         ])
-        worker.save_answer_settings.assert_called_once_with(
-            {"thinking": False}, None, None
-        )
+        self.assertEqual(worker.save_answer_settings.call_args_list, [
+            call({"thinking": False}, None, None),
+            call({"thinking": True}, 17, "/saved/project"),
+        ])
         worker.ask.assert_not_called()
 
     def test_resume_forwards_the_requested_conversation(self) -> None:
@@ -421,19 +422,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
             [{"event": "error", "message": "Unreadable command."}],
         )
         worker.create_conversation.assert_called_once_with()
-
-    def test_correlated_answer_settings_command(self) -> None:
-        """Forward a save ID and project without losing their identity."""
-
-        worker, _ = self._run([json.dumps({
-            "action": "save_answer_settings",
-            "settings": {"thinking": True},
-            "request_id": 17,
-            "project": "/saved/project",
-        })])
-        worker.save_answer_settings.assert_called_once_with(
-            {"thinking": True}, 17, "/saved/project"
-        )
 
     def test_eof_closes_engine_once(self) -> None:
         """Release an idle coordinator when the command stream ends."""

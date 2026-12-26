@@ -853,7 +853,7 @@ Inspect the owning validator and every profile/GUI consumer together. Test
 [project defaults and profiles](../tests/kilin/test_project__profile.py),
 [project-type contracts](../tests/kilin/test__project_type_contract.py),
 [tool overrides](../tests/kilin/test_tool_settings.py) and
-[GUI generation settings](../tests/kilin/gui/test_engine__generation_settings.py).
+[GUI answer settings](../tests/kilin/gui/test_engine__workflow.py).
 The [packaged-default documentation check](../tests/setup/test__documentation_assets.py)
 covers literal values, not all precedence behavior. New resources also need
 [installed-wheel verification](development.md#packaging-and-source-exports).

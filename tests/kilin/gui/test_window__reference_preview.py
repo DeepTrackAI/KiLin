@@ -12,25 +12,20 @@ created and no model is loaded.
 from __future__ import annotations
 
 from dataclasses import asdict
-import importlib
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
 from kilin.rag import Evidence
+from tests.kilin.gui._window_support import window_module
 
 
 class TestDesktopReferenceBridge(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        try:
-            cls.window = importlib.import_module("kilin.gui.window")
-        except ModuleNotFoundError as error:
-            if error.name and error.name.startswith("PySide6"):
-                raise unittest.SkipTest("PySide6 is not installed") from error
-            raise
+        cls.window = window_module()
 
     def setUp(self):
         self.bridge = self.window.ChatBridge()
