@@ -1,12 +1,13 @@
 """Recognize in English what a request does with the documents it names.
 
-A request can name a document without asking for what is in it: "all papers
-except A" leaves it out, and "Which function writes report.pdf?" is about a
-file that need not be there.
+A request can name a document without asking for what is in it: "Which papers
+cite A?" is answered by the others, "all papers except A" leaves it out, and
+"Which function writes report.pdf?" is about a file that need not be there.
 
 Key Features
 ------------
 - Documents that a request leaves out.
+- Documents that others cite or use, or that are still to be written.
 - Files that a request asks to read, and files that it only talks about.
 
 Module Structure
@@ -30,8 +31,8 @@ import re
 from typing import Final
 
 __all__ = [
-    "HANDLES_FILES", "LEFT_OUT", "QUOTED", "READS", "SENTENCE", "TEXT_FOLLOWS",
-    "THE_DOCUMENT",
+    "ASKS", "HANDLES_FILES", "LEFT_OUT", "NEW", "QUOTED", "READS", "SENTENCE",
+    "TEXT_FOLLOWS", "THE_DOCUMENT", "USED_BY",
 ]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
@@ -45,6 +46,11 @@ _DOCUMENT: Final[str] = (
     r"(?:application|article|candidate|chapter|document|draft|file|manuscript"
     r"|module|notebook|paper|proposal|report|review|script|source|study|test"
     r"|thesis|tutorial)"
+)
+_DOCUMENTS: Final[str] = (
+    r"(?:(?:application|article|candidate|chapter|document|draft|file"
+    r"|manuscript|module|notebook|paper|proposal|report|review|script|source"
+    r"|test|tutorial)s|studies|theses)"
 )
 # What can stand in front of a name: "the paper by", "our draft", a quote.
 _THE: Final[str] = (
@@ -62,6 +68,36 @@ LEFT_OUT: Final[re.Pattern[str]] = re.compile(
     r"|mentioning|reading|using))?)|(?:\b(?:never|not)|n't)(?:\s+(?:cite"
     rf"|consider|discuss|include|mention|quote|read|refer\s+to|use))?)"
     rf"\s+{_THESE}", _I)
+
+# A question, or a request to look for something.
+ASKS: Final[re.Pattern[str]] = re.compile(
+    r"^\W*(?:(?:and|but|now|ok|okay|please|so|thanks|then)\W+)*(?:are|can"
+    r"|check|collect|could|count|did|do|does|find|give|has|have|how|identify"
+    r"|in\s+(?:what|which)|is|list|look|name|search|see|should|show|tell|was"
+    r"|were|what|when|where|which|who|why)\b|\?\s*$", _I)
+# In such a question, those who cite or use a document: "Which papers cite
+# A?", "Where is A used?". "Can you discuss A?" asks for A itself.
+USED_BY: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?:\b(?!(?:above|also|and|just|let'?s|me|now|or|please|the|then|to"
+    r"|us|you|\w+ly)\b)[\w'-]+|(?<=\0))\s+(?:call|change|cited?|delete"
+    r"|depend\s+on|discuss(?:ed)?|import|mention(?:ed)?|move|need|quoted?"
+    r"|refer(?:red)?\s+to|remove|rename|replace|run|(?:said|say)\s+about|use)"
+    r"|\b(?:calls|cites|depends\s+on|discusses|imports|mentions|needs|quotes"
+    r"|refers\s+to|runs|says\s+about|uses|mentions?\s+of"
+    r"|(?:citation|mention|reference)s?\s+to"
+    rf"|{_DOCUMENTS}\s+(?:calling|citing|discussing|importing|mentioning"
+    rf"|quoting|referring\s+to|using)))\s+{_THESE}"
+    rf"|(?:\b(?:are|is|was|were)\s+{_THESE}"
+    rf"|\b(?:has|have)\s+{_THESE}\s+(?:\w+\s+)?been"
+    r"|(?<!\bfrom )(?<!\bin )(?<!\bof )\0\s+(?:are|gets?|is|was|were"
+    r"|(?:has|have)\s+(?:\w+\s+)?been))\s+(?:(?:also|already|even|ever|not"
+    r"|often|still|\w+ly)\s+)*(?:called|cited|covered|discussed|imported"
+    r"|loaded|mentioned|needed|quoted|read|referred\s+to|run|tested|used)\b",
+    _I)
+# One that is still to be written: "Write a README.md".
+NEW: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:add|compose|create|draft|generate|make|need|prepare|write)\s+"
+    r"(?:me\s+)?(?:an?|another)\s+(?:[\w-]+\s+)?\0", _I)
 
 # A request to read a file: "Summarize A", "What does A say?", "the abstract
 # of A".

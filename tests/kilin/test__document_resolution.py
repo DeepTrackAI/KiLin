@@ -839,6 +839,53 @@ class TestUseOfDocuments(_SystemTestCase):
             "Summarize smith2020.pdf, not lee21.pdf.",
         ), "restricted", "smith2020.pdf")
 
+    def test_those_who_cite_or_use_a_document_are_searched(self):
+        questions = (
+            "Which papers cite the {} paper?", "Who cites the {} paper?",
+            "Does my draft cite the {} paper?",
+            "Is the {} paper mentioned anywhere?",
+            "How often has the {} paper been cited?",
+            "Where should I cite the {} paper?",
+            "Find papers discussing the {} paper.",
+        )
+        self.check([question.format("Lee") for question in questions],
+                   "preferred", "lee21.pdf", tool="project")
+        # A cited paper need not be there.
+        self.check([question.format("Miller") for question in questions],
+                   "project")
+        self.check(("Where is loader.py used?", "Which modules import "
+                    "loader.py?", "What happens if I change loader.py?"),
+                   "preferred", "loader.py", tool="project")
+        self.check(("Write a README.md for this project.",),
+                   "preferred", "README.md", tool="project")
+        # The other one tells whether it cites them.
+        self.check(("Does draft.docx cite the Lee paper?",),
+                   "restricted", "draft.docx", "lee21.pdf")
+        self.check(("Does draft.docx cite the Miller paper?",),
+                   "restricted", "draft.docx")
+        self.check((
+            "Discuss the Lee paper.", "Can you discuss the Lee paper?",
+            "What does the Lee paper cite?",
+            "What is cited in the Lee paper?",
+            "We cite the Lee paper for this. Is it right?",
+        ), "restricted", "lee21.pdf")
+
+    def test_reference_to_an_earlier_document_beside_a_named_one(self):
+        turns = [(EarlierTurn(
+            1, "Compare them.", _paths(*names),
+            source_resolution=_saved("restricted", *names)),)
+            for names in (("smith2020.pdf",), ("smith2020.pdf", "draft.docx"))]
+        self.check(("Does it cite lee21.pdf?",),
+                   "restricted", "smith2020.pdf", earlier=turns[0])
+        # "It" is the Lee paper.
+        self.check(("Is lee21.pdf cited anywhere? What does it show?",),
+                   "preferred", "lee21.pdf", tool="project",
+                   earlier=turns[0])
+        self.check(("Do both papers cite lee21.pdf?", "Do both papers agree?"),
+                   "restricted", "smith2020.pdf", "draft.docx",
+                   earlier=turns[1])
+
+
 # KiLinSystemTests 200, chat 1: a comparison, then a report on one study.
 _T200_1 = EarlierTurn(
     1, "Compare the methods and reported results in study_a.txt and "

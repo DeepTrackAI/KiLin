@@ -469,11 +469,12 @@ def _mentions(
         mentions.append(_Mention(*match.span()))
     mentions.sort(key=lambda item: item[:2])
     # An unknown file counts only if the request asks to read it: "Which
-    # function writes report.pdf?" does not.
+    # function writes report.pdf?" does not. An unknown paper that others
+    # cite need not be there either.
     return text, [
         item for item, use in zip(mentions, _uses(text, mentions), strict=True)
         if use != "left out" and (
-            item.paths or use == "read" or item.described)
+            item.paths or use == "read" or item.described and not use)
     ]
 
 
@@ -514,8 +515,9 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
     -------
     list[str]
         For each document, ``read`` if the request asks for what is in it,
-        ``left out`` as in "all papers except A", or empty if its words do not
-        tell.
+        ``used`` if it asks for those who cite or use it ("Which papers cite
+        A?"), ``left out`` as in "all papers except A", or empty if its words
+        do not tell.
 
     """
     sign = _USE.THE_DOCUMENT
@@ -535,9 +537,12 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
                 uses[number] = uses[number] or "read"
         if not only_named:
             told += range(len(uses), len(uses) + len(found))
+        # A later one of these counts more.
         for use, pattern, applies in (
             ("read", _USE.READS,
              not tells and not only_named and len(uses) < asked),
+            ("used", _USE.USED_BY, _USE.ASKS.search(sentence)),
+            ("used", _USE.NEW, True),
             ("left out", _USE.LEFT_OUT, True),
         ):
             for match in pattern.finditer(sentence) if applies else ():
@@ -748,6 +753,10 @@ def resolve_documents(
         return DocumentResolution(
             "project", reason="project-wide request", mentions=spellings,
         )
+    named, cited = matches, ()
+    if matches and set(_uses(text, matches)) == {"used"}:
+        # Who cites or uses these documents is written in the others.
+        cited, paths, matches = paths, (), []
     missing_mentions = [
         text[item.start:item.end] for item in matches if not item.paths]
     if missing_mentions:
@@ -793,6 +802,27 @@ def resolve_documents(
             )
         return decision
 
+    def project(reason: str) -> DocumentResolution:
+        """Search the project, first the documents that others cite or use.
+
+        Parameters
+        ----------
+        reason: str
+            Why the whole project is searched.
+
+        Returns
+        -------
+        DocumentResolution
+            ``preferred`` with these documents, if there are any, and
+            otherwise ``project``.
+
+        """
+        first = DocumentResolution(
+            "preferred", cited, reason, mentions=spellings)
+        if cited and widen and available(first).resolved:
+            return first
+        return DocumentResolution("project", reason=reason)
+
     comparison = bool(_WORDS.COMPARISON.search(text))
     project_wide = (
         _asks_for_project(text) or bool(_WORDS.PLURAL.search(text))
@@ -836,13 +866,15 @@ def resolve_documents(
                 _TEXTS.AND_NAMED.format(reason=earlier.reason),
                 earlier.antecedents, spellings,
             ))
+    # Behind a cited document, "it" is this document.
+    before = text[:named[0].start] if cited else text
     pronoun = bool(
-        not paths and _WORDS.BACK.search(text) and not project_wide
-        and (request.earlier or authors and has_document_antecedent(text))
+        not paths and _WORDS.BACK.search(before) and not project_wide
+        and (request.earlier or authors and has_document_antecedent(before))
     )
     if (pronoun and not set_back and not back
-            and not _WORDS.DOCUMENT_REFERENT.search(text)
-            and not has_document_antecedent(text)
+            and not _WORDS.DOCUMENT_REFERENT.search(before)
+            and not has_document_antecedent(before)
             and not _antecedent(request, known, cards, authors).resolved):
         # "Explain the calibration procedure and its limits" after turns
         # about the whole project: the pronoun refers to something in the
@@ -861,9 +893,7 @@ def resolve_documents(
         if set_back and plural_back and not result_back and (
             not earlier.resolved or len(earlier.paths) < 2
         ):
-            return DocumentResolution(
-                "project", reason="project-wide request",
-            )
+            return project("project-wide request")
         if not earlier.resolved:
             return earlier
         if set_back and plural_back and not _can_be(
@@ -909,9 +939,9 @@ def resolve_documents(
     if allow_revision and request.earlier and _WORDS.REVISION.search(text):
         return DocumentResolution("output_only", reason="answer revision")
     if project_wide:
-        return DocumentResolution("project", reason="project-wide request")
+        return project("project-wide request")
     if remainder:
-        return DocumentResolution("project", reason="project-wide comparison")
+        return project("project-wide comparison")
     if route and request.earlier:
         earlier = _antecedent(request, known, cards, authors)
         if earlier.resolved:
@@ -931,11 +961,9 @@ def resolve_documents(
             if reply == "DIFFERENT":
                 # Another document than the earlier one, but unnamed: a
                 # project search finds it. An unclear reply still asks.
-                return DocumentResolution(
-                    "project", reason="another document, found by search",
-                )
+                return project("another document, found by search")
             if reply != "ALL":
                 return DocumentResolution(
                     "unresolved", reason=_TEXTS.NO_DOCUMENT
                 )
-    return DocumentResolution("project", reason="project-wide request")
+    return project("project-wide request")

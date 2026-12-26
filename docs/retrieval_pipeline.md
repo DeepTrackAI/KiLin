@@ -192,9 +192,9 @@ prioritizes explicit operands while permitting other eligible candidates;
 a `restricted` scope admits only the authorized members. The shared
 documentary resolver distinguishes these scopes from negative decisions
 (ambiguous, unresolved or unavailable documents) and output-only operations.
-Explicit operands restrict the scope unless the request explicitly invites
-other candidates. A missing document that a request asks to read never
-authorizes a broader search.
+Explicit operands restrict the scope unless the request also needs other
+documents. A missing document that a request asks to read never authorizes a
+broader search.
 Resolution identifies paths using metadata before opening a bound view;
 current selection, policy and the operation snapshot still determine
 authorization. Semantic, lexical, card and graph ranking and subsequent
@@ -551,13 +551,22 @@ hypothetical extra.bib") is a topic, not a document to read; "Read the
 missing file notes.pdf" still names one.
 
 Named and described targets are combined, and a resolved scope is restricted
-to them. A document that the request leaves out is none of them: "Summarize all
-papers except A" searches the project, and the question tells the model to
-leave A out. A comparison retains all reliably identified sources, including
-the earlier turn's document when the question says "it", or its documents when
-it says "both papers". What else they are compared with can be anywhere in the
-project. The scope is then *preferred*: these documents come first, and the
+to them, unless the answer is in other documents. The words for this are in
+`kilin/languages/en/document_use.py`.
+
+| Request | Searched |
+| --- | --- |
+| "What does A say?", "Which papers are cited in A?" | A |
+| "Which papers cite A?", "Where is A used?", "Write a README.md" | The project, A first if it is there |
+| "Summarize all papers except A", "Do not cite A" | The project; the question tells the model to leave A out |
+
+"A first" is the scope *preferred*: the named documents come first, and the
 others are searched too.
+
+A comparison retains all reliably identified sources, including the
+earlier turn's document when the question says "it", or its documents when it
+says "both papers". What else they are compared with can be anywhere in the
+project.
 
 | Comparison | Searched |
 | --- | --- |
@@ -570,8 +579,8 @@ others are searched too.
 So **a comparison is refused only if it refers to a document that is neither
 named nor known from an earlier turn.** A tool that reads documents takes the
 named ones alone, unless the question names the rest of the project ("all other
-papers"). No scope resolution guarantees that every requested source fits the
-evidence budget.
+papers"). For "Which papers cite A?" it takes the project. No scope resolution
+guarantees that every requested source fits the evidence budget.
 
 ## Four-channel source-first retrieval and evidence budgets
 
