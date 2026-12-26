@@ -63,7 +63,7 @@ let workspacePaths = new Set();
 let skippedSourceFormats = new Set();
 let sourceReadFailures = [];
 // Local-resource status and diagnostics from the accepted index generation.
-let pdfOcrStatus = { available: false, selected_pdf_count: 0, diagnostics: [] };
+let pdfOcrStatus = { available: false, selected_pdf_count: 0, page_diagnostics: [] };
 // The user's last show/hide choice for the side panels; null before any.
 let sidePanelChoice = null;
 // The Settings tab shown when Settings open; kept while KíLín runs.
@@ -3449,7 +3449,7 @@ function showPdfOcrFields() {
     force: "Recognize every PDF page. This can be slower and less accurate than native text extraction.",
   }[mode] || "";
   const indexedOcr = ready && profile.ocr_mode !== "off";
-  const diagnostics = indexedOcr ? (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []) : [];
+  const diagnostics = indexedOcr ? pdfOcrStatus.page_diagnostics : [];
   const environment = indexedOcr ? (pdfOcrStatus.environment_diagnostics || []) : [];
   const missing = indexedOcr ? (pdfOcrStatus.missing_cache_count || 0) : 0;
   const attention = diagnostics.filter((page) => page.severity !== "info").length;
@@ -3975,7 +3975,7 @@ function renderWorkspace(paths) {
     unavailable.textContent = failures.length
       ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Refresh sources after correcting the files.` : "";
   }
-  const diagnostics = (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []).filter((page) => page.severity !== "info");
+  const diagnostics = pdfOcrStatus.page_diagnostics.filter((page) => page.severity !== "info");
   const environment = pdfOcrStatus.environment_diagnostics || [];
   const missing = pdfOcrStatus.missing_cache_count || 0;
   const counts = new Map();
@@ -4924,8 +4924,6 @@ function setBusy(value, message = "") {
     byId("send").classList.remove("waiting");
     answeringConversationId = "";
   }
-  // A project can be prepared only once KíLín setup is done.
-  byId("open").disabled = value || !bridge || !kilinReady;
   const answering = value && ready && activity.classList.contains("answer-progress");
   byId("question-form").classList.toggle("composer-disabled", value && !answering);
   byId("question-form").setAttribute("aria-busy", String(value));
@@ -6483,7 +6481,6 @@ function openEmptyChat(draft) {
   if (busy) return;
   if (!conversation.querySelector(".turn")) {
     globalThis.kilinOverviewPage?.hide();
-    if (draft) setQuestionDraft(draft);
     byId("question").focus();
     return;
   }
@@ -8818,11 +8815,6 @@ function onEvent(raw) {
     leaveProjectView();
     // Stop preserves any committed or nonempty project directory.
     const preservedProjects = data.preserved_projects || [];
-    byId("connection").textContent = preservedProjects.length
-      ? "Stopped · project files preserved"
-      : data.removed_projects?.length
-        ? "Stopped · empty preparation folder removed"
-        : "Stopped · reopen your project";
     if (preservedProjects.length) {
       const locations = preservedProjects.join(", ");
       error.textContent = `Project files were kept at: ${locations}. `
@@ -8857,7 +8849,6 @@ function onEvent(raw) {
     byId("cancel-model-download").classList.add("hidden");
     ready = false;
     setBusy(false);
-    byId("connection").textContent = "Ready";
     bridge.requestSettings(byId("type-id").value, "");
     bridge.requestReadiness();
     if (reopenProject) {
