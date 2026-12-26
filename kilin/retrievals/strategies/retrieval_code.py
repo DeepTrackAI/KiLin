@@ -527,7 +527,9 @@ def _contains_whole_words(query_words: str, name_words: str) -> bool:
 
     """
 
-    if not name_words:
+    # Most names of a project are not in a question. Looking for the plain
+    # text first avoids a new pattern for each of them.
+    if not name_words or name_words not in query_words:
         return False
     return (
         re.search(

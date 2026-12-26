@@ -2036,7 +2036,11 @@ def _contains_identifier(text: str, value: str) -> bool:
 
     """
 
-    return re.search(_identifier_pattern(value), text) is not None
+    # Most names of a project are not in a question. Looking for the plain
+    # text first avoids a new pattern for each of them.
+    return value in text and (
+        re.search(_identifier_pattern(value), text) is not None
+    )
 
 
 def _identifier_pattern(value: str) -> str:
