@@ -23,7 +23,7 @@ from unittest.mock import patch
 from tests.kilin._project_type_support import _type_data
 from tests.kilin._plugin_support import _SOURCE
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[3]
 class TestUserPlugins(unittest.TestCase):
     """Use a fresh registry for each integration scenario."""
 

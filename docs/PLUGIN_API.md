@@ -799,7 +799,7 @@ failed and recursive initialization, identifier validation, and descriptor
 execution using the public interface. The
 [registration tests](../tests/kilin/tools/test__registration.py) additionally
 check bundled descriptors, optional resources, discovery and relocation.
-The [management tests](../tests/kilin/test__plugin_management.py) exercise
+The [management tests](../tests/kilin/plugins/test__management.py) exercise
 trusted staging, pending operations, multiple processes, lazy resources,
 crash recovery and declarative type installation.
 

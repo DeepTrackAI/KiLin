@@ -25,7 +25,7 @@ from uuid import uuid4
 from tests.kilin._plugin_support import _SOURCE
 from tests.kilin._project_type_support import _type_data
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[3]
 _HEADER = '''import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv.pop(1))
