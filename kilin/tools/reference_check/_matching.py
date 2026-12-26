@@ -64,6 +64,11 @@ Module Structure
 
     Match entries to files, with a status and a reason.
 
+- ``MATCH_FOUND``, ``MATCH_PROBABLE``, ``MATCH_MISSING`` and
+  ``MATCH_UNREADABLE``
+
+    The statuses.
+
 - ``settle_duplicates``
 
     Keep one found reference per file.
@@ -278,8 +283,7 @@ def paper_identity(
     passages: Sequence[Chunk]
         The file's passages, in order.
     file: pathlib.Path | bytes | None
-        The file on disk, for its PDF metadata; None when unknown or not a
-        PDF.
+        The PDF or its content, for its metadata; None for other files.
     rules: MatchRules
         The caller's thresholds.
 
@@ -374,7 +378,8 @@ def match_reference(
         The best candidate: a ``found`` match before a ``probable`` one,
         then the higher score; the others that match are listed as
         alternatives. ``unreadable`` when the entry has fewer than
-        ``rules.entry_words_min`` distinctive words and no DOI matches.
+        ``rules.entry_words_min`` distinctive words and matches neither by
+        DOI nor by journal citation.
 
     """
 
@@ -573,7 +578,7 @@ def _metadata(file: Path | bytes | None) -> tuple[str, str]:
     Parameters
     ----------
     file: pathlib.Path | bytes | None
-        The file on disk.
+        The PDF or its content.
 
     Returns
     -------

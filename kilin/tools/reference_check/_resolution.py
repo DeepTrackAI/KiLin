@@ -37,9 +37,14 @@ Module Structure
 
     Approval for one specific set of numbered reference entries.
 
-- ``offline_link`` and ``resolve_links``
+- ``offline_link`` and ``linkable_entry``
 
-    Build a local link, or resolve approved entries against services.
+    Build a link without a request, and tell whether an entry that is too
+    short for a title search still has a DOI or journal coordinates.
+
+- ``resolve_links``
+
+    Look approved entries up in Crossref and OpenAlex.
 
 Examples
 --------

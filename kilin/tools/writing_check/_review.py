@@ -49,7 +49,7 @@ Module Structure
 
     A change cut to the words it changes.
 
-- ``locate``, ``rejection`` and ``meaning_change``
+- ``locate``, ``rejection``, ``CONTEXT_QUOTED`` and ``meaning_change``
 
     The paragraph's own words for a quote, why a suggested change cannot
     be kept, and the changes of meaning no suggestion may make.
@@ -405,9 +405,9 @@ def neighbours(document: Document, index: int) -> tuple[str, str]:
     -------
     tuple[str, str]
         The last sentence of the paragraph before and the first sentence
-        of the paragraph after, ``""`` where there is none. Long context
-        sentences are explicitly abbreviated; the checked paragraph is
-        never shortened.
+        of the paragraph after, ``""`` where there is none. A sentence of
+        more than ``_NEIGHBOUR_MAX_CHARACTERS`` characters is cut and marked
+        as abbreviated.
 
     """
 
@@ -685,11 +685,12 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
     Returns
     -------
     str
-        ``""`` when the conservative screen detects no high-risk change,
-        not proof of semantic equivalence. Otherwise the first issue:
-        numbers, citations (placeholders, or the works author-year
-        citations cite), moved negations, changed subject identifiers,
-        claim-sensitive terms, hedges, acronyms or preferred terminology.
+        ``""`` when none of the rules finds a change; the meaning can still
+        differ. Otherwise the first change found: of citations
+        (placeholders, or the works that author-year citations cite),
+        numbers, negations, claim terms or hedges, of their order, of the
+        subjects next to them ("strain A1"), or of an acronym or a
+        preferred term.
 
     """
 

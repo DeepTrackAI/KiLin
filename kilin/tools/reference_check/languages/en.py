@@ -56,7 +56,8 @@ __all__ = [
 
 # What a message asks for.
 
-# A request for bibliographic links must not run the expensive claim audit.
+# A message that wants links to the missing works, and no check of claims:
+# "find links for the missing references", "look up the DOIs".
 LINK_REQUEST: Final[re.Pattern[str]] = re.compile(
     r"\b(?:links?|urls?|dois?|online|web)\b",
     flags=re.I,
@@ -108,13 +109,13 @@ ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
     r"suggested|done|introduced)\b",
     flags=re.I,
 )
-# Anaphoric claims need the antecedent to retrieve relevant passages.
+# Words that point back to an earlier sentence: "This method was used ...".
 ANAPHORA: Final[re.Pattern[str]] = re.compile(
     r"\b(?:this|these|those|such|its|their|it|they)\b",
     flags=re.I,
 )
-# Source-attribution sentences must be matched to the actual study, not
-# to a passage containing the otherwise uninformative word "published".
+# A sentence that only says where the study of the sentence before was
+# published: "The results of this study were published [22]".
 PUBLICATION_ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
     r"^(?:the\s+)?(?:"
     r"(?:results|findings)\s+of\s+(?:this|the)\s+"
@@ -138,7 +139,7 @@ COVER_BOX: Final[re.Pattern[str]] = re.compile(
     flags=re.I | re.S,
 )
 
-# Words that do not tell whether an entry and a paper belong together.
+# Words of an entry that belong to many entries.
 IGNORED_IN_ENTRIES: Final[frozenset[str]] = frozenset(
     {"journal", "volume", "press", "article", "research", "issue",
      "pages", "et al", "https", "doi", "the", "with", "from"}

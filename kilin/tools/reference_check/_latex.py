@@ -85,7 +85,6 @@ __all__ = [
 
 _SHARED: Final = MESSAGES.incomplete_answers
 
-# Shared with other LaTeX readers (``_shared.latex_text``).
 _BIBITEM: Final[re.Pattern[str]] = re.compile(
     r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}"
 )
@@ -183,26 +182,27 @@ def latex_references(
     passages: Sequence[Chunk]
         The paper's indexed passages.
     file: pathlib.Path | bytes | None
-        The citing ``.tex`` file, already authorized by the tool; None
-        when the complete source text is unavailable.
+        The whole ``.tex`` file or its content; None when only the passages
+        are available.
     paper: pathlib.Path | None, optional
-        Relative source path for the citing paper. When omitted, use the
-        path of the first passage. Defaults to ``None``.
+        The paper's path in the project. Defaults to that of the first
+        passage.
     bibliography_files: Mapping[pathlib.Path, Path | bytes] | None, optional
-        Explicitly selected and validated bibliography paths, mapped from
-        source-relative names to authorized workspace files. No other
-        bibliography file is opened. Defaults to ``None`` (no companions).
-
+        The ``.bbl`` and ``.bib`` files that may be read, by their path in
+        the project. No other one is opened. Defaults to ``None``.
     selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
-        Full selected names for diagnostics only. When supplied, consume
-        only accepted linked companions in bibliography_files, including
-        manually linked databases. Defaults to None (literal resolution).
+        The paths of all bibliography files of the project, to say that one
+        named by the paper is there but not linked to it, or that its name
+        is not unique. Files in ``bibliography_files`` are then read also
+        when the paper does not name them, because the user linked them.
+        Defaults to ``None``: only files that the paper names are read.
 
     Returns
     -------
     LatexReferences
-        Entries, readable body, and notes. Missing or ambiguous selected
-        bibliography files cannot silently resolve to unrelated files.
+        Entries, readable body, and notes. A bibliography file that is
+        missing or not unique is named in the notes; no other file takes
+        its place.
 
     """
 
@@ -274,7 +274,7 @@ def _read(file: Path | bytes) -> str:
     Parameters
     ----------
     file: pathlib.Path | bytes
-        The file or verified original bytes.
+        The file or its content.
 
     Returns
     -------
@@ -365,15 +365,17 @@ def _bib_database(
     paper: pathlib.Path
         Source-relative path of the citing paper.
     available: Mapping[pathlib.Path, pathlib.Path | bytes]
-        Selected bibliography files with validated workspace paths or bytes.
+        The bibliography files that may be read.
     selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
-        Diagnostic-only names and opt-in to accepted manual links.
+        The paths of all bibliography files of the project, as in
+        ``latex_references``. Defaults to ``None``.
 
     Returns
     -------
     tuple[dict[str, dict[str, str]], str, tuple[str, ...]]
-        Entries, selected bibliography names, and unavailable/ambiguous
-        declarations. Earlier selected entries win on duplicate keys.
+        The entries by key, the names of the files read, and those that are
+        missing or not unique. When two files have the same key, the first
+        file counts.
 
     """
 

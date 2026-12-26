@@ -21,7 +21,6 @@ list) and maps each to reference numbers. These styles are supported:
    ten are rejected.
 3. **Written out** in any style: ``Ref. 50``, ``refs. 12,13``, ``refs 8,19``.
    These need no confirmation.
-
 4. **Author-year** (``(Smith et al., 2020; Lee 2019a)``, ``Smith and Lee
    (2020)``), for a list that prints no numbers: each cited work is
    resolved to the entry with its first author and year
@@ -66,9 +65,10 @@ Module Structure
 
     The caller's thresholds and vocabulary.
 
-- ``Superscripts`` and ``superscript_runs``
+- ``Superscripts``, ``LINE_START`` and ``superscript_runs``
 
-    The digits a PDF prints as superscripts, with the text before them.
+    The digits a PDF prints as superscripts, with the text before them or,
+    at the start of a line, the text after them.
 
 - ``cited_numbers``
 
@@ -77,6 +77,11 @@ Module Structure
 - ``Citation``, ``CitationScan`` and ``find_citations``
 
     Find every citation in a paper's body.
+
+- ``STYLE_BRACKETS``, ``STYLE_PARENTHESES``, ``STYLE_SUPERSCRIPT``,
+  ``STYLE_WRITTEN``, ``STYLE_AUTHOR_YEAR`` and ``STYLE_NONE``
+
+    How a paper cites.
 
 Examples
 --------

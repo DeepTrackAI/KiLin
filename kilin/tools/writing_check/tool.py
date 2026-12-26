@@ -205,11 +205,11 @@ class WritingCheckSettings:
         With ``when_large``, plans with more model calls than this ask
         first (0-1000).
     max_model_calls: int
-        Absolute cap on logical model requests, including the brief,
-        even without a confirmation callback (1-500).
+        Most model calls of one check, with the one that describes the
+        document (1-500), also when the user agreed to a larger plan.
     max_prompt_characters: int
-        Combined system and user prompt limit for each model request
-        (2000-100000); oversized prompts are skipped, never truncated.
+        Most characters of a prompt with its instructions (2000-100000). A
+        longer one is not sent, and never shortened.
     quick_paragraphs: int
         Paragraphs checked for grammar by the quick version (1-1000).
     chat_findings: int
@@ -883,7 +883,7 @@ def _rewrite(
             context.done("No document chosen", evidence_count=0)
             return ToolResult(chosen, (), summary)
         path = chosen[0]
-    # Named and historical paths are reauthorized by the current view.
+    # A file of an earlier turn may no longer be selected.
     view, _, _ = discover_documents(context, SourcePolicy(purpose="lookup"))
     if path.as_posix() not in {p.as_posix() for p in view.targets}:
         negative = DocumentResolution("unavailable", (path,),
@@ -980,23 +980,23 @@ def _rewrite(
 def _paragraph_evidence(
     document: Document, paragraph: Paragraph, citation: int,
 ) -> dict[str, object]:
-    """Return the writing tool's exact raw-document paragraph evidence.
+    """Return a paragraph as evidence of the answer.
 
     Parameters
     ----------
     document: Document
-        Parsed document with the original physical file path.
+        The document.
     paragraph: Paragraph
-        Original paragraph and its continuous source coordinates.
+        The paragraph.
     citation: int
-        One-based answer citation number.
+        Its citation number in the answer, from one.
 
     Returns
     -------
     dict[str, object]
-        Evidence labelled as raw or extracted text, with its own heading
-        when the parser recognized one. Use recorded physical PDF page
-        metadata and local lines when available, never inferred pages.
+        The paragraph as written, with its lines and the heading above it,
+        marked as text of the file or as extracted text. A paragraph of a
+        PDF has its page and the lines on this page instead.
 
     """
 
@@ -1028,22 +1028,23 @@ def _paragraph_evidence(
 def _choose_physical(
     request: ToolRequest, context: ToolContext,
 ) -> tuple[Path, str] | str:
-    """Choose one current physical file, never a related-file group.
+    """Choose the file to check, without the files linked to it.
 
     Parameters
     ----------
     request: ToolRequest
-        Original writing request or eligible rewrite follow-up.
+        The question, with the earlier turns it points back to.
     context: ToolContext
-        Host owning the accepted physical selection.
+        KíLín's services.
 
     Returns
     -------
     tuple[pathlib.Path, str] | str
-        Exact selected path and why it was chosen, or a clarification when
-        no operand can be selected.
+        The file and why it was chosen, or the answer when none was. Every
+        selected file can be named, also a supplement or an old version.
 
     """
+
     policy = SourcePolicy(purpose="lookup")
     decision = resolve_tool_documents(request, context, policy)
     if decision.status == "restricted" and len(decision.paths) == 1:
@@ -1062,21 +1063,23 @@ def _choose_physical(
 
 
 def _document_context(path: Path, context: ToolContext) -> ToolSourceServices:
-    """Bind card context for an independent file, otherwise physical lookup.
+    """Return the services that give the source card of a file.
 
     Parameters
     ----------
     path: pathlib.Path
-        Current exact physical source operand.
+        The file.
     context: ToolContext
-        Host owning the captured source generation.
+        KíLín's services.
 
     Returns
     -------
     ToolSourceServices
-        Restricted documentary or physical services for the one file.
+        Services for this file as a document of its own; when it is none,
+        such as a supplement, services for the file alone.
 
     """
+
     policy = SourcePolicy()
     view, _, _ = discover_documents(context, policy)
     if path.as_posix() not in {p.as_posix() for p in view.targets}:
@@ -1089,23 +1092,24 @@ def _document_context(path: Path, context: ToolContext) -> ToolSourceServices:
 def _raw_source(
     path: Path, context: ToolContext, documents: ToolSourceServices,
 ) -> ToolSourceServices | None:
-    """Bind a verified raw-file view of one authorized physical operand.
+    """Return the services that give the content of a file.
 
     Parameters
     ----------
     path: pathlib.Path
-        Exact source-relative path, including a historical follow-up path.
+        The file; one of an earlier turn may be gone.
     context: ToolContext
-        Host for the captured operation.
+        KíLín's services.
     documents: ToolSourceServices
-        Discovery view supplying the selected physical inventory.
+        Services that know the selected files.
 
     Returns
     -------
     ToolSourceServices | None
-        Restricted raw view, or None if the file is no longer selected.
+        Services for this file, or None when it is no longer selected.
 
     """
+
     if path.as_posix() not in {
         item.as_posix()
         for item in documents.view.operation.inventory.selected
@@ -1120,21 +1124,23 @@ def _raw_source(
 def _source_card(
     path: Path, documents: ToolSourceServices,
 ) -> Mapping[str, str] | None:
-    """Read context only for an independent indexed document candidate.
+    """Return the source card of the checked document.
 
     Parameters
     ----------
     path: pathlib.Path
-        Physical document being checked.
+        The document.
     documents: ToolSourceServices
-        Bound independent document view.
+        Services for its card (``_document_context``).
 
     Returns
     -------
     Mapping[str, str] | None
-        Available document card, without borrowing another file's card.
+        The fields of the card; None without one, and for a file that is no
+        document of its own.
 
     """
+
     if path.as_posix() not in {
         p.as_posix() for p in documents.view.candidates
     }:
@@ -1145,22 +1151,24 @@ def _source_card(
 def _source_text(
     path: Path, services: ToolSourceServices | None,
 ) -> tuple[str | None, Path, SourceFile | None]:
-    """Extract text from verified bytes, not a reopened workspace path.
+    """Return the text of a file, and how it is divided into paragraphs.
 
     Parameters
     ----------
     path: pathlib.Path
-        Original physical source identity.
+        The file.
     services: ToolSourceServices | None
-        Raw view restricted to that file, or None if not selected.
+        Services that give its content, or None when it is not selected.
 
     Returns
     -------
     tuple[str | None, pathlib.Path, SourceFile | None]
-        Extracted text, or None when unavailable; parser suffix; and the
-        verified cached PDF representation when provided by the host.
+        The text, or None when it cannot be read; a path whose suffix tells
+        how to read it (``read_document``); and for a PDF, its text as it was
+        indexed, with its pages, when KíLín has it.
 
     """
+
     if services is None:
         return None, path, None
     suffix = path.suffix.lower()
@@ -1183,8 +1191,8 @@ def _source_text(
         reader = importlib.import_module(
             f"kilin.sources.extensions.sources_{suffix[1:]}"
         )
-        # Existing binary readers take paths. Give them only a temporary
-        # copy of the already verified bytes, with the original identity.
+        # The readers of source files open a path. They get a copy of the
+        # content that was checked, because the file itself can change.
         with TemporaryDirectory() as folder:
             file = Path(folder) / path.name
             file.write_bytes(data)
@@ -1306,7 +1314,8 @@ def _why_kind(why: str) -> str:
     str
         A short name for counting: "context quoted", "words not found",
         "no change", "numbers changed", "citations changed", "negations
-        changed", "hedges changed" or "terms changed".
+        changed", "hedges changed", "claim terms changed" or "terms
+        changed".
 
     """
 

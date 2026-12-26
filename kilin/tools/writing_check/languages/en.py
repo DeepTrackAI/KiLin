@@ -224,7 +224,7 @@ NEGATION: Final[re.Pattern[str]] = re.compile(
     r"\b(?:not|no|never|none|neither|nor|cannot|without)\b|n't\b",
     re.IGNORECASE,
 )
-# Something that is still to be written.
+# What stands in the checked text in place of a citation or a reference.
 PLACEHOLDER: Final[re.Pattern[str]] = re.compile(
     r"\[cite\]|\[author\]|\[year\]|\(ref\)"
 )
@@ -236,8 +236,8 @@ HEDGE: Final[re.Pattern[str]] = re.compile(
     r"somewhat|relatively|typically|usually|often|generally)\b",
     re.IGNORECASE,
 )
-# Terms whose alteration is especially likely to change a scientific claim.
-# This is a conservative safety screen, not a proof of semantic equivalence.
+# Words that give a claim its direction or its verdict: "increased", "higher",
+# "safe", "confirmed". A suggestion may not change them either.
 CLAIM_TERMS: Final[re.Pattern[str]] = re.compile(
     r"\b(?:increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|"
     r"improv(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|"
@@ -252,8 +252,7 @@ CLAIM_TERMS: Final[re.Pattern[str]] = re.compile(
     r"reject(?:s|ed|ing)?|attribut(?:e|es|ed|ing))\b",
     re.IGNORECASE,
 )
-# Words that a suggestion can change without moving the claim to something
-# else.
+# Small words that do not tell what a claim is about.
 FUNCTION_WORDS: Final[frozenset[str]] = frozenset({
     "a", "an", "the", "and", "or", "but", "of", "for", "to", "from",
     "in", "on", "at", "by", "with", "as", "is", "are", "was", "were",

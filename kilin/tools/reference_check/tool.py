@@ -3,10 +3,10 @@
 "Check the references of the Smith paper" is about one paper (the citing
 paper) and the other files of the project (the cited works). The tool:
 
-1. Chooses the citing paper with ``choose_document``: a paper the question
-   names, the paper the earlier turns discussed, or the user's choice.
-2. Reads its reference list (``numbered_reference_entries``; for a PDF, in
-   column order) and numbers each entry as printed. A paper with several
+1. Chooses the citing paper (``kilin.tools._shared.choose_document``): a
+   paper that the question names or points back to, or the user's choice.
+2. Reads its reference list (``kilin.tools._shared.references``; for a PDF,
+   in column order) and numbers each entry as printed. A paper with several
    lists (a main and a supplementary one, ``reference_lists``) has one
    checked: the list the question names, otherwise the user's choice. The
    list ends at the next heading, a table or figure caption, or numbering
@@ -30,16 +30,21 @@ paper) and the other files of the project (the cited works). The tool:
    supported by the passages read is read again
    with more passages before deciding. The plan is shown first, and the
    user can run all claims, a few, or none.
-6. Saves the full report, with every reference, the sentences citing it
-   and their verdicts, context, and ratings to the project report, and
+6. Saves the full report to ``outputs/``, with every reference, the
+   sentences citing it and their verdicts, context, and ratings, and
    answers in the chat with the counts, the references, the problems, and
    the claims that are not fully supported, citing the quoted passages.
 
-Steps 1-4 call no language model (only choosing "that paper" may ask the
-router to confirm it): they are rules, reproducible and with a stated
-reason for every decision. Step 5 uses the answering model, whose verdicts
-can be wrong; its quotes are checked, and a reference is called
-contradicted only with a confirmed quote.
+A missing work gets a link (``_resolution``): its printed DOI or a search.
+When the question asks for links, or the settings offer it, the user is
+asked whether to look the works up online. A question for links checks no
+claims.
+
+Steps 2-4 call no language model: they are rules, reproducible and with a
+stated reason for every decision. Step 1 can ask the router model which
+paper is meant. Step 5 uses the answering model, whose verdicts can be
+wrong; its quotes are checked, and a reference is called contradicted only
+with a confirmed quote.
 
 Limits: author-year citations are read from common forms ("(Smith et al.,
 2020; Lee 2019a)", "Smith and Lee (2020)"), and only cite references they
@@ -72,13 +77,13 @@ Key Features
 Module Structure
 ----------------
 
-- ``ReferenceCheckSettings``
+- ``ReferenceCheckSettings`` and ``parse_settings``
 
     Settings of ``reference_check`` in a project type.
 
-- ``parse_settings``
+- ``source_policies``
 
-    Validate ``reference_check`` settings from a project type.
+    Declare which files the tool may read.
 
 - ``ReferenceReport``, ``check_references`` and ``report_claims``
 
@@ -258,8 +263,8 @@ _SUPERSCRIPT: Final[dict[int, str]] = str.maketrans(
 )
 # Most words of the phrase a reference is cited for.
 _CITED_FOR_WORDS: Final[int] = 15
-# Surrounding context is bounded, and never crosses an explicit paragraph
-# break or a source section. Retrieval remains two queries per claim.
+# Sentences before and after a citing sentence that the model sees, too, and
+# most words of all of them. They are from the same paragraph.
 _CONTEXT_BEFORE: Final[int] = 2
 _CONTEXT_AFTER: Final[int] = 1
 _CONTEXT_WORDS: Final[int] = 140
@@ -272,7 +277,7 @@ _UNMARKED: Final[re.Pattern[str]] = re.compile(r"\s?\[[\d,–\- ]+\]")
 _NUMBERED: Final[re.Pattern[str]] = re.compile(
     r"\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]"
 )
-# A link-search request only consults the missing bibliography entries.
+# Missing works that the quick version looks up online.
 _QUICK_LOOKUPS: Final[int] = 5
 # A word broken across lines by extraction ("eConnec- tome").
 _BROKEN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<=[a-z])- (?=[a-z])")
@@ -297,8 +302,9 @@ class ReferenceCheckSettings:
         Further passages read in a second model call when a claim comes
         out not supported or not found (0-20; 0 turns it off).
     focus_claims: bool
-        Whether to generate reference-specific retrieval hints for
-        multi-reference sentences, without replacing the original claim.
+        Whether the model first says, for a sentence citing several
+        references, what each one is cited for. This only helps to find
+        passages; the sentence itself is judged.
     max_checked_claims: int
         Most claims checked (1-1000); later ones are reported unchecked.
         Focusing and second-look calls do not consume this limit.
@@ -313,27 +319,23 @@ class ReferenceCheckSettings:
         Offer online reference resolution even without a link request.
         Never grants network permission by itself.
     max_online: int
-        Most missing entries offered for resolution in one operation
-        (1-1000).
-
+        Most missing entries offered for one online lookup (1-1000).
     target_roles: tuple[str, ...]
-        Eligible roles of the citing document.
-        Empty means unrestricted roles.
+        Roles that the citing paper may have; empty permits all.
     candidate_roles: tuple[str, ...]
-        Eligible roles of independent publications.
-        Empty means unrestricted roles.
+        Roles that a cited work may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible roles of related supporting sources.
-        Empty means unrestricted roles.
+        Roles that files linked to a cited work may have; empty permits
+        all.
     lookup_roles: tuple[str, ...]
-        Eligible roles of related lookup sources.
-        Empty means unrestricted roles.
+        Roles that the bibliography files of the citing paper may have;
+        empty permits all.
     related_evidence: tuple[str, ...]
-        Relation types permitted for scientific support.
-        Empty means no related expansion.
+        Relations of the linked files whose passages can support a claim
+        too; empty uses only the cited work.
     related_lookup: tuple[str, ...]
-        Relation types permitted for bibliography lookup.
-        Empty means no related expansion.
+        Relations by which bibliography files belong to the citing paper;
+        empty uses none.
 
     """
 
@@ -401,7 +403,8 @@ class ReferenceReport:
         Preferred offline or resolved links for missing entries and short
         entries with usable journal coordinates or a DOI.
     lookup_note: str
-        Whether optional online resolution was authorized or declined.
+        Whether the user allowed the online lookup; empty without a
+        question.
     list_note: str
         Which reference list was checked when the paper has several;
         empty otherwise.
@@ -556,19 +559,23 @@ def parse_settings(data: dict, where: str) -> ReferenceCheckSettings:
 def source_policies(
     settings: ReferenceCheckSettings,
 ) -> tuple[SourcePolicy, ...]:
-    """Declare the effective source policies of this tool.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: ReferenceCheckSettings
-        Validated tool settings, including project overrides.
+        The validated settings.
 
     Returns
     -------
     tuple[SourcePolicy, ...]
-        Policies requiring validation against the accepted vocabulary.
+        One policy for the citing paper with its bibliography files, and
+        one for a cited work with its linked files.
 
     """
+
     return (
         SourcePolicy(
             target_roles=settings.target_roles or None,
@@ -603,8 +610,9 @@ def check_references(
     passages: Sequence[Chunk]
         Its passages, in order.
     file: pathlib.Path | bytes | None
-        Authorized citing document on disk, for PDF column order and
-        superscripts or the LaTeX setup; None when unavailable.
+        The PDF or LaTeX file or its content, for the order of columns and
+        the superscripts, or for the text outside the passages; None when
+        only the passages are available.
     others: Sequence[PaperIdentity]
         The project's other files.
     which: int, optional
@@ -612,17 +620,17 @@ def check_references(
         (``ReferenceList.index``); ``-1``, the default, is the last.
         Citations are looked for in the text that cites that list.
     bibliography_files: Mapping[pathlib.Path, Path | bytes] | None, optional
-        Only explicitly selected and validated LaTeX bibliography sources,
-        keyed by their source-relative path. Defaults to ``None``.
+        The bibliography files that a LaTeX paper may read, as in
+        ``_latex.latex_references``. Defaults to ``None``.
     selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
-        Diagnostic-only selected names; enables accepted-link lookup.
-        Defaults to None for the standalone literal parser.
-
+        The paths of all bibliography files of the project, as there.
+        Defaults to ``None``.
     cached_pdf: SourceFile | None, optional
-        Accepted indexed PDF text and page metadata. Defaults to None.
+        The text of the PDF as it was indexed, with the pages that were
+        recognized from an image. Defaults to ``None``.
     selected_list: ReferenceList | None, optional
-        The exact list already selected from the current indexed passages.
-        If absent, resolve the list and its citing passages together.
+        The reference list to check, when it was read already; ``which`` is
+        then not used. Defaults to ``None``.
 
     Returns
     -------
@@ -799,19 +807,20 @@ def _citation_context(
 
 
 def _same_paragraph(left: Sentence, right: Sentence) -> bool:
-    """Check whether neighboring source sentences share a paragraph.
+    """Tell whether two neighboring sentences are in one paragraph.
 
     Parameters
     ----------
     left: Sentence
-        Earlier sentence.
+        The first sentence.
     right: Sentence
-        Following sentence.
+        The one after it.
 
     Returns
     -------
     bool
-        True when their source text supports a continuous paragraph.
+        True when one passage has both, without an empty line between them.
+        Sentences of different passages count as apart.
 
     """
 
@@ -1247,7 +1256,8 @@ def run(
                 for verdict in report.verdicts
                 for rating in (citation_suitability(verdict),)
             ],
-            # Preserve accepted verdicts for existing trace readers.
+            # The verdicts of the model; ``display_verdicts`` counts
+            # support without a found quotation apart, as the report does.
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
             "display_verdicts": _display_verdict_counts(report.verdicts),
             "evidence_status_counts": dict(Counter(
@@ -1598,9 +1608,7 @@ def _verify(
             "Recovery attempts can increase actual model usage.",
         ),
     )
-    # The confirmation threshold has always been in checked claims.
-    # Translate it to the plan's call upper bound without changing when
-    # the user is asked to confirm a run.
+    # The setting counts claims, and the plan counts model calls.
     threshold = planned_calls(min(len(claims), settings.large_batches))
     choice, _asked = confirm_plan(
         plan, settings.confirmation, threshold, context
@@ -2092,10 +2100,8 @@ def _display_verdict(verdict: Verdict) -> str:
     Returns
     -------
     str
-        To check for positive support without a located quote, otherwise
-        the accepted verdict. An approximate match remains distinguishable
-        through its evidence status; neither match verifies scientific
-        correctness.
+        "to check" for support whose quotation was not found, otherwise the
+        verdict itself.
 
     """
 
@@ -2103,18 +2109,18 @@ def _display_verdict(verdict: Verdict) -> str:
 
 
 def _display_verdict_counts(verdicts: Sequence[Verdict]) -> dict[str, int]:
-    """Count the same categories in the report and structured summary.
+    """Count the claims by the category that the report shows.
 
     Parameters
     ----------
     verdicts: Sequence[Verdict]
-        Each checked claim, exactly once.
+        The checked claims.
 
     Returns
     -------
     dict[str, int]
-        Nonzero display counts in report order, separate from the
-        accepted verdict counts and quotation validation statuses.
+        The categories that occur (``_display_verdict``), in the order of
+        the report.
 
     """
 
@@ -2231,8 +2237,10 @@ def _claim_block(
         The judged claim.
     citation: int | None
         The evidence number of its quote in the chat; None in the report.
-    show_context: bool
-        Include surrounding context and retrieval inputs in the full report.
+    show_context: bool, optional
+        Whether to add the sentences around it and the texts by which
+        passages were searched, as the saved report does. Defaults to
+        ``False``.
 
     Returns
     -------
@@ -2466,8 +2474,8 @@ def _display(report: ReferenceReport, sentence: Sentence, number: int) -> str:
         The sentence with its numeric markers written as superscripts
         ("NN⁸²", "⁽¹³⁾" for a bracketed or parenthesized "[13]") and
         author-year markers as printed, the markers citing ``number`` in
-        bold, words broken across lines
-        joined, and Markdown characters escaped. A sentence longer than
+        bold, words broken across lines joined, and other bracketed numbers
+        rewritten (``_escape``). A sentence longer than
         ``_SHOWN_CHARACTERS`` is cut, at spaces, to that length around the
         first bold marker, with "…" where text is left out.
 
