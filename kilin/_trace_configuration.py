@@ -34,7 +34,9 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Final
 
-from kilin._trace_snapshots import snapshot_bytes, snapshot_reference
+from kilin._trace_snapshots import (
+    is_snapshot_reference, snapshot_bytes, snapshot_reference,
+)
 
 __all__ = [
     "CONFIGURATION_EVENT",
@@ -146,11 +148,7 @@ def resolve_configuration_reference(
     key = CONFIGURATION_CONTENT_REFERENCE
     reference = details.get(key)
     if (set(details) != {key, "project"}
-            or not isinstance(reference, dict)
-            or set(reference) != {"sequence", "sha256"}
-            or type(reference["sequence"]) is not int
-            or not 0 < reference["sequence"] < sequence
-            or not isinstance(reference["sha256"], str)):
+            or not is_snapshot_reference(reference, sequence)):
         raise ValueError("Invalid project configuration reference.")
     if latest is None or latest[0] != reference["sequence"]:
         raise ValueError(

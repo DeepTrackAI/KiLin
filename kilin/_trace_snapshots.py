@@ -11,6 +11,7 @@ Module Structure
 ----------------
 - ``snapshot_bytes`` and ``snapshot_reference`` encode snapshots and their
   direct references.
+- ``is_snapshot_reference`` checks the form of a reference.
 - ``source_snapshot`` extracts the supported source observation fields.
 - ``resolve_source_reference`` verifies and expands a compact observation.
 - ``semantic_snapshot`` and ``resolve_semantic_reference`` share the exact
@@ -35,6 +36,7 @@ __all__ = [
     "SOURCE_SNAPSHOT_FIELDS",
     "snapshot_bytes",
     "snapshot_reference",
+    "is_snapshot_reference",
     "source_snapshot",
     "resolve_source_reference",
     "SEMANTIC_SNAPSHOT_REFERENCE",
@@ -110,6 +112,33 @@ def snapshot_reference(key: str, sequence: int, encoded: bytes) -> dict:
     """
 
     return {key: {"sequence": sequence, "sha256": sha256(encoded).hexdigest()}}
+
+
+def is_snapshot_reference(reference: object, sequence: int) -> bool:
+    """Tell whether a value has the form of a reference to an earlier record.
+
+    Parameters
+    ----------
+    reference: object
+        Value under the key of the reference.
+    sequence: int
+        Number of the record that contains it.
+
+    Returns
+    -------
+    bool
+        True for a smaller number together with a checksum. Whether this
+        record exists and has this checksum is not checked here.
+
+    """
+
+    return (
+        isinstance(reference, dict)
+        and set(reference) == {"sequence", "sha256"}
+        and type(reference["sequence"]) is int
+        and 0 < reference["sequence"] < sequence
+        and isinstance(reference["sha256"], str)
+    )
 
 
 def source_snapshot(event_type: str, details: Mapping[str, object]) -> dict:
@@ -194,11 +223,7 @@ def resolve_source_reference(
     reference = details.get(key)
     fields = SOURCE_SNAPSHOT_FIELDS.get(event_type)
     if (fields is None or any(field in details for field in fields)
-            or not isinstance(reference, dict)
-            or set(reference) != {"sequence", "sha256"}
-            or type(reference["sequence"]) is not int
-            or not 0 < reference["sequence"] < sequence
-            or not isinstance(reference["sha256"], str)):
+            or not is_snapshot_reference(reference, sequence)):
         raise ValueError("Invalid source snapshot reference.")
     if latest is None or latest[0] != reference["sequence"]:
         raise ValueError("Source reference does not identify latest snapshot.")
@@ -287,11 +312,7 @@ def resolve_semantic_reference(
     if (event_type not in SEMANTIC_SNAPSHOT_WRITERS
             or "source_organization" in details
             or SOURCE_SNAPSHOT_REFERENCE in details
-            or not isinstance(reference, dict)
-            or set(reference) != {"sequence", "sha256"}
-            or type(reference["sequence"]) is not int
-            or not 0 < reference["sequence"] < sequence
-            or not isinstance(reference["sha256"], str)):
+            or not is_snapshot_reference(reference, sequence)):
         raise ValueError("Invalid semantic snapshot reference.")
     if latest is None or latest[0] != reference["sequence"]:
         raise ValueError("Semantic reference does not identify latest state.")
