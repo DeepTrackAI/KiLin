@@ -70,9 +70,9 @@ to be, how it is validated, replayed and compared, and what the numbers mean.
 - Keep the original workspace unchanged. Replay requires a separate sibling
   workspace path that does not yet exist.
 
-GUI appearance and view-only actions are not replay inputs. Older recordings
-or direct core-only sessions that do not contain the required command and
-creation metadata are not complete reference experiments. No migration of
+GUI appearance and view-only actions are not replay inputs. A recording
+without the required commands and creation metadata, such as that of a direct
+core-only session, is not a complete reference experiment. No migration of
 traces or inference of missing commands is attempted. Regenerate references
 that lack the current recording protocol.
 
@@ -313,8 +313,7 @@ each intervention. Comparison relaxes semantic-response matching only at
 those question sequences and only when both recording prefixes exactly
 match the verified diagnostic receipt. A fully aligned diagnostic
 comparison has status `diagnostic`, not `complete`; it cannot certify strict
-release acceptance. Older receipts retain strict comparison behavior.
-Use a fresh strict replay for release verification.
+release acceptance. Use a fresh strict replay for release verification.
 
 ### Semantic source organization
 
@@ -679,12 +678,12 @@ recognized Hugging Face snapshot revision, effective generation settings
 (including suppression fields), template settings, thinking flag, token
 counts, count coverage, native termination reason, and LLM outcome. Exact
 model-output metrics and hashes use `02_raw_generated_text`, not the
-normalized `01_generated_answer` section. Older traces without a raw
-artifact have unavailable exact output. A paired terminal event may have
-no decoded text or only partial usage. Comparisons are by enclosing stage and
-occurrence, not by semantic equivalence. Snapshot revisions are recognized
-lexically in the matching repository cache path. Unversioned local model
-paths do not establish revision identity; no model files are opened.
+normalized `01_generated_answer` section. A paired terminal event may have
+no decoded text, and then no exact output, or only partial usage. Comparisons
+are by enclosing stage and occurrence, not by semantic equivalence. Snapshot
+revisions are recognized lexically in the matching repository cache path.
+Unversioned local model paths do not establish revision identity; no model
+files are opened.
 
 `summary.model_reproducibility` counts input calls and unpaired inputs in
 matched commands. Each equality statistic has `equal`, `available` and
@@ -830,9 +829,10 @@ moving an existing replay into a unique directory under `_replay_archive`
 outside workspace discovery and executing a fresh replay. `error` refuses
 an existing replay. An archive uses a same-filesystem rename, not
 copy-and-delete. A failed replay preserves the previous archive and any
-partial new recording. No policy overwrites an original. A nonstandard archive directory must be separate from the
-workspace discovery directory, and only directories with the `_replay`
-suffix can be archived. Close both projects before invoking this API.
+partial new recording. No policy overwrites an original. A nonstandard
+archive directory must be separate from the workspace discovery directory,
+and only directories with the `_replay` suffix can be archived. Close both
+projects before invoking this API.
 
 A `ManagedReplay` distinguishes a completed execution, retained recording,
 and failed action. A `retained` action status does not certify recording
@@ -1318,11 +1318,12 @@ Configuration snapshots record the project-type and configured tool
 identities; tool spans record the selected implementation. The environment
 receipt records the required plugin identities at fresh replay preflight.
 Known changes in version, API/schema or content digest are environment
-differences, not answer-quality assessments. Older absent identities remain
-unknown. Historical validation, retained replay inspection and comparison do
-not require importing the original plugins. Fresh replay resolves the current
-compatible requirements before creating a destination, loading models or
-archiving a previous managed replay. It does not reconstruct historical code.
+differences, not answer-quality assessments. An identity that a recording
+gives as unknown stays unknown. Validation, inspection of a retained replay
+and comparison do not import the original plugins. Fresh replay resolves the
+current compatible requirements before creating a destination, loading models
+or archiving a previous managed replay. It does not reconstruct historical
+code.
 See [the plugin API provenance contract](PLUGIN_API.md#system-testing-provenance-and-replay).
 
 

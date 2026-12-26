@@ -515,7 +515,7 @@ The `settings` and `opened` events include a `pdf_ocr` object:
 - `environment_diagnostics`: grouped runtime failures, each with a
   `message`, `severity: error`, `page_count`, and `sources` (objects with
   `path` and a list of physical `pages`). The source layer derives both
-  classified lists from the accepted page records, including legacy errors.
+  classified lists from the accepted page records.
 - `missing_cache_count`: accepted PDFs whose recorded extraction is missing
   or incompatible with the loaded generation.
 
