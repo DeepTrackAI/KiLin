@@ -263,6 +263,36 @@ class TestRAGRetrieval(unittest.TestCase):
             self.assertEqual(
                 [path.as_posix() for path in plan.paths], list(paths))
 
+    def test_preferred_documents_leave_places_to_the_others(self) -> None:
+        """A long file does not take all of them."""
+        session = _session()
+        session.chunks = [chunk("a", path="long.py"),
+                          chunk("b", path="short.py")]
+        for count, others, scope, expected in (
+            (1, 9, "long.py", "long0"),
+            (4, 9, "long.py", "long0 long1 other0 other1"),
+            (5, 9, "long.py", "long0 long1 long2 other0 other1"),
+            (4, 1, "long.py", "long0 long1 other0 short0"),
+            (4, 0, "long.py", "long0 long1 long2 short0"),
+            # Each named document has a place.
+            (4, 9, "long.py short.py", "long0 short0 other0 other1"),
+            (2, 9, "long.py short.py", "long0 short0"),
+        ):
+            with self.subTest(count=count, others=others, scope=scope), \
+                    _search_patches() as mocks:
+                mocks["hybrid_search"].return_value = [
+                    ranked(chunk(f"{name}{number}", path=f"{name}.py"))
+                    for name, passages in (
+                        ("other", others), ("long", 9), ("short", 1))
+                    for number in range(passages)]
+                session._retrieve(
+                    "question", count, scope_mode="preferred",
+                    scope=[Path(name) for name in scope.split()])
+                found = mocks["expand_retrieval_context"].call_args.args[0]
+                self.assertEqual(
+                    [item.chunk.identifier for item in found],
+                    expected.split())
+
     def test_multiple_scoped_paths_do_not_focus_ranking(self) -> None:
         """Prioritize multiple preferred paths within a single ranking."""
         session = _session()

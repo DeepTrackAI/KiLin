@@ -931,7 +931,7 @@ to resolve it.
 | Scope mode | Meaning |
 | --- | --- |
 | `project` | No explicit operands; consider eligible anchors project-wide. |
-| `preferred` | Keep explicit target operands first and permit other eligible candidates. |
+| `preferred` | Keep explicit target operands first and permit other eligible candidates. In a hybrid search, the best passage of each operand comes first; further ones leave half of the places to the others. |
 | `restricted` | Limit anchors to the explicit operands; an empty tuple means no targets, candidates or members. |
 
 `SourceScope` uses distinct canonical source-relative `Path` operands.

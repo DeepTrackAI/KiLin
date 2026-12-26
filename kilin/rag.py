@@ -6886,7 +6886,15 @@ class RAGSession:
         )
         candidates = demote_test_results(candidates, question)
         if preferred:
-            candidates.sort(key=lambda item: item.chunk.path not in scope)
+            # The best passage of each named document comes first, then more
+            # of them, which leave half of the places to the others.
+            named = [item for item in candidates if item.chunk.path in scope]
+            others = [
+                item for item in candidates if item.chunk.path not in scope]
+            best = {item.chunk.path: item for item in reversed(named)}
+            named.sort(key=lambda item: item is not best[item.chunk.path])
+            first = max(len(best), kept - len(others), (kept + 1) // 2)
+            candidates = [*named[:first], *others, *named[first:]]
         combined = candidates[:kept]
         trace.emit(
             "retrieval.hybrid.ranked",
