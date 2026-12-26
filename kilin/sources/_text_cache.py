@@ -48,7 +48,7 @@ from typing import Final, TYPE_CHECKING
 
 from kilin.atomic_writes import atomic_write_text
 from kilin.sources._extraction import (
-    OcrMode, OCR_MODES, _classify_page_diagnostic, _page_from_data,
+    OcrMode, _classify_page_diagnostic, _page_from_data,
     _validate_page_records,
 )
 from kilin.sources.extensions._pdf_ocr import (

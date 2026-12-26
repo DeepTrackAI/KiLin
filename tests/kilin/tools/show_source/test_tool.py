@@ -63,7 +63,6 @@ class TestShowSource(unittest.TestCase):
 
         """
 
-        from pathlib import Path
         from kilin.tools._contract import EarlierTurn
         recent = EarlierTurn(
             3, "recent", paths=(Path("a.md"),),

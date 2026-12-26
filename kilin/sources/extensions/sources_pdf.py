@@ -77,6 +77,7 @@ from pypdf.errors import PdfReadError
 
 from kilin.sources.extensions import _pdf_ocr
 from kilin.repository import _source_access_error
+from kilin.sources._extraction import OCR_MODES, _validate_page_records
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
@@ -179,7 +180,7 @@ def read_pdf_with_ocr(
         raise ValueError("progress_callback must be callable or None.")
     if type(allow_empty) is not bool:
         raise ValueError("allow_empty must be a boolean.")
-    if mode not in _pdf_ocr.OCR_MODES:
+    if mode not in OCR_MODES:
         raise ValueError(f"Invalid PDF OCR mode: {mode!r}")
     if mode == "force":
         # Force mode uses the native parser only to validate the document
@@ -408,7 +409,7 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     pages = source_file.text.split(PAGE_BREAK)
     metadata = source_file.pdf_pages
     if metadata:
-        _pdf_ocr._validate_page_records(source_file.text, metadata)
+        _validate_page_records(source_file.text, metadata)
     for page_number, page in enumerate(pages, start=1):
         lines = page.splitlines(keepends=True)
         if page and not lines:

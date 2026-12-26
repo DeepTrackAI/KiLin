@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from kilin.tools._contract import EarlierTurn, ToolRequest
 from kilin._instructions import InstructionContext

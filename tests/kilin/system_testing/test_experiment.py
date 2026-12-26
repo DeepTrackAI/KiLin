@@ -19,7 +19,6 @@ from kilin._trace_configuration import CONFIGURATION_CONTENT_REFERENCE
 from kilin.project import open_project
 from kilin.source_manifest import (
     RoleEdit, apply_source_manifest, preview_source_manifest,
-    read_source_manifest,
 )
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.trace_logging import TraceLogger

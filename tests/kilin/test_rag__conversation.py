@@ -27,6 +27,8 @@ from kilin.conversation_format import (
 )
 from kilin.project import initialize_project
 from kilin.runtime import BACKEND_MLX
+from kilin.sources._text_cache import _TEXT_CACHE
+from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
 from kilin.trace_logging import NullTraceLogger, TraceConfig
 from tests.kilin.retrievals._support import chunk
 from tests.kilin._llm_fakes import fake_chat
@@ -681,7 +683,7 @@ class TestRAGLifecycle(unittest.TestCase):
         session.project.profile.extensions = (".pdf",)
         self.assertEqual(
             session._index_metadata()["pdf_text_extractor"],
-            rag.PDF_TEXT_EXTRACTOR,
+            PDF_TEXT_EXTRACTOR,
         )
         with patch.object(rag, "project_type") as lookup:
             lookup.return_value.code_graph = False
@@ -1355,7 +1357,7 @@ class TestRAGConversationPersistence(unittest.TestCase):
         })
         self.assertEqual(rag._read_text_cache(indexes)["good.py"]["text"],
                          "source")
-        cache = indexes / rag._TEXT_CACHE
+        cache = indexes / _TEXT_CACHE
         cache.write_text(json.dumps({
             "good": {"sha256": "hash", "text": "source"},
             "bad": {"sha256": 1, "text": "source"},

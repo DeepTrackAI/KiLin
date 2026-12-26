@@ -35,6 +35,7 @@ from kilin.retrievals import persistence
 from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.strategies.retrieval_lexical import build_lexical_index
 from kilin.retrievals.strategies.retrieval_semantic import SemanticIndex
+from kilin.sources._extraction import _page_from_data
 from kilin.sources.extensions import _pdf_ocr
 from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
 from kilin.tools._shared.mentions import _units
@@ -98,7 +99,7 @@ class TestOcrProvenance(unittest.TestCase):
                        {"render_dpi": 0}, {"page": True}, {"method": "native"},
                        {"engine_version": None}, {"confidence": 1.01}):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                _pdf_ocr._page_from_data({**asdict(OCR), **change})
+                _page_from_data({**asdict(OCR), **change})
 
     def test_persistent_index_preserves_metadata(self):
         chunks = _chunks()

@@ -19,6 +19,7 @@ from kilin.gui._paths import PREFERENCES_ENVIRONMENT
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.system_testing.reference import inspect_receipt, publish_receipt
 from kilin.system_testing.traces import read_recording
+from tests.kilin._llm_fakes import fake_llm
 from tests.kilin.system_testing import _trace_support as writer_tests
 
 REFERENCE = writer_tests.REFERENCE
@@ -147,7 +148,7 @@ class TestSourceSnapshotInspection(unittest.TestCase):
                 PREFERENCES_ENVIRONMENT: str(self.root / "preferences.json"),
             }),
             patch.object(rag, "choose_backend", return_value="mlx"),
-            patch.object(rag, "create_llm", side_effect=writer_tests.fake_llm),
+            patch.object(rag, "create_llm", side_effect=fake_llm),
             patch.object(rag, "ChatSession",
                          side_effect=writer_tests._chat_model),
             patch.object(rag, "EmbeddingSession",

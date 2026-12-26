@@ -27,7 +27,6 @@ from kilin._trace_snapshots import (
     SOURCE_SNAPSHOT_FIELDS, SOURCE_SNAPSHOT_REFERENCE,
 )
 from kilin.trace_logging import TraceConfig, TraceLogger
-from tests.kilin._llm_fakes import fake_llm
 
 
 def _trace_events(data):

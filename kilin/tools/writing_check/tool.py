@@ -115,8 +115,6 @@ from ._checks import (
     check_document,
 )
 from ._document import (
-    LATEX_SUFFIXES,
-    MARKDOWN_SUFFIXES,
     Document,
     Paragraph,
     read_document,
@@ -139,7 +137,6 @@ from ._review import (
 )
 from ._scope import (
     Scope,
-    ScopeProblem,
     choose_scope,
     section_scope,
 )
