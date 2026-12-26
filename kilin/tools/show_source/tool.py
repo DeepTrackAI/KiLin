@@ -10,10 +10,11 @@ shown word for word, with the sentences before and after it taken from the
 neighbouring passages in the index. The model then explains what the shown
 text is talking about, from that text only. Nothing is searched again.
 
-A cited passage is found in the index by its file and first line, or by
-its text. When the index no longer holds it, the cited text is shown on
-its own. When no sentence shares a word with the question or the earlier
-answer, the whole passage is shown without a marked sentence.
+A cited passage is found in the index by its file, its place and its text.
+When the index no longer holds it, the cited text is shown on its own, and
+the answer says that it was saved earlier. When no sentence shares a word
+with the question or the earlier answer, the whole passage is shown without
+a marked sentence.
 
 Key Features
 ------------
@@ -49,9 +50,6 @@ Module Structure
 - ``run``
 
     Show the cited sentences with their surroundings and explain them.
-
-Private helpers score words, pick the passages, and cut the window of
-sentences; they are not part of the public API.
 
 Examples
 --------
@@ -371,8 +369,6 @@ def run(
     )
 
 
-
-
 def _words(text: str) -> set[str]:
     """Return the words of a text, lower-case, without a final "s".
 
@@ -381,12 +377,12 @@ def _words(text: str) -> set[str]:
     Parameters
     ----------
     text: str
-        Text to analyze or transform.
+        Any text.
 
     Returns
     -------
     set[str]
-        the words of a text, lower-case, without a final "s".
+        The words of three or more letters or digits.
 
     """
 
@@ -406,14 +402,14 @@ def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
     Parameters
     ----------
     texts: Sequence[str]
-        Text passages or fields to inspect.
+        The candidates.
     clue: set[str]
-        Words used to locate the requested passage.
+        Words of the question and of the earlier answer.
 
     Returns
     -------
     list[float]
-        Relevance scores corresponding to the input texts.
+        The score of each text.
 
     """
 
@@ -434,16 +430,16 @@ def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
     Parameters
     ----------
     turn: EarlierTurn
-        Conversation turn to inspect.
+        The earlier turn.
     clue: set[str]
-        Words used to locate the requested passage.
+        Words of the question and of the earlier answer.
     limit: int
-        Maximum number of items or characters to include.
+        Most items.
 
     Returns
     -------
     list[int]
-        the evidence items the follow-up means, in their order.
+        Their positions in the evidence of the turn.
 
     """
 
@@ -471,44 +467,46 @@ def _window(
     section: str | None = None,
     pdf_extraction: PdfPageExtraction | None = None,
 ) -> tuple[list[Sentence], int | None, bool]:
-    """Return sentences, focus and whether current text matched.
+    """Return the sentences to show for a cited text, and the one meant.
 
-    Match the saved text and its physical coordinate before using current
-    neighbours. If it cannot be matched, show only the saved evidence.
-    The focus is the cited sentence that best matches the clue; None
-    when no sentence matches, and then the saved passage is shown.
+    The sentences around it come from the index only if the index has the
+    text exactly once at the saved place. Otherwise the cited text is shown
+    on its own. The focus is the cited sentence that has most in common
+    with the clue. When none has a word of it, all cited sentences are
+    shown, without a focus.
 
     Parameters
     ----------
     chunks: Sequence[Chunk]
         Indexed source chunks available for selection.
     path: Path
-        Path to the target file or directory.
+        File of the cited passage.
     line: int
-        Source line around which to locate a passage.
+        Its first line; 0 when it is not known.
     text: str
-        Text to analyze or transform.
+        The cited text.
     clue: set[str]
-        Words used to locate the requested passage.
+        Words of the question and of the earlier answer.
     around: int
-        Number of neighboring sentences to include.
+        Sentences to show before and after the focus.
     page: int | None, optional
-        Saved physical PDF page, when known.
+        PDF page that was saved with the text. Defaults to ``None``.
     cell: int | None, optional
-        Saved notebook cell, when known.
+        Notebook cell that was saved with it. Defaults to ``None``.
     kind: str | None, optional
-        Original source-unit kind used to disambiguate the match.
-        Historical HTML without a known reading mode stays saved-only.
-        Defaults to None.
+        Kind of passage that was saved with it. An HTML file can be read as
+        text or as code, with other lines; when the kind does not tell
+        which, only the saved text is shown. Defaults to ``None``.
     section: str | None, optional
-        Original section used to disambiguate the match. Defaults to None.
+        Section that was saved with it. Defaults to ``None``.
     pdf_extraction: PdfPageExtraction | None, optional
-        Saved page extraction metadata. Defaults to None.
+        How the text of the PDF page was read. Defaults to ``None``.
 
     Returns
     -------
     tuple[list[Sentence], int | None, bool]
-        Sentences, focus and whether the saved evidence matched the index.
+        The sentences, the position of the focus among them, and whether
+        the index has the cited text.
 
     """
 
@@ -579,18 +577,18 @@ def _join(
     Parameters
     ----------
     sentences: Sequence[Sentence]
-        Sentences to arrange or render.
+        The sentences in their order.
     focus: int | None
-        Index of the sentence to emphasize, if any.
+        Position of the sentence to mark, if any.
     before: str
-        Prefix used to mark the selected sentence.
+        Mark in front of it.
     after: str
-        Suffix used to mark the selected sentence.
+        Mark behind it.
 
     Returns
     -------
     str
-        Joined sentence text with the selected sentence delimited.
+        The sentences as one text.
 
     """
 

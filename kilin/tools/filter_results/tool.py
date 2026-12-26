@@ -11,10 +11,12 @@ not rewritten.
 
 The earlier turn is the newest one the router related to the question,
 otherwise the newest turn with evidence (see
-``show_source.newest_listed``). Each item is cut to ``item_characters``
-characters, both for the model and in the answer; the evidence keeps the
-full text. Numbers in a reply that are not in the batch are ignored. A
-failed model call stops the tool; it is not retried.
+``kilin.tools._shared.earlier_turns.newest_listed``). Each item is cut to
+``item_characters`` characters, both for the model and in the answer; the
+evidence keeps the full text. Numbers in a reply that are not in the batch
+are ignored. A batch whose reply is incomplete, or has neither a valid
+number nor ``NONE``, counts as not judged: the answer names it, and the
+other batches go on.
 
 Key Features
 ------------
@@ -200,8 +202,9 @@ def run(
     Returns
     -------
     ToolResult
-        The count and the matching items with their locations, the items
-        as evidence, and a summary.
+        The count and the matching items with their locations, these items
+        as evidence, and a summary. It is partial when a batch could not
+        be judged.
 
     """
 

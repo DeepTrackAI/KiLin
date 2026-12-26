@@ -850,4 +850,3 @@ def _position(item: tuple[int, int, Mention]) -> tuple[int, int]:
     """
 
     return item[0], item[1]
-

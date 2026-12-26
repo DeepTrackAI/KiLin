@@ -109,4 +109,3 @@ def scan_fields(
             where, data, "max_listed", defaults.max_listed, 1, 1000
         ),
     }
-

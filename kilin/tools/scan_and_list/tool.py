@@ -7,45 +7,31 @@ indexed line instead, and Python, not a model, counts and lists the results.
 The router model only names the terms and the document to search, and both
 are accepted only when they occur in the user's words.
 
-Indexed chunks overlap, so counting inside chunks would count mentions in
-the overlaps twice. Every chunk consists of whole source lines with their
-line numbers, and line numbers are unique within one natural unit: a file's
-section, a PDF page (numbering restarts on each page), or a notebook cell.
-The tool therefore reassembles each unit's lines from its chunks once
-and scans the reassembled text, so a phrase broken across lines is found and
-nothing is counted twice.
-
 Only indexed text is scanned: files without searchable text (for example
-scanned PDFs) cannot be read, and a scan of every file names them in the
-answer. Matching is literal apart from letter case, spacing, hyphens, and
-underscores; synonyms and other wordings are not found.
+scanned PDFs) cannot be read, and the answer names them. Matching is literal
+apart from letter case, spacing, hyphens, and underscores, so "XYZ2" also
+finds "XYZ 2" and "xyz-2"; synonyms and other wordings are not found.
+
+The terms come from ``kilin.tools._shared.terms`` and the mentions from
+``kilin.tools._shared.mentions``, as for ``batch_classify``.
 
 Key Features
 ------------
 
-- **Terms in the user's words**
-
-    ``quoted_terms`` takes quoted phrases from the question, and
-    ``validated_terms`` accepts a model's suggestions only when they occur
-    in the question.
-
-- **Exact scan**
-
-    ``scan_mentions`` matches case-insensitively by default, as whole words,
-    with any whitespace (including line breaks) between a phrase's words;
-    ``term_pattern`` also accepts spelling variants such as "XYZ2", "XYZ 2",
-    and "xyz-2".
-
 - **Scope**
 
-    ``collect_mentions`` scans the files the question names, the document
-    it describes, or every indexed file.
+    The files that the question names, the document that it describes, or
+    every indexed file.
 
 - **Report**
 
-    ``mention_report`` writes counts per file, source-linked matches, and
-    coverage; ``mention_evidence`` gives each listed match's exact lines.
-    A long list can be saved as a Markdown file instead of shown in chat.
+    Counts per file and per term, each listed mention with its exact lines
+    as evidence, and what was scanned.
+
+- **Long lists**
+
+    A long list can be saved as a Markdown file instead of shown in the
+    chat; the counts always include every mention.
 
 Module Structure
 ----------------
@@ -61,10 +47,6 @@ Module Structure
 - ``mention_report``
 
     Write the answer: counts, listed mentions, and coverage.
-
-The search for terms, documents and mentions is shared with
-``batch_classify``: ``kilin.tools._shared.terms`` and
-``kilin.tools._shared.mentions``.
 
 Examples
 --------
@@ -252,12 +234,6 @@ def run(
     return ToolResult(answer, evidence, summary)
 
 
-
-
-
-
-
-
 def mention_report(
     scan: MentionScan,
     *,
@@ -272,8 +248,8 @@ def mention_report(
     scan: MentionScan
         Scan result.
     limit: int
-        How many mentions are listed with citations; counts always cover
-        every mention.
+        How many mentions are listed with citations. With 0, the answer
+        keeps the counts only: the list is in a file.
     unsearchable: Sequence[pathlib.Path], optional
         Source files with no indexed text, which could not be scanned.
         Defaults to ``()``.
@@ -361,19 +337,3 @@ def mention_report(
 
     lines += ["", coverage]
     return "\n".join(lines)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

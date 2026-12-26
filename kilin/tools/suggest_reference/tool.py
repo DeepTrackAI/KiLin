@@ -55,6 +55,10 @@ Module Structure
 
     Settings of ``suggest_reference`` in a project type.
 
+- ``source_policies``
+
+    Declare which files the tool may read.
+
 - ``request_of``
 
     The statement a question asks a reference for, and any name whose
@@ -72,10 +76,6 @@ Module Structure
 - ``chat_answer``
 
     The answer, with rated suggestions first.
-
-- ``_rating.citation_suitability``
-
-    Deterministic suitability score, with no extra model calls.
 
 - ``run``
 
@@ -216,23 +216,22 @@ class SuggestReferenceSettings:
         Papers judged by the quick version (1-20).
     confirmation: ConfirmationPolicy
         When to ask before judging: always, when_large, or never.
-    discovery_strategy: "hybrid" | "source_first"
-        Candidate discovery strategy; hybrid preserves prior behavior.
-    discovery_tokens: int
-        Maximum estimated tokens in source-first discovery evidence.
     large_batches: int
         With ``when_large``, plans with more papers than this ask first
         (0-1000).
-
+    discovery_strategy: "hybrid" | "source_first"
+        How the papers are found: by their best-ranked passage, or by a
+        ranking of the papers that also uses their source cards.
+    discovery_tokens: int
+        Most estimated tokens of the passages that ``source_first``
+        compares (300-16000).
     candidate_roles: tuple[str, ...]
-        Eligible roles of independent publications.
-        Empty means unrestricted roles.
+        Roles that a suggested paper may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible roles of related supporting sources.
-        Empty means unrestricted roles.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Relation types permitted for scientific support.
-        Empty means no related expansion.
+        Relations of the linked files whose passages can support the
+        statement too; empty uses only the paper.
 
     """
 
@@ -325,19 +324,22 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
 def source_policies(
     settings: SuggestReferenceSettings,
 ) -> tuple[SourcePolicy, ...]:
-    """Declare the effective source policies of this tool.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: SuggestReferenceSettings
-        Validated tool settings, including project overrides.
+        The validated settings.
 
     Returns
     -------
     tuple[SourcePolicy, ...]
-        Policies requiring validation against the accepted vocabulary.
+        One policy, for a paper with its linked files.
 
     """
+
     return (reading_policy(settings.candidate_roles, settings.evidence_roles,
                            settings.related_evidence),)
 

@@ -8,9 +8,10 @@ project's own files and topics, and they change from one answer to the
 next. Every answer ends with how to add and remove files, and a question
 about files, such as "how to drag files", gets only what sources are and
 these steps. A project without sources is told how to add its files
-first, followed by the project type's fixed suggestions. The guide
-answer is deterministic, but its initial suggestion pool can require
-one router-model request. File-help questions never generate that pool.
+first, followed by the project type's fixed suggestions. No model writes
+the answer. Only the suggestions can need one request to the router model,
+when the project has none that are up to date; a question about files needs
+none. The seed of the turn decides which examples an answer shows.
 
 Key Features
 ------------
@@ -47,9 +48,6 @@ Module Structure
 - ``run``
 
     Answer with one example question per kind of request.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Examples
 --------

@@ -66,4 +66,3 @@ def short_names(paths: Sequence[Path]) -> dict[Path, str]:
         names[path] = "/".join(ending)
 
     return names
-

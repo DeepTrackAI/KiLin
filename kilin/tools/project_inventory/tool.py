@@ -9,18 +9,19 @@ text, and in how many parts), and Python writes the answer. No model is
 called.
 
 The question can narrow the listing: file types it names ("PDFs",
-"markdown", "notebooks", ".py") and folders it names ("in papers"). Counts
-are of files; the answer says so, because a folder of PDFs may hold
-tutorials as well as papers. Type and folder words are matched literally;
-the tool does not understand other descriptions of files ("the long
-ones", "last year's").
+"markdown", "notebooks", ".py") and folders it names ("in papers"). The
+folders are those inside a folder that the user added; its other files, and
+files added one by one, count as "(top level)". Counts are of files; the
+answer says so, because a folder of PDFs may hold tutorials as well as
+papers. Type and folder words are matched literally; the tool does not
+understand other descriptions of files ("the long ones", "last year's").
 
 Key Features
 ------------
 
 - **Counts**
 
-    Files by type and by top-level folder, with sizes.
+    Files by type and by folder.
 
 - **Coverage**
 
@@ -49,9 +50,6 @@ Module Structure
 - ``run``
 
     Answer a question about the project's files from exact counts.
-
-Private helpers write the answer's sections and name types, folders, and
-sizes; they are not part of the public API.
 
 Examples
 --------
@@ -287,14 +285,14 @@ def _headline(files: Sequence[Path], unsearchable: Sequence[Path]) -> str:
     Parameters
     ----------
     files: Sequence[Path]
-        Files to inspect or summarize.
+        All files.
     unsearchable: Sequence[Path]
-        Source files with no searchable text.
+        Those without searchable text.
 
     Returns
     -------
     str
-        Opening inventory sentence with file and searchability counts.
+        The sentence.
 
     """
 
@@ -317,7 +315,7 @@ def _folder_lines(
     files: Sequence[pathlib.Path]
         Every project file.
     folder_counts: Counter[str]
-        Files per top-level folder ("" for files at the top level).
+        Files per folder; ``""`` for those in none.
     max_folders: int
         Folders shown; the rest are counted in one closing line.
 
@@ -354,14 +352,14 @@ def _selection_title(
     Parameters
     ----------
     types: Sequence[str]
-        Types used to describe the selected items.
+        Suffixes that the question names.
     named_folders: Sequence[str]
-        Folder names explicitly mentioned in the question.
+        Folders that the question names.
 
     Returns
     -------
     str
-        Human-readable file selection title.
+        The title, without the number of files.
 
     """
 
@@ -381,14 +379,14 @@ def _named_folders(question: str, folders: Sequence[str]) -> list[str]:
     Parameters
     ----------
     question: str
-        Question or request to analyze.
+        The question.
     folders: Sequence[str]
-        Available top-level folder names.
+        Folders of the project.
 
     Returns
     -------
     list[str]
-        the folders whose names the question uses as whole words.
+        The named ones, ignoring case.
 
     """
 
@@ -403,17 +401,19 @@ def _named_folders(question: str, folders: Sequence[str]) -> list[str]:
 
 
 def _folder(path: Path) -> str:
-    """Top-level folder below the source root, or "" for its files.
+    """Return the folder that counts for a file.
 
     Parameters
     ----------
     path: Path
-        Path to the target file or directory.
+        Path of the file in the project's sources. Its first part is the
+        file or folder that the user added.
 
     Returns
     -------
     str
-        Top-level source folder name, or an empty string.
+        First folder inside the added folder; ``""`` for a file that is in
+        none.
 
     """
 
@@ -422,17 +422,17 @@ def _folder(path: Path) -> str:
 
 
 def _folders(files: Sequence[Path]) -> list[str]:
-    """Return the sorted top-level folders that hold any of the files.
+    """Return the folders that count for any of the files.
 
     Parameters
     ----------
     files: Sequence[Path]
-        Files to inspect or summarize.
+        The files.
 
     Returns
     -------
     list[str]
-        the sorted top-level folders that hold any of the files.
+        The folders in alphabetical order, without ``""``.
 
     """
 
@@ -445,12 +445,12 @@ def _type_name(suffix: str) -> str:
     Parameters
     ----------
     suffix: str
-        File extension including its leading dot.
+        Suffix with its dot, in lower case; ``""`` for a file without one.
 
     Returns
     -------
     str
-        Friendly name for the supplied file suffix.
+        The name, or the suffix when it has none.
 
     """
 
@@ -463,12 +463,12 @@ def _size(size: int | None) -> str:
     Parameters
     ----------
     size: int | None
-        File size in bytes, or None if unknown.
+        Bytes; None when unknown.
 
     Returns
     -------
     str
-        Display suffix for a known positive file size.
+        The size with a comma in front, to stand behind other text.
 
     """
 

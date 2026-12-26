@@ -1,36 +1,35 @@
 """Expose the registered ``assistant_guide`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool answers "What can you do for me?" with one example question for each
+kind of request.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Examples from the project**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    The questions are about the project's own files. No model writes them.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``GuideSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``run``
+
+    Answer one question.
 
 Examples
 --------
 >>> from kilin.tools.assistant_guide import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"max_listed": 5}, "example").max_listed
+5
 
 """
 

@@ -1,51 +1,34 @@
 """Expose the registered ``writing_check`` tool.
 
-It checks the grammar and style of one document of the project, or a part
-of it, and suggests changes without making them. Its implementation and
-configuration are local to this package.
+The tool checks the grammar and style of one document, or of a part of it.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Suggestions only**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    It lists changes and does not change the document.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``WritingCheckSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
 
-- ``WritingCheckSettings``, ``report_markdown`` and ``chat_answer``
+- ``run``
 
-    The settings, the saved report and the chat answer.
-
-- ``asks_rewrite``
-
-    Whether a question asks to rewrite a line: a follow-up of a check,
-    so routing passes the earlier turn.
-
-- ``_document``, ``_scope``, ``_checks``, ``_review`` and ``_followup``
-
-    Sections and paragraphs of a source, the part a question names, the
-    checks done in code, the paragraph checks done by the model, and line
-    rewrites after a check.
+    Answer one question.
 
 Examples
 --------
 >>> from kilin.tools.writing_check import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"level": "grammar"}, "example").level
+'grammar'
 
 """
 

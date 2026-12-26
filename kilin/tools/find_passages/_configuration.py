@@ -26,7 +26,9 @@ Module Structure
 
 - The other names
 
-    Values of ``ESTIMATES``: how long the plan expects the work to take.
+    Values of ``ESTIMATES``: how long the plan expects the work to take,
+    what a sentence adds to a batch besides its text, and the longest reply
+    that names the topic.
 
 Examples
 --------

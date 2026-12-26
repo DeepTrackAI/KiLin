@@ -1,35 +1,49 @@
 """Expose the registered ``scan_and_list`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool lists and counts every exact mention of a term.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Exact counts**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    Code finds and counts the mentions. The answering model is not asked.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``ScanSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``run``
+
+    Answer one question.
+
+- ``mention_report``
+
+    The answer for the mentions that a scan found.
+
+- ``quoted_terms``, ``term_pattern``, ``scan_mentions`` and
+  ``mention_evidence``
+
+    The terms of a question, the pattern that finds one, the scan, and its
+    mentions as evidence, from ``kilin.tools._shared``.
+
+- ``MAX_TERMS``, ``Mention`` and ``MentionScan``
+
+    The most terms of a question, one mention, and the result of a scan.
 
 Examples
 --------
->>> from kilin.tools.scan_and_list import parse_settings
->>> callable(parse_settings)
+>>> from kilin.tools.scan_and_list import quoted_terms, term_pattern
+>>> quoted_terms('list all mentions of "XYZ 2"')
+('XYZ 2',)
+>>> bool(term_pattern("XYZ 2", False, True).search("we used xyz-2"))
 True
 
 """

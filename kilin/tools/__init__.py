@@ -3,14 +3,13 @@
 An intent normally retrieves evidence and asks the answering model. An
 intent may instead name a tool in ``kilin/project_types/<type>.json``:
 ``"tool": {"name": "scan_and_list", ...settings}``. The router still
-selects the intent; the tool then produces the answer. Intents without a
-tool are unchanged.
+selects the intent; the tool then produces the answer.
 
-Registered tools provide a settings dataclass, ``parse_settings``, and
-``run``. The private ``_registry`` lists available tools, and ``_contract``
-defines their requests and results. Other shared operations reside in
-``_shared/``. Tool packages can own their ``defaults.json``, helper
-modules, and templates. Every registered executable tool is a package.
+Every tool is a package with a ``PLUGIN`` descriptor, a settings dataclass,
+``parse_settings`` and ``run``; it owns its ``defaults.json``, its words and
+its templates. ``_registry`` finds the tools of KíLín and of the user,
+``_contract`` defines what a tool receives and returns, and ``_shared`` has
+what several tools need.
 
 This package exposes the public tool API and planning vocabulary without
 constructing the registry. Catalog queries load definitions on demand.
@@ -52,6 +51,21 @@ Key Features
 
     List every sentence in scope about a topic, copied word for word.
 
+- **paper_overview**
+
+    Summarize one paper in the chat, asking which paper when it is
+    unclear.
+
+- **generate_paper_summary**
+
+    Summarize one paper with a report template (for example a research
+    briefing), check its structure, and save it to ``outputs/``.
+
+- **project_summary**
+
+    Write one report on all the documents of the project with a template,
+    and save it to ``outputs/``.
+
 - **reference_check**
 
     Match a paper's references to project files, locate its in-text
@@ -62,103 +76,103 @@ Key Features
     Suggest papers for a statement from model-assessed passages,
     including confirmed quotations when available.
 
-- **paper_overview**
+- **writing_check**
 
-    Summarize one paper in the chat, asking which paper when it is
-    unclear.
+    Check the grammar and style of a document paragraph by paragraph, and
+    suggest changes without making them.
 
 - **show_source**
 
     Show the sentence an earlier answer cited, with its neighbours, and
     explain it without searching again.
 
-- **generate_paper_summary**
+- **assistant_guide**
 
-    Summarize one paper with a report template (for example a research
-    briefing), check its structure, and save it to ``outputs/``.
-
-- **Planning**
-
-    Estimate expensive runs and let the user continue, run a quick
-    sample, or cancel.
+    Say what KíLín can do, with example questions about the project's own
+    files.
 
 Module Structure
 ----------------
 
-- ``PLUGIN_API_VERSION``
+- ``Tool``, ``ToolRouting``, ``ToolName`` and ``PLUGIN_API_VERSION``
 
-    Independent generation of the authoring contract.
+    The descriptor of a tool, its words for the router, its identifier, and
+    the generation of this contract.
+
+- ``ToolRequest``, ``EarlierTurn``, ``ToolContext``, ``ToolTrace``,
+  ``ToolSourceServices`` and ``ToolResult``
+
+    What a tool receives and returns.
 
 - ``registered_tools`` and ``tool_choices``
 
-    Explicit queries for the process-local catalog.
+    The tools of this process, and their identifiers.
 
-- ``Tool``, ``ToolRouting``, and ``WorkspaceResource``
+- ``parse_tool``, ``ToolUse`` and ``run_tool``
 
-    Registration, routing, and resource declarations.
+    Validate an intent's ``tool`` object, keep the result, and run it.
 
-- ``ask_choice`` and ``confirm_plan``
+- ``check_bool``, ``check_choice``, ``check_int``, ``check_source_ids`` and
+  ``reject_unknown``
 
-    Recorded user interactions.
+    Checks for the settings of a tool.
 
-- ``selected_paths``, ``selected_source_file``, and ``save_output_file``
+- ``ToolPlan``, ``confirm_plan``, ``needs_confirmation`` and ``ask_choice``
 
-    Source inventory, contained file lookup, and non-overwriting output.
+    The work that a tool would do, and questions to the user, which are
+    recorded.
 
-- ``partial_result``, ``IncompleteModelResponse``, ``GenerationCancelled``
+- ``ConfirmationPolicy``, ``CONFIRMATION_ALWAYS``,
+  ``CONFIRMATION_WHEN_LARGE``, ``CONFIRMATION_NEVER`` and
+  ``CONFIRMATION_CHOICES``
 
-    Explicit model failures and partial results, separate from cancellation.
+    When a tool asks the user before running.
+
+- ``PlanChoice``, ``PLAN_CHOICE_CONTINUE``, ``PLAN_CHOICE_QUICK``,
+  ``PLAN_CHOICE_CANCEL`` and ``PLAN_CHOICE_CHOICES``
+
+    The user's answer to a plan.
+
+- ``partial_result``, ``IncompleteModelResponse`` and
+  ``GenerationCancelled``
+
+    Results of which a part failed, and the two ways in which a model call
+    ends without a usable reply.
+
+- ``require_source_services``, ``SourcePolicy``, ``SourceScope``,
+  ``SourcePurpose`` and ``ScopeMode``
+
+    Ask for the files that a tool may read, by their roles, relations and
+    paths.
+
+- ``SourceView``, ``SourceGroup``, ``SourceOperation``,
+  ``UnavailableMember``, ``SourceInventory``, ``SourceFileState``,
+  ``SourceGroupCoverage`` and ``group_coverage``
+
+    The files of such a request, grouped by document, the state in which
+    they were found, and how much of each document was read.
+
+- ``capture_source_inventory``, ``resolve_source_view``,
+  ``validate_source_policy``, ``validate_source_view``,
+  ``read_source_bytes`` and ``SourceViewConflict``
+
+    The services of KíLín behind it, and the error when files have changed
+    in the meantime.
+
+- ``selected_paths``, ``selected_source_file`` and ``save_output_file``
+
+    The selected files, the path of one of them on the disk, and a new file
+    in ``outputs/`` that replaces no other.
+
+- ``WorkspaceResource``, ``template_resource`` and ``templates_folder``
+
+    Files that a tool installs in a new project, and its templates there.
 
 - ``Chunk``, ``CodeEntity``, ``CodeGraph``, ``CodeRelation``,
   ``HybridResult``, ``EvidenceLimits``, ``RetrievalRequest``,
-  ``RetrievalResult``, and ``Suggestion``
+  ``RetrievalResult`` and ``Suggestion``
 
-    Data records exchanged through the tool context.
-
-- ``SourceScope``, ``SourcePolicy``, ``SourceView``, ``SourceGroup``,
-  ``SourceOperation``, and physical inventory/coverage records
-
-    Immutable source-view declarations and operation membership services.
-
-- ``check_bool``, ``check_choice``, ``check_int``, and ``reject_unknown``
-
-    Settings-validation helpers.
-
-- ``EarlierTurn``, ``ToolRequest``, ``ToolContext``, ``ToolTrace``,
-  and ``ToolResult``
-
-    What a tool receives and returns (from ``_contract``).
-
-- ``CONFIRMATION_ALWAYS``, ``CONFIRMATION_WHEN_LARGE``,
-  ``CONFIRMATION_NEVER``, ``CONFIRMATION_CHOICES``, and
-  ``ConfirmationPolicy``
-
-    When a tool asks the user before running (from ``_shared.planning``).
-
-- ``PLAN_CHOICE_CONTINUE``, ``PLAN_CHOICE_QUICK``, ``PLAN_CHOICE_CANCEL``,
-  ``PLAN_CHOICE_CHOICES``, and ``PlanChoice``
-
-    The user's answer to a plan (from ``_shared.planning``).
-
-- ``ToolPlan``
-
-    The work a tool would do, for the user to confirm.
-
-- ``needs_confirmation``
-
-    Tell whether a plan must be confirmed before it runs.
-
-- ``ToolName``, ``registered_tools`` and ``tool_choices``
-
-    Registered tool identifiers and discovery of bundled and external tools.
-
-- ``Tool`` and ``ToolUse``
-
-    One registered tool, and an intent's tool with validated settings.
-
-- ``parse_tool`` and ``run_tool``
-
-    Validate an intent's ``tool`` object, and run it.
+    Records that the context of a tool has or returns.
 
 Examples
 --------

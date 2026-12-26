@@ -3,33 +3,30 @@
 "Give me a short summary of the Smith paper" or "summarize another paper"
 is about one paper. A plain search mixes passages from several papers and
 cannot tell which one "another paper" means, so this tool first settles the
-paper with ``choose_document``: a paper the question names, the paper the
-earlier turns discussed, or, when that is unclear, the user's choice. A
-request for another paper, in any wording, leaves out the papers already
-discussed; the router model judges the wording.
+paper with ``kilin.tools._shared.choose_document``: a paper that the
+question names or points back to, or, when that is unclear, the user's
+choice. Where nobody can be asked (notebooks, scripts), or the user cancels,
+no paper is guessed: the answer names the best matches and asks for a file.
 
-The answer is written from that paper only: its opening passages (title,
-abstract, introduction) and its passages most relevant to the question, in
-reading order, within ``max_tokens`` estimated tokens. The answer streams,
-and citations to passages that do not exist are counted in the summary.
-Where nobody can be asked (notebooks, scripts), or the user cancels, no
-paper is guessed: the answer names the best matches and asks for a file.
-
-Passages that do not fit the token budget are left out, so a long paper is
-summarized from part of its text. A passage exceeding the remaining
-aggregate budget is omitted.
+The answer is written from that paper, and from the files linked to it that
+the settings permit. The model gets its opening passages (title, abstract,
+introduction), its passages most relevant to the question, and then the
+others, as far as they fit ``max_tokens`` estimated tokens, in reading
+order. A long paper is therefore summarized from part of its text, and the
+answer says so. The answer streams. The summary of the turn lists citations
+to passages that do not exist.
 
 Key Features
 ------------
 
 - **One paper, settled first**
 
-    ``choose_document`` names, infers, or asks for the paper.
+    The question names it, or the user chooses.
 
 - **Opening and relevant passages**
 
-    The opening passages and the best-ranked passages of the paper, in
-    reading order, within a token budget.
+    The opening passages and the best-ranked passages of the paper come
+    first when not everything fits.
 
 Module Structure
 ----------------
@@ -41,6 +38,10 @@ Module Structure
 - ``parse_settings``
 
     Validate ``paper_overview`` settings from a project type.
+
+- ``source_policies``
+
+    Declare which files the tool may read.
 
 - ``overview_prompt``
 
@@ -108,13 +109,13 @@ class OverviewSettings:
     ----------
     max_tokens: int
         Most estimated tokens of the paper given to the model (1000-20000).
-
     target_roles: tuple[str, ...]
-        Eligible anchor roles; empty means unrestricted.
+        Roles that the paper may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible related evidence roles; empty means unrestricted.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Accepted relation identifiers to expand; empty reads only the anchor.
+        Relations of the linked files that are read too; empty reads only
+        the paper.
 
     """
 
@@ -163,14 +164,22 @@ def parse_settings(data: dict, where: str) -> OverviewSettings:
 
 
 def source_policies(settings: OverviewSettings) -> tuple[SourcePolicy, ...]:
-    """Declare the reading policy for accepted vocabulary validation.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: OverviewSettings
-        Validated settings for this tool.
+        The validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        One policy, for the paper with its linked files.
 
     """
+
     return (reading_policy(settings.target_roles, settings.evidence_roles,
                            settings.related_evidence),)
 

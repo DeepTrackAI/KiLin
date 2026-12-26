@@ -22,11 +22,11 @@ sentences and one example. A long answer can be saved as a Markdown file
 instead of shown in the chat.
 
 Sentences have at least four words, so headings and labels are never
-listed. An incomplete or failed batch stops the operation instead of
-reporting zero matches. Numbers outside the current batch are ignored
-only when valid selected numbers remain; zero matches require NONE.
-Batches beyond ``max_model_calls`` are
-not read, and the answer says so.
+listed. A batch has no match only when the model replies NONE. Numbers
+outside the batch are ignored as long as a valid one remains. A batch with
+an incomplete or unusable reply counts as not read: the answer names it, and
+the others go on. Any other error of the model stops the tool. Batches
+beyond ``max_model_calls`` are not read, and the answer says so.
 
 Key Features
 ------------
@@ -73,9 +73,6 @@ Module Structure
 - ``run``
 
     List every sentence in scope that talks about the question's topic.
-
-Private helpers find the topic, pack and judge the batches, estimate the
-time, and write the answer; they are not part of the public API.
 
 Examples
 --------
@@ -535,14 +532,16 @@ def _topic(
     Parameters
     ----------
     question: str
-        Question or request to analyze.
+        The question.
     context: ToolContext
-        Tool context providing router data and sources.
+        KíLín's services (``ask_router``).
 
     Returns
     -------
     tuple[str, str | None, bool]
-        the topic, any document phrase, and whether files are wanted.
+        The topic, which is empty when the question has none; the words
+        that name a document, for the summary of the turn; and whether the
+        user wants files.
 
     """
 
@@ -590,12 +589,12 @@ def _estimate(batches: list[list[Sentence]]) -> float:
     Parameters
     ----------
     batches: list[list[Sentence]]
-        Consecutive sentence groups to evaluate.
+        The sentences of each call.
 
     Returns
     -------
     float
-        the approximate seconds to judge the batches.
+        The seconds, for the plan.
 
     """
 
@@ -616,26 +615,30 @@ def _judge(
 ) -> list[Sentence]:
     """Return the sentences the model judges to be about the topic.
 
-    Only an explicit NONE reply establishes that a batch contains no matches.
-    An optional collector lets independent batches continue after failure.
-
     Parameters
     ----------
     topic: str
-        Topic against which sentence batches are classified.
+        The topic.
     batches: Sequence[Sequence[Sentence]]
-        Consecutive sentence groups to evaluate.
+        The sentences of each call.
     question: str
-        Question or request to analyze.
+        The question.
     context: ToolContext
-        Tool context for the current request.
+        KíLín's services.
     failures: list[dict[str, object]] | None, optional
-        Collect failed batches and continue; None propagates failures.
+        Gets the batches without a usable reply, so that the others are
+        still read. With ``None``, the default, such a batch raises.
 
     Returns
     -------
     list[Sentence]
-        the sentences the model judges to be about the topic.
+        The chosen sentences in their order.
+
+    Raises
+    ------
+    IncompleteModelResponse
+        If the model fails with any other error, or a reply is unusable and
+        ``failures`` is ``None``. An empty list never stands for a failure.
 
     """
 

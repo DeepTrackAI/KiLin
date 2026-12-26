@@ -31,9 +31,9 @@ the quick answer also reads the passages ranked closest to the others, up to
 one page of results.
 
 Parts beyond ``max_model_calls`` are not read, and the answer says so. A
-failed notes call gives that part no notes; it is not retried. Only the
-cited passages are kept as evidence, because a whole project has thousands
-of passages.
+part whose notes stay incomplete is left out: the prompt says that parts are
+missing, and the answer names them. Only the cited passages are kept as
+evidence, because a whole project has thousands of passages.
 
 Key Features
 ------------
@@ -82,9 +82,6 @@ Module Structure
 - ``run``
 
     Find a fact by reading every passage in scope, or quickly.
-
-Private helpers read the parts, find the cited passage numbers, and
-estimate the time; they are not part of the public API.
 
 Examples
 --------
@@ -1025,34 +1022,34 @@ def _notes(
     passages: Sequence[Chunk] | None = None,
     names: Mapping[Path, str] | None = None,
 ) -> list[tuple[str, list[str]]]:
-    """Take notes on each file's parts; return the note lines per file.
-
-    Files without parts are left out. ``whole`` is False for a quick
-    reading of only some passages, which changes the progress messages.
+    """Take notes on each file's parts.
 
     Parameters
     ----------
     question: str
-        Question or request to analyze.
+        The question.
     parts_by_file: Sequence[tuple[Path, list[list[int]]]]
-        Selected text parts grouped by source file.
+        Per file, the passage positions of its parts. A file without parts
+        is left out.
     texts: Sequence[str]
-        Text passages or fields to inspect.
+        Texts of all passages.
     context: ToolContext
-        Tool context for the current request.
+        KíLín's services.
     whole: bool
-        Whether to use the complete source text.
+        Whether every passage is read. For a quick answer it is False, and
+        the progress messages say so.
     failures: list[dict[str, object]] | None, optional
-        Collect failed parts while keeping validated notes from other parts.
+        Gets the failed parts, so that the others are still read. With
+        ``None``, the default, a failed part raises.
     passages: Sequence[Chunk] | None, optional
-        Original indexed passages, used for physical source coordinates.
+        The passages with their places in the files. Defaults to ``None``.
     names: Mapping[Path, str] | None, optional
-        How the answer prompt names each file; the file name by default.
+        How the answer prompt names each file. Defaults to the file name.
 
     Returns
     -------
     list[tuple[str, list[str]]]
-        Per-file summaries and their extracted note lines.
+        Per file, its name and its note lines.
 
     """
 
@@ -1142,21 +1139,19 @@ def _plan_scope(
 def _estimate(
     parts: list[list[int]], texts: list[str]
 ) -> float:
-    """Return the approximate seconds of the notes calls and the answer.
-
-    Reply estimates do not cap model generation.
+    """Estimate the time of the notes calls and the answer.
 
     Parameters
     ----------
     parts: list[list[int]]
-        Parts of the document to process.
+        Passage positions per part.
     texts: list[str]
-        Text passages or fields to inspect.
+        Texts of all passages.
 
     Returns
     -------
     float
-        the approximate seconds of the notes calls and the answer.
+        The seconds, for the plan. No call is limited by them.
 
     """
 
