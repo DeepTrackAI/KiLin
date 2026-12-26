@@ -667,6 +667,30 @@ class TestSourceOwnershipSchema(unittest.TestCase):
         self._save(payload)
         self._reject_at_boundaries("version file")
 
+    def test_invalid_version_records_are_rejected(self) -> None:
+        """A version has a file, a path of its own and a digest."""
+
+        version = {
+            "file": "a.py", "path": ".kilin_versions/inputs/a__v0001.py",
+            "sha256": "a" * 64,
+        }
+        for versions in (
+            {}, "a.py", [None], [{"file": "a.py"}],
+            [{**version, "unknown": True}],
+            [{**version, "file": None}],
+            [{**version, "path": None}],
+            [{**version, "path": ".kilin_versions/other/a.py"}],
+            [version, version],
+            [{**version, "sha256": None}],
+            [{**version, "sha256": "a" * 63}],
+            [{**version, "sha256": "A" * 64}],
+        ):
+            with self.subTest(versions=versions):
+                payload = deepcopy(self.valid)
+                payload["sources"][0]["versions"] = versions
+                self._save(payload)
+                self._reject_at_boundaries("workspace source version")
+
 
 if __name__ == "__main__":
     unittest.main()

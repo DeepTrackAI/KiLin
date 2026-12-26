@@ -304,6 +304,45 @@ class TestProjectProfileValidation(ProjectFixture):
             with self.assertRaisesRegex(ValueError, "positive or none"):
                 project.open_project(root)
 
+    def test_both_temperatures_end_at_two(self) -> None:
+        """Accept the largest value, and name the setting beyond it."""
+
+        for name in ("temperature", "thinking_temperature"):
+            with self.subTest(name=name):
+                root = self._profile(f"largest-{name}")
+                self._edit(root, "generation", name, "2")
+                self.assertEqual(
+                    getattr(project.open_project(root).profile, name), 2,
+                )
+                self._edit(root, "generation", name, "2.01")
+                with self.assertRaisesRegex(
+                    ValueError, f"generation.{name} must not exceed 2",
+                ):
+                    project.open_project(root)
+
+    def test_direct_profile_checks_the_pdf_policy(self) -> None:
+        """Construction refuses what the profile would refuse."""
+
+        default = project.default_project_profile("literature")
+        self.assertEqual(replace(default, ocr_mode="off").ocr_mode, "off")
+        with self.assertRaisesRegex(ValueError, "off, auto, or force"):
+            replace(default, ocr_mode="always")
+
+    def test_reading_without_the_catalog_checks_the_name_of_the_type(
+        self,
+    ) -> None:
+        """An unknown type can be listed, but not one with a wrong name."""
+
+        root = self._profile("unknown-type")
+        self._edit(root, "project", "type_id", "not_installed")
+        with self.assertRaisesRegex(ValueError, "type_id"):
+            project.open_project(root)
+        saved = project._read_project(root, require_registered_type=False)
+        self.assertEqual(saved.profile.type_id, "not_installed")
+        self._edit(root, "project", "type_id", "Not valid")
+        with self.assertRaisesRegex(ValueError, "Invalid project.type_id"):
+            project._read_project(root, require_registered_type=False)
+
 
 class TestConfigureProject(ProjectFixture):
     """Test validated updates, preservation, tracing, and failed writes."""

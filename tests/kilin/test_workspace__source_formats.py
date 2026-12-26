@@ -9,6 +9,7 @@ and index preparation. Only model computation uses an offline substitute.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+import errno
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -276,6 +277,63 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         for event in scans:
             self._assert_skipped(event.details, self.binary.name)
         self.assertTrue((project.source / self.binary.name).is_file())
+
+    def test_damaged_scans_are_refused(self) -> None:
+        """Do not index files of a list that is not complete."""
+
+        project = self._project()
+        scan = {"entries": [], "selected_files": [],
+                "repository": str(project.source)}
+        for report, message in (
+            ({**scan, "entries": None}, "scan report"),
+            ({**scan, "entries": ["a.md"]}, "scan entry"),
+            ({**scan, "selected_files": "a.md"}, "scan selection"),
+            ({**scan, "selected_files": ["missing.odd"]},
+             "Unsafe or missing"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    workspace.include_explicit_imports(project, report)
+
+    def test_a_large_version_is_kept_but_not_indexed(self) -> None:
+        """The size limit of the project counts for old versions too."""
+
+        project = self._project()
+        self.text.write_text("Short.", encoding="utf-8")
+        workspace.sync_project_sources(project, decisions={
+            f"sources/{self.text.name}": "keep_both",
+        })
+        version = workspace.list_source_versions(project)[0]["version"]
+        name = version.removeprefix("sources/")
+        self.assertIn(name, self._selection(project)["selected_files"])
+        project = configure_project(project.root, {"max_file_bytes": 10})
+        report = self._selection(project)
+        self.assertEqual(report["selected_files"], [self.text.name])
+        self.assertTrue((project.root / version).is_file())
+
+    def test_an_unreadable_file_stays_in_the_project(self) -> None:
+        """Keep it for the index, which says so; a preview refuses it."""
+
+        project = self._project()
+        denied = PermissionError(errno.EACCES, "denied")
+        limit = OSError(errno.EMFILE, "too many open files")
+        for error, kept in ((denied, True), (limit, False)):
+            with self.subTest(error=error), patch.object(
+                workspace, "_unsupported_format_reason", side_effect=error,
+            ):
+                if kept:
+                    self.assertEqual(
+                        self._selection(project)["selected_files"],
+                        [self.text.name],
+                    )
+                else:
+                    with self.assertRaisesRegex(OSError, "too many"):
+                        self._selection(project)
+                with self.assertRaises(OSError):
+                    workspace._filter_source_formats({
+                        "repository": str(project.source), "entries": [],
+                        "selected_files": [self.text.name],
+                    })
 
 
 if __name__ == "__main__":

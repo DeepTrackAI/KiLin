@@ -354,6 +354,20 @@ class TestDeleteProject(ProjectFixture):
             project.delete_project(papers)
         self.assertTrue(papers.is_dir())
 
+    def test_a_linked_bin_is_not_used(self) -> None:
+        elsewhere = self._folder("elsewhere")
+        try:
+            (self.root / ".deleted").symlink_to(
+                elsewhere, target_is_directory=True,
+            )
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        papers = project.initialize_project(self.root / "papers", "code").root
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            project.delete_project(papers)
+        self.assertTrue(papers.is_dir())
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,8 @@ synchronization updates or removes copies without overwriting user edits.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -21,6 +23,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from kilin import workspace
 from kilin.project import open_project
 from kilin.workspace import (
     find_source_changes,
@@ -766,6 +769,147 @@ class TestSourceChanges(unittest.TestCase):
         manifest.write_text(json.dumps(payload), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "version path"):
             list_source_versions(self.project)
+
+    def test_invalid_calls_and_decisions_change_nothing(self) -> None:
+        """Refuse what cannot be done before the first file is touched."""
+
+        # One edited copy whose original is gone, one whose original is there.
+        self._write(self.copies / "repository/a.py", "mine\n", 3)
+        self._write(self.copies / "repository/b.py", "mine too\n", 3)
+        (self.folder / "a.py").unlink()
+        self._write(self.folder / "b.py", "x = 4\n", 4)
+        # A new original where the project has a folder of the same name.
+        self._write(self.folder / "c.py", "c = 1\n", 1)
+        (self.copies / "repository/c.py").mkdir()
+        before = (self.project.root / "sources.json").read_bytes()
+        for decisions, message in (
+            ([("sources/repository/a.py", "keep")], "map paths to actions"),
+            ({"sources/repository/a.py": "replace"}, "a deleted source"),
+            ({"sources/repository/a.py": "keep_both"}, "a deleted source"),
+            ({"sources/repository/b.py": "delete"}, "an existing source"),
+            ({"sources/repository/b.py": "import"}, "Invalid action"),
+            ({"sources/repository/b.py": None}, "Invalid action"),
+            ({"sources/repository/c.py": "import"}, "a workspace copy"),
+            ({"sources/repository/d.py": "import"}, "not pending"),
+        ):
+            with self.subTest(decisions=decisions):
+                with self.assertRaisesRegex(ValueError, message):
+                    sync_project_sources(self.project, decisions=decisions)
+        with self.assertRaisesRegex(TypeError, "QAProject"):
+            sync_project_sources(self.project.root)
+        with self.assertRaisesRegex(ValueError, "reopen"):
+            sync_project_sources(replace(self.project, source=self.folder))
+        self.assertEqual((self.copies / "repository/a.py").read_text(),
+                         "mine\n")
+        self.assertEqual((self.copies / "repository/b.py").read_text(),
+                         "mine too\n")
+        self.assertEqual((self.project.root / "sources.json").read_bytes(),
+                         before)
+
+    def test_files_that_change_during_synchronization(self) -> None:
+        """Look at each file again directly before it is copied or deleted."""
+
+        source = self.folder / "a.py"
+        added = self.folder / "c.py"
+        copy = self.copies / "repository/a.py"
+
+        def same_content() -> None:
+            self._write(source, "x = 1\n", 5)
+
+        def new_content() -> None:
+            self._write(source, "x = 5\n", 5)
+
+        for name, prepare, action, change, error, message in (
+            ("new file is gone", None, "import",
+             added.unlink, ValueError, "no longer safe"),
+            ("new file is empty", None, "import",
+             partial(added.write_bytes, b""), ValueError, "is empty"),
+            ("new file has a copy", None, "import",
+             (self.copies / "repository/c.py").touch, ValueError,
+             "conflicts with a workspace copy"),
+            ("changed file is gone", new_content, "replace",
+             source.unlink, FileNotFoundError, "disappeared"),
+            ("equal file differs", same_content, "keep_both",
+             partial(self._write, source, "other\n", 6), ValueError,
+             "changed during synchronization"),
+            ("deleted file is back", source.unlink, "delete",
+             same_content, ValueError, "available again"),
+        ):
+            with self.subTest(name):
+                self._write(source, "x = 1\n", 1)
+                self._write(added, "c = 1\n", 1)
+                (self.copies / "repository/c.py").unlink(missing_ok=True)
+                if prepare is not None:
+                    prepare()
+                path = "a.py" if prepare is not None else "c.py"
+                before = (self.project.root / "sources.json").read_bytes()
+                check = workspace._validate_import_paths
+
+                def then_change(*args: object, **kwargs: object) -> None:
+                    check(*args, **kwargs)
+                    change()
+
+                with (
+                    patch.object(workspace, "_validate_import_paths",
+                                 then_change),
+                    self.assertRaisesRegex(error, message),
+                ):
+                    sync_project_sources(self.project, decisions={
+                        f"sources/repository/{path}": action,
+                    })
+                self.assertEqual(copy.read_text(), "x = 1\n")
+                self.assertEqual(
+                    (self.project.root / "sources.json").read_bytes(), before
+                )
+
+    def test_a_link_as_original_is_not_followed(self) -> None:
+        """Neither compare nor delete copies if the original is a link."""
+
+        other = self._write(self.root / "other.md", "other\n", 9)
+        self.single.unlink()
+        self.folder.rename(self.root / "moved")
+        try:
+            self.single.symlink_to(other)
+            self.folder.symlink_to(self.root / "moved",
+                                   target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        self._changes()
+
+    def test_a_removed_copy_of_a_folder_is_not_offered_again(self) -> None:
+        """Files that were imported once are not new files."""
+
+        shutil.rmtree(self.copies / "repository")
+        self._changes()
+        self._write(self.folder / "c.py", "c = 1\n", 1)
+        self._changes(added=["repository/c.py"])
+
+    def test_an_incomplete_scan_lists_nothing(self) -> None:
+        """Do not report missing files if a folder cannot be read."""
+
+        scan = workspace.scan_repository
+
+        def incomplete(*args: object, **kwargs: object) -> dict:
+            return {**scan(*args, **kwargs), "complete": False}
+
+        with (
+            patch.object(workspace, "scan_repository", incomplete),
+            self.assertRaisesRegex(OSError, "completely scan"),
+        ):
+            find_source_changes(self.project)
+
+    def test_a_version_with_other_content_is_not_kept(self) -> None:
+        """Remove a version whose bytes are not those that were planned."""
+
+        version = {
+            "file": "a.py", "path": ".kilin_versions/repository/a.py",
+            "sha256": "0" * 64,
+        }
+        with self.assertRaisesRegex(OSError, "changed while creating"):
+            workspace._archive_source_version(
+                self.project.root, version, self.copies / "repository/a.py"
+            )
+        self.assertFalse((self.copies / version["path"]).exists())
 
 
 if __name__ == "__main__":

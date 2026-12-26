@@ -12,6 +12,7 @@ scan selection.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 import subprocess
@@ -20,6 +21,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from kilin import workspace
 from kilin.project import initialize_project, open_project
 from kilin.repository import scan_repository
 from kilin.workspace import (
@@ -412,6 +414,68 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
             ),
             files,
         )
+
+    def test_invalid_selections_remove_nothing(self) -> None:
+        """Check the whole selection before the first file is deleted."""
+
+        self._file("papers/a.md")
+        self._file("papers/b.md")
+        project = prepare_sources_workspace(
+            [self.root / "papers"], "literature", self.destination
+        )
+        for paths, message in (
+            ([], "Choose source files or folders"),
+            ("sources/papers/a.md", "Choose source files or folders"),
+            ([None], "workspace-relative"),
+            ([""], "workspace-relative"),
+            (["sources/papers/c.md"], "not found"),
+            (["sources/papers/a.md"] * 2, "Duplicate"),
+            (["sources/papers", "sources/papers/a.md"], "its child"),
+            (["sources/papers/a.md", "sources/papers"], "its child"),
+        ):
+            with self.subTest(paths=paths):
+                with self.assertRaisesRegex(ValueError, message):
+                    remove_workspace_sources(project, paths)
+        with self.assertRaisesRegex(TypeError, "QAProject"):
+            remove_workspace_sources(project.root, ["sources/papers"])
+        with self.assertRaisesRegex(ValueError, "reopen"):
+            remove_workspace_sources(
+                replace(project, source=self.root / "papers"),
+                ["sources/papers"],
+            )
+        self.assertEqual(self._records()[0]["files"], ["a.md", "b.md"])
+        self.assertTrue((project.source / "papers/b.md").is_file())
+
+    def test_first_error_is_kept_if_the_records_fail_too(self) -> None:
+        """Name the failed deletion, and add that the records are old."""
+
+        originals = [self._file("a.md"), self._file("b.md")]
+        project = prepare_sources_workspace(
+            originals, "literature", self.destination
+        )
+        delete = Path.unlink
+
+        def busy(path: Path, *args: object, **kwargs: object) -> None:
+            if path == project.source / "b.md":
+                raise OSError("file is busy")
+            delete(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "unlink", busy),
+            patch.object(workspace, "_write_records",
+                         side_effect=OSError("disk is full")),
+            self.assertRaisesRegex(OSError, "file is busy") as caught,
+        ):
+            remove_workspace_sources(
+                project, ["sources/a.md", "sources/b.md"]
+            )
+        self.assertTrue(any("disk is full" in note
+                            for note in caught.exception.__notes__))
+        self.assertFalse((project.source / "a.md").exists())
+        self.assertTrue((project.source / "b.md").is_file())
+        # The next successful removal corrects the records.
+        remove_workspace_sources(project, ["sources/b.md"])
+        self.assertEqual(self._records(), [])
 
 
 if __name__ == "__main__":

@@ -577,6 +577,48 @@ class TestProjectTypeFields(ProjectTypeFixture):
             "second",
         )
 
+    def test_source_card_capability_is_checked(self) -> None:
+        """Accept true, false and a name in lower case, nothing else."""
+
+        data = _type_data()
+        data["capabilities"] = {"source_cards": {
+            "enabled": True, "kind": "literature_v2", "automatic": False,
+        }}
+        config = self._load("cards", data)
+        self.assertTrue(config.source_cards_enabled)
+        self.assertFalse(config.source_cards_automatic)
+        self.assertEqual(config.source_card_kind, "literature_v2")
+        for index, (field, value, message) in enumerate((
+            ("enabled", 1, "enabled must be true or false"),
+            ("enabled", None, "enabled must be true or false"),
+            ("automatic", "yes", "automatic must be true or false"),
+            ("kind", "Literature", "snake-case"),
+            ("kind", "", "snake-case"),
+            ("kind", 2, "snake-case"),
+            ("kinds", "literature", "unknown settings"),
+        )):
+            with self.subTest(field=field, value=value):
+                data["capabilities"]["source_cards"] = {field: value}
+                with self.assertRaisesRegex(ValueError, message):
+                    self._load(f"badcards{index}", data)
+
+    def test_new_project_limits_have_bounds(self) -> None:
+        """Refuse numbers that no temperature and no length can have."""
+
+        for index, (field, value, message) in enumerate((
+            ("temperature", 10**400, "must be finite"),
+            ("thinking_temperature", 10**400, "must be finite"),
+            ("thinking_temperature", 2.01, "between 0 and 2"),
+            ("max_new_tokens", 0, "positive or null"),
+            ("max_new_tokens", True, "positive or null"),
+            ("max_new_tokens", 1.0, "positive or null"),
+        )):
+            with self.subTest(field=field, value=value):
+                data = _type_data()
+                data["generation"] = {field: value}
+                with self.assertRaisesRegex(ValueError, message):
+                    self._load(f"badlimit{index}", data)
+
 
 if __name__ == "__main__":
     unittest.main()

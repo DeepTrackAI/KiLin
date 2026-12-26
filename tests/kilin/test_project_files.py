@@ -397,6 +397,77 @@ class TestProjectFiles(unittest.TestCase):
             list((self.project.root / "templates").iterdir()), []
         )
 
+    def test_only_files_and_folders_with_common_names_are_copied(
+        self,
+    ) -> None:
+        """Check a folder completely before the first file is copied."""
+
+        with self.assertRaisesRegex(TypeError, "QAProject"):
+            add_project_files(self.project.root, "outputs", [self.original])
+        with self.assertRaisesRegex(ValueError, "true or false"):
+            add_project_files(self.project, "outputs", [self.original],
+                              replace="yes")
+        folder = self.root / "folder"
+        folder.mkdir()
+        (folder / "good.md").write_text("good", encoding="utf-8")
+        for name, prepare, message in (
+            ("link", lambda path: path.symlink_to(self.original),
+             "links"),
+            ("pipe", lambda path: os.mkfifo(path), "regular file"),
+            ("a:b.md", lambda path: path.write_text("x"),
+             "Invalid workspace filename"),
+        ):
+            with self.subTest(name=name):
+                path = folder / name
+                if ":" in name and os.name == "nt":
+                    self.skipTest("Windows has no such names")
+                try:
+                    prepare(path)
+                except (OSError, AttributeError) as error:
+                    self.skipTest(f"Not possible on this system: {error}")
+                with self.assertRaisesRegex(ValueError, message):
+                    add_project_files(self.project, "outputs", [folder])
+                if name != "a:b.md":
+                    with self.assertRaisesRegex(ValueError, "link|regular"):
+                        add_project_files(self.project, "outputs", [path])
+                path.unlink()
+        with patch.object(Path, "walk", autospec=True, side_effect=(
+            lambda path, on_error: on_error(PermissionError("denied"))
+        )):
+            with self.assertRaisesRegex(PermissionError, "denied"):
+                add_project_files(self.project, "outputs", [folder])
+        self.assertEqual(list((self.project.root / "outputs").iterdir()), [])
+
+    def test_a_file_is_not_replaced_by_a_folder(self) -> None:
+        """Replacing a file with itself changes nothing."""
+
+        [path] = add_project_files(self.project, "outputs", [self.original])
+        with self.assertRaisesRegex(ValueError, "file to replace it with"):
+            replace_project_file(self.project, path, self.root)
+        copy = self.project.root / path
+        self.assertEqual(replace_project_file(self.project, path, copy), path)
+        self.assertEqual(copy.read_text("utf-8"), "# Original\n")
+
+    def test_the_inventory_ends_at_its_limit(self) -> None:
+        """A very large project gives a shorter list, not an error."""
+
+        outputs = self.project.root / "outputs"
+        for number in range(6):
+            (outputs / f"report-{number}.md").write_text("x")
+        try:
+            (outputs / "link.md").symlink_to(self.original)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        complete = list_project_files(self.project)
+        self.assertNotIn("outputs/link.md", complete)
+        for limit in (3, len(complete) - 1, len(complete)):
+            with self.subTest(limit=limit), patch(
+                "kilin.project_files._INVENTORY_LIMIT", limit,
+            ):
+                files = list_project_files(self.project)
+                self.assertEqual(len(files), limit)
+                self.assertLessEqual(set(files), set(complete))
+
 
 if __name__ == "__main__":
     unittest.main()

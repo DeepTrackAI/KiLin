@@ -13,11 +13,14 @@ to the project layout planner, not this declaration module.
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, fields
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from kilin.workspace_resources import WorkspaceResource
+from kilin.workspace_resources import (
+    WorkspaceResource, template_resource, templates_folder,
+)
 
 
 class TestWorkspaceResource(unittest.TestCase):
@@ -78,6 +81,33 @@ class TestWorkspaceResource(unittest.TestCase):
 
         resource = WorkspaceResource(Path("a.md"), "../outside.md")
         self.assertEqual(resource.destination, "../outside.md")
+
+    def test_template_places_are_checked(self) -> None:
+        """A tool has one folder, and a template is one file in it."""
+
+        resource = template_resource(Path("package/format.md"), "own_tool")
+        self.assertEqual(resource.destination, "templates/own_tool/format.md")
+        for name in (None, "", "Own", "own-tool", "../own", "1tool"):
+            with self.subTest(tool=name), self.assertRaisesRegex(
+                ValueError, "template tool identifier",
+            ):
+                template_resource(Path("format.md"), name)
+        names = ["..", "format.md.", "format.md "]
+        if os.name != "nt":
+            # On Windows these separate a drive or a folder from the name.
+            names += ["a:b.md", "a\\b.md"]
+        for name in names:
+            with self.subTest(file=name), self.assertRaisesRegex(
+                ValueError, "template filename",
+            ):
+                template_resource(Path(name), "own_tool")
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "templates").mkdir()
+            (root / "templates" / "own_tool").write_text("x")
+            with self.assertRaisesRegex(ValueError, "not a folder"):
+                templates_folder(root, "own_tool")
+            self.assertEqual(templates_folder(root), root / "templates")
 
 
 if __name__ == "__main__":

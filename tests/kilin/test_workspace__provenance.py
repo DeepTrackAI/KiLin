@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -335,6 +336,37 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         ])
         with self.assertRaisesRegex(ValueError, "source name"):
             self._prepare([])
+
+    def test_first_error_is_kept_if_the_records_fail_too(self) -> None:
+        """Name what failed first; add that the records are not saved."""
+
+        folder = self._folder("research")
+        for name in ("a.py", "b.py"):
+            self._file(f"research/{name}")
+        self._prepare([self._file("first.py")])
+        before = self._records()
+        copy = workspace._copy_file
+
+        def busy(source: Path, *args: object, **kwargs: object) -> bool:
+            if source.name == "b.py":
+                raise OSError("file is busy")
+            return copy(source, *args, **kwargs)
+
+        for name, broken in (
+            ("copy", patch.object(workspace, "_copy_file", busy)),
+            ("time of a copy", patch.object(
+                workspace, "_copy_stamp", side_effect=OSError("file is busy"),
+            )),
+        ):
+            with self.subTest(name), broken, patch.object(
+                workspace, "_write_records",
+                side_effect=OSError("disk is full"),
+            ):
+                with self.assertRaisesRegex(OSError, "file is busy") as error:
+                    self._prepare([folder])
+                self.assertTrue(any("disk is full" in note for note in
+                                    error.exception.__notes__))
+                self.assertEqual(self._records(), before)
 
 
 if __name__ == "__main__":

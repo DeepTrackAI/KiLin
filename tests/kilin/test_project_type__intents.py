@@ -15,8 +15,9 @@ import unittest
 
 import kilin
 from kilin.project_type import (
-    HISTORY_POLICY_CHOICES, RETRIEVAL_MODE_CHOICES,
+    HISTORY_POLICY_CHOICES, RETRIEVAL_MODE_CHOICES, _parse_project_type,
 )
+from kilin.tools import ToolUse
 
 from tests.kilin._project_type_support import ProjectTypeFixture, _type_data
 
@@ -359,6 +360,29 @@ class TestIntentFields(ProjectTypeFixture):
         data["intents"]["delegate"]["tool"]["categories"] = ["one"]
         with self.assertRaisesRegex(ValueError, "2-8"):
             self._load("classifybad", data)
+
+    def test_a_tool_reference_needs_a_tool_name(self) -> None:
+        """Read a type without its tools, but not with a wrong name."""
+
+        data = _type_data()
+        intent = {"description": "Leave it to a tool."}
+        data["intents"]["explain"] = intent
+        intent["tool"] = {"name": "not_installed", "limit": 5}
+        config = _parse_project_type("samples", data, bind_tools=False)
+        self.assertEqual(config.intents["explain"].tool,
+                         ToolUse("not_installed", {"limit": 5}))
+        for value, message in (
+            ("reference_check", "must be an object"),
+            (["reference_check"], "must be an object"),
+            ({}, "invalid tool name"),
+            ({"name": 5}, "invalid tool name"),
+            ({"name": "Reference check"}, "invalid tool name"),
+            ({"name": "../reference_check"}, "invalid tool name"),
+        ):
+            with self.subTest(value=value):
+                intent["tool"] = value
+                with self.assertRaisesRegex(ValueError, message):
+                    _parse_project_type("samples", data, bind_tools=False)
 
 
 class TestCodeRelationshipCues(unittest.TestCase):

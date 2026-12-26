@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from kilin import workspace
 from kilin.project import open_project
+from kilin.trace_logging import TraceConfig
 
 from tests.kilin._workspace_support import WorkspaceFixture
 
@@ -242,6 +243,31 @@ class TestWorkspaceInitialization(WorkspaceFixture):
         path.write_text("[project]\ntype_id = code\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Missing profile setting"):
             self._prepare([])
+
+    def test_the_destination_is_named_once_and_completely(self) -> None:
+        """Refuse a missing, blank or double choice of the place."""
+
+        source = self._file("notes.py")
+        for call, message in (
+            (lambda: workspace.default_workspace_path(source, self.root),
+             "list or tuple"),
+            (lambda: workspace.default_workspace_path([source], "  "),
+             "parent folder"),
+            (lambda: workspace.prepare_sources_workspace([source], "code"),
+             "workspace"),
+            (lambda: workspace.prepare_sources_workspace(
+                [source], "code", self.destination,
+                workspace_root=self.root,
+            ), "not both"),
+            (lambda: self._prepare([source], trace=TraceConfig(
+                enabled=True, output_path=self.root / "own.json",
+            )), "its own trace path"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    call()
+        self.assertEqual([path.name for path in self.root.iterdir()],
+                         ["notes.py"])
 
 
 class TestWorkspaceValidation(WorkspaceFixture):
@@ -548,6 +574,33 @@ class TestWorkspaceValidation(WorkspaceFixture):
         self.assertFalse(
             (self.destination / "sources/code.py").is_symlink()
         )
+
+    def test_links_and_folders_that_appear_later_are_not_replaced(
+        self,
+    ) -> None:
+        """Look at the destination again when the file is copied."""
+
+        source = self._file("notes.py")
+        target = self._folder("target")
+        (target / "folder.py").mkdir()
+        outside = self._file("outside/kept.py", "kept = True\n")
+        try:
+            (target / "link.py").symlink_to(outside)
+            (target / "linked").symlink_to(outside.parent,
+                                           target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        for name, message in (
+            ("folder.py", "not a regular file"),
+            ("link.py", "symbolic link"),
+            ("linked/kept.py", "symbolic link"),
+        ):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, message):
+                    workspace._copy_file(source, target / name,
+                                         replace_existing=True)
+        self.assertEqual(outside.read_text(encoding="utf-8"),
+                         "kept = True\n")
 
 
 if __name__ == "__main__":
