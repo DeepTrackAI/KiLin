@@ -361,8 +361,8 @@ class TestMessages(_SystemTestCase):
         known = _paths("a.pdf", "b/c.pdf", "d/c.pdf")
         for question, options, message in (
             ("Compare a.pdf with another paper.", {},
-             "The comparison has an unresolved second operand. Please name "
-             "the document(s) to use."),
+             "The comparison refers to a document that could not be "
+             "identified. Please name the document(s) to use."),
             ("Read x.pdf.", {},
              "A named or described source could not be identified: x.pdf. "
              "Please name the document(s) to use."),
@@ -375,6 +375,15 @@ class TestMessages(_SystemTestCase):
             ("Read a.pdf.", {"eligible": known[1:]},
              "Source a.pdf is not eligible for this operation. Re-select or "
              "name an available source."),
+            ("Summarize that paper.", {"earlier": (
+                EarlierTurn(1, "Read x.pdf."),)},
+             "Turn 1 names a document that could not be identified. Please "
+             "name the document(s) to use."),
+            ("What do both papers say?", {"earlier": (EarlierTurn(
+                1, "Compare them.", known, source_resolution=_saved(
+                    "restricted", "a.pdf", "b/c.pdf", "d/c.pdf")),)},
+             "The earlier turn is about another number of documents. Please "
+             "name the document(s) to use."),
             ("Rewrite the previous answer.",
              {"earlier": (EarlierTurn(1, "Read a.pdf.", known[:1]),)},
              "This request concerns the previous answer, not sources."),
@@ -827,8 +836,8 @@ class TestComparisonFollowUps(_SystemTestCase):
         decision, _ = self.decide(_Q200_9, _F200, (_T200_2,))
         self.assertEqual(
             (decision.status, decision.reason),
-            ("unresolved",
-             "The comparison has an unresolved second operand."),
+            ("unresolved", "The comparison refers to a document that could "
+             "not be identified."),
         )
 
     def test_comparison_reference_prefers_comparison_turns(self):

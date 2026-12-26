@@ -49,7 +49,9 @@ __all__ = [
 # then what the user can do.
 NO_EARLIER_DOCUMENT: Final[str] = "No unambiguous earlier document was found."
 SEVERAL_DOCUMENTS: Final[str] = "Turn {number} concerns several documents."
-UNKNOWN_DOCUMENT: Final[str] = "Turn {number} names an unresolved document."
+UNKNOWN_DOCUMENT: Final[str] = (
+    "Turn {number} names a document that could not be identified."
+)
 UNKNOWN_SOURCE: Final[str] = (
     "A named or described source could not be identified: {names}."
 )
@@ -57,9 +59,11 @@ SEVERAL_FILES: Final[str] = "A source mention identifies multiple files."
 NOT_SELECTED: Final[str] = "Source {names} is no longer selected."
 NOT_ELIGIBLE: Final[str] = "Source {names} is not eligible for this operation."
 OTHER_NUMBER: Final[str] = (
-    "The earlier source set does not match the requested set."
+    "The earlier turn is about another number of documents."
 )
-UNCLEAR_SECOND: Final[str] = "The comparison has an unresolved second operand."
+UNCLEAR_SECOND: Final[str] = (
+    "The comparison refers to a document that could not be identified."
+)
 NO_DOCUMENT: Final[str] = "The document is unspecified."
 SELECT_SOURCE: Final[str] = "Re-select or name an available source."
 NAME_ONE: Final[str] = "Please specify the exact relative filename."
