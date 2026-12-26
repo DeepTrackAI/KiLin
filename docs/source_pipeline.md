@@ -570,7 +570,7 @@ Run [scanner tests](../tests/kilin/test_repository__scan.py),
 [bibliographies in all tools](../tests/kilin/test__bibliography_eligibility.py),
 [index provenance](../tests/kilin/test_rag__index_provenance.py) and
 [reference previews](../tests/kilin/gui/test__reference_preview.py).
-The [source-selection suite](../tests/kilin/gui/test__source_selection.py)
+The [source-selection suite](../tests/kilin/gui/test__source_selection_frontend.py)
 checks reason-code independence from human-readable wording. Real malformed
 PDFs and optional readers may require additional format-specific fixtures;
 no reader should execute notebook or source code to obtain text.

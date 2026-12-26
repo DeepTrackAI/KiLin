@@ -353,7 +353,7 @@ python -m pytest -q \
     tests/kilin/test_rag__conversation.py \
     tests/kilin/test_conversations__metadata.py \
     tests/kilin/test_conversations__archiving.py \
-    tests/kilin/gui/test__conversation_ownership.py
+    tests/kilin/gui/test_engine__conversation_ownership.py
 ```
 
 Tests verify competing writers in one process and across separate processes,

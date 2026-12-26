@@ -173,4 +173,4 @@ jobs:
           tests/kilin/test__ocr_project.py
           tests/kilin/test__ocr_progress.py
           tests/kilin/test__ocr_tool_boundary.py
-          tests/kilin/gui/test__pdf_ocr_diagnostics.py
+          tests/kilin/gui/test__pdf_ocr_diagnostics_frontend.py
