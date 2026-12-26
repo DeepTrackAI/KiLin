@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import unittest
 
+from kilin import answering
 from kilin._model_completion import (
     IncompleteModelResponse,
     require_complete_reply,
@@ -73,6 +74,62 @@ class TestModelCompletion(unittest.TestCase):
                 with self.assertRaises(IncompleteModelResponse) as failure:
                     require_complete_reply(text, "stop")
                 self.assertEqual(failure.exception.reason, "empty_answer")
+
+
+class TestStripThinking(unittest.TestCase):
+    """Test extraction and removal of model-generated thinking text."""
+
+    def test_extracts_complete_and_template_opened_thinking(self) -> None:
+        """Read thinking separately from answer text in common formats."""
+
+        self.assertEqual(
+            answering.extract_thinking(
+                "<think>First</think>Body<think>Second</think>"
+            ),
+            "First\n\nSecond",
+        )
+        self.assertEqual(
+            answering.extract_thinking("Template reasoning</think>Answer"),
+            "Template reasoning",
+        )
+        self.assertEqual(
+            answering.extract_thinking("Implicit</think><think>More</think>"),
+            "Implicit\n\nMore",
+        )
+
+    def test_extracts_open_thinking_without_inventing_answer(self) -> None:
+        """Keep an unfinished thought without retaining ordinary text."""
+
+        self.assertEqual(
+            answering.extract_thinking("Text<think>unfinished"),
+            "unfinished",
+        )
+        self.assertEqual(answering.extract_thinking("Plain answer"), "")
+        self.assertEqual(answering.extract_thinking(""), "")
+
+    def test_removes_complete_thinking_blocks(self) -> None:
+        """Remove multiple reasoning blocks without removing answer text."""
+
+        self.assertEqual(
+            answering.strip_thinking(
+                "<think>reason 1</think>Answer. <think>reason 2</think>Done."
+            ),
+            "Answer. Done.",
+        )
+
+    def test_handles_template_opened_thinking(self) -> None:
+        """Discard text before a closing tag without an opening tag."""
+
+        self.assertEqual(
+            answering.strip_thinking("model reasoning</think> Result"),
+            "Result",
+        )
+
+    def test_discards_unclosed_thinking_and_strips_whitespace(self) -> None:
+        """Do not leak text following an unfinished thinking opener."""
+
+        self.assertEqual(answering.strip_thinking("Text <think>draft"), "Text")
+        self.assertEqual(answering.strip_thinking("  Answer  "), "Answer")
 
 
 if __name__ == "__main__":
