@@ -783,6 +783,34 @@ which **operation** to perform, not which chunk matches a function name.
 
 ## Index persistence and identity
 
+```text
+indexes/
+    source_text.json          text of every file, as it was read
+    retrieval.json            passages, vectors, word statistics, code graph
+    settings.json             what the index was built with
+    index_source_state.json   size and SHA-256 of every indexed file
+    source_cards.json         card of each document, or why it has none
+    source_card_vectors.json  vectors of the cards
+    conversation_memory.json  messages of the saved chats
+    suggestion_words.json     words for suggested questions
+
+What changed           Text      Passages, vectors  Cards          Card vectors
+---------------------  --------  -----------------  -------------  ------------
+one file               its       its                its            its
+recognition of scans   all PDFs  all PDFs           changed PDFs   new cards
+sizes of the passages  -         all                changed files  new cards
+embedding model        -         all                changed files  all
+model for the cards    -         -                  failed ones    new cards
+roles and links        -         -                  -              -
+```
+
+The table says what is made again, a dash means nothing. "Changed files" are
+those whose passages are no longer the same. Word statistics and the code graph
+are built for the whole project whenever a passage changes. Other settings of
+the index, such as the file types, count like the sizes of the passages, and so
+does a new format after an update of KíLín.
+[Conversation memory](conversation_memory.md) describes its own file.
+
 `PersistentIndexes` stores aligned semantic and lexical data plus a
 `CodeGraph`, source fingerprint and embedding-model identity. The persisted
 JSON includes chunks, vectors, lexical statistics, code relations and a

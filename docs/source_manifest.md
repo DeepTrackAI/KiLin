@@ -149,6 +149,25 @@ the saved binding is identity evidence and does not authorize file reads.
 Moving the whole current workspace keeps this relative binding and the accepted
 source identities.
 
+```text
+File                 Role           Link to the file above  What it means
+-------------------  -------------  ----------------------  -------------------
+manuscript.tex       primary                                a document
+  +- supplement.pdf  supplementary  supplement_to           evidence for it
+  +- protocol.docx   unassigned     attached_to             evidence for it
+  +- refs.bib        bibliography   bibliography_for        only looked up
+letter.tex           primary                                another document
+  +- refs.bib        bibliography   bibliography_for        the same file again
+smith2020.pdf        reference                              a document
+lee2021.pdf          reference      related_to              one more document
+```
+
+A file with an active dependency (`supplement_to`, `attached_to`,
+`bibliography_for`) is not a document of its own: it is found through its
+parent, or when a question names it. An association (`related_to`) changes
+nothing about either file. What a link adds to a search is the choice of the
+project type; the sketch shows the bundled Reviewing type.
+
 Dependencies point from dependent to parent and may have multiple parents.
 Self-links and directed cycles among active declared dependencies are rejected.
 Associations have lexically ordered endpoints, are symmetric, and preserve

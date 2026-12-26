@@ -392,6 +392,34 @@ chunks according to the validated parameters. `max_tokens >= target_tokens`
 and `0 <= overlap_tokens < target_tokens` are required. A callback reporting
 a negative or non-integer count raises a validation error.
 
+```text
+File                Units                 Chunks
+------------------  --------------------  -------------------------------------
+notes.md
+   1 # Storage      Storage  lines 1-4    lines 1-4    the whole unit
+   5 # Results      Results  lines 5-36   lines 5-16   the unit is too long, so
+  36 (last line)                          lines 15-25  it is divided; two lines
+                                          lines 24-36  overlap
+tracks.py
+   1 import os      module   lines 1-5    lines 1-5
+   6 def first      first    lines 6-7    lines 6-7
+   9 class Tracker  Tracker  lines 9-16   lines 9-16   a whole class; if it is
+                      add    lines 12-13               too long, a chunk for
+                      total  lines 15-16               each of its parts
+paper.pdf
+     two pages      Page 1   lines 1-40   page 1, lines 1-40
+                    Page 2   lines 1-38   page 2, lines 1-38
+tracks.ipynb
+     two cells      cell 1   lines 1-2    cell 1, lines 1-2
+                    cell 2   lines 1-9    cell 2, lines 1-9
+```
+
+A unit that fits `max_tokens` stays whole. A longer one is divided into its
+child units if they cover it, otherwise at line ends near `target_tokens`,
+and neighbors share whole lines up to `overlap_tokens`. Only a single line
+that is too long is divided inside. Lines count through the file, but in a PDF
+through the page and in a notebook through the cell.
+
 A `Chunk` preserves `identifier`, relative `path`, exact fragment `text`,
 start/end line, `kind`, `symbol`, `section`, and `cell`. The identifier is
 content/location-derived using an unambiguous JSON-array encoding. A change
