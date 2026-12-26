@@ -194,6 +194,50 @@ class TestGUIPreferences(unittest.TestCase):
                     })
                 self.assertEqual(self.path.read_bytes(), original)
 
+    def test_wrong_changes_say_which_setting_and_why(self) -> None:
+        """Name the setting for each kind of wrong value."""
+
+        levels = preferences.default_effort_levels("torch")
+        long_name = {**levels[0], "name": "x" * 100}
+        for changes, reason in (
+            ({"unknown": 1}, "Unknown default setting 'unknown'"),
+            ({"router_models": "a/b"},
+             "router_models must map backends to values"),
+            ({"effort_levels": {"torch": levels[:2]}},
+             "effort_levels 'torch': Expected 5 effort levels"),
+            ({"effort_levels": {"torch": [long_name, *levels[1:]]}},
+             "effort_levels 'torch': Effort level names can have at most"),
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError, reason):
+                    preferences.write_defaults(changes)
+        self.assertFalse(self.path.exists())
+
+    def test_damaged_packaged_defaults_say_what_is_wrong(self) -> None:
+        """Name the file and the setting instead of starting without them."""
+
+        packaged = json.loads(self.packaged_bytes)
+        damaged = self.root / "defaults.json"
+        incomplete = {**packaged}
+        del incomplete["search_depth"]
+        for contents, reason in (
+            ("{", "is not valid JSON"),
+            ("[]", "must contain a JSON object"),
+            (json.dumps(incomplete), "needs the setting 'search_depth'"),
+            (json.dumps({**packaged, "search_depth": [0]}),
+             "setting 'search_depth'"),
+            (json.dumps({**packaged, "embedding_models": {"mlx": "a/b"}}),
+             "setting 'embedding_models': give exactly one value"),
+        ):
+            damaged.write_text(contents, encoding="utf-8")
+            with (
+                self.subTest(reason=reason),
+                patch.object(preferences, "DEFAULTS_FILE", damaged),
+                self.assertRaisesRegex(ValueError, reason) as caught,
+            ):
+                preferences.built_in_defaults()
+            self.assertIn(str(damaged), str(caught.exception))
+
     def test_packaged_file_and_alias_cannot_be_write_targets(self) -> None:
         """Prevent direct and symbolic-link writes to shipped resources."""
 
@@ -301,6 +345,18 @@ class TestGUIPreferences(unittest.TestCase):
             preferences.copyright_notice(),
             f"Copyright © {preferences.COPYRIGHT_YEAR} {expected}",
         )
+
+    def test_copyright_without_an_installed_package(self) -> None:
+        """Read the authors from the project file, or leave the line out."""
+
+        missing = preferences.metadata.PackageNotFoundError("kilin")
+        with patch.object(preferences.metadata, "metadata",
+                          side_effect=missing):
+            from_file = preferences.copyright_notice()
+            with patch.object(Path, "open", side_effect=OSError("missing")):
+                without = preferences.copyright_notice()
+        self.assertEqual(from_file, preferences.copyright_notice())
+        self.assertEqual(without, "")
 
     def test_terms_are_agreed_to_once_per_version(self) -> None:
         """Only the current version counts; older ones ask again."""

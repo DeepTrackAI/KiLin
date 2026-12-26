@@ -1,7 +1,8 @@
 """Verify the desktop window's passkey activation.
 
 Tests check the passkey, the activation record and the launch gate in
-``kilin.gui.app.main`` without Qt or real user files.
+``kilin.gui.app.main`` without Qt or real user files. The dialog itself runs
+in a process of its own, where PySide6 is installed.
 
 """
 
@@ -11,8 +12,11 @@ Tests check the passkey, the activation record and the launch gate in
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -29,6 +33,42 @@ from kilin.gui._activation import (
     remember_activation,
 )
 from kilin.plugins import PluginManagementError, _lifecycle
+
+# Answer the dialog like a user would, and print what it shows.
+_DIALOG = """
+import json
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QLabel, QLineEdit, QPushButton,
+)
+from kilin.gui import _activation
+
+_activation.PASSKEY_DIGEST = _activation.passkey_digest("Test Key")
+application, seen = QApplication([]), []
+
+def find(kind, text=None):
+    dialog = next(item for item in application.topLevelWidgets()
+                  if isinstance(item, QDialog) and item.isVisible())
+    return [item for item in dialog.findChildren(kind)
+            if text in (None, item.text())]
+
+def quit_dialog():
+    find(QPushButton, "Quit")[0].click()
+
+def activate():
+    for typed in ("another", " test KEY"):
+        field = find(QLineEdit)[0]
+        field.setText(typed)
+        find(QPushButton, "Activate")[0].click()
+        if typed == "another":
+            seen.append([find(QLabel)[-1].text(), field.selectedText()])
+
+for answer in (quit_dialog, activate, None):
+    if answer is not None:
+        QTimer.singleShot(0, answer)
+    seen.append([_activation.ask_passkey(), _activation.activated()])
+print(json.dumps(seen))
+"""
 
 
 class TestPasskey(unittest.TestCase):
@@ -99,6 +139,30 @@ class TestActivationRecord(unittest.TestCase):
         with patch.object(_activation, "PASSKEY_DIGEST", ""), \
                 patch.object(_activation, "activated", return_value=False):
             self.assertTrue(ask_passkey())
+
+
+@unittest.skipUnless(
+    importlib.util.find_spec("PySide6"), "PySide6 is not installed")
+class TestPasskeyDialog(unittest.TestCase):
+    """Ask until the passkey is right, or until the user quits."""
+
+    def test_quit_wrong_and_right_passkey(self) -> None:
+        with TemporaryDirectory() as temporary:
+            result = subprocess.run(
+                [sys.executable, "-c", _DIALOG], capture_output=True,
+                text=True, encoding="utf-8", timeout=120, check=False,
+                cwd=Path(__file__).resolve().parents[3],
+                env={**os.environ, "QT_QPA_PLATFORM": "offscreen",
+                     "KILIN_PREFERENCES_FILE": str(
+                         Path(temporary) / "preferences.json")})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1]), [
+            [False, False],
+            [_activation._WRONG, "another"],
+            [True, True],
+            # The next start asks no more.
+            [True, True],
+        ])
 
 
 class TestLaunchGate(unittest.TestCase):

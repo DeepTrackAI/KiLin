@@ -130,6 +130,7 @@ jobs:
       - name: Test the window and its bridge separately
         run: >-
           uv run --no-sync python -m pytest -q
+          tests/kilin/gui/test__activation.py
           tests/kilin/gui/test__outline.py
           tests/kilin/gui/test_window__bridge.py
           tests/kilin/gui/test_window__commands.py

@@ -136,6 +136,59 @@ class TestPluginProtocol(unittest.TestCase):
             self.assertTrue(result["canceled"])
             cancel.assert_called_once_with("tool", "broken")
 
+    def test_each_operation_uses_its_function_of_the_core(self):
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary).resolve()
+            for kind, name, operation, function, options in (
+                ("tool", "mine", "install", "install_tool",
+                 {"trusted": True}),
+                ("tool", "mine", "update", "update_tool", {"trusted": True}),
+                ("project_type", "mine.json", "install",
+                 "install_project_type", {}),
+                ("project_type", "mine.json", "update",
+                 "update_project_type", {}),
+                ("project_type", "mine.json", "structure",
+                 "validate_project_type", {"bind_tools": False}),
+                ("project_type", "mine.json", "validate",
+                 "validate_project_type", {"bind_tools": True}),
+            ):
+                with self.subTest(kind=kind, operation=operation):
+                    result = PendingPluginChange(kind, "mine", "install")
+                    with patch.object(plugins, function,
+                                      return_value=result) as call:
+                        reply = self.request(
+                            operation, kind=kind, path=str(folder / name),
+                            name="mine", trusted=True)
+                    call.assert_called_once_with(folder / name, **options)
+                    changes = operation in ("install", "update")
+                    self.assertEqual(
+                        reply["change" if changes else "validation"],
+                        asdict(result))
+                    # The page shows the plugins again after a change.
+                    self.assertEqual("inventory" in reply, changes)
+        with patch.object(plugins, "uninstall_project_type",
+                          return_value=result) as remove:
+            self.request("remove", kind="project_type", name="mine")
+        remove.assert_called_once_with("mine")
+
+    def test_incomplete_requests_say_what_is_missing(self):
+        for operation, fields, reason in (
+            ("install", {"kind": "theme"}, "Unknown plugin category."),
+            ("install", {"kind": "tool"}, "Choose a plugin source first."),
+            ("install", {"kind": "tool", "path": " "},
+             "Choose a plugin source first."),
+            ("install", {"kind": "tool", "path": "mine"},
+             "Choose an absolute plugin source path."),
+            ("remove", {"kind": "tool"}, "A plugin ID is required."),
+            ("cancel", {"kind": "tool", "name": ""},
+             "A plugin ID is required."),
+            ("rename", {"kind": "tool", "name": "mine"},
+             "Unknown plugin management operation."),
+        ):
+            with self.subTest(operation=operation, fields=fields):
+                self.assertEqual(
+                    self.request(operation, **fields)["error"], reason)
+
     def test_bad_envelope_is_not_a_catalog_request(self):
         with patch.object(plugins, "list_tools") as load:
             self.engine.plugin_management(None)

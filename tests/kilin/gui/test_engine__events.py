@@ -54,6 +54,27 @@ class TestGUIProtocolEvents(unittest.TestCase):
             dict(SELECTION_REASON_CODES),
         )
 
+    def test_settings_without_a_usable_project_type(self) -> None:
+        """Say why no project can be created, and offer the other types."""
+
+        with TemporaryDirectory() as temporary:
+            events: list[dict[str, object]] = []
+            worker = engine.ChatEngine(Path(temporary), events.append)
+            self.addCleanup(worker.close)
+            worker.settings("gone", "")
+            with patch.object(engine, "load_project_types", return_value={}):
+                worker.settings("", "")
+        unknown, none = events
+        for event in events:
+            self.assertEqual(event["event"], "settings")
+            self.assertIsNone(event["profile"])
+        self.assertIn("'gone'", unknown["project_type_error"])
+        self.assertIn(
+            "writing", [item["type_id"] for item in unknown["project_types"]])
+        self.assertEqual(none["project_types"], [])
+        self.assertIn("No project types are available",
+                      none["project_type_error"])
+
     def test_source_preview_and_error_payloads(self) -> None:
         """Keep preview roots, selectable files, and skipped reasons stable."""
 
@@ -181,6 +202,22 @@ class TestGUIProtocolEvents(unittest.TestCase):
         self.assertEqual(events[0]["event"], "error")
         self.assertIn("Continue, Quick, or Cancel", events[0]["message"])
         self.assertIs(events[0]["pending_choice"], True)
+
+    def test_pending_tool_plan_is_cancelled_without_a_valid_choice(self):
+        """An unknown choice, or the end of the input, starts no tool."""
+
+        with TemporaryDirectory() as temporary:
+            events: list[dict[str, object]] = []
+            for command in ({"action": "plan_choice", "choice": "slow"},
+                            {"action": "plan_choice"}, None):
+                with self.subTest(command=command):
+                    worker = engine.ChatEngine(
+                        Path(temporary), events.append,
+                        read_command=lambda given=command: given,
+                    )
+                    self.addCleanup(worker.close)
+                    self.assertEqual(worker._confirm_plan(None), "cancel")
+        self.assertEqual(events, [])
 
     def test_stop_ends_a_wait_for_the_users_choice(self) -> None:
         """Stop while a plan or option is shown ends the answer."""
