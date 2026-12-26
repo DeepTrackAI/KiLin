@@ -363,6 +363,37 @@ class TestCardIndexing(unittest.TestCase):
         self.assertEqual(len(vectors.records), 2)
         self.embed.embed_documents.assert_not_called()
 
+    def test_a_model_that_fails_while_closing_loses_nothing(self):
+        class Unclosable(_Generator):
+            def __exit__(self, *_args):
+                raise RuntimeError("cannot be closed")
+
+        trace = Mock()
+        cards, vectors = reconcile_source_cards(
+            self.project, self.chunks, self._manifest(), self.embed,
+            backend="torch", trace=trace,
+            generator_factory=lambda settings, **_kwargs: Unclosable(
+                settings, calls=self.calls, events=self.events,
+                response=self.response,
+            ),
+        )
+        self.assertEqual([item.result.status for item in cards.records],
+                         [CARD_STATUS_VALID] * 2)
+        self.assertEqual(len(vectors.records), 2)
+        trace.exception.assert_called_once()
+
+    def test_manifests_that_cannot_be_used_are_refused(self):
+        for manifest in (
+            None, {"files": ["a.pdf"]}, {"files": {"a.pdf": "a" * 64}},
+            {"files": {"a.pdf": {}}}, {"files": {"a.pdf": {"sha256": "a"}}},
+        ):
+            with self.subTest(manifest=manifest), \
+                    self.assertRaisesRegex(ValueError, "manifest"):
+                reconcile_source_cards(
+                    self.project, self.chunks, manifest, self.embed,
+                    backend="torch",
+                )
+
     def test_unavailable_generation_model_records_failures_not_crash(self):
         events = []
 
@@ -381,8 +412,9 @@ class TestCardIndexing(unittest.TestCase):
             self.project, self.chunks, self._manifest(), self.embed,
             backend="torch", generator_factory=factory,
             generation_guard=guard,
+            progress=lambda number, total: events.append((number, total)),
         )
-        self.assertEqual(events, ["released", "restored"])
+        self.assertEqual(events, ["released", (1, 2), (2, 2), "restored"])
         self.assertEqual(len(cards.records), 2)
         self.assertTrue(all(
             record.result.status == CARD_STATUS_FAILED

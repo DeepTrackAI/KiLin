@@ -11,6 +11,7 @@ starting the answering model or changing ordinary retrieval indexes.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -45,6 +46,30 @@ from tests.kilin.retrievals.source_cards._support import (
 )
 
 
+def _places(value, parents=()):
+    """Yield the keys that lead to each value inside JSON data."""
+
+    if isinstance(value, dict):
+        entries = value.items()
+    elif isinstance(value, list):
+        entries = enumerate(value)
+    else:
+        return
+    for key, child in entries:
+        yield *parents, key
+        yield from _places(child, (*parents, key))
+
+
+def _put(data, place, value):
+    """Set one value inside JSON data, and return the one before."""
+
+    *parents, key = place
+    for parent in parents:
+        data = data[parent]
+    before, data[key] = data[key], value
+    return before
+
+
 class TestSourceCardPersistence(unittest.TestCase):
 
     def setUp(self):
@@ -69,14 +94,17 @@ class TestSourceCardPersistence(unittest.TestCase):
     def _payload(self, file):
         return json.loads(file.read_text(encoding="utf-8"))
 
+    def _seal(self, data):
+        data["payload_sha256"] = store._checksum({
+            key: value for key, value in data.items()
+            if key != "payload_sha256"
+        })
+
     def _mutate(self, file, change, *, reseal=True):
         data = self._payload(file)
         change(data)
         if reseal:
-            data["payload_sha256"] = store._checksum({
-                key: value for key, value in data.items()
-                if key != "payload_sha256"
-            })
+            self._seal(data)
         file.write_text(json.dumps(data), encoding="utf-8")
 
     def test_roundtrip_preserves_status_and_independent_vectors(self):
@@ -166,6 +194,77 @@ class TestSourceCardPersistence(unittest.TestCase):
         self.card_file.write_text("{broken", encoding="utf-8")
         with self.assertRaises(ValueError):
             load_source_cards(self.card_file)
+
+    def _save_complete(self):
+        """Save a description that has every field, and its vector."""
+
+        card = replace(self.record.result.card, metadata=(
+            ("title", "Study"), ("year", "2024"),
+        ))
+        record = replace(
+            self.record, result=replace(self.record.result, card=card),
+            extraction_sha256="b" * 64,
+        )
+        cards = SourceCardIndex((record, self.excluded))
+        vectors = SourceCardVectorIndex("embedding:a", (_vector(record),))
+        save_source_cards(cards, self.card_file)
+        save_source_card_vectors(vectors, cards, self.vector_file)
+        self.assertEqual(load_source_cards(self.card_file), cards)
+        self.assertEqual(load_source_card_vectors(self.vector_file, cards),
+                         vectors)
+        return (
+            (self.card_file, load_source_cards),
+            (self.vector_file,
+             lambda path: load_source_card_vectors(path, cards)),
+        )
+
+    def test_a_wrong_value_is_refused_wherever_it_is(self):
+        """Raise ``ValueError`` only: then the descriptions are made again.
+
+        Any other error would stop the preparation of the project.
+
+        """
+        # The model of an attempt without a description may be unknown.
+        optional = {"generation_model_id", "generation_settings",
+                    "extraction_sha256"}
+        for file, load in self._save_complete():
+            original = self._payload(file)
+            for place in _places(original):
+                for value in (None, [None], {"a": 1}):
+                    data = deepcopy(original)
+                    before = _put(data, place, value)
+                    if before is None or (
+                        value is None and place[-1] in optional
+                    ):
+                        continue
+                    if place != ("payload_sha256",):
+                        self._seal(data)
+                    file.write_text(json.dumps(data), encoding="utf-8")
+                    with self.subTest(file=file.name, place=place,
+                                      value=value), \
+                            self.assertRaises(ValueError):
+                        load(file)
+
+    def test_missing_and_unknown_fields_are_refused(self):
+        for file, load in self._save_complete():
+            original = self._payload(file)
+            for *parents, field in _places(original):
+                if isinstance(field, int) or field == "extraction_sha256":
+                    continue
+                for change in ("missing", "unknown"):
+                    data = part = deepcopy(original)
+                    for parent in parents:
+                        part = part[parent]
+                    value = part.pop(field)
+                    if change == "unknown":
+                        part.update({field: value, "unknown": 1})
+                    if field != "payload_sha256":
+                        self._seal(data)
+                    file.write_text(json.dumps(data), encoding="utf-8")
+                    with self.subTest(file=file.name, field=field,
+                                      parents=parents, change=change), \
+                            self.assertRaises(ValueError):
+                        load(file)
 
     def test_vector_file_rejects_bad_numbers_dimensions_and_checksum(self):
         save_source_card_vectors(
