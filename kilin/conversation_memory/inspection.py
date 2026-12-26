@@ -19,6 +19,10 @@ Key Features
 Module Structure
 ----------------
 
+- ``MemoryMessagePage``
+
+    One page of messages with their status.
+
 - ``inspect_memory_messages``
 
     Read and page project-owned messages for a headless API or GUI.
@@ -67,7 +71,12 @@ class MemoryMessagePage:
     total: int
         Total distinct active question and answer messages.
     messages: tuple[dict[str, object], ...]
-        Current page in descending historical timestamp order.
+        Current page, latest message first. Each one has ``turn_uuid``,
+        ``role``, ``timestamp``, ``conversation_id``, ``conversation_name``,
+        ``turn_number``, the ratings ``saved``, ``reaction`` and
+        ``excluded``, a ``preview`` of at most 180 characters on one line,
+        and a ``status``: ``excluded`` or ``disliked`` by the user,
+        ``eligible``, or ``policy`` if the project settings leave it out.
 
     """
 
@@ -94,17 +103,19 @@ def inspect_memory_messages(
     offset: int, optional
         Number of records to skip, default 0.
     limit: int, optional
-        Page size, default 100; bounded between 1 and 200.
+        Page size from 1 to 200, default 100.
 
     Returns
     -------
     MemoryMessagePage
-        Feedback revision and a page of unmodified message previews.
+        Feedback revision and a page of messages.
 
     Raises
     ------
     ValueError
-        If pagination or an active checkpoint is malformed.
+        If pagination, the feedback or an active checkpoint is malformed.
+    OSError
+        If a file cannot be read.
 
     Notes
     -----
@@ -271,8 +282,9 @@ def read_memory_summaries(
     store: ConversationStore
         Store whose already registered conversations constrain trace access.
     references: object
-        Bounded list of turn UUIDs, message roles, and active origin IDs with
-        one-based turn numbers. Origins are checked against saved UUIDs.
+        At most 100 dictionaries with ``turn_uuid``, ``role`` and at most 20
+        ``origins``, each with a ``conversation_id`` and the one-based
+        ``turn_number``. An origin that does not have this turn is skipped.
 
     Returns
     -------
@@ -285,7 +297,10 @@ def read_memory_summaries(
     Raises
     ------
     ValueError
-        If the request has an unsupported structure or message identity.
+        If the request has an unsupported structure or message identity, or
+        a conversation file is invalid.
+    OSError
+        If a conversation file cannot be read.
 
     Notes
     -----

@@ -29,9 +29,14 @@ Key Features
 Module Structure
 ----------------
 
-- ``MemoryRecord`` and ``MemoryIndex``
+- ``MemoryRecord``, ``MemoryOrigin`` and ``MemoryIndex``
 
-    Immutable retrieval records and the corresponding vector cache.
+    Immutable retrieval records, the chats that contain them, and the
+    corresponding vectors.
+
+- ``memory_fingerprint``
+
+    Identity of a text for the reuse of its vector.
 
 - ``synchronize_memory``
 
@@ -119,7 +124,8 @@ class MemoryRecord:
     role: str
         User question or assistant answer.
     text: str
-        Searchable text with hidden thinking removed from answers.
+        Searchable text: at most the first 12,000 characters, without the
+        hidden thinking of answers.
     timestamp: str
         Timestamp of the completed turn.
     fingerprint: str
@@ -147,7 +153,7 @@ class MemoryIndex:
     Attributes
     ----------
     model_identity: str
-        Identity inherited from the verified primary-source index.
+        Identity of the embedding model that calculated the vectors.
     records: tuple[MemoryRecord, ...]
         Indexed message occurrences with independent feedback.
     vectors: Mapping[str, tuple[float, ...]]
@@ -203,7 +209,8 @@ def _manifest(root: Path) -> tuple[tuple[str, int, int], ...]:
     Raises
     ------
     ValueError
-        If a conversation folder or file is a symbolic link.
+        If the conversation folder or a file is a symbolic link, the folder
+        is not a directory, or a file is too large.
 
     """
 
@@ -270,7 +277,7 @@ class _SavedMessage:
     timestamp: str
         When the turn was completed.
     intent: object
-        Saved intent of the turn, which the project need not know any more.
+        Saved intent of the turn, or None. The project need not define it.
     conversation_id: str
         Conversation that has the turn.
     conversation_name: str
@@ -351,7 +358,8 @@ def _eligible(
     Parameters
     ----------
     message: _SavedMessage
-        Message to judge. Its text does not matter.
+        Message to judge. Without an intent that the project defines, it is
+        not eligible.
     config: ProjectType
         Effective project content and intent settings.
     feedback: FeedbackSnapshot
@@ -360,7 +368,8 @@ def _eligible(
     Returns
     -------
     tuple[bool, int]
-        Eligibility and bounded feedback-priority tier.
+        Eligibility, and the priority: 2 for a liked message, 1 for a saved
+        one, otherwise 0.
 
     """
 
@@ -402,7 +411,8 @@ def _read_records(
     Returns
     -------
     tuple[MemoryRecord, ...]
-        One distinct UUID/role record with all active branch origins.
+        One record for each turn and role, with all active branch origins,
+        ordered by time.
 
     Raises
     ------
@@ -481,9 +491,6 @@ def _decode(
 ) -> MemoryIndex | None:
     """Validate a saved index for reuse without trusting its JSON records.
 
-    The index can be older than the conversations: its vectors still serve
-    for the content that did not change.
-
     Parameters
     ----------
     saved: dict[str, object]
@@ -494,7 +501,9 @@ def _decode(
     Returns
     -------
     MemoryIndex | None
-        Valid index if its model and structural data match, else None.
+        Index of the same model with valid data, else None. It can be stale:
+        its vectors are still valid for unchanged texts, and the caller
+        checks whether its records are current.
 
     """
 
@@ -550,7 +559,8 @@ def synchronize_memory(
     config: ProjectType
         Validated effective project behavior.
     embedding_session: object
-        Already loaded embedding session with ``embed_documents``.
+        Already loaded embedding session with ``embed_documents``. It is
+        only called for texts without a saved vector.
     model_identity: str
         Verified current embedding-model identity.
 
@@ -562,12 +572,17 @@ def synchronize_memory(
     Raises
     ------
     ValueError
-        If project state, policy or active conversation data is invalid.
+        If the feedback, an active conversation or a calculated vector is
+        invalid.
+    ConversationLockedError
+        If another writer owns the index file.
+    OSError
+        If a file cannot be read or written.
 
     Notes
     -----
-    Disabled memory returns immediately, without accessing the filesystem or
-    embedding model. The index does not automatically delete old checkpoints.
+    Disabled memory returns an empty index immediately, without accessing the
+    filesystem or embedding model. A saved index then stays as it is.
 
     """
 

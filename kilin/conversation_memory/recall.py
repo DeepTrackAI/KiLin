@@ -54,7 +54,13 @@ def recall_topic(question: str) -> str | None:
     Returns
     -------
     str | None
-        Nonempty topic, or None when no narrowly supported pattern matches.
+        Topic of at least three characters without outer quotation marks,
+        or None if no pattern matches or the question has several lines.
+
+    Raises
+    ------
+    ValueError
+        If the question is not text.
 
     Notes
     -----

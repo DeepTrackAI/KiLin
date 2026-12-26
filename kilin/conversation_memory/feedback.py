@@ -19,7 +19,8 @@ Key Features
 
 - **Independent feedback**
 
-    Preserve Save and Like independently; support Dislike and reset.
+    Preserve Save, Like/Dislike and an exclusion independently of each
+    other. A reset does not lift an exclusion.
 
 - **Safe persistence**
 
@@ -35,6 +36,10 @@ Module Structure
 - ``FeedbackStore``
 
     Read and update feedback without changing conversation files.
+
+- ``FeedbackConflictError``
+
+    The file changed since the caller read it.
 
 Examples
 --------
@@ -169,7 +174,8 @@ class FeedbackStore:
         Raises
         ------
         ValueError
-            If the directory is linked or the saved format is invalid.
+            If the folder or the file is a link, or the content is invalid
+            or too large.
         OSError
             If the file cannot be read.
 
@@ -255,9 +261,11 @@ class FeedbackStore:
             Rating; None preserves the current rating under lock.
         excluded: bool | None, optional
             Explicit memory exclusion; None preserves the current state.
+            Defaults to None.
         expected_revision: str | None, optional
             Revision observed by the caller; stale edits fail. None accepts
-            the latest state and merges under an exclusive lock.
+            the latest state and merges under an exclusive lock. Defaults to
+            None.
 
         Returns
         -------
@@ -267,9 +275,13 @@ class FeedbackStore:
         Raises
         ------
         ValueError
-            If the target does not belong to the project or is invalid.
+            If a value is invalid, the project does not exist, the turn is
+            not in the named active conversation, or the file would become
+            too large.
         FeedbackConflictError
             If expected_revision does not match the current saved file.
+        ConversationLockedError
+            If another writer owns the feedback file; there is no wait.
         OSError
             If atomic persistence fails.
 
@@ -385,6 +397,11 @@ class FeedbackStore:
         -------
         FeedbackSnapshot
             New snapshot with this message reset to neutral and unsaved.
+
+        Raises
+        ------
+        ValueError, FeedbackConflictError, ConversationLockedError, OSError
+            As for ``update``.
 
         """
 

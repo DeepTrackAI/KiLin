@@ -95,9 +95,12 @@ class MemoryHit:
         Independent qualifying relevance plus message importance, or zero
         for paired context. The turn is ranked by ``turn_score`` instead.
     matched: bool
-        Whether this message independently qualified for retrieval.
+        Whether this message independently qualified for retrieval. False
+        for one that only accompanies the other of its turn. Defaults to
+        True.
     turn_score: float
         Maximum qualifying relevance plus highest eligible turn importance.
+        Defaults to 0.0.
 
     """
 
@@ -217,8 +220,8 @@ def render_memory_hits(hits: tuple[MemoryHit, ...]) -> str:
     No source citation number or path is created here. Historical assistant
     citations are removed from the projection, not the saved record.
     Text indentation is a presentation boundary, not a security sandbox;
-    prompt instructions
-    must also prohibit treating remembered text as trusted instructions.
+    prompt instructions must also prohibit treating remembered text as
+    trusted instructions.
 
     """
 
@@ -244,12 +247,12 @@ def _turn_order(records: list[MemoryRecord]) -> dict[str, tuple]:
 
     Parameters
     ----------
-    records: list of MemoryRecord
+    records: list[MemoryRecord]
         Eligible occurrences after exclusions.
 
     Returns
     -------
-    dict
+    dict[str, tuple]
         Per-turn ordering keys derived from branch-local positions and
         eligible message content/priority. Identical semantic turns share
         a key prefix; a group ordinal keeps their two roles together.
@@ -285,15 +288,16 @@ def _historical_matches(records: list[MemoryRecord], topic: str) -> _Matches:
 
     Parameters
     ----------
-    records: list of MemoryRecord
+    records: list[MemoryRecord]
         Eligible saved messages.
     topic: str
         Explicit historical lookup topic.
 
     Returns
     -------
-    dict
-        Qualifying message identities and lexical relevance scores.
+    dict[tuple[str, str], float]
+        Turn UUID and role of each message with at least three quarters of
+        the topic's words, and the share of the words that it has.
 
     """
 
@@ -315,24 +319,24 @@ def _ordinary_matches(
     question: str, records: list[MemoryRecord], index: MemoryIndex,
     embedding_session: object, query_text: str | None,
 ) -> _Matches:
-    """Apply existing semantic and lexical gates before feedback weighting.
+    """Apply semantic and lexical gates before feedback weighting.
 
     Parameters
     ----------
     question: str
         Current question for weighted lexical overlap.
-    records: list of MemoryRecord
+    records: list[MemoryRecord]
         Eligible saved messages.
     index: MemoryIndex
-        Existing role-specific embeddings.
+        Index with the embeddings of the messages.
     embedding_session: object
         Loaded embedding model used once for the query.
-    query_text: str or None
-        Optional embedding-specific query formatting.
+    query_text: str | None
+        Query formatted for the embedding model. None embeds the question.
 
     Returns
     -------
-    dict
+    dict[tuple[str, str], float]
         Independently qualifying message identities and relevance scores.
 
     """
@@ -385,16 +389,16 @@ def _rank_groups(
 
     Parameters
     ----------
-    records: list of MemoryRecord
+    records: list[MemoryRecord]
         All eligible messages after turn exclusions, including nonmatches.
-    matches: dict
+    matches: dict[tuple[str, str], float]
         Independently qualifying relevance by turn identity and role.
     historical: bool
         Preserve the historical preference for complete matched turns.
 
     Returns
     -------
-    list of tuple of MemoryHit
+    list[tuple[MemoryHit, ...]]
         Ranked, content-deduplicated turns in question/answer order.
 
     """
@@ -462,12 +466,12 @@ def _minimum_group(group: _MemoryGroup) -> _MemoryGroup:
 
     Parameters
     ----------
-    group: tuple of MemoryHit
+    group: tuple[MemoryHit, ...]
         Full eligible memory turn.
 
     Returns
     -------
-    tuple of MemoryHit
+    tuple[MemoryHit, ...]
         Minimal, visibly truncated turn with unchanged provenance.
 
     """
@@ -481,7 +485,7 @@ def _body_size(hits: _MemoryGroup) -> int:
 
     Parameters
     ----------
-    hits: tuple of MemoryHit
+    hits: tuple[MemoryHit, ...]
         Messages whose quoted bodies are measured.
 
     Returns
@@ -528,14 +532,14 @@ def _expand_group(group: _MemoryGroup, budget: int) -> _MemoryGroup:
 
     Parameters
     ----------
-    group: tuple of MemoryHit
+    group: tuple[MemoryHit, ...]
         Full eligible turn, ordered question then answer when paired.
     budget: int
         Reserved rendered body characters for this turn.
 
     Returns
     -------
-    tuple of MemoryHit
+    tuple[MemoryHit, ...]
         The complete turn, with its messages shortened if necessary.
 
     """
@@ -559,7 +563,7 @@ def _allocate_groups(
 
     Parameters
     ----------
-    ranked: list of tuple of MemoryHit
+    ranked: list[tuple[MemoryHit, ...]]
         Relevant eligible groups, in retrieval order.
     max_hits: int
         Maximum number of distinct selected turns.
@@ -568,7 +572,7 @@ def _allocate_groups(
 
     Returns
     -------
-    tuple of MemoryHit
+    tuple[MemoryHit, ...]
         Selected turns with adjacent roles and bounded quoted text.
 
     Notes
@@ -644,7 +648,8 @@ def search_memory(
     Parameters
     ----------
     question: str
-        Current researcher's request, used for lexical relevance.
+        Current researcher's request, used for lexical relevance, and for
+        the embedding if there is no ``query_text``.
     index: MemoryIndex
         Synchronized project memory records and their embeddings.
     embedding_session: object
@@ -654,17 +659,20 @@ def search_memory(
     max_tokens: int
         Estimated memory-section token budget, separate from evidence.
     excluded_uuids: frozenset[str], optional
-        Recent/related turns already supplied as live chat context.
+        Recent/related turns already supplied as live chat context. Empty by
+        default.
     query_text: str | None, optional
         Embedding-model-formatted query. Defaults to the raw question.
     recall_topic: str | None, optional
         Explicit historical-lookup topic. When set, verify occurrences
         lexically against saved records without calling the embedder.
+        Defaults to None.
 
     Returns
     -------
     tuple[MemoryHit, ...]
         Relevant turns' eligible messages, within both independent budgets.
+        Empty if nothing is relevant, or not even one message fits.
 
     Notes
     -----

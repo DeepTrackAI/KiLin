@@ -14,7 +14,8 @@ Key Features
 
 - **Immutable feedback values**
 
-    Save and Like remain distinguishable; Dislike excludes the answer later.
+    Save and Like remain distinguishable. Dislike and an explicit exclusion
+    keep a message out of the memory.
 
 Module Structure
 ----------------
@@ -26,6 +27,10 @@ Module Structure
 - ``require_saved_turn_ids``
 
     Reject unsupported saved turns before they are copied into branches.
+
+- ``require_feedback_role``
+
+    Validate the role of a message: question or answer.
 
 - ``MessageFeedback``
 
@@ -196,8 +201,7 @@ class MessageFeedback:
     -----
     A Like is an explicit selection even without Save. A Dislike or an
     explicit exclusion always removes the message from memory retrieval.
-    Feedback does not certify
-    the factual correctness of generated text.
+    Feedback does not certify the factual correctness of generated text.
 
     """
 
@@ -211,7 +215,8 @@ class MessageFeedback:
         Raises
         ------
         ValueError
-            If saved or reaction does not have its required type/value.
+            If a value does not have its required type, or the reaction is
+            unknown.
 
         """
 
@@ -228,7 +233,8 @@ class MessageFeedback:
         Returns
         -------
         bool
-            True for a saved or liked message, except when disliked.
+            True for a saved or liked message, except when it is disliked or
+            excluded.
 
         """
 

@@ -1,4 +1,4 @@
-"""Keep what the user asked KíLín to remember, and about the chats.
+"""Keep what the user asked KíLín to remember, and the chats kept out.
 
 ``memory/remembered.json`` is user data like ``memory/feedback.json``, and is
 written in the same way: only on request, under a lock of its own, and as a
@@ -128,9 +128,9 @@ class RememberedEntry:
     number: int
         Position among the entries of this message, from one.
     text: str
-        The words, on one line.
+        The words, on one line, at most ``LONGEST_ENTRY`` characters.
     project: bool
-        Whether it holds in all chats of the project.
+        Whether it holds in all chats of the project. Defaults to False.
 
     """
 
@@ -232,7 +232,8 @@ class RememberedStore:
     project_directory: pathlib.Path
         Canonical root of the workspace.
     path: pathlib.Path
-        File with the decisions. It exists from the first one on.
+        File with the entries and the chats kept out. It exists from the
+        first change on.
 
     """
 
@@ -329,14 +330,17 @@ class RememberedStore:
         Returns
         -------
         RememberedSnapshot
-            All decisions after the change.
+            Everything after the change.
 
         Raises
         ------
         ValueError
-            If the chat does not belong to the project.
+            If the chat does not belong to the project, or ``kept_out`` is
+            not a bool.
         RememberedConflictError
             If the file is not the one that the caller read.
+        ConversationLockedError
+            If another writer does not finish in time.
         OSError
             If the file cannot be written.
 
@@ -395,6 +399,8 @@ class RememberedStore:
             If the chat would have too many entries.
         RememberedConflictError
             If the file is not the one that the caller read.
+        ConversationLockedError
+            If another writer does not finish in time.
         OSError
             If the file cannot be written.
 
@@ -448,6 +454,8 @@ class RememberedStore:
             If there is no such entry.
         RememberedConflictError
             If the file is not the one that the caller read.
+        ConversationLockedError
+            If another writer does not finish in time.
         OSError
             If the file cannot be written.
 
@@ -494,6 +502,8 @@ class RememberedStore:
             If there is no such entry.
         RememberedConflictError
             If the file is not the one that the caller read.
+        ConversationLockedError
+            If another writer does not finish in time.
         OSError
             If the file cannot be written.
 
@@ -523,6 +533,8 @@ class RememberedStore:
         ------
         ValueError
             If the content is invalid.
+        ConversationLockedError
+            If another writer does not finish in time.
         OSError
             If the file cannot be written.
 
@@ -647,6 +659,8 @@ class RememberedStore:
         ------
         ValueError
             If it is too large.
+        OSError
+            If the file cannot be written.
 
         """
 
