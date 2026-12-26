@@ -141,14 +141,11 @@ validation MUST reject booleans, floats, strings, and other non-integers;
 `1`. The current runtime supports one generation of each contract. There
 is no requirement to implement compatibility adapters for older generations.
 
-Beta 2 published tool API and project-type schema generation 1.
-After publishing beta 2, incompatible changes to either MUST
-increment its generation even during pre-stable development. A published
-API or schema generation MUST NOT be reset or reused for a different
-incompatible contract to obtain a particular stable-release number. Beta 3
-uses project-type schema generation 2 because `max_hits` now counts turns.
-The tool API remains generation 1. The trace format has an authoritative
-generation 1, whose initial stable
+The tool API has generation 1 and the project-type schema generation 2; both
+are published. An incompatible change to either MUST increment its generation,
+also before the first stable release. A published API or schema generation
+MUST NOT be reset or reused for a different incompatible contract to obtain a
+particular stable-release number. The trace format has generation 1, whose
 contract is finalized at KíLín 0.1.0; incompatible changes after that
 release MUST increment its generation. Pre-stable trace representations
 need not be compatible with the final generation 1 contract.
@@ -212,14 +209,11 @@ Readers of a conversation document reject an explicitly declared trace
 version that is not a supported integer. A state-only conversation can
 exist without a trace header before tracing begins; this is not a claim of
 compatibility with an unsupported trace generation. System-test inspection
-reports unsupported traces without decoding their events. Existing numbered
-and descriptive retrieval, source-card, and settings format identifiers
-retain their own declarations and meanings.
+reports unsupported traces without decoding their events.
 
 The persisted project profile and standalone conversation resume state are
-unnumbered current schemas. Required fields are enforced directly; a missing
-field is not a request for an older-version default. This prerelease cleanup
-does not add migration paths or invent historical format generations.
+unnumbered. Required fields are enforced directly; a missing
+field is not a request for an older-version default.
 Conversation state embedded in a trace follows the same strict validation
 while the pre-stable trace contract remains generation 1 under the policy
 above. The schema and legitimate lifecycle states are documented in
@@ -227,16 +221,16 @@ above. The schema and legitimate lifecycle states are documented in
 
 ## Project creation provenance
 
-A new project records immutable origin metadata in `profile.ini` at the
-existing atomic creation boundary, using the actual captured runtime and
+A new project records immutable origin metadata in `profile.ini` when it is
+published, using the actual captured runtime and
 project-type identity. The five fields are:
 
 ```ini
 [metadata]
-created_with_kilin = 0.1.0b2
+created_with_kilin = 0.1.0b4
 created_with_project_type = literature
-created_with_project_type_version = 0.1.0
-created_with_project_type_schema_version = 1
+created_with_project_type_version = 0.4.0
+created_with_project_type_schema_version = 2
 created_with_project_type_sha256 = <captured SHA-256 digest>
 ```
 

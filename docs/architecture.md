@@ -39,8 +39,10 @@ presentation state). Their lifetimes and owners must not be conflated.
 
 | Layer | Modules and responsibility |
 | --- | --- |
-| API and entry points | `kilin/__init__.py` is the curated public facade; `cli.py` is the optional GUI launcher; `gui/__main__.py` launches the GUI directly. |
+| API and entry points | `kilin/__init__.py` is the curated public facade; `cli.py` starts the optional GUI and prints the version inventory of `versioning.py`; `gui/__main__.py` launches the GUI directly. |
 | Project lifecycle | `project.py` validates `profile.ini`, creates/opens workspaces; `project_layout.py` plans shared folders and tool resources. |
+| Settings | `defaults.py` reads the packaged defaults; `project_type.py` reads project types; `project_behavior.py`, `tool_settings.py` and `model_settings.py` keep what a project changes; `settings_info.py` explains every setting. |
+| Languages | `languages/` holds the words that KíLín recognizes and the texts that it writes without a model. |
 | Workspace contents | `workspace.py` imports cumulative sources; `project_files.py` edits outputs/templates; `workspace_resources.py` validates packaged resource declarations. |
 | Accepted source organization | `source_manifest.py` owns revisioned semantic roles and links; `source_organization.py` validates vocabulary; `source_views.py` resolves operation-specific membership against the selected physical generation. |
 | Selection and text | `repository.py` enforces scan policy and manifests; `sources/` supplies readers and provenance-bearing source units; `chunking.py` creates bounded chunks. |
@@ -114,9 +116,9 @@ fails.
 ## Data ownership and isolation
 
 A workspace is an organizational directory, **not a process security
-sandbox**. Core folders include `profile.ini`, `indexes/`, `logs/`,
-`outputs/`, and `templates/`. All projects use the workspace's `sources/`
-folder; the profile must declare `source = sources` and cannot redirect
+sandbox**. Beside `profile.ini` it has the core folders `indexes/`, `logs/`,
+`memory/`, `outputs/`, and `templates/`. All projects keep their sources in
+its `sources/` folder; the profile cannot redirect
 source access to an alternative root. Cumulative imports use
 `sources.json` and single-origin mirrors use `source_snapshot.json` for
 provenance. The root `source_manifest.json` separately owns accepted roles,
