@@ -447,7 +447,7 @@ def read_source_card_generation_settings(
         section, "max_new_tokens", fallback=defaults.max_new_tokens
     )
     return SourceCardGenerationSettings(
-        model_id=validate_model_id(model_id), thinking=thinking,
+        model_id=model_id, thinking=thinking,
         temperature=temperature, max_input_tokens=max_input_tokens,
         max_new_tokens=max_new_tokens,
     )
@@ -490,9 +490,9 @@ def write_source_card_generation_settings(
     if not profile.has_section(_SOURCE_CARD_SECTION):
         profile.add_section(_SOURCE_CARD_SECTION)
     options = {
-        backend: validate_model_id(settings.model_id),
+        backend: settings.model_id,
         "thinking": str(settings.thinking).lower(),
-        "temperature": str(float(settings.temperature)),
+        "temperature": str(settings.temperature),
         "max_input_tokens": str(settings.max_input_tokens),
         "max_new_tokens": str(settings.max_new_tokens),
     }
