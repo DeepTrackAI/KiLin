@@ -1,93 +1,54 @@
 """Validate the defaults owned by the show_source tool.
 
-Unknown configuration keys and incorrect types are rejected at import.
-Project-type values override only the per-tool SETTINGS defaults.
-MODEL_CALLS owns the internal thinking policy, independently of the GUI.
-
 Key Features
 ------------
 
-- **Isolated configuration**
+- **Settings and internal values**
 
-    Read and validate the tool-local JSON file.
+    A project type can change the values of ``SETTINGS``; the others belong
+    to the tool.
+
+- **Checked at import**
+
+    A missing or unknown name, a wrong type and a value out of range are
+    refused when the tool is imported.
 
 Module Structure
 ----------------
 
-- ``MODEL_CALLS``
+- ``DEFAULT_...``
 
-    Validated policy for internal answering-model requests.
+    Values of ``SETTINGS``.
 
-- ``DEFAULT_*`` and internal constants
+- ``MIN_WORDS``
 
-    Validated settings and algorithm parameters.
+    The value of ``HEURISTICS``.
 
 Examples
 --------
 >>> from kilin.tools.show_source import _configuration
->>> bool(_configuration._DEFAULTS)
+>>> _configuration.DEFAULT_MAX_PASSAGES > 0
 True
 
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Final
 
-from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_int,
-    require_keys,
-    require_section,
-)
-
-from kilin.tools._model_calls import (
-    ModelCallSettings,
-    load_model_call_settings,
-)
+from kilin.tools._defaults import read_sections, refuse_unread
 
 __all__ = [
-    "MODEL_CALLS",
-    "DEFAULT_CONTEXT_SENTENCES",
-    "DEFAULT_MAX_PASSAGES",
-    "MIN_WORDS",
+    "DEFAULT_CONTEXT_SENTENCES", "DEFAULT_MAX_PASSAGES", "MIN_WORDS",
 ]
 
-_DEFAULTS = load_tool_defaults(
-    Path(__file__).with_name("defaults.json")
-)
-require_keys(_DEFAULTS, {
-    "MODEL_CALLS",
-    "SETTINGS",
-    "HEURISTICS",
-}, "show_source")
-_SETTINGS = require_section(
-    _DEFAULTS, "SETTINGS", "show_source"
-)
-require_keys(
-    _SETTINGS, {
-        "CONTEXT_SENTENCES",
-        "MAX_PASSAGES",
-    }, "show_source.SETTINGS"
-)
-DEFAULT_CONTEXT_SENTENCES: Final[int] = (
-    require_int(_SETTINGS, "CONTEXT_SENTENCES", "show_source.SETTINGS", 0, 10)
-)
-DEFAULT_MAX_PASSAGES: Final[int] = (
-    require_int(_SETTINGS, "MAX_PASSAGES", "show_source.SETTINGS", 1, 10)
-)
+_settings, _heuristics = read_sections(__file__, "SETTINGS", "HEURISTICS")
 
-_HEURISTICS = require_section(
-    _DEFAULTS, "HEURISTICS", "show_source"
+DEFAULT_CONTEXT_SENTENCES: Final = _settings.integer(
+    "CONTEXT_SENTENCES", 0, 10
 )
-require_keys(
-    _HEURISTICS, {"MIN_WORDS"}, "show_source.HEURISTICS"
-)
-MIN_WORDS: Final[int] = require_int(
-    _HEURISTICS, "MIN_WORDS", "show_source.HEURISTICS", 1, 100
-)
+DEFAULT_MAX_PASSAGES: Final = _settings.integer("MAX_PASSAGES", 1, 10)
 
-MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
-    Path(__file__).with_name("defaults.json")
-)
+MIN_WORDS: Final = _heuristics.integer("MIN_WORDS", 1, 100)
+
+refuse_unread(_settings, _heuristics)

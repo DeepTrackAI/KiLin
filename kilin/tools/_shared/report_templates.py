@@ -114,6 +114,10 @@ Module Structure
 
     The result of checking a report against its template.
 
+- ``check_template_name``
+
+    Check the setting that names a template.
+
 - ``template_names``
 
     List the templates in a folder.
@@ -167,6 +171,7 @@ False
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -190,6 +195,7 @@ __all__ = [
     "TemplateScope",
     "TemplateSection",
     "check_report",
+    "check_template_name",
     "count_items",
     "count_words",
     "load_template",
@@ -248,6 +254,7 @@ _TABLE: Final[str] = "table"
 _ALL_DOCUMENTS: Final[str] = "all documents"
 # "When:" and "Do:" lines of a per-document section; a "Do:" line's
 # optional word limit for each entry: "(max 40 words)", "(20-40 words)".
+_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _WHEN = re.compile(r"^when\s*:\s*(.*)$", re.I)
 _DO = re.compile(r"^do\s*:\s*(.*)$", re.I)
 _ENTRY_LIMIT = re.compile(
@@ -492,6 +499,43 @@ class ReportCheck:
         found.extend(self.lengths)
 
         return found
+
+
+def check_template_name(
+    where: str, data: Mapping[str, object], name: str, default: str = "",
+) -> str:
+    """Return the template that a setting names, or its default.
+
+    Parameters
+    ----------
+    where: str
+        Location for the error.
+    data: Mapping[str, object]
+        The settings.
+    name: str
+        Setting name.
+    default: str, optional
+        Value when the setting is absent. Defaults to ``""``.
+
+    Returns
+    -------
+    str
+        The name of a template file, without ``.md``. Whether the project
+        has this file is checked when it is read.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a plain file name without its ending.
+
+    """
+
+    value = data.get(name, default)
+    if not isinstance(value, str) or not _TEMPLATE_NAME.fullmatch(value):
+        raise ValueError(
+            f"{where!r} {name} must be a template file name without .md."
+        )
+    return value
 
 
 def template_names(directory: Path) -> list[str]:

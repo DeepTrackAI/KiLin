@@ -125,7 +125,7 @@ from kilin._instructions import InstructionContext
 from kilin.tools._defaults import load_tool_defaults
 from kilin.tools._model_calls import (
     ModelCallSettings,
-    load_optional_model_call_settings,
+    load_model_call_settings,
 )
 from kilin.workspace_resources import WorkspaceResource
 from kilin.source_organization import SourceOrganization, _identifier
@@ -826,7 +826,7 @@ class Tool:
 
         """
 
-        return load_optional_model_call_settings(
+        return load_model_call_settings(
             self.resource_root / "defaults.json"
         )
 

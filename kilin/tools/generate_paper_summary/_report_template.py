@@ -66,16 +66,12 @@ from kilin.tools._shared.report_templates import (
     ReportCheck,
     ReportTemplate,
     SectionSource,
-    TemplateRules,
     TemplateSection,
     count_items,
     count_words,
     template_names,
 )
-from ._configuration import (
-    LIMIT_TOLERANCE as _CONFIG_LIMIT_TOLERANCE,
-    MIN_TOTAL_WORDS,
-)
+from ._configuration import TEMPLATE_RULES
 
 __all__ = [
     "LIMIT_TOLERANCE",
@@ -100,12 +96,7 @@ __all__ = [
 
 # Templates shipped with KíLín; the core selects relevant files.
 SHIPPED_TEMPLATES_DIR: Final[Path] = Path(__file__).parent / "templates"
-# Word limits (of each section and of the whole report) allow this fraction
-# either way, as editors do. Item limits are exact.
-LIMIT_TOLERANCE: Final[float] = _CONFIG_LIMIT_TOLERANCE
-TEMPLATE_RULES: Final[TemplateRules] = TemplateRules(
-    limit_tolerance=LIMIT_TOLERANCE, min_total_words=MIN_TOTAL_WORDS
-)
+LIMIT_TOLERANCE: Final[float] = TEMPLATE_RULES.limit_tolerance
 
 
 def load_template(name: str, directory: Path) -> ReportTemplate:

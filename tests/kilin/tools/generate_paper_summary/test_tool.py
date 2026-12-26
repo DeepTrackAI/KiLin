@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 from kilin.project_type import project_type
 from kilin.tools import registered_tools
 from kilin.tools._contract import ToolRequest
+from kilin.tools._defaults import load_tool_defaults
 from kilin.tools._registry import TOOL_GENERATE_PAPER_SUMMARY
 from kilin.tools._shared.references import ReferenceLayout
 from kilin.tools.generate_paper_summary import (
@@ -29,7 +30,6 @@ from kilin.tools.generate_paper_summary import (
     parse_settings,
     run,
     workspace_resources,
-    _configuration as config,
 )
 from tests.kilin.tools._shared._support import tool_context
 from tests.kilin.tools.generate_paper_summary._support import (
@@ -49,25 +49,6 @@ class TestGeneratePaperSummary(TemplateFolderFixture):
         self.assertIs(tool.parse_settings, parse_settings)
         self.assertIs(tool.run, run)
         self.assertIs(tool.workspace_resources, workspace_resources)
-
-    def test_packaged_settings_defaults(self) -> None:
-        """Preserve every existing default value after migration.
-
-        """
-
-        defaults = SummarySettings()
-        self.assertEqual(defaults, parse_settings({}, "example"))
-        self.assertEqual(
-            defaults,
-            SummarySettings(
-                template="research_briefing",
-                part_tokens=6000,
-                repair_attempts=1,
-                max_model_calls=20,
-                confirmation="when_large",
-                large_batches=3,
-            ),
-        )
 
     def test_project_type_overrides_tool_defaults(self) -> None:
         """Allow project settings to replace a subset of tool defaults.
@@ -149,42 +130,22 @@ class TestGeneratePaperSummary(TemplateFolderFixture):
             },
         )
 
-    def test_existing_numeric_and_language_defaults(self) -> None:
-        """Protect the original algorithmic and estimate parameters.
-
-        """
-
-        self.assertEqual(config.BEGINNING_PASSAGES, 3)
-        self.assertEqual(config.BEGINNING_CHARACTERS, 1500)
-        self.assertEqual(config.REFERENCE_CHARACTERS, 40000)
-        self.assertEqual(config.NUMBERED_ENTRIES_MIN, 5)
-        self.assertEqual(config.DEFAULT_REFERENCE_ITEMS, (1, 3))
-        self.assertEqual(config.EARLIER_SECTION_WORDS, 30)
-        self.assertEqual(config.HEADLINE_TOKENS, 128)
-        self.assertEqual(config.REFERENCES_TOKENS, 128)
-        self.assertEqual(config.LIMIT_TOLERANCE, 0.1)
-        self.assertEqual(config.MIN_TOTAL_WORDS, 50)
-        self.assertEqual(config.PROMPT_TOKENS_PER_SECOND, 700.0)
-        self.assertEqual(config.REPLY_TOKENS_PER_SECOND, 25.0)
-        self.assertEqual(config.REPLY_SHARE, 0.6)
-        self.assertIn("consortium", config.ORGANISATION_WORDS)
-
     def test_reference_layout_comes_from_tool_defaults(self) -> None:
-        """Pass this tool's thresholds to the shared extractor.
+        """Pass this tool's thresholds to the shared extractor."""
 
-        """
-
+        values = load_tool_defaults(
+            SHIPPED_TEMPLATES_DIR.with_name("defaults.json")
+        )["REFERENCES"]
         self.assertEqual(
             REFERENCE_LAYOUT,
             ReferenceLayout(
-                max_characters=config.REFERENCE_CHARACTERS,
-                numbered_entries_min=config.NUMBERED_ENTRIES_MIN,
-                running_line_repeats=config.RUNNING_LINE_REPEATS,
-                running_line_words=config.RUNNING_LINE_WORDS,
-                entry_min_words=config.ENTRY_MIN_WORDS,
+                max_characters=values["REFERENCE_CHARACTERS"],
+                numbered_entries_min=values["NUMBERED_ENTRIES_MIN"],
+                running_line_repeats=values["RUNNING_LINE_REPEATS"],
+                running_line_words=values["RUNNING_LINE_WORDS"],
+                entry_min_words=values["ENTRY_MIN_WORDS"],
             ),
         )
-        self.assertIn("paper", config.COMMON_WORDS)
 
     def test_run_missing_template_stops_before_models(self) -> None:
         """Return a helpful error without selecting papers or models.

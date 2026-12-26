@@ -119,6 +119,7 @@ from kilin.tools._shared.report_templates import (
     ReportTemplate,
     TemplateSection,
     check_report,
+    check_template_name,
     load_template,
     section_problem,
     without_request,
@@ -188,7 +189,6 @@ __all__ = [
 
 # Project templates shipped with KíLín.
 SHIPPED_TEMPLATES_DIR: Final[Path] = Path(__file__).parent / "templates"
-_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _ROUTED_DESCRIPTION: Final[int] = 120
 # Characters of a document's other notes standing in for a missing note in
 # a section covering all documents.
@@ -269,15 +269,10 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
          "evidence_roles", "related_evidence"),
     )
     defaults = ProjectSummarySettings()
-    template = data.get("template", defaults.template)
-    if not isinstance(template, str) or not _TEMPLATE_NAME.fullmatch(
-        template
-    ):
-        raise ValueError(
-            f"{where!r} template must be a template file name without .md."
-        )
     return ProjectSummarySettings(
-        template=template,
+        template=check_template_name(
+            where, data, "template", defaults.template
+        ),
         document_tokens=check_int(
             where, data, "document_tokens", defaults.document_tokens,
             300, 16000,

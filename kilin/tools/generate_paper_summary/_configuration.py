@@ -1,274 +1,155 @@
-"""Validate the paper-summary tool's packaged configuration defaults.
-
-Only this tool reads its ``defaults.json``. The project-type parser may
-override values in ``SETTINGS``; reference analysis, writing estimates,
-and template-validation heuristics remain internal tool configuration.
-Every value is checked at import time before tool execution can begin.
+"""Validate the defaults owned by the generate_paper_summary tool.
 
 Key Features
 ------------
 
-- **Tool ownership**
+- **Settings and internal values**
 
-    Defaults and their validation are colocated with the tool package.
+    A project type can change the values of ``SETTINGS``; the others belong
+    to the tool.
 
-- **Explicit schema**
+- **Checked at import**
 
-    Unknown keys, missing fields, and out-of-range values fail promptly.
+    A missing or unknown name, a wrong type and a value out of range are
+    refused when the tool is imported.
 
 Module Structure
 ----------------
 
-- ``DEFAULT_*``
+- ``DEFAULT_...``
 
-    Values used to initialize settings when project types omit fields.
+    Values of ``SETTINGS``, and ``DEFAULT_REFERENCE_ITEMS`` of ``REFERENCES``.
 
-- ``BEGINNING_*``, ``REFERENCE_*``, and related constants
+- ``BEGINNING_PASSAGES``, ``BEGINNING_CHARACTERS`` and
+  ``ORGANISATION_WORDS``
 
-    Validated reference-selection and report-writing parameters.
+    Values of ``PAPER``: where the authors and the title are looked for.
 
-- ``LIMIT_TOLERANCE`` and ``MIN_TOTAL_WORDS``
+- ``REFERENCE_LAYOUT`` and ``COMMON_WORDS``
 
-    Template validation parameters consumed by the private parser.
+    Values of ``REFERENCES``: how the reference list is read, and words that
+    do not tell references apart.
+
+- ``EARLIER_SECTION_WORDS``, ``HEADLINE_TOKENS`` and
+  ``REFERENCES_TOKENS``
+
+    Values of ``WRITING``.
+
+- ``TEMPLATE_RULES``
+
+    The values of ``TEMPLATE_VALIDATION``, as the check of a template and of
+    a report takes them.
+
+- The other names
+
+    Values of ``ESTIMATES``: how long the plan expects the work to take.
 
 Examples
 --------
->>> from kilin.tools.generate_paper_summary._configuration import (
-...     DEFAULT_PART_TOKENS,
-... )
->>> DEFAULT_PART_TOKENS
-6000
+>>> from kilin.tools.generate_paper_summary import _configuration
+>>> _configuration.BEGINNING_PASSAGES > 0
+True
 
 """
 
 from __future__ import annotations
 
-from kilin.tools import check_source_ids
-
-from pathlib import Path
-import re
 from typing import Final
 
-from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_int,
-    require_int_pair,
-    require_keys,
-    require_number,
-    require_section,
-    require_string,
-    require_words,
-)
-from kilin.tools import CONFIRMATION_CHOICES
-
-from kilin.tools._model_calls import (
-    ModelCallSettings,
-    load_model_call_settings,
+from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
+from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.references import ReferenceLayout
+from kilin.tools._shared.report_templates import (
+    TemplateRules, check_template_name,
 )
 
 __all__ = [
-    "DEFAULT_TARGET_ROLES",
-    "DEFAULT_EVIDENCE_ROLES",
-    "DEFAULT_RELATED_EVIDENCE",
-
-    "SECTION_REPLY_TOKENS",
-    "NOTE_REPLY_TOKENS",
-    "MODEL_CALLS",
-    "BEGINNING_CHARACTERS",
-    "BEGINNING_PASSAGES",
-    "CALL_SECONDS",
-    "COMMON_WORDS",
-    "DEFAULT_CONFIRMATION",
-    "DEFAULT_LARGE_BATCHES",
-    "DEFAULT_MAX_MODEL_CALLS",
-    "DEFAULT_PART_TOKENS",
-    "DEFAULT_REFERENCE_ITEMS",
-    "DEFAULT_REPAIR_ATTEMPTS",
-    "DEFAULT_TEMPLATE",
-    "EARLIER_SECTION_WORDS",
-    "ENTRY_MIN_WORDS",
-    "HEADLINE_TOKENS",
-    "LIMIT_TOLERANCE",
-    "MIN_TOTAL_WORDS",
-    "NUMBERED_ENTRIES_MIN",
-    "ORGANISATION_WORDS",
-    "PART_PROMPT_TOKENS",
-    "PROMPT_TOKENS_PER_SECOND",
-    "REFERENCES_REPLY_TOKENS",
-    "REFERENCES_TOKENS",
-    "REFERENCE_CHARACTERS",
-    "REPLY_SHARE",
-    "REPLY_TOKENS_PER_SECOND",
-    "RUNNING_LINE_REPEATS",
-    "RUNNING_LINE_WORDS",
-    "SECTION_PROMPT_TOKENS",
+    "BEGINNING_CHARACTERS", "BEGINNING_PASSAGES", "CALL_SECONDS",
+    "COMMON_WORDS", "DEFAULT_CONFIRMATION", "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_LARGE_BATCHES", "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_PART_TOKENS",
+    "DEFAULT_REFERENCE_ITEMS", "DEFAULT_RELATED_EVIDENCE",
+    "DEFAULT_REPAIR_ATTEMPTS", "DEFAULT_TARGET_ROLES", "DEFAULT_TEMPLATE",
+    "EARLIER_SECTION_WORDS", "HEADLINE_TOKENS", "NOTE_REPLY_TOKENS",
+    "ORGANISATION_WORDS", "PART_PROMPT_TOKENS", "PROMPT_TOKENS_PER_SECOND",
+    "REFERENCES_REPLY_TOKENS", "REFERENCES_TOKENS", "REFERENCE_LAYOUT",
+    "REPLY_SHARE", "REPLY_TOKENS_PER_SECOND", "SECTION_PROMPT_TOKENS",
+    "SECTION_REPLY_TOKENS", "TEMPLATE_RULES",
 ]
 
-_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
-_DEFAULTS = load_tool_defaults(Path(__file__).with_name("defaults.json"))
-_GROUPS = {
-    "MODEL_CALLS": {
-        "THINKING",
-    },
-    "SETTINGS": {
-        "TEMPLATE", "PART_TOKENS",
-        "REPAIR_ATTEMPTS", "MAX_MODEL_CALLS", "CONFIRMATION",
-        "LARGE_BATCHES",
-        "TARGET_ROLES", "EVIDENCE_ROLES", "RELATED_EVIDENCE",
-    },
-    "PAPER": {
-        "BEGINNING_PASSAGES", "BEGINNING_CHARACTERS",
-        "ORGANISATION_WORDS",
-    },
-    "REFERENCES": {
-        "REFERENCE_CHARACTERS", "NUMBERED_ENTRIES_MIN",
-        "RUNNING_LINE_REPEATS", "RUNNING_LINE_WORDS",
-        "ENTRY_MIN_WORDS", "DEFAULT_REFERENCE_ITEMS", "COMMON_WORDS",
-    },
-    "WRITING": {
-        "EARLIER_SECTION_WORDS", "HEADLINE_TOKENS",
-        "REFERENCES_TOKENS",
-    },
-    "ESTIMATES": {
-        "SECTION_REPLY_TOKENS",
-        "NOTE_REPLY_TOKENS",
-        "PROMPT_TOKENS_PER_SECOND", "REPLY_TOKENS_PER_SECOND",
-        "CALL_SECONDS", "PART_PROMPT_TOKENS", "SECTION_PROMPT_TOKENS",
-        "REPLY_SHARE", "REFERENCES_REPLY_TOKENS",
-    },
-    "TEMPLATE_VALIDATION": {"LIMIT_TOLERANCE", "MIN_TOTAL_WORDS"},
-}
-require_keys(_DEFAULTS, set(_GROUPS), "generate_paper_summary")
-for _group, _keys in _GROUPS.items():
-    require_keys(
-        require_section(_DEFAULTS, _group, "generate_paper_summary"),
-        _keys,
-        f"generate_paper_summary.{_group}",
-    )
-
-_SETTINGS = require_section(_DEFAULTS, "SETTINGS", "generate_paper_summary")
-_PAPER = require_section(_DEFAULTS, "PAPER", "generate_paper_summary")
-_REFERENCES = require_section(
-    _DEFAULTS, "REFERENCES", "generate_paper_summary"
-)
-_WRITING = require_section(_DEFAULTS, "WRITING", "generate_paper_summary")
-_ESTIMATES = require_section(
-    _DEFAULTS, "ESTIMATES", "generate_paper_summary"
-)
-_VALIDATION = require_section(
-    _DEFAULTS, "TEMPLATE_VALIDATION", "generate_paper_summary"
+(
+    _settings, _paper, _references, _writing, _validation, _estimates,
+) = read_sections(
+    __file__, "SETTINGS", "PAPER", "REFERENCES", "WRITING",
+    "TEMPLATE_VALIDATION", "ESTIMATES",
 )
 
-DEFAULT_TEMPLATE: Final[str] = require_string(
-    _SETTINGS, "TEMPLATE", "SETTINGS"
+DEFAULT_TEMPLATE: Final = _settings.checked("TEMPLATE", check_template_name)
+DEFAULT_PART_TOKENS: Final = _settings.integer("PART_TOKENS", 1000, 16000)
+DEFAULT_REPAIR_ATTEMPTS: Final = _settings.integer("REPAIR_ATTEMPTS", 0, 4)
+DEFAULT_MAX_MODEL_CALLS: Final = _settings.integer("MAX_MODEL_CALLS", 1, 200)
+DEFAULT_CONFIRMATION: Final = _settings.choice(
+    "CONFIRMATION", CONFIRMATION_CHOICES
 )
-if not _NAME.fullmatch(DEFAULT_TEMPLATE):
-    raise ValueError("SETTINGS.TEMPLATE must be a plain template name.")
-DEFAULT_PART_TOKENS: Final[int] = require_int(
-    _SETTINGS, "PART_TOKENS", "SETTINGS", 1000, 16000
+DEFAULT_LARGE_BATCHES: Final = _settings.integer("LARGE_BATCHES", 0, 100)
+DEFAULT_TARGET_ROLES: Final = _settings.checked(
+    "TARGET_ROLES", check_source_ids
 )
-DEFAULT_REPAIR_ATTEMPTS: Final[int] = require_int(
-    _SETTINGS, "REPAIR_ATTEMPTS", "SETTINGS", 0, 4
+DEFAULT_EVIDENCE_ROLES: Final = _settings.checked(
+    "EVIDENCE_ROLES", check_source_ids
 )
-DEFAULT_MAX_MODEL_CALLS: Final[int] = require_int(
-    _SETTINGS, "MAX_MODEL_CALLS", "SETTINGS", 1, 200
-)
-DEFAULT_CONFIRMATION: Final[str] = require_string(
-    _SETTINGS, "CONFIRMATION", "SETTINGS"
-)
-if DEFAULT_CONFIRMATION not in CONFIRMATION_CHOICES:
-    raise ValueError("SETTINGS.CONFIRMATION is not a supported policy.")
-DEFAULT_LARGE_BATCHES: Final[int] = require_int(
-    _SETTINGS, "LARGE_BATCHES", "SETTINGS", 0, 100
+DEFAULT_RELATED_EVIDENCE: Final = _settings.checked(
+    "RELATED_EVIDENCE", check_source_ids
 )
 
-BEGINNING_PASSAGES: Final[int] = require_int(
-    _PAPER, "BEGINNING_PASSAGES", "PAPER", 1, 100
+BEGINNING_PASSAGES: Final = _paper.integer("BEGINNING_PASSAGES", 1, 100)
+BEGINNING_CHARACTERS: Final = _paper.integer(
+    "BEGINNING_CHARACTERS", 1, 1000000
 )
-BEGINNING_CHARACTERS: Final[int] = require_int(
-    _PAPER, "BEGINNING_CHARACTERS", "PAPER", 1, 1000000
+ORGANISATION_WORDS: Final = frozenset(_paper.words("ORGANISATION_WORDS"))
+
+REFERENCE_LAYOUT: Final = ReferenceLayout(
+    max_characters=_references.integer("REFERENCE_CHARACTERS", 1, 1000000),
+    numbered_entries_min=_references.integer("NUMBERED_ENTRIES_MIN", 1, 1000),
+    running_line_repeats=_references.integer("RUNNING_LINE_REPEATS", 1, 1000),
+    running_line_words=_references.integer("RUNNING_LINE_WORDS", 1, 1000),
+    entry_min_words=_references.integer("ENTRY_MIN_WORDS", 1, 1000),
 )
-ORGANISATION_WORDS: Final[frozenset[str]] = frozenset(
-    require_words(_PAPER, "ORGANISATION_WORDS", "PAPER")
+DEFAULT_REFERENCE_ITEMS: Final = _references.bounds("DEFAULT_REFERENCE_ITEMS")
+COMMON_WORDS: Final = _references.words("COMMON_WORDS")
+
+EARLIER_SECTION_WORDS: Final = _writing.integer(
+    "EARLIER_SECTION_WORDS", 1, 100000
+)
+HEADLINE_TOKENS: Final = _writing.integer("HEADLINE_TOKENS", 1, 100000)
+REFERENCES_TOKENS: Final = _writing.integer("REFERENCES_TOKENS", 1, 100000)
+
+TEMPLATE_RULES: Final = TemplateRules(
+    limit_tolerance=_validation.number("LIMIT_TOLERANCE", 0, 1),
+    min_total_words=_validation.integer("MIN_TOTAL_WORDS", 1, 1000000),
 )
 
-REFERENCE_CHARACTERS: Final[int] = require_int(
-    _REFERENCES, "REFERENCE_CHARACTERS", "REFERENCES", 1, 1000000
+NOTE_REPLY_TOKENS: Final = _estimates.integer("NOTE_REPLY_TOKENS", 1, 131072)
+SECTION_REPLY_TOKENS: Final = _estimates.integer(
+    "SECTION_REPLY_TOKENS", 1, 131072
 )
-NUMBERED_ENTRIES_MIN: Final[int] = require_int(
-    _REFERENCES, "NUMBERED_ENTRIES_MIN", "REFERENCES", 1, 1000
+PROMPT_TOKENS_PER_SECOND: Final = _estimates.number(
+    "PROMPT_TOKENS_PER_SECOND", 0.001, 1e9
 )
-RUNNING_LINE_REPEATS: Final[int] = require_int(
-    _REFERENCES, "RUNNING_LINE_REPEATS", "REFERENCES", 1, 1000
+REPLY_TOKENS_PER_SECOND: Final = _estimates.number(
+    "REPLY_TOKENS_PER_SECOND", 0.001, 1e9
 )
-RUNNING_LINE_WORDS: Final[int] = require_int(
-    _REFERENCES, "RUNNING_LINE_WORDS", "REFERENCES", 1, 1000
+CALL_SECONDS: Final = _estimates.number("CALL_SECONDS", 0, 1e9)
+PART_PROMPT_TOKENS: Final = _estimates.integer(
+    "PART_PROMPT_TOKENS", 0, 1000000
 )
-ENTRY_MIN_WORDS: Final[int] = require_int(
-    _REFERENCES, "ENTRY_MIN_WORDS", "REFERENCES", 1, 1000
+SECTION_PROMPT_TOKENS: Final = _estimates.integer(
+    "SECTION_PROMPT_TOKENS", 0, 1000000
 )
-DEFAULT_REFERENCE_ITEMS: Final[tuple[int, int]] = require_int_pair(
-    _REFERENCES, "DEFAULT_REFERENCE_ITEMS", "REFERENCES"
-)
-COMMON_WORDS: Final[tuple[str, ...]] = require_words(
-    _REFERENCES, "COMMON_WORDS", "REFERENCES"
-)
-
-EARLIER_SECTION_WORDS: Final[int] = require_int(
-    _WRITING, "EARLIER_SECTION_WORDS", "WRITING", 1, 100000
-)
-HEADLINE_TOKENS: Final[int] = require_int(
-    _WRITING, "HEADLINE_TOKENS", "WRITING", 1, 100000
-)
-REFERENCES_TOKENS: Final[int] = require_int(
-    _WRITING, "REFERENCES_TOKENS", "WRITING", 1, 100000
+REPLY_SHARE: Final = _estimates.number("REPLY_SHARE", 0, 1)
+REFERENCES_REPLY_TOKENS: Final = _estimates.integer(
+    "REFERENCES_REPLY_TOKENS", 0, 1000000
 )
 
-NOTE_REPLY_TOKENS: Final[int] = require_int(
-    _ESTIMATES, "NOTE_REPLY_TOKENS", "ESTIMATES", 1, 131072
-)
-SECTION_REPLY_TOKENS: Final[int] = require_int(
-    _ESTIMATES, "SECTION_REPLY_TOKENS", "ESTIMATES", 1, 131072
-)
-PROMPT_TOKENS_PER_SECOND: Final[float] = require_number(
-    _ESTIMATES, "PROMPT_TOKENS_PER_SECOND", "ESTIMATES", 0.001, 1e9
-)
-REPLY_TOKENS_PER_SECOND: Final[float] = require_number(
-    _ESTIMATES, "REPLY_TOKENS_PER_SECOND", "ESTIMATES", 0.001, 1e9
-)
-CALL_SECONDS: Final[float] = require_number(
-    _ESTIMATES, "CALL_SECONDS", "ESTIMATES", 0, 1e9
-)
-PART_PROMPT_TOKENS: Final[int] = require_int(
-    _ESTIMATES, "PART_PROMPT_TOKENS", "ESTIMATES", 0, 1000000
-)
-SECTION_PROMPT_TOKENS: Final[int] = require_int(
-    _ESTIMATES, "SECTION_PROMPT_TOKENS", "ESTIMATES", 0, 1000000
-)
-REPLY_SHARE: Final[float] = require_number(
-    _ESTIMATES, "REPLY_SHARE", "ESTIMATES", 0, 1
-)
-REFERENCES_REPLY_TOKENS: Final[int] = require_int(
-    _ESTIMATES, "REFERENCES_REPLY_TOKENS", "ESTIMATES", 0, 1000000
-)
-
-LIMIT_TOLERANCE: Final[float] = require_number(
-    _VALIDATION, "LIMIT_TOLERANCE", "TEMPLATE_VALIDATION", 0, 1
-)
-MIN_TOTAL_WORDS: Final[int] = require_int(
-    _VALIDATION, "MIN_TOTAL_WORDS", "TEMPLATE_VALIDATION", 1, 1000000
-)
-
-MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
-    Path(__file__).with_name("defaults.json")
-)
-
-DEFAULT_TARGET_ROLES: Final[tuple[str, ...]] = check_source_ids(
-    "generate_paper_summary.SETTINGS", _SETTINGS, "TARGET_ROLES"
-)
-DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
-    "generate_paper_summary.SETTINGS", _SETTINGS, "EVIDENCE_ROLES"
-)
-DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
-    "generate_paper_summary.SETTINGS", _SETTINGS, "RELATED_EVIDENCE"
+refuse_unread(
+    _settings, _paper, _references, _writing, _validation, _estimates
 )

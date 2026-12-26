@@ -199,7 +199,6 @@ from kilin.tools import (
 from kilin.tools._shared.source_access import optional_source_bytes
 from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.references import (
-    ReferenceLayout,
     reference_entries,
 )
 from kilin.tools import (
@@ -247,9 +246,7 @@ from ._configuration import (
     DEFAULT_REPAIR_ATTEMPTS,
     DEFAULT_TEMPLATE,
     EARLIER_SECTION_WORDS,
-    ENTRY_MIN_WORDS,
     HEADLINE_TOKENS,
-    NUMBERED_ENTRIES_MIN,
     NOTE_REPLY_TOKENS,
     SECTION_REPLY_TOKENS,
     ORGANISATION_WORDS,
@@ -257,11 +254,9 @@ from ._configuration import (
     PROMPT_TOKENS_PER_SECOND,
     REFERENCES_REPLY_TOKENS,
     REFERENCES_TOKENS,
-    REFERENCE_CHARACTERS,
+    REFERENCE_LAYOUT,
     REPLY_SHARE,
     REPLY_TOKENS_PER_SECOND,
-    RUNNING_LINE_REPEATS,
-    RUNNING_LINE_WORDS,
     SECTION_PROMPT_TOKENS,
 )
 from kilin.tools._registry import (
@@ -269,7 +264,7 @@ from kilin.tools._registry import (
     TOOL_PROJECT_SUMMARY,
 )
 from kilin.tools._shared.report_templates import (
-    SCOPE_DOCUMENT, without_request,
+    SCOPE_DOCUMENT, check_template_name, without_request,
 )
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_numbers import DocumentNumbers
@@ -335,8 +330,6 @@ _FILE_REFERENCE = re.compile(
 )
 # File types in outputs/ that can be a paper.
 _SUFFIXES: Final[tuple[str, ...]] = (".pdf", ".doc", ".docx", ".md", ".txt")
-# Template setting: a plain file name, so it cannot point outside templates/.
-_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 # Templates described to the router, and characters of each description.
 _ROUTED_TEMPLATES: Final[int] = 30
 _ROUTED_DESCRIPTION: Final[int] = 120
@@ -346,14 +339,6 @@ _BEGINNING_PASSAGES: Final[int] = BEGINNING_PASSAGES
 _BEGINNING_CHARACTERS: Final[int] = BEGINNING_CHARACTERS
 _ORGANISATION_WORDS: Final[frozenset[str]] = ORGANISATION_WORDS
 
-# Thresholds of the shared reference-entry extractor, from defaults.json.
-REFERENCE_LAYOUT: Final[ReferenceLayout] = ReferenceLayout(
-    max_characters=REFERENCE_CHARACTERS,
-    numbered_entries_min=NUMBERED_ENTRIES_MIN,
-    running_line_repeats=RUNNING_LINE_REPEATS,
-    running_line_words=RUNNING_LINE_WORDS,
-    entry_min_words=ENTRY_MIN_WORDS,
-)
 # Item range of a references section that has no item limit of its own.
 _DEFAULT_REFERENCE_ITEMS: Final[tuple[int, int]] = DEFAULT_REFERENCE_ITEMS
 # Vocabulary used to identify distinctive reference terms.
@@ -466,16 +451,10 @@ def parse_settings(data: dict, where: str) -> SummarySettings:
     reject_unknown(where, data, names)
 
     defaults = SummarySettings()
-    template = data.get("template", defaults.template)
-    if not isinstance(template, str) or not _TEMPLATE_NAME.fullmatch(
-        template
-    ):
-        raise ValueError(
-            f"{where!r} template must be a template file name without .md."
-        )
-
     return SummarySettings(
-        template=template,
+        template=check_template_name(
+            where, data, "template", defaults.template
+        ),
         part_tokens=check_int(
             where, data, "part_tokens", defaults.part_tokens, 1000, 16000
         ),

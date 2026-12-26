@@ -1,94 +1,57 @@
 """Validate the defaults owned by the scan_and_list tool.
 
-Unknown configuration keys and incorrect types are rejected at import.
-Project-type values override only the per-tool SETTINGS defaults.
-
 Key Features
 ------------
 
-- **Isolated configuration**
+- **Settings and internal values**
 
-    Read and validate the tool-local JSON file.
+    A project type can change the values of ``SETTINGS``; the others belong
+    to the tool.
+
+- **Checked at import**
+
+    A missing or unknown name, a wrong type and a value out of range are
+    refused when the tool is imported.
 
 Module Structure
 ----------------
 
-- ``DEFAULT_*`` and internal constants
+- ``DEFAULT_...``
 
-    Validated settings and algorithm parameters.
+    Values of ``SETTINGS``.
+
+- ``UNSEARCHABLE_EXAMPLES``
+
+    The value of ``HEURISTICS``.
 
 Examples
 --------
 >>> from kilin.tools.scan_and_list import _configuration
->>> bool(_configuration._DEFAULTS)
+>>> _configuration.DEFAULT_MAX_LISTED > 0
 True
 
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Final
 
-from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_int,
-    require_keys,
-    require_section,
-)
+from kilin.tools._defaults import read_sections, refuse_unread
 
 __all__ = [
-    "DEFAULT_CASE_SENSITIVE",
-    "DEFAULT_WHOLE_WORDS",
-    "DEFAULT_CONTEXT_LINES",
-    "DEFAULT_MAX_LISTED",
-    "UNSEARCHABLE_EXAMPLES",
+    "DEFAULT_CASE_SENSITIVE", "DEFAULT_CONTEXT_LINES", "DEFAULT_MAX_LISTED",
+    "DEFAULT_WHOLE_WORDS", "UNSEARCHABLE_EXAMPLES",
 ]
 
-_DEFAULTS = load_tool_defaults(
-    Path(__file__).with_name("defaults.json")
+_settings, _heuristics = read_sections(__file__, "SETTINGS", "HEURISTICS")
+
+DEFAULT_CASE_SENSITIVE: Final = _settings.flag("CASE_SENSITIVE")
+DEFAULT_WHOLE_WORDS: Final = _settings.flag("WHOLE_WORDS")
+DEFAULT_CONTEXT_LINES: Final = _settings.integer("CONTEXT_LINES", 0, 5)
+DEFAULT_MAX_LISTED: Final = _settings.integer("MAX_LISTED", 1, 1000)
+
+UNSEARCHABLE_EXAMPLES: Final = _heuristics.integer(
+    "UNSEARCHABLE_EXAMPLES", 0, 100
 )
-require_keys(_DEFAULTS, {
-    "SETTINGS",
-    "HEURISTICS",
-}, "scan_and_list")
-_SETTINGS = require_section(
-    _DEFAULTS, "SETTINGS", "scan_and_list"
-)
-require_keys(
-    _SETTINGS, {
-        "CASE_SENSITIVE",
-        "WHOLE_WORDS",
-        "CONTEXT_LINES",
-        "MAX_LISTED",
-    }, "scan_and_list.SETTINGS"
-)
-DEFAULT_CASE_SENSITIVE: Final[bool] = _SETTINGS["CASE_SENSITIVE"]
-if type(DEFAULT_CASE_SENSITIVE) is not bool:
-    raise ValueError("scan_and_list.SETTINGS.CASE_SENSITIVE must be boolean.")
-DEFAULT_WHOLE_WORDS: Final[bool] = _SETTINGS["WHOLE_WORDS"]
-if type(DEFAULT_WHOLE_WORDS) is not bool:
-    raise ValueError("scan_and_list.SETTINGS.WHOLE_WORDS must be boolean.")
-DEFAULT_CONTEXT_LINES: Final[int] = (
-    require_int(_SETTINGS, "CONTEXT_LINES", "scan_and_list.SETTINGS", 0, 5)
-)
-DEFAULT_MAX_LISTED: Final[int] = (
-    require_int(_SETTINGS, "MAX_LISTED", "scan_and_list.SETTINGS", 1, 1000)
-)
-_HEURISTICS = require_section(
-    _DEFAULTS, "HEURISTICS", "scan_and_list"
-)
-require_keys(
-    _HEURISTICS, {
-        "UNSEARCHABLE_EXAMPLES",
-    }, "scan_and_list.HEURISTICS"
-)
-UNSEARCHABLE_EXAMPLES: Final[int] = (
-    require_int(
-        _HEURISTICS,
-        "UNSEARCHABLE_EXAMPLES",
-        "scan_and_list.HEURISTICS",
-        0,
-        100,
-    )
-)
+
+refuse_unread(_settings, _heuristics)

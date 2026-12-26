@@ -208,25 +208,11 @@ def parse_settings(data: dict, where: str) -> ClassifySettings:
     )
     defaults = ClassifySettings()
     fields = scan_fields(data, where, defaults)
-    categories = data.get("categories", list(defaults.categories))
-    if (
-        not isinstance(categories, list)
-        or len(categories) == 1
-        or len(categories) > 8
-        or not all(
-            isinstance(item, str) and 0 < len(item.strip()) <= 40
-            for item in categories
-        )
-        or len({item.strip().casefold() for item in categories})
-        < len(categories)
-    ):
-        raise ValueError(
-            f"{where!r} categories must be 2-8 distinct labels of at most "
-            "40 characters, or empty."
-        )
     return ClassifySettings(
         **fields,
-        categories=tuple(item.strip() for item in categories),
+        categories=_config.check_categories(
+            where, data, "categories", defaults.categories
+        ),
         batch_tokens=check_int(
             where, data, "batch_tokens", defaults.batch_tokens, 500, 8000
         ),
