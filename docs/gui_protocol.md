@@ -47,7 +47,8 @@ engine.py (sequential dispatcher; separate input-reader thread)
 For orientation, a command and an event look like:
 
 ```json
-{"action": "ask", "question": "Explain this file", "effort": "lagom",
+{"action": "ask", "question": "Explain this file",
+ "effort": {"model": 2, "search_depth": 2},
  "generation_settings": {"temperature": 0.0}}
 ```
 
@@ -78,7 +79,6 @@ include that field as part of their turn objects. Qt's read-only
 that the engine sends with `outline` for the open chat. The page
 maintains only display estimates while an answer is in flight; the
 completed summary and activity durations come exclusively from the core.
-There is no `save_answer_timeline` command or companion timing file.
 
 Every saved completed turn must contain `timeline`; explicit `null` means
 the answer was untimed. Missing fields, coercible scalar values, and
@@ -133,7 +133,7 @@ paths and source paths remain subject to downstream core validation.
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
-| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. `generation_settings._from_documents` (`true`) answers a [question about the chat](answering_pipeline.md#questions-about-the-chat) from the documents instead. |
+| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `effort` has the zero-based positions of the effort level (`model`) and the search-depth step (`search_depth`), as an object or as its JSON text. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. `generation_settings._from_documents` (`true`) answers a [question about the chat](answering_pipeline.md#questions-about-the-chat) from the documents instead. |
 | `regenerate` | `turn_uuid` | Answer the last question again and replace this answer, which has to be the last one. The other fields are those of `ask`: the settings of this request count, not those of the earlier answer. |
 | `regeneration` | `request` | Ask whether the last answer can be regenerated: `project`, `conversation_id`, `effort` as for `ask`, and `request_id`. No model is loaded or called. |
 | `outline` | `request` | Ask for the outline of the open chat: `project`, `conversation_id` and `request_id`. No model is loaded or called. |
@@ -909,11 +909,9 @@ identifiers are errors; there is no silent fallback vocabulary. Other GUI
 settings and project profiles do not override this protocol resource.
 
 The GUI forwards codes from directory-scan reports unchanged. Explicitly
-selected individual files bypass filename and suffix filtering, as before;
-empty or oversized individual files carry the same `empty_file` or
-`file_too_large` code. The text of `reason`, selected-file ordering, and
-file-copy behavior remain unchanged. This is an additive protocol field,
-without a compatibility fallback to interpreting the English message.
+selected individual files bypass filename and suffix filtering; empty or
+oversized ones carry the same `empty_file` or `file_too_large` code. The page
+never interprets the English message.
 
 ### Answer phases and event ordering
 

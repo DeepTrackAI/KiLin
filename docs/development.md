@@ -42,7 +42,7 @@ _si_article_/          # Paper work, benchmarks and source corpora
 sandbox/               # Local development workspaces; export empty
 ```
 
-The repository includes 21 numbered tutorial notebooks. They introduce
+The numbered notebooks in `tutorials/` introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
 trace logging, project types, source organization, conversation memory,
@@ -197,7 +197,8 @@ and the README synchronization test detects stale content. Review
 and commit any locally regenerated README with its source changes.
 Keep new tests discoverable by **both** runners. Its naming convention is
 `test_<module>.py` for a module, `test_<module>__<aspect>.py` for a focused
-aspect, and `test__<topic>.py` for a cross-module concern. The folders of
+aspect, and `test__<topic>.py` for a cross-module concern. Tests of the scripts
+of the interface's page are named `test__<topic>_frontend.py`. The folders of
 `tests/kilin/` mirror those of the package: `conversation_memory/`, `gui/`,
 `languages/`, `llm/`, `plugins/`, `retrievals/`, `sources/`,
 `system_testing/` and `tools/`.
@@ -318,16 +319,16 @@ five branch/PR workflows and a tag-triggered release workflow under
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
-| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF tests; all on Ubuntu, macOS and Windows |
+| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests, offline OCR | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF and OCR tests; all on Ubuntu, macOS and Windows |
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
 | `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, failed reinstall recovery, uninstall | Windows x64, unsigned installer smoke |
 | `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
-All twelve jobs in `tests.yml` are required for the workflow to succeed.
+All jobs in `tests.yml` are required for the workflow to succeed.
 Core tests on Python 3.12, 3.13 and 3.14 and the dedicated Python 3.12
-Qt/PDF checks run on Ubuntu, macOS and Windows. Installation or test
+Qt/PDF and OCR checks run on Ubuntu, macOS and Windows. Installation or test
 failures on any of these configurations fail the workflow. This CI policy
 does not by itself establish full Windows support for all runtime backends
 and user workflows; Windows x64 setup support remains experimental.
