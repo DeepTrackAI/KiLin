@@ -80,7 +80,7 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import os
@@ -100,6 +100,10 @@ from kilin.retrievals.code_graph import (
     CodeGraph,
     module_names,
     plain_name,
+)
+from kilin.retrievals.code_graph.code_graph import (
+    _dotted_r_symbol,
+    _names_dotted_symbol,
 )
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.sources import source_kinds as kinds
@@ -442,7 +446,7 @@ def plan_context_expansion(
         dict.fromkeys(
             [
                 *_identifier_words(query_text),
-                *(name.rsplit(".", 1)[-1].casefold() for name in functions),
+                *(_leaf(name).casefold() for name in functions),
             ]
         )
     )
@@ -520,10 +524,8 @@ def expand_retrieval_context(
         (result.chunk for result in rrf_results),
     )
 
-    file_chunks = (
-        chunk for chunk in _source_order(chunks) if chunk.path in plan.paths
-    )
-    _append_unique(expanded, seen, file_chunks)
+    file_chunks = (chunk for chunk in chunks if chunk.path in plan.paths)
+    _append_unique(expanded, seen, _source_order(file_chunks))
 
     function_chunks = _chunks_for_functions(
         chunks,
@@ -534,7 +536,7 @@ def expand_retrieval_context(
 
     if plan.related_functions:
         named_leaves = {
-            name.rsplit(".", 1)[-1].casefold() for name in plan.functions
+            _leaf(name).casefold() for name in plan.functions
         }
         # Every requested neighbor contributes bounded context, outside
         # the shared budget for other related passages.
@@ -572,7 +574,6 @@ def expand_retrieval_context(
                 ),
             )
         if relevance is not None or plan.alternative_functions:
-            order = {id(chunk): index for index, chunk in enumerate(related)}
             alternatives = {
                 chunk.identifier
                 for chunk in _chunks_for_functions(
@@ -583,7 +584,6 @@ def expand_retrieval_context(
                 key=lambda chunk: (
                     chunk.identifier in alternatives,
                     -relevance(chunk) if relevance is not None else 0.0,
-                    order[id(chunk)],
                 )
             )
         if _RELATED_PASSAGES_MAX:
@@ -670,37 +670,17 @@ def _explicit_functions(
     # A qualified module (pkg.utils:py) matches the words of its plain
     # name (pkg.utils); a match keeps the entity's full name.
     leaf_counts = Counter(
-        plain_name(entity).rsplit(".", 1)[-1].casefold()
+        _leaf(plain_name(entity)).casefold()
         for entity in functions
     )
     matches = set()
     for entity in functions:
-        # A period is part of an R function's identifier, not necessarily
-        # a separator before the last leaf (e.g. ``read.data``).
-        if entity.kind == "r_function":
-            # The module may be qualified by its file type (pkg.utils:R).
-            prefix = next((
-                f"{module}." for module in module_names(entity.path)
-                if entity.name.startswith(f"{module}.")
-            ), None)
-            if prefix is not None:
-                symbol = entity.name[len(prefix) :]
-                if "." in symbol:
-                    names = (symbol, plain_name(entity))
-                    if any(
-                        re.search(
-                            rf"(?<![A-Za-z0-9_.])"
-                            rf"{re.escape(name.casefold())}"
-                            r"(?![A-Za-z0-9_.])",
-                            normalized,
-                        )
-                        is not None
-                        for name in names
-                    ):
-                        matches.add(entity.name)
-                    continue
+        if _dotted_r_symbol(entity) is not None:
+            if _names_dotted_symbol(normalized, entity):
+                matches.add(entity.name)
+            continue
         name = plain_name(entity)
-        leaf = name.rsplit(".", 1)[-1].casefold()
+        leaf = _leaf(name).casefold()
         # A plain word names a function only when it is unambiguous: one
         # top-level function, not a method, and longer than two letters.
         plain_word_ok = (
@@ -846,10 +826,7 @@ def demote_documentation(
 
     """
 
-    words = set()
-    for word in _identifier_words(query_text):
-        words |= _word_forms(word)
-    if words & set(_DOCUMENTATION_WORDS):
+    if _asks_for_documentation(query_text):
         return list(results)
     source = [r for r in results if not _is_documentation(r.chunk)]
     prose = [r for r in results if _is_documentation(r.chunk)]
@@ -890,10 +867,7 @@ def prefer_source_results(
 
     """
 
-    words = set()
-    for word in _identifier_words(query_text):
-        words |= _word_forms(word)
-    documentation_ok = bool(words & set(_DOCUMENTATION_WORDS))
+    documentation_ok = _asks_for_documentation(query_text)
     tests_ok = _mentions_tests(query_text)
 
     def wanted(result: HybridResult) -> bool:
@@ -961,6 +935,44 @@ def names_code(query_text: str, graph: CodeGraph) -> bool:
     )
 
 
+def _leaf(name: str) -> str:
+    """Return the last part of a qualified name.
+
+    Parameters
+    ----------
+    name: str
+        Name such as ``package.module.Class.method``.
+
+    Returns
+    -------
+    str
+        The part after the last period (``method``).
+
+    """
+
+    return name.rsplit(".", 1)[-1]
+
+
+def _is_special_method(name: str) -> bool:
+    """Return whether Python calls a method itself, such as ``__init__``.
+
+    Parameters
+    ----------
+    name: str
+        Qualified name of a function or method.
+
+    Returns
+    -------
+    bool
+        True when its last part begins and ends with two underscores. Such
+        methods rarely explain what a class or module does.
+
+    """
+
+    leaf = _leaf(name)
+    return leaf.startswith("__") and leaf.endswith("__")
+
+
 def _is_documentation(chunk: Chunk) -> bool:
     """Return whether a chunk is documentation rather than source code.
 
@@ -977,6 +989,28 @@ def _is_documentation(chunk: Chunk) -> bool:
     """
 
     return str(chunk.kind).startswith(_DOCUMENTATION_KIND_PREFIXES)
+
+
+def _asks_for_documentation(query_text: str) -> bool:
+    """Return whether a question is about documentation.
+
+    Parameters
+    ----------
+    query_text: str
+        Question text.
+
+    Returns
+    -------
+    bool
+        True when a word of the question, or its singular, is one of
+        ``RETRIEVAL.DOCUMENTATION_WORDS``.
+
+    """
+
+    return any(
+        not _word_forms(word).isdisjoint(_DOCUMENTATION_WORDS)
+        for word in _identifier_words(query_text)
+    )
 
 
 def _mentions_tests(query_text: str) -> bool:
@@ -1087,11 +1121,9 @@ def _chunks_for_functions(
         if entity is None:
             continue
 
-        selected.extend(
-            chunk
-            for chunk in _source_order(chunks)
-            if _chunk_matches_function(chunk, entity)
-        )
+        selected.extend(_source_order(
+            chunk for chunk in chunks if _chunk_matches_function(chunk, entity)
+        ))
 
     return selected
 
@@ -1127,7 +1159,7 @@ def _chunk_matches_function(
 
     symbol = chunk.symbol.casefold()
     name = entity.name.casefold()
-    leaf = name.rsplit(".", 1)[-1]
+    leaf = _leaf(name)
 
     return symbol == name or name.endswith(f".{symbol}") or symbol == leaf
 
@@ -1196,7 +1228,7 @@ def _function_is_named(
     leaf = parts[-1]
     if not _contains_identifier(query_text, leaf):
         return False
-    original_leaf = function.rsplit(".", 1)[-1]
+    original_leaf = _leaf(function)
     return (
         plain_word_ok
         or _looks_like_code(original_leaf)
@@ -1314,7 +1346,7 @@ def _ranked_callees(
     ranked = sorted(
         steps,
         key=lambda name: (
-            -_shared_words(question_words, name.rsplit(".", 1)[-1]),
+            -_shared_words(question_words, _leaf(name)),
             steps[name],
             -len(calls.get(name, ())),
             name,
@@ -1400,31 +1432,17 @@ def _class_methods(
     selected: list[str] = []
     for name in classes:
         prefix = f"{name}."
-        # Special methods (``__init__``, ``__enter__``...) rarely explain
-        # what a class does, so they are not candidates.
         methods = sorted(
             entity.name
             for entity in graph.entities
             if entity.kind in _FUNCTION_KINDS
             and entity.name.startswith(prefix)
             and "." not in entity.name[len(prefix) :]
-            and not (
-                entity.name[len(prefix) :].startswith("__")
-                and entity.name.endswith("__")
-            )
+            and not _is_special_method(entity.name)
         )
-        if len(methods) <= limit:
-            selected.extend(methods)
-            continue
-        scored = [
-            (_shared_words(question_words, method.rsplit(".", 1)[-1]), method)
-            for method in methods
-        ]
-        ranked = sorted(
-            (item for item in scored if item[0] > 0),
-            key=lambda item: (-item[0], item[1]),
-        )
-        selected.extend(method for _, method in ranked[:limit])
+        if len(methods) > limit:
+            methods = _by_shared_words(methods, question_words)[:limit]
+        selected.extend(methods)
     return tuple(selected)
 
 
@@ -1472,10 +1490,9 @@ def _described_functions(
     for entity in graph.entities:
         if entity.kind not in _FUNCTION_KINDS or entity.name in exclude:
             continue
-        leaf = entity.name.rsplit(".", 1)[-1]
-        if leaf.startswith("__") and leaf.endswith("__"):
+        if _is_special_method(entity.name):
             continue
-        words = set(_identifier_words(leaf))
+        words = set(_identifier_words(_leaf(entity.name)))
         if sum(len(word) >= 4 for word in words) < 2:
             continue
         if not all(
@@ -1511,11 +1528,34 @@ def _bridge_candidates(graph: CodeGraph) -> dict[str, CodeEntity]:
         for entity in graph.entities
         if entity.kind in _FUNCTION_KINDS
         and not _is_test_path(entity.path)
-        and not (
-            entity.name.rsplit(".", 1)[-1].startswith("__")
-            and entity.name.endswith("__")
-        )
+        and not _is_special_method(entity.name)
     }
+
+
+def _by_shared_words(names: list[str], question_words: list[str]) -> list[str]:
+    """Return the names that share a word with the question, best first.
+
+    Parameters
+    ----------
+    names: list[str]
+        Qualified names of functions.
+    question_words: list[str]
+        Words of the question, from ``_identifier_words``.
+
+    Returns
+    -------
+    list[str]
+        Those with most shared words first, then in name order.
+
+    """
+
+    shared = {
+        name: _shared_words(question_words, _leaf(name)) for name in names
+    }
+    return sorted(
+        (name for name in names if shared[name]),
+        key=lambda name: (-shared[name], name),
+    )
 
 
 def _rank_bridged(
@@ -1543,7 +1583,7 @@ def _rank_bridged(
     ranked = sorted(
         names,
         key=lambda name: (
-            -_shared_words(question_words, name.rsplit(".", 1)[-1]),
+            -_shared_words(question_words, _leaf(name)),
             names[name],
             name,
         ),
@@ -1589,20 +1629,17 @@ def _tested_functions(
 
     if limit <= 0:
         return ()
-    tests: dict[str, int] = {}
+    tests: dict[tuple[Path, str], int] = {}
     for rank, result in enumerate(results):
         chunk = result.chunk
         if chunk.symbol and _is_test_path(chunk.path):
-            tests.setdefault(f"{chunk.path.as_posix()}::{chunk.symbol}", rank)
+            tests.setdefault((chunk.path, chunk.symbol), rank)
     if not tests:
         return ()
     entities = {}
     for entity in graph.entities:
-        if not _is_test_path(entity.path):
-            continue
-        for key, rank in tests.items():
-            path, symbol = key.split("::", 1)
-            if entity.path.as_posix() == path and (
+        for (path, symbol), rank in tests.items():
+            if entity.path == path and (
                 entity.name == symbol or entity.name.endswith(f".{symbol}")
             ):
                 entities[entity.name] = rank
@@ -1625,7 +1662,7 @@ def _tested_functions(
         found,
         key=lambda name: (
             found[name],
-            -_shared_words(question_words, name.rsplit(".", 1)[-1]),
+            -_shared_words(question_words, _leaf(name)),
             name,
         ),
     )
@@ -1706,16 +1743,7 @@ def _module_functions(
         ]
         members.sort()
         if len(members) > limit:
-            members = [
-                name
-                for name in sorted(
-                    members,
-                    key=lambda name: -_shared_words(
-                        question_words, name.rsplit(".", 1)[-1]
-                    ),
-                )
-                if _shared_words(question_words, name.rsplit(".", 1)[-1])
-            ]
+            members = _by_shared_words(members, question_words)
         selected.extend(name for name in members if name not in exclude)
         if len(selected) >= limit:
             break
@@ -1772,14 +1800,14 @@ def _documented_functions(
         return (), ()
     by_leaf: dict[str, list[str]] = {}
     for name in _bridge_candidates(graph):
-        by_leaf.setdefault(name.rsplit(".", 1)[-1], []).append(name)
+        by_leaf.setdefault(_leaf(name), []).append(name)
     counts: Counter[str] = Counter()
     first: dict[str, tuple[int, int]] = {}
     supported: set[str] = set()
     for position, chunk in enumerate(documents):
         for match in _CODE_REFERENCE.finditer(chunk.text):
             reference = match.group()
-            leaf = reference.rsplit(".", 1)[-1]
+            leaf = _leaf(reference)
             if not _looks_like_code(leaf):
                 continue
             options = by_leaf.get(leaf, [])
@@ -1874,13 +1902,13 @@ def _focused_chunks(
     if limit <= 0 or len(chunks) <= limit:
         return chunks
 
-    def relevance(chunk: Chunk) -> tuple[int, int]:
+    def relevance(index: int) -> tuple[int, int]:
         """Rank a chunk by mentions of named functions, then shared words.
 
         Parameters
         ----------
-        chunk: Chunk
-            One chunk of the related function.
+        index: int
+            Position of the chunk in the related function.
 
         Returns
         -------
@@ -1889,6 +1917,7 @@ def _focused_chunks(
 
         """
 
+        chunk = chunks[index]
         text = chunk.text.casefold()
         mentions = sum(
             1 for leaf in named_leaves if _contains_identifier(text, leaf)
@@ -1901,16 +1930,9 @@ def _focused_chunks(
         )
         return mentions, shared
 
-    order = {id(chunk): index for index, chunk in enumerate(chunks)}
-    best = sorted(
-        chunks,
-        key=lambda chunk: (
-            -relevance(chunk)[0],
-            -relevance(chunk)[1],
-            order[id(chunk)],
-        ),
-    )[:limit]
-    return sorted(best, key=lambda chunk: order[id(chunk)])
+    # Of equally relevant chunks, the sort keeps the first ones first.
+    best = sorted(range(len(chunks)), key=relevance, reverse=True)[:limit]
+    return [chunks[index] for index in sorted(best)]
 
 
 def _shared_words(question_words: list[str], identifier: str) -> int:
@@ -2061,13 +2083,13 @@ def _identifier_pattern(value: str) -> str:
     return rf"(?<![A-Za-z0-9_]){re.escape(value)}" r"(?![A-Za-z0-9_])"
 
 
-def _source_order(chunks: Sequence[Chunk]) -> list[Chunk]:
+def _source_order(chunks: Iterable[Chunk]) -> list[Chunk]:
     """Return chunks in deterministic source order.
 
     Parameters
     ----------
-    chunks: Sequence[Chunk]
-        Source chunks available for context expansion.
+    chunks: Iterable[Chunk]
+        Source chunks.
 
     Returns
     -------
@@ -2090,7 +2112,7 @@ def _source_order(chunks: Sequence[Chunk]) -> list[Chunk]:
 def _append_unique(
     destination: list[Chunk],
     seen: set[str],
-    candidates,
+    candidates: Iterable[Chunk],
 ) -> None:
     """Append chunks once while preserving candidate order.
 
@@ -2100,9 +2122,8 @@ def _append_unique(
         Mutable output list to extend with previously unseen chunks.
     seen: set[str]
         Mutable set of chunk identifiers already included in the output.
-    candidates: object
-        Iterable of candidate chunks appended in iteration order when not
-        already seen.
+    candidates: Iterable[Chunk]
+        Candidate chunks appended in iteration order when not already seen.
 
     Notes
     -----

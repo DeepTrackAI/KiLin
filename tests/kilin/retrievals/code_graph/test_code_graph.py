@@ -1134,16 +1134,12 @@ class TestDistinctModuleNames(unittest.TestCase):
         self.assertEqual(retrieval_code._entity_leaf_name(module), "utils")
         # An R function named outside its file's module has no dotted
         # name under it.
-        self.assertIsNone(retrieval_code._r_dotted_function_name(
+        self.assertIsNone(cg._dotted_r_symbol(
             cg.CodeEntity("other.read.data", "r_function", Path("pkg/utils.R"))
         ))
 
     def test_r_dotted_names_under_a_qualified_module(self) -> None:
-        from kilin.retrievals.strategies import retrieval_code
-
         entity = cg.CodeEntity(
             "pkg.utils:R.read.data", "r_function", Path("pkg/utils.R")
         )
-        self.assertEqual(
-            retrieval_code._r_dotted_function_name(entity), "read.data"
-        )
+        self.assertEqual(cg._dotted_r_symbol(entity), "read.data")

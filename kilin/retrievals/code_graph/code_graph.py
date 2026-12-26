@@ -73,6 +73,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
+import re
 
 from kilin.sources import source_kinds as kinds
 from kilin.sources.sources import SourceFile, SourceUnit
@@ -504,6 +505,59 @@ def plain_name(entity: CodeEntity) -> str:
         if entity.name == module or entity.name.startswith(f"{module}."):
             return plain + entity.name[len(module):]
     return entity.name
+
+
+def _dotted_r_symbol(entity: CodeEntity) -> str | None:
+    """Return the name of an R function if a period is part of it.
+
+    Parameters
+    ----------
+    entity: CodeEntity
+        Graph entity.
+
+    Returns
+    -------
+    str | None
+        The whole name without its module (``read.data``). None for other
+        entities, whose last period stands before the name.
+
+    """
+
+    name, module = plain_name(entity), f"{_module_name(entity.path)}."
+    if entity.kind != kinds.R_FUNCTION or not name.startswith(module):
+        return None
+    symbol = name.removeprefix(module)
+    return symbol if "." in symbol else None
+
+
+def _names_dotted_symbol(text: str, entity: CodeEntity) -> bool:
+    """Return whether a text names an R function with a period in its name.
+
+    Parameters
+    ----------
+    text: str
+        Case-folded text of a question.
+    entity: CodeEntity
+        Graph entity.
+
+    Returns
+    -------
+    bool
+        Whether the text has the whole name, alone or after its module.
+        False for entities without a period in their name.
+
+    """
+
+    symbol = _dotted_r_symbol(entity)
+    if symbol is None:
+        return False
+    names = (symbol.casefold(), plain_name(entity).casefold())
+    return any(
+        name in text and re.search(
+            rf"(?<![A-Za-z0-9_.]){re.escape(name)}(?![A-Za-z0-9_.])", text,
+        ) is not None
+        for name in names
+    )
 
 
 def _qualified_modules(files: list[SourceFile]) -> dict[Path, str]:

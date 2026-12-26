@@ -61,6 +61,8 @@ from kilin.defaults import (
 from kilin.retrievals.code_graph.code_graph import (
     CodeEntity,
     CodeGraph,
+    _dotted_r_symbol,
+    _names_dotted_symbol,
     module_names,
     plain_name,
 )
@@ -196,12 +198,13 @@ def resolve_code_entities(
         raise ValueError("query_text must be non-empty text.")
 
     query_words = _name_words(query_text)
+    text = query_text.casefold()
     word_matches = [
         entity
         for entity in graph.entities
         if (
-            _r_dotted_name_matches(query_text, entity)
-            if _r_dotted_function_name(entity) is not None
+            _names_dotted_symbol(text, entity)
+            if _dotted_r_symbol(entity) is not None
             else _contains_whole_words(
                 query_words, _name_words(_entity_leaf_name(entity))
             )
@@ -232,35 +235,6 @@ def resolve_code_entities(
     return matches
 
 
-def _r_dotted_function_name(entity: CodeEntity) -> str | None:
-    """Return a dotted R function's full unqualified symbol, if present.
-
-    Parameters
-    ----------
-    entity: CodeEntity
-        Graph entity and its source path.
-
-    Returns
-    -------
-    str | None
-        R function name including its internal periods, or None for
-        other entities and ordinary function names.
-
-    """
-
-    if entity.kind != "r_function":
-        return None
-    # The module may be qualified by its file type (pkg.utils:R).
-    prefix = next((
-        f"{module}." for module in module_names(entity.path)
-        if entity.name.startswith(f"{module}.")
-    ), None)
-    if prefix is None:
-        return None
-    symbol = entity.name[len(prefix):]
-    return symbol if "." in symbol else None
-
-
 def _entity_leaf_name(entity: CodeEntity) -> str:
     """Return the identifier used to rank an entity's query match.
 
@@ -278,40 +252,8 @@ def _entity_leaf_name(entity: CodeEntity) -> str:
 
     # A qualified module (pkg.utils:py) matches the words of its plain name.
     return (
-        _r_dotted_function_name(entity)
+        _dotted_r_symbol(entity)
         or plain_name(entity).rsplit(".", 1)[-1]
-    )
-
-
-def _r_dotted_name_matches(query_text: str, entity: CodeEntity) -> bool:
-    """Match a dotted R function only as a complete code identifier.
-
-    Parameters
-    ----------
-    query_text: str
-        Question text, before word normalization removes periods.
-    entity: CodeEntity
-        R function entity with a dotted identifier.
-
-    Returns
-    -------
-    bool
-        Whether the full R name or its module-qualified form
-        (``pkg.utils.read.data``) is named.
-
-    """
-
-    symbol = _r_dotted_function_name(entity)
-    if symbol is None:
-        return False
-    text = query_text.casefold()
-    return any(
-        re.search(
-            rf"(?<![A-Za-z0-9_.]){re.escape(name.casefold())}"
-            r"(?![A-Za-z0-9_.])",
-            text,
-        ) is not None
-        for name in (symbol, plain_name(entity))
     )
 
 
