@@ -617,14 +617,10 @@ def side_reply(
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Side-reply input prompt must be nonempty.")
 
-    effective_thinking = (
-        (chat.thinking if thinking is None else thinking)
-        if inherit_settings else False
-    )
     session_limit = chat.max_new_tokens
     token_limit = session_limit if max_new_tokens is None else max_new_tokens
     if inherit_settings:
-        if effective_thinking or token_limit is None:
+        if chat.thinking if thinking is None else thinking:
             token_limit = session_limit
         elif session_limit is not None:
             token_limit = min(token_limit, session_limit)
