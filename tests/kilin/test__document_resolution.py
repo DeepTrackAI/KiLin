@@ -853,6 +853,8 @@ class TestUseOfDocuments(_SystemTestCase):
         )
         self.check([question.format("Lee") for question in questions],
                    "preferred", "lee21.pdf", tool="project")
+        self.check(("Who cites the Lee paper? How does it differ from "
+                    "ours?",), "preferred", "lee21.pdf", tool="project")
         # A cited paper need not be there.
         self.check([question.format("Miller") for question in questions],
                    "project")
@@ -1110,11 +1112,21 @@ class TestComparisonFollowUps(_SystemTestCase):
                 "Compare smith2020.pdf and our results.",
                 "Compare the Smith paper to previous work.",
                 "How does smith2020.pdf differ from the usual approach?",
+                "Compare the method of smith2020.pdf with the usual one.",
+                "Read smith2020.pdf and compare it with our results.",
+                "Explain the Smith paper. How does it differ from the usual "
+                "approach?",
+                "Read smith2020.pdf and compare the method with ours.",
+                "Read smith2020.pdf and compare our results with it.",
+                "Compare smith2020.pdf with fluorescence.",
+                "Compare smith2020.pdf with the first draft.",
             )),
             ("preferred", two, (
                 "Compare smith2020.pdf and lee21.pdf with our results.",
                 "Compare smith2020.pdf with lee21.pdf and the literature.",
                 "Compare our results with smith2020.pdf and lee21.pdf.",
+                "Compare smith2020.pdf and lee21.pdf with the usual "
+                "approach.",
             )),
             # A part of the document, or an instruction.
             ("restricted", one, (
@@ -1122,6 +1134,15 @@ class TestComparisonFollowUps(_SystemTestCase):
                 "Compare the values in smith2020.pdf.",
                 "Compare the values in smith2020.pdf from 2019 to 2021.",
                 "Compare the abstract of smith2020.pdf with its conclusion.",
+                "Compare the abstract of smith2020.pdf with the conclusion.",
+                "How does Figure 1 of smith2020.pdf differ from Figure 2?",
+                "How do the values in Table 1 of the Smith paper differ from "
+                "those in Table 2?",
+                "Compare the first experiment in smith2020.pdf with the "
+                "second one.",
+                "Read smith2020.pdf and compare the two dyes.",
+                "Compare the dyes in smith2020.pdf and explain it to a "
+                "student.",
                 "Compare the two dyes in smith2020.pdf and list the limits.",
                 "Compare all studies in smith2020.pdf.",
                 "What is the difference between the dyes according to "
@@ -1130,6 +1151,15 @@ class TestComparisonFollowUps(_SystemTestCase):
             )),
             ("restricted", two, (
                 "Compare smith2020.pdf and lee21.pdf and list the methods.",
+                "Read smith2020.pdf and compare it with lee21.pdf.",
+                "Summarize the Smith paper. How does it differ from the Lee "
+                "paper?",
+                "Read smith2020.pdf. How does the paper by Lee differ from "
+                "it?",
+                "Explain the method of the Smith paper and compare it with "
+                "the method of the Lee paper.",
+                "Compare smith2020.pdf with lee21.pdf and explain how it "
+                "differs.",
                 "Compare smith2020.pdf and lee21.pdf and save it as x.md.",
                 "Compare smith2020.pdf with lee21.pdf with regard to cost.",
                 "Compare smith2020.pdf and lee21.pdf with a clear focus on "
@@ -1145,6 +1175,7 @@ class TestComparisonFollowUps(_SystemTestCase):
             ("unresolved", one, (
                 "Compare smith2020.pdf with another paper.",
                 "Compare smith2020.pdf and an unknown article.",
+                "Read smith2020.pdf and compare it with another paper.",
                 "Compare these studies with smith2020.pdf.",
             )),
             ("unresolved", two, (
@@ -1185,6 +1216,14 @@ class TestComparisonFollowUps(_SystemTestCase):
             # The named ones are meant, not the earlier ones.
             (2, "Compare these papers: c.pdf and d.pdf.", "restricted", 2),
             (2, "Compare the methods in c.pdf too.", "restricted", 1),
+            (1, "Read c.pdf and compare it with d.pdf.", "restricted", 2),
+            (1, "Read c.pdf and compare it with our results.",
+             "preferred", None),
+            # Without anything else, the earlier one is meant as well.
+            (1, "Read c.pdf and tell me how it differs.", "restricted", 2),
+            (1, "Read c.pdf and compare it with that paper.",
+             "restricted", 2),
+            (1, "Compare c.pdf with it.", "restricted", 2),
         ):
             with self.subTest(question=question, before=before):
                 names = [path.name for path in known[:before]]

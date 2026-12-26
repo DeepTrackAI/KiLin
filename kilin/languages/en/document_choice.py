@@ -31,9 +31,10 @@ __all__ = [
     "ABSENT", "ADDITION", "ANOTHER", "ANOTHER_DOCUMENT", "BACK",
     "BIBLIOGRAPHY_WORDS", "COMPARED_WITH", "COMPARES", "COMPARE_BACK",
     "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "LOCATIVE",
-    "LOOKUP_WORDS", "ORPHAN_BACK", "OUTPUT_CLAUSE", "PAPER_WORDS", "PLURAL",
-    "PROJECT", "REMAINDER", "RESULT_BACK", "REVISION", "SET_BACK",
-    "SEVERAL_DOCUMENTS", "TOPIC_NOUN", "WHICH_ONE", "WITHIN",
+    "LOOKUP_WORDS", "ORPHAN_BACK", "OUTPUT_CLAUSE", "PAPER_WORDS", "PART_OF",
+    "PLURAL", "PROJECT", "REMAINDER", "RESULT_BACK", "REVISION",
+    "SAME_DOCUMENT", "SET_BACK", "SEVERAL_DOCUMENTS", "TOPIC_NOUN",
+    "WHICH_ONE", "WITHIN",
 ]
 
 # "Compare A with B", "How do they differ?".
@@ -191,11 +192,24 @@ ANOTHER_DOCUMENT: Final[re.Pattern[str]] = re.compile(
     r"(?:paper|article|study|document|manuscript|preprint|publication|report"
     r"|file|pdf)\b"
 )
+# In front of the named document: "Compare the abstract of".
+PART_OF: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:in|within|of)\s+(?:(?:the|this|that|my|our)\s+)?"
+    r"(?:(?:article|document|draft|file|manuscript|paper|study)\s+)?$", re.I)
+# Behind it, another part of the same one: "with the conclusion", "with the
+# second experiment", "from those in Table 2".
+SAME_DOCUMENT: Final[re.Pattern[str]] = re.compile(
+    _BESIDE + r"(?:and|with|against|versus|vs\.?|from|to)\s+"
+    r"(?:(?:that|those|the\s+[\w-]+)\s+(?:from|in|of)\s+)?(?:the\s+)?"
+    r"(?:(?:abstract|appendix|conclusions?|discussion|introduction|summary"
+    r"|title)\b|(?:chapter|equation|fig(?:ure|\.)|section|table)\s*\S*\d"
+    r"|(?:first|second|third|fourth|last|next)(?:\s+(?!(?:article|document"
+    r"|file|paper|study)\b)[\w-]+)?\s*(?:[?.!,;]|$))", re.I)
 # In front of the named document: "Compare our draft with", "How do our
 # results differ from the file", "the difference between our results and".
 COMPARED_WITH: Final[re.Pattern[str]] = re.compile(
     r"\b(?:with|(?<!according )to|against|versus|vs\.?|differ\w*\s+from"
-    r"|between\b[^.?!]*\sand)\s+"
+    r"|between\b[^.?!]*\sand)\s+(?:(?:that|those)\s+(?:from|in|of)\s+)?"
     r"(?:(?:the|this|that|my|our|your)\s+)?"
     r"(?:(?:paper|article|study|document|manuscript|draft|file)\s+)?$",
     re.I,

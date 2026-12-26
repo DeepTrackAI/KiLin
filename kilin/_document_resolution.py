@@ -773,9 +773,12 @@ def _compared_with(
         ``project`` for anything else, which can be anywhere in the project
         ("Compare A with our results", "Compare our results with A").
         Empty if there is nothing else, as with "Compare A and B and list
-        the methods" or "Compare the two methods in A".
+        the methods" or "Compare the abstract of A with the conclusion".
 
     """
+    if (_WORDS.PART_OF.search(before)
+            and _WORDS.SAME_DOCUMENT.match(behind)):
+        return ""
     if _WORDS.ANOTHER_DOCUMENT.match(behind):
         return "document"
     other = _WORDS.ANOTHER.match(behind)
@@ -923,7 +926,19 @@ def resolve_documents(
         )
     )
     remainder = comparison and bool(_WORDS.REMAINDER.search(text))
-    back = bool(_WORDS.COMPARE_BACK.search(text)) if comparison else False
+    compared = _WORDS.COMPARE_BACK.search(text) if comparison else None
+    # "Read A and compare it with B": "it" is A. Without anything else, as in
+    # "Read A. How does it differ?", an earlier document is meant too.
+    links = _references(text, named) if compared and named else []
+    if links and (
+        len(paths) > 1 or _needs_others(text, named, False, True)
+        or any(_compared_with("", text[item.end:], True) for item in links)
+    ):
+        compared = next((
+            match for match in _WORDS.COMPARE_BACK.finditer(text)
+            if not any(match.start() <= item.start < match.end()
+                       for item in links)), None)
+    back = compared is not None
     # Explicit names and requests for the whole project retain precedence.
     # Remove retrospective phrases when checking for a separate wider
     # request, e.g. "that comparison across all papers".
@@ -1008,15 +1023,17 @@ def resolve_documents(
         wider = remainder or others
         if comparison and not remainder:
             # What else they are compared with stands in front of the first
-            # one or behind the last one.
+            # one, or behind the last one or its "it".
             end = max(
                 matches[-1].end if matches else 0,
-                _WORDS.COMPARE_BACK.search(text).end() if back else 0,
+                compared.end() if compared else 0,
                 plural_back.end() if set_back and plural_back else 0,
             )
-            other = _compared_with(
-                text[:matches[0].start] if matches and not back else "",
-                text[end:], len(paths) == 1)
+            before = text[:matches[0].start] if matches and not back else ""
+            places = (end, *(item.end for item in links if item.end > end))
+            other = next(filter(None, (
+                _compared_with(before, text[place:], len(paths) == 1)
+                for place in places)), "")
             against_all = (len(paths) == 1 and project_wide
                            and not _WORDS.WITHIN.search(text))
             if other == "document" or against_all and (

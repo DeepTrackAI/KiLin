@@ -578,7 +578,8 @@ project.
 
 | Comparison | Searched |
 | --- | --- |
-| "Compare A with B", "Compare the two methods in A" | A and B; A |
+| "Compare A with B", "Read A and compare it with B" | A and B |
+| "Compare the two methods in A", "Compare the abstract of A with the conclusion" | A |
 | The same with an instruction: "... and list the methods", "... with regard to cost" | A and B |
 | "Compare A with our results", "Compare our results with A", "How does A change the comparison across all studies?" | The project, A first |
 | "Compare Raman scattering with fluorescence" | The project |
