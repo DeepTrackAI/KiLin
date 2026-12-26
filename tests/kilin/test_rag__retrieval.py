@@ -12,11 +12,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 from kilin import rag
 from kilin.retrievals import DocumentSelection
 from kilin.retrievals.code_graph import CodeGraph
+from kilin.retrievals.context_expansion import ContextExpansionPlan
 from tests.kilin.retrievals._support import (
     chunk,
     graph,
@@ -238,6 +240,28 @@ class TestRAGRetrieval(unittest.TestCase):
             [focused],
         )
         self.assertEqual(evidence[0].path, Path("target.py"))
+
+    def test_named_paper_is_searched_and_not_read_in_full(self) -> None:
+        """Only code files that a question names are added as a whole."""
+        for headers, paths in ((True, ("model.py",)),
+                               (False, ("a.pdf", "model.py"))):
+            session = _session()
+            session.chunks = [
+                chunk("a", path="a.pdf", kind="pdf_page"),
+                chunk("model", path="model.py", kind="python_function")]
+            config = SimpleNamespace(
+                code_graph=True, document_headers=headers, source_cards=())
+            with self.subTest(headers=headers), _search_patches() as mocks, \
+                    patch.object(session, "_behavior_config",
+                                 return_value=config):
+                mocks["plan_context_expansion"].return_value = (
+                    ContextExpansionPlan(
+                        (Path("a.pdf"), Path("model.py")), (), False, (), ()))
+                session._retrieve("Compare a.pdf with model.py.", 2,
+                                  scope_mode="project")
+            plan = mocks["expand_retrieval_context"].call_args.args[3]
+            self.assertEqual(
+                [path.as_posix() for path in plan.paths], list(paths))
 
     def test_multiple_scoped_paths_do_not_focus_ranking(self) -> None:
         """Prioritize multiple preferred paths within a single ranking."""

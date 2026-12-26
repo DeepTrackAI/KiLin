@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import rag
+from kilin._model_completion import GenerationCancelled
 from kilin.retrievals import DocumentSelection
 from kilin.runtime import BACKEND_MLX
 from tests.kilin.retrievals._support import chunk, ranked
@@ -96,6 +97,26 @@ class TestCitationIdentifierValidation(unittest.TestCase):
                 ]
                 emitted.append(normalizer.finish())
                 self.assertEqual("".join(emitted), expected)
+
+    def test_brackets_that_hold_no_citation_stay(self) -> None:
+        """Release a bracket as soon as it cannot become a citation."""
+        long = "[" + "x" * 300 + " source 1]"
+        for text, expected in (
+            ("[a [source 3] b", "[a [3] b"),
+            ("[a `[source 1]` b] [source 2]", "[a `[source 1]` b] [2]"),
+            (f"{long} [source 2]", f"{long} [2]"),
+            # Up to three spaces may stand before the marks of a code block.
+            ("   ~~~\n[source 1]\n   ~~~\n[source 2]",
+             "   ~~~\n[source 1]\n   ~~~\n[2]"),
+            ("    ~~~\n[source 1]", "    ~~~\n[1]"),
+        ):
+            for size in (1, 2, len(text)):
+                with self.subTest(text=text[:20], fragment_size=size):
+                    normalizer = rag._CitationNormalizer()
+                    pieces = [normalizer.feed(text[start:start + size])
+                              for start in range(0, len(text), size)]
+                    self.assertEqual(
+                        "".join((*pieces, normalizer.finish())), expected)
 
     def test_saved_answer_has_numbered_citations(self) -> None:
         """The saved answer, which clients link, has plain numbers."""
@@ -612,12 +633,36 @@ class TestRAGProgress(unittest.TestCase):
 class TestRAGAnswerValidation(unittest.TestCase):
     """Reject invalid answer requests before retrieval or generation."""
 
-    def test_closed_session_rejects_questions(self) -> None:
-        """Reject new questions after the RAG session is closed."""
+    def test_closed_session_does_nothing(self) -> None:
         session = _session()
         session._closed = True
-        with self.assertRaisesRegex(RuntimeError, "closed"):
-            session.ask("Question")
+        for name, *arguments in (
+            ("ask", "Question"), ("ensure_sources_current",),
+            ("question_suggestions",), ("refresh_source_cards",),
+            ("refresh_source_metadata",), ("regenerate", "turn"),
+            ("regenerate_source_cards",), ("reset",),
+            ("use_chat_model", "model"), ("welcome_prompts",),
+        ):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(
+                    RuntimeError, r"^This RAG session is closed\.$",
+                ):
+                    getattr(rag.RAGSession, name)(session, *arguments)
+
+    def test_stopped_question_is_not_answered(self) -> None:
+        """Look at the Stop button before and after the look at the files."""
+        for before in (True, False):
+            with self.subTest(before=before):
+                session = _session()
+                answers = iter((before, True))
+                with patch.object(
+                    session, "ensure_sources_current", return_value=None,
+                ) as look, self.assertRaises(GenerationCancelled):
+                    session.ask("Question",
+                                stop_requested=lambda: next(answers))
+                self.assertEqual(look.call_count, not before)
+                session.chat_session.reply.assert_not_called()
+                self.assertEqual(session.turns, [])
 
     def test_empty_and_nonstring_questions_are_rejected(self) -> None:
         """Validate question types and nonblank content before work."""

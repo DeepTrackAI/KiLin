@@ -138,6 +138,14 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(answer, rag._numbered_citations(raw))
         self.assertEqual("".join(emitted), answer)
         self.assertEqual(session.turns[-1].answer, answer)
+        # Also if the answer ends in the middle of a citation.
+        raw = "See [source 1] and [source 2"
+        emitted.clear()
+        with _answer_patches(session, _intent()):
+            session.ask("Go on", use_router=False,
+                        token_callback=emitted.append)
+        self.assertEqual(session.turns[-1].answer, "See [1] and [source 2")
+        self.assertEqual("".join(emitted), session.turns[-1].answer)
 
     def test_citations_are_requested_only_with_evidence(self) -> None:
         """A turn that retrieves nothing is not asked for "[1]".
@@ -763,6 +771,22 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertTrue(turn.parameters["evidence_reused"])
         self.assertEqual(turn.parameters["evidence_from_turns"], [1, 2])
         mocks.retrieve.assert_not_called()
+
+    def test_answer_tells_that_no_earlier_reference_is_current(self) -> None:
+        session = _session()
+        session.turns = [_turn("One", evidence=(_evidence(),))]
+        pieces = []
+        with _answer_patches(session, _intent(RETRIEVAL_MODE_REUSE)), \
+                patch.object(session, "_current_evidence_turns",
+                             return_value=[_turn("One", evidence=())]):
+            answer = session.ask("Explain it further.", use_router=False,
+                                 token_callback=pieces.append)
+        self.assertEqual(session.turns[-1].evidence, ())
+        notice = (
+            "\n\nNo previous references match the current source view and "
+            "indexed content. Search again for evidence.")
+        self.assertEqual(answer, "model answer" + notice)
+        self.assertEqual("".join(pieces), notice)
 
     def test_reuse_evidence_override_uses_last_turn(self) -> None:
         """Honor explicit reuse of evidence from the previous answer."""
