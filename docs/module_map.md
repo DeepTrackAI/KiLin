@@ -92,6 +92,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/languages/en/common_words.py`](../kilin/languages/en/common_words.py) | Common words, abbreviations and endings of English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/document_choice.py`](../kilin/languages/en/document_choice.py) | Recognize in English which documents a message means. | [Languages](languages.md) | [Resolution tests](../tests/kilin/test__document_resolution.py) |
 | [`kilin/languages/en/document_names.py`](../kilin/languages/en/document_names.py) | Recognize in English how a message names a document. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/document_use.py`](../kilin/languages/en/document_use.py) | Recognize in English what a request does with the documents it names. | [Languages](languages.md) | [Resolution tests](../tests/kilin/test__document_resolution.py) |
 | [`kilin/languages/en/number_words.py`](../kilin/languages/en/number_words.py) | Numbers and dates that are written as words in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/papers.py`](../kilin/languages/en/papers.py) | Recognize the parts of an English paper and its citations. | [Languages](languages.md) | [Tool tests](../tests/kilin/tools/_shared/) |
 | [`kilin/languages/en/reports.py`](../kilin/languages/en/reports.py) | Name reports, templates and lists of references in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
@@ -381,7 +382,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 5 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
-| Languages | 19 |
+| Languages | 20 |
 | Model management | 21 |
 | Per-tool README | 88 |
 | Plugin API | 9 |
@@ -397,7 +398,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 351.**
+**Total production Python modules: 352.**
 
 ## Non-Python resources and UI assets
 

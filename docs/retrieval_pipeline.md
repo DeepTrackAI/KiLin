@@ -193,7 +193,8 @@ a `restricted` scope admits only the authorized members. The shared
 documentary resolver distinguishes these scopes from negative decisions
 (ambiguous, unresolved or unavailable documents) and output-only operations.
 Explicit operands restrict the scope unless the request explicitly invites
-other candidates. Missing operands never authorize a broader search.
+other candidates. A missing document that a request asks to read never
+authorizes a broader search.
 Resolution identifies paths using metadata before opening a bound view;
 current selection, policy and the operation snapshot still determine
 authorization. Semantic, lexical, card and graph ranking and subsequent
@@ -530,8 +531,12 @@ verb ("identify this as a synthetic study") is a pronoun, not the start of
 a description.
 
 A description that names a paper which is not there ("the Miller paper",
-"the 2011 study") stops the request, like an unknown file name, and asks the
-user to name the document. Other words that fit no title stop nothing,
+"the 2011 study") stops the request and asks the user to name the document. So
+does the name of an unknown file, if the request asks to read it: "Summarize
+report.pdf", "What does report.pdf say?". In "Which function writes
+report.pdf?", "Write a CONTRIBUTING.md" and "FileNotFoundError: data.txt", the
+file is only a topic, as is one in a statement or in a text to work on
+("Improve this sentence: ..."). Other words that fit no title stop nothing,
 because they often name a part of a document or its content: "the ablation
 study", "the full paper", "the abstract of the paper". A name is a word with
 a capital letter, or one with its year ("the lee25 paper"). Software with

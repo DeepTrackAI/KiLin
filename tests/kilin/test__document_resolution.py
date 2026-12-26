@@ -754,6 +754,18 @@ class TestUnmatchedMentions(_SystemTestCase):
             ("Summarize the missing file notes.pdf.", "notes.pdf"),
             ("Compare article.tex with si_additions.bib.",
              "si_additions.bib"),
+            ("What does CONTRIBUTING.md say about tests?", "contributing.md"),
+            ("What is written in changes.txt?", "changes.txt"),
+            ("Give me the abstract of lee.pdf.", "lee.pdf"),
+            ("According to spec.pdf, what should it load?", "spec.pdf"),
+            ("Based on lee.pdf, write an introduction.", "lee.pdf"),
+            ("Is there an error in chapter2.tex?", "chapter2.tex"),
+            ("Write a summary of lee.pdf.", "lee.pdf"),
+            ("Write a reply to reviewer2.docx.", "reviewer2.docx"),
+            ("Read `lee.pdf`!", "lee.pdf"),
+            ('Read this: "Annual report.pdf"', "report.pdf"),
+            ("We have report.pdf. Summarize it.", "report.pdf"),
+            ("Has article.tex the same results as lee.pdf?", "lee.pdf"),
         ):
             with self.subTest(question=question):
                 decision, _ = self.decide(question, _F140)
@@ -762,6 +774,56 @@ class TestUnmatchedMentions(_SystemTestCase):
                     ("unresolved", "A named or described source could not "
                      f"be identified: {name}."),
                 )
+
+
+class TestUseOfDocuments(_SystemTestCase):
+    """A request can name a document without asking for what is in it."""
+
+    known = _paths("smith2020.pdf", "lee21.pdf", "draft.docx", "main.py",
+                   "loader.py", "config.toml", "README.md")
+    cards = {path: {"title": title, "authors": authors}
+             for path, title, authors in zip(known, (
+                 "Dyes in water", "Noise of cameras"), ("J. Smith", "M. Lee"))}
+
+    def check(self, questions, status, *names, tool=None, earlier=()):
+        """Check a session, and a tool that reads documents."""
+        for question in questions:
+            for widen, expected in ((True, status), (False, tool or status)):
+                with self.subTest(question=question, widen=widen):
+                    decision, _ = self.decide(
+                        question, self.known, earlier, cards=self.cards,
+                        widen=widen)
+                    self.assertEqual(decision.status, expected)
+                    self.assertEqual(
+                        {path.name for path in decision.paths},
+                        set() if expected == "project" else set(names))
+
+    def test_unknown_file_that_the_request_does_not_ask_to_read(self):
+        self.check((
+            "Which function writes report.pdf?",
+            "Where is results.txt saved?",
+            "What does the program do with input.txt?",
+            "Explain the line open('output.txt', 'w').",
+            "Why do I get FileNotFoundError: data.txt?",
+            "Change the output file from output.txt to results.txt.",
+            "How can I convert notes.md to notes.pdf in Python?",
+            "Is log.txt written while the program runs?",
+            "The folder must have a Licence.txt file.",
+            "Write a function that reads data.txt and returns a list.",
+            "Write a CONTRIBUTING.md.",
+            "Write a summary of all papers to summary.md.",
+            "Save a table of all methods as table.md.",
+            # A statement, and a text to work on.
+            "The data are in archive.txt.",
+            "Improve this sentence: The values are in results.txt.",
+            "Proofread this.\n\nIn methods.pdf, the laser is described.",
+            'Shorten: "The protocol is described in protocol.pdf."',
+        ), "project")
+        self.check((
+            "How does main.py create summary.md?",
+            "main.py crashes if input.txt has no header. Why?",
+        ), "restricted", "main.py")
+
 
 
 # KiLinSystemTests 200, chat 1: a comparison, then a report on one study.

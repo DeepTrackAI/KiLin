@@ -51,6 +51,8 @@ from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
 _NAMES: Final = MESSAGES.document_names
+_ROUTING: Final = MESSAGES.routing
+_USE: Final = MESSAGES.document_use
 _WORDS: Final = MESSAGES.document_choice
 _TEXTS: Final = MESSAGES.incomplete_answers
 
@@ -465,7 +467,82 @@ def _mentions(
                 or _WORDS.ABSENT.search(text[:match.start()])):
             continue
         mentions.append(_Mention(*match.span()))
-    return text, sorted(mentions, key=lambda item: item[:2])
+    mentions.sort(key=lambda item: item[:2])
+    # An unknown file counts only if the request asks to read it: "Which
+    # function writes report.pdf?" does not.
+    return text, [
+        item for item, use in zip(mentions, _uses(text, mentions), strict=True)
+        if item.paths or item.described or use == "read"
+    ]
+
+
+def _with_signs(text: str, mentions: Sequence[_Mention]) -> str:
+    """Put a sign in the place of each document that a request names.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents, in their order.
+
+    Returns
+    -------
+    str
+        The request with ``THE_DOCUMENT`` instead of names and descriptions.
+
+    """
+    end, parts = 0, []
+    for item in mentions:
+        parts += [text[end:item.start], _USE.THE_DOCUMENT]
+        end = item.end
+    return "".join((*parts, text[end:]))
+
+
+def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
+    """Tell what a request does with the documents that it names.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents, in their order.
+
+    Returns
+    -------
+    list[str]
+        For each document, ``read`` if the request asks for what is in it, or
+        empty if its words do not tell.
+
+    """
+    sign = _USE.THE_DOCUMENT
+    text = _with_signs(text, mentions)
+    given = _USE.TEXT_FOLLOWS.search(text)
+    asked = text.count(sign, 0, given.end()) if given else len(mentions)
+    uses: list[str] = []
+    told: list[int] = []
+    for sentence in _USE.SENTENCE.findall(text):
+        found = [""] * sentence.count(sign)
+        tells = _ROUTING.TELLS.match(sentence.lstrip()) is not None
+        only_named = (_USE.HANDLES_FILES.search(sentence)
+                      or _USE.QUOTED.search(sentence)) is not None
+        if not tells and _WORDS.BACK.search(sentence):
+            # "We have report.pdf. Summarize it."
+            for number in told:
+                uses[number] = uses[number] or "read"
+        if not only_named:
+            told += range(len(uses), len(uses) + len(found))
+        for use, pattern, applies in (
+            ("read", _USE.READS,
+             not tells and not only_named and len(uses) < asked),
+        ):
+            for match in pattern.finditer(sentence) if applies else ():
+                for number in range(sentence.count(sign, 0, match.start()),
+                                    sentence.count(sign, 0, match.end())):
+                    found[number] = use
+        uses += found
+    return uses
 
 
 def _antecedent(

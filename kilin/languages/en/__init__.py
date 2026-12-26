@@ -44,6 +44,10 @@ Module Structure
 
     Recognize in English how a message names a document.
 
+- ``document_use``
+
+    Recognize in English what a request does with the documents it names.
+
 - ``incomplete_answers``
 
     Tell in English why an answer is missing or incomplete.
@@ -82,7 +86,7 @@ Examples
 
 from . import (
     about_chat, all_documents, answer_language, chat_answers, chats,
-    citations, common_words, document_choice, document_names,
+    citations, common_words, document_choice, document_names, document_use,
     incomplete_answers, number_words, papers, reports, routing,
     to_remember, verdicts,
 )
@@ -90,6 +94,6 @@ from . import (
 __all__ = [
     "about_chat", "all_documents", "answer_language", "chat_answers",
     "chats", "citations", "common_words", "document_choice",
-    "document_names", "incomplete_answers", "number_words", "papers",
-    "reports", "routing", "to_remember", "verdicts",
+    "document_names", "document_use", "incomplete_answers", "number_words",
+    "papers", "reports", "routing", "to_remember", "verdicts",
 ]
