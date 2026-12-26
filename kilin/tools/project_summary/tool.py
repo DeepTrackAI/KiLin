@@ -642,7 +642,8 @@ def _write_section(
     documents: Sequence[ProjectDocument],
     source_texts: Mapping[int, str],
     settings: ProjectSummarySettings,
-    ask_model: Callable[[str, str, int | None], str],
+    ask_notes: Callable[[str, str, int | None], str],
+    ask_writing: Callable[[str, str, int | None], str],
     failures: list[str],
     *, logical: bool, memberships: Mapping[int, set[int]],
     read_memberships: Mapping[int, set[int]],
@@ -663,8 +664,12 @@ def _write_section(
         Original indexed source text, assembled once per report run.
     settings: ProjectSummarySettings
         The settings, for repair attempts.
-    ask_model: Callable[[str, str, int | None], str]
-        Counted model call adapter.
+    ask_notes: Callable[[str, str, int | None], str]
+        Counted model call adapter for condensing notes, with the local
+        prompt only.
+    ask_writing: Callable[[str, str, int | None], str]
+        Counted model call adapter for the section and its repairs, with
+        the project and intent instructions.
     logical: bool
         Distinguish logical groups from physical evidence IDs.
     memberships: Mapping[int, set[int]]
@@ -726,7 +731,7 @@ def _write_section(
     groups = note_groups(lines, _config.GROUP_TOKENS)
     if len(groups) > 1:
         condensed = [
-            strip_thinking(ask_model(
+            strip_thinking(ask_notes(
                 *condense_prompt(section, group, logical=logical), None
             )).strip()
             for group in groups
@@ -737,7 +742,7 @@ def _write_section(
             f"G{n}: {note}" if logical else f"[{n}] {note}"
             for n, note in lines
         )
-    content = _clean(ask_model(
+    content = _clean(ask_writing(
         *section_prompt(template, section, text, len(documents),
                         logical=logical), None
     ), section)
@@ -785,7 +790,7 @@ def _write_section(
         problem = problem_of(content)
         if not problem:
             break
-        content = _clean(ask_model(
+        content = _clean(ask_writing(
             *fix_prompt(section, content, problem), None
         ), section) or content
     if not logical:
@@ -1012,13 +1017,16 @@ def run(
         work["prompt_tokens"] += estimate_tokens(system + "\n" + prompt)
         return context.ask_model(system, prompt, limit)
 
-    def ask_analysis(system: str, prompt: str, limit: int | None) -> str:
+    def ask_writing(system: str, prompt: str, limit: int | None) -> str:
         """Compose behavioral instructions before recording prompt work.
+
+        For report text only: the documents' notes and checks, and their
+        condensation, use ``ask``.
 
         Parameters
         ----------
         system: str
-            Local analytical instructions.
+            Local writing instructions.
         prompt: str
             Model input for the operation.
         limit: int | None
@@ -1047,9 +1055,7 @@ def run(
                          _member_coverage(document, excerpt, False))
         try:
             work["map_calls"] += 1
-            reply = ask_analysis(
-                *map_prompt(template, document, excerpt.text), None
-            )
+            reply = ask(*map_prompt(template, document, excerpt.text), None)
             if not strip_thinking(reply).strip():
                 raise ValueError("Empty map response")
             notes[document.number] = parse_notes(
@@ -1122,7 +1128,7 @@ def run(
                     continue
                 written[section.name] = _write_section(
                     template, section, notes, documents, source_texts,
-                    settings, ask_analysis, failures, logical=logical,
+                    settings, ask, ask_writing, failures, logical=logical,
                     memberships=declared_memberships,
                     read_memberships=memberships,
                 )
@@ -1164,7 +1170,7 @@ def run(
             )
             line, _ = generate_headline(
                 system, prompt, template.headline_characters,
-                settings.repair_attempts, ask_analysis, context.progress,
+                settings.repair_attempts, ask_writing, context.progress,
             )
             headline = fitted_headline(line, template.headline_characters)
         except Exception as error:  # The title stands in.

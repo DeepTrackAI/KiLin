@@ -62,6 +62,9 @@ synthesis receives a coverage warning. Useful completed work is returned with
 `status: partial` and `incomplete_items`. No usable notes means an incomplete
 result without synthesis. The shared internal adapter may retry unfinished,
 length-limited thinking once without thinking; final `write` is not retried.
+A part whose notes reach the output limit is read again
+[in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves)
+before it counts as failed.
 
 ### Source organization settings
 
@@ -87,9 +90,9 @@ missing and completed members.
 
 ## Behavioral instructions
 
-Both intermediate cited notes and final synthesis opt into the effective
-project and intent instructions. Document and term selection remain
-isolated.
+The final synthesis opts into the effective project and intent instructions.
+The intermediate cited notes and document and term selection remain isolated:
+project instructions shape the answer, not what is noted.
 
 Only final prose opts into conditional instructions, counting physical
 sources represented by validated cited notes from completed reads. Indexed excerpts

@@ -187,11 +187,12 @@ belong in its own README rather than in a second global tool manual.
 
 The coordinator resolves the effective project and selected intent system
 prompts once per request, including saved overrides. Direct answering uses
-the same composition as before. In a tool, opt in explicitly at each
-substantive model-call site:
+the same composition as before. In a tool, opt in explicitly at each model
+call that writes text for the user, and leave the calls that find something
+on their own system prompt:
 
 ~~~python
-notes = context.ask_model(context.instruct(system), prompt, None)
+notes = context.ask_model(notes_system, notes_prompt, None)
 answer = context.write(context.instruct(system), prompt, None)
 ~~~
 
@@ -223,13 +224,24 @@ structured intermediate outputs into final-answer citation prose merely
 because they refer to evidence. See the
 [conditional instructions schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
 
-Use this for analytical reading and notes, synthesis, report prose (including
-headlines and repairs), source explanations, and writing suggestions.
-Leave routing, term/document selection, evidence sufficiency, literal
+Use this for the final answer or synthesis, report prose (including
+headlines and repairs), source explanations, and rewrites. Leave reading
+notes, per-document notes and checks, note condensation, grammar and style
+findings, routing, term/document selection, evidence sufficiency, literal
 extraction, reference verification, numeric item selection, and other
 operational classifications on their original isolated prompts. A tool may
-do both kinds of work. For instance, a generated report's bibliography
-selection and generic writing-check document brief stay isolated.
+do both kinds of work. For instance, a report's reading notes and
+bibliography selection stay isolated while its sections are composed, and a
+writing check's document brief and findings stay isolated while a requested
+rewrite is composed.
+
+The project and intent text says how to answer. A small model can apply it to
+the extraction itself, merging separate facts into one note per topic,
+transcribing passages until the output limit, wrapping the `NOTHING` sentinel
+in a bullet, or reporting correct wording as an error. Later calls read those
+replies as data, so what is lost there cannot be recovered. A project's own
+instructions therefore shape what a tool writes, not what it notes or flags;
+put reading criteria in the question or the report template.
 
 In a standalone context without request instructions, the helper returns the
 local prompt unchanged. Do not fetch project configuration from a tool or
@@ -241,9 +253,9 @@ The full composed system prompt is tokenized with the other model messages.
 Auto generation allowances therefore include the added tokens. Explicit
 numeric output allowances retain their existing policy (not clamped to
 context metadata). Passage and batch limits are still evidence/content
-limits, not whole-model-context guarantees. Writing check's hard
-combined-character limit and project summary's actual prompt-work counter
-include composed instructions.
+limits, not whole-model-context guarantees. Where a call is composed, writing
+check's hard combined-character limit and project summary's actual
+prompt-work counter include the added instructions.
 
 ### Compact chat context: direct answers only
 
@@ -362,7 +374,9 @@ Output-limit resolution itself never retries a call. The core's separate
 permits one narrowly eligible internal thinking recovery; it excludes final
 streaming `write`, direct answers and routers. Both attempts count toward
 actual usage, even though planning and existing `model_calls` counters count
-logical requests. The reference checker additionally samples the
+logical requests. The shared reading notes can also read a part again
+[in halves](answering_pipeline.md#reading-a-document-part-again-in-halves),
+which adds calls in the same way. The reference checker additionally samples the
 adapter's attempt count around each verification request, reporting
 `model_attempts` by stage; other tools are unchanged.
 
@@ -401,7 +415,10 @@ and retain checked successes using the shared `partial_result` helper. The
 [completion contract](answering_pipeline.md#independent-work-and-partial-results)
 owns status meanings, dependency failure, history reuse and partial-report
 publication. Tools must not add another generation retry, parse truncated
-text or turn an unassessed item into a negative finding.
+text or turn an unassessed item into a negative finding. Reading a document
+part again [in halves](answering_pipeline.md#reading-a-document-part-again-in-halves)
+belongs to the shared `take_notes` service: use it rather than a loop of your
+own.
 
 Keep the normal evidence/template checks in that path. Output publication
 still follows [generated output safety](#generated-output-safety); a partial

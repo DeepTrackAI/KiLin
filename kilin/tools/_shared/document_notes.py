@@ -20,6 +20,10 @@ Key Features
 
     Report progress and trace notes using the caller's context.
 
+- **Bounded rereading**
+
+    Read a part again in halves when its notes reach the output limit.
+
 Module Structure
 ----------------
 
@@ -85,6 +89,9 @@ _QUOTE: Final[re.Pattern[str]] = re.compile(r'["“]([^"“”]+)["”]')
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+|\n+")
 # Fewer words than this are too common to place a quote ("BRAPH").
 _QUOTE_MIN_WORDS: Final[int] = 3
+# A part at the output limit is read in halves, and each half that reaches
+# it once more in halves: at most six calls beyond the planned one.
+_MAX_HALVINGS: Final[int] = 2
 
 
 def plan_parts(chunks: Sequence[Chunk], part_tokens: int) -> list[list[int]]:
@@ -302,6 +309,111 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _found_nothing(reply: str) -> bool:
+    """Recognize the sentinel, also as one of the bullets asked for.
+
+    Parameters
+    ----------
+    reply: str
+        The model's notes.
+
+    Returns
+    -------
+    bool
+        True for ``NOTHING`` alone, with or without a leading bullet.
+
+    """
+
+    return reply.strip().lstrip("-*• ").strip() == NOTHING
+
+
+def _read_part(
+    task: str,
+    name: str,
+    number: int,
+    count: int,
+    passages: Sequence[tuple[int, str]],
+    context: ToolContext,
+    halvings: int = _MAX_HALVINGS,
+) -> tuple[list[str], list[str]]:
+    """Take checked notes on one part, in halves at the output limit.
+
+    Notes grow with the text they cover, so the halves of a part can fit
+    where the part does not. A half is a new request on fewer passages with
+    the same citation numbers; the truncated reply is never used.
+
+    Parameters
+    ----------
+    task: str
+        What the notes are for.
+    name: str
+        The document's name.
+    number: int
+        The part's number, from one, also for its halves.
+    count: int
+        Number of parts.
+    passages: Sequence[tuple[int, str]]
+        Passage numbers and texts to read.
+    context: ToolContext
+        KíLín's services.
+    halvings: int, optional
+        How many more times these passages may be halved.
+
+    Returns
+    -------
+    tuple[list[str], list[str]]
+        Checked note lines in reading order, and the replies they are from.
+
+    Raises
+    ------
+    IncompleteModelResponse
+        If any piece has no complete, usable notes. Notes of the other
+        pieces are then discarded: a part is read as a whole or not at all.
+
+    """
+
+    system, prompt = notes_prompt(task, name, number, count, passages)
+    try:
+        # Notes list what the passages state. The project and intent
+        # instructions shape the text written from them, not the notes.
+        reply = context.ask_model(system, prompt, None)
+    except IncompleteModelResponse as error:
+        if (error.reason != "token_limit" or len(passages) < 2
+                or halvings < 1):
+            raise
+        context.trace.emit(
+            "tool.part.halved",
+            component="tool",
+            data={
+                "part": number,
+                "passages": [passages[0][0], passages[-1][0]],
+                "reason": error.reason,
+                "finish_reason": error.finish_reason,
+            },
+            turn_id=context.trace_turn_id,
+        )
+    else:
+        lines = clean_notes(reply, [passage for passage, _ in passages])
+        if not lines and not _found_nothing(reply):
+            raise IncompleteModelResponse(
+                "The model returned neither cited notes nor NOTHING.",
+                reason="invalid_output", raw_text=reply,
+            )
+        return lines, [reply]
+
+    place = f"part {number} of {count}" if count > 1 else "it"
+    context.progress(
+        f"Output limit reached; reading {place} again in halves: {name}",
+        current=number, total=count,
+    )
+    middle = len(passages) // 2
+    first, second = (
+        _read_part(task, name, number, count, half, context, halvings - 1)
+        for half in (passages[:middle], passages[middle:])
+    )
+    return first[0] + second[0], first[1] + second[1]
+
+
 def take_notes(
     task: str,
     name: str,
@@ -361,6 +473,12 @@ def take_notes(
         If a part returns incomplete or invalid notes and ``failures``
         is ``None``. Supplying a collector records and skips that part.
 
+    Notes
+    -----
+    A part of several passages whose notes reach the output limit is read
+    again in halves, at most twice over, before it counts as failed. These
+    calls come on top of the caller's planned parts.
+
     """
 
     notes: list[tuple[int, list[str]]] = []
@@ -378,24 +496,17 @@ def take_notes(
             )
         context.progress(message, current=number, total=len(parts))
         started = perf_counter()
-        system, prompt = notes_prompt(
-            task,
-            member,
-            number,
-            len(parts),
-            [(index + 1, _located_text(passages[index])
-              if passages is not None else texts[index]) for index in part],
-        )
         try:
-            reply = context.ask_model(
-                context.instruct(system), prompt, None
+            lines, replies = _read_part(
+                task,
+                member,
+                number,
+                len(parts),
+                [(index + 1, _located_text(passages[index])
+                  if passages is not None else texts[index])
+                 for index in part],
+                context,
             )
-            lines = clean_notes(reply, [index + 1 for index in part])
-            if not lines and reply.strip() != NOTHING:
-                raise IncompleteModelResponse(
-                    "The model returned neither cited notes nor NOTHING.",
-                    reason="invalid_output", raw_text=reply,
-                )
         except IncompleteModelResponse as error:
             if failures is None:
                 raise
@@ -446,10 +557,12 @@ def take_notes(
             "notes": len(lines),
             "seconds": round(perf_counter() - started, 2),
         }
+        if len(replies) > 1:
+            data["pieces"] = len(replies)
         if paths is not None:
             data["path"] = member
         if context.trace.include_content:
-            data["raw"] = reply
+            data["raw"] = "\n".join(replies)
         context.trace.emit(
             "tool.part.notes",
             component="tool",

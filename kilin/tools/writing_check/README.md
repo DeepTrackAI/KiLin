@@ -297,7 +297,7 @@ A check with no findings, dropped suggestions or failed model calls does not cre
 
 ## Behavioral instructions
 
-Paragraph-level model checks and rewrite suggestions opt into project and
-intent instructions. Generic document briefs remain isolated. The combined-
-character prompt limit includes the composed instructions before a call is
-made.
+Rewrites of a line opt into project and intent instructions; the combined-
+character prompt limit includes them before the call is made. Paragraph-level
+grammar and style checks and generic document briefs remain isolated, so
+project instructions do not change what is flagged.

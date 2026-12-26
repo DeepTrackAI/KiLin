@@ -69,13 +69,16 @@ failed document is omitted from the synthesis notes, never labelled as having
 no facts. Valid notes from other parts remain usable with an explicit coverage
 warning. Partial results identify failed parts and exclude their passages from
 result evidence. With no usable notes the dependent answer is not generated.
-Only the shared internal-call adapter owns the one nonthinking retry.
+The shared internal-call adapter owns the one nonthinking retry. A part whose
+notes reach the output limit is read again
+[in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves),
+outside `MAX_MODEL_CALLS`, before it counts as failed.
 
 ## Behavioral instructions
 
-Cited reading notes and the final answer opt into project and intent
-instructions; term selection and evidence sufficiency checks remain
-isolated.
+The final answer opts into project and intent instructions. Cited reading
+notes, term selection and evidence sufficiency checks remain isolated:
+project instructions shape the answer, not what is noted.
 
 Only final prose opts into conditional instructions, counting physical
 sources represented by the actual ranked passages or validated cited notes. Indexed excerpts

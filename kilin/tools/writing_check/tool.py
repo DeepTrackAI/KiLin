@@ -443,10 +443,7 @@ def run(
     requested = 0
     brief_skipped = False
 
-    def ask_limited(
-        system: str, prompt: str, tokens: int | None, *,
-        use_instructions: bool = False,
-    ) -> str:
+    def ask_limited(system: str, prompt: str, tokens: int | None) -> str:
         """Apply the hard limit to every model request, even failed ones.
 
         Parameters
@@ -457,9 +454,6 @@ def run(
             User prompt for this request.
         tokens: int | None
             Requested reply-token limit, if specified.
-        use_instructions: bool, optional
-            Include behavioral instructions before checking the size limit.
-            Defaults to False for the generic document brief.
 
         Returns
         -------
@@ -474,8 +468,6 @@ def run(
         """
 
         nonlocal model_calls, prompt_rejections
-        if use_instructions:
-            system = context.instruct(system)
         message = _prompt_limit_message(
             system, prompt, settings.max_prompt_characters
         )
@@ -523,9 +515,7 @@ def run(
                 previous_rejections = prompt_rejections
                 kept, rejected, failure = review_paragraph(
                     level, document, index, about, glossary,
-                    lambda system, prompt, tokens: ask_limited(
-                        system, prompt, tokens, use_instructions=True
-                    ),
+                    ask_limited,
                 )
                 if model_calls > previous_calls:
                     attempted_checks += 1
@@ -745,6 +735,7 @@ def _rewrite(
     about = document_context(card, "", glossary)
     context.progress(f"Rewriting line {line}")
     system, prompt = rewrite_prompt(original, paragraph.text, about, finding)
+    # A rewrite is new text for the user, unlike the findings of a check.
     system = context.instruct(system)
     message = _prompt_limit_message(
         system, prompt, settings.max_prompt_characters

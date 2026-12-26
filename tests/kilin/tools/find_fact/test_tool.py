@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import Mock
 
 from kilin._instructions import InstructionContext
+from kilin.project_type import project_type
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.tools import ToolRequest
 from kilin.tools import find_fact as tool
@@ -238,6 +239,47 @@ class TestFindFact(unittest.TestCase):
                 self.assertIn("- MATLAB and C++ [1]",
                               context.write.call_args.args[1])
                 self.assertEqual([e["citation"] for e in result.evidence], [1])
+
+    def test_only_the_answer_receives_project_instructions(self) -> None:
+        """Read 130 Q2's files literally; compose only the final answer."""
+
+        question = (
+            "What maintenance interval is reported for ALDER in the linked "
+            "supplement?"
+        )
+        context = _quick_context([
+            chunk("b", "CALIBRATION means comparing an instrument to a "
+                  "reference under stated conditions.", path="background.md"),
+            chunk("s", "The ALDER and BIRCH instruments share a maintenance "
+                  "interval of 14 days.", path="shared_supplement.md"),
+        ], [])
+        context.confirm.return_value = PLAN_CHOICE_CONTINUE
+        context.ask_model = Mock(side_effect=[
+            "- CALIBRATION means comparing an instrument to a reference [1]",
+            "- ALDER and BIRCH share a maintenance interval of 14 days [2]",
+        ])
+        context.write.return_value = "The interval is 14 days [2]."
+        literature = project_type("literature")
+        context.instruct = InstructionContext(
+            literature.system_prompt, "Intent marker.",
+        ).compose
+
+        result = tool.run(
+            tool.FactSettings(), ToolRequest(question, question), context,
+        )
+
+        self.assertEqual(context.ask_model.call_count, 2)
+        for call in context.ask_model.call_args_list:
+            self.assertTrue(call.args[0].startswith(
+                "You read one part of a document for KíLín and take notes."
+            ))
+            self.assertNotIn(literature.system_prompt, call.args[0])
+            self.assertNotIn("Intent marker.", call.args[0])
+        self.assertTrue(context.write.call_args.args[0].startswith(
+            f"{literature.system_prompt}\n\nIntent marker.\n\n"
+        ))
+        self.assertNotEqual(result.summary.get("status"), "partial")
+        self.assertEqual([e["citation"] for e in result.evidence], [2])
 
     def test_empty_notes_activate_no_evidence(self) -> None:
         """A completed read without cited notes is not citable evidence."""

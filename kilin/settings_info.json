@@ -113,8 +113,8 @@
     },
     "project_behavior.global.system_prompt": {
       "title": "Project system instructions",
-      "summary": "Provides shared instructions for ordinary answers and substantive tool calls.",
-      "description": "Combined with the applicable intent instructions for ordinary answers and tool operations that explicitly inherit them."
+      "summary": "Provides shared instructions for ordinary answers and the text that tools write.",
+      "description": "Combined with the applicable intent instructions for ordinary answers and for the answers, reports and rewrites that tools produce. Reading notes, checks and selections inside a tool do not use them."
     },
     "project_behavior.global.conditional_prompts": {
       "title": "Conditional instructions",
@@ -199,7 +199,7 @@
     "project_behavior.intents.system_prompt": {
       "title": "Intent system instructions",
       "summary": "Adds instructions for answers generated under this intent.",
-      "description": "Applies alongside the shared project instructions for ordinary and explicitly opted-in substantive tool calls. Tool-specific technical contracts remain in force."
+      "description": "Applies alongside the shared project instructions for ordinary answers and the text that tools write, not for reading notes, checks or selections inside a tool. Tool-specific technical contracts remain in force."
     },
     "project_behavior.intents.conditional_prompts": {
       "title": "Intent conditional instructions",

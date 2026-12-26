@@ -2,8 +2,8 @@
 
 Project and intent configuration remains responsible for resolution. The
 coordinator captures the resolved text after routing, and tools explicitly
-opt in for substantive processing. Technical task instructions remain
-intact, independently of behavioral customization.
+opt in for the calls that write text for the user. Technical task
+instructions remain intact, independently of behavioral customization.
 
 Key Features
 ------------
