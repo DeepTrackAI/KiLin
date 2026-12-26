@@ -52,6 +52,9 @@ class TestCodeGraphNames(unittest.TestCase):
             ("context", "python_module_context", parent),
             ("method", "markdown_block", parent),
             (None, "python_function", parent),
+            # A period in the name of an R function divides nothing.
+            ("code.method", "r_function", "pkg.code.code.method"),
+            ("code.method", "r_method", "pkg.code.method"),
         )
         for symbol, kind, expected in cases:
             with self.subTest(symbol=symbol, kind=kind):
@@ -1137,6 +1140,33 @@ class TestDistinctModuleNames(unittest.TestCase):
         self.assertIsNone(cg._dotted_r_symbol(
             cg.CodeEntity("other.read.data", "r_function", Path("pkg/utils.R"))
         ))
+
+    def test_r_function_named_like_its_file_is_found(self) -> None:
+        """Methods of R stand in the file of their generic function."""
+
+        from kilin.chunking import chunk_source_units
+        from kilin.retrievals.strategies import retrieval_code
+
+        sources = [source_file("R/summary.R", (
+            "summary.lm <- function(object, ...) {\n  collect(object)\n}\n\n"
+            "collect <- function(object) {\n  object\n}\n"
+        ))]
+        units = extract_source_units(sources)
+        graph = cg.build_code_graph(sources, units)
+        self.assertIn(
+            cg.CodeRelation("R.summary.summary.lm", "calls",
+                            "R.summary.collect"),
+            graph.relations,
+        )
+        names = {entity.name for entity in graph.entities}
+        for relation in graph.relations:
+            self.assertLessEqual({relation.source, relation.target}, names)
+        found = retrieval_code.code_search(
+            graph, chunk_source_units(units, count_tokens=len),
+            "What does summary.lm do?",
+        )
+        self.assertEqual([result.chunk.symbol for result in found],
+                         ["summary.lm", "collect"])
 
     def test_r_dotted_names_under_a_qualified_module(self) -> None:
         entity = cg.CodeEntity(

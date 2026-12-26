@@ -774,6 +774,10 @@ def _unit_name(unit: SourceUnit, parent: str) -> str:
         return parent
     if unit.kind in kinds.CONTEXT_KINDS or unit.kind.endswith("_block"):
         return parent
+    if unit.kind == kinds.R_FUNCTION:
+        # A period is an ordinary part of the name of an R function, so
+        # ``summary.lm`` in the file ``summary.R`` belongs to no class.
+        return f"{parent}.{unit.symbol}"
     if unit.kind in kinds.CLASS_KINDS and (unit.symbol == parent):
         return f"{parent}.{unit.symbol}"
     if unit.symbol == parent or unit.symbol.startswith(f"{parent}."):
