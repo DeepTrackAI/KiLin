@@ -362,6 +362,18 @@ A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
 new turn with the next number, so it gets another calculated seed. A seed that
 is set for the model is left out then, because it would repeat the answer.
 
+For example, in the first chat of a project with the seed 42:
+
+```text
+                         project/chat/turn    seed of the turn
+
+question 1                    42/1/1   ──►   4272641287 ─┬─ first sampled call
+                                                         ├─ second one: + 1
+                                                         └─ choices of a tool
+question 2                    42/1/2   ──►    364848741
+question 2, regenerated       42/1/3   ──►   4273736760
+```
+
 A stopped or failed question saves no turn. Asked again, it is still the same
 turn of the chat and gets the same seed. In the app, a seed that was typed for
 it returns to its field together with the question.

@@ -233,28 +233,38 @@ the scan; see [Conversation ownership](conversation_ownership.md). Metadata
 contains the active conversation ID, one-based turn number, timestamp, role,
 and turn UUID. Cross-project memory is never searched.
 
-The intent identifier saved with each turn selects its policy from the
-**current effective configuration**. A missing intent or one absent from
-that configuration makes the turn ineligible. `never` forbids all indexing;
-`explicit` requires Save or Like; `automatic` uses the project's question and
-answer policy.
-A disliked or explicitly excluded message is never indexed, even if saved.
-A disliked **assistant** response does not forbid independently indexing its
-paired user question. `answers = none` forbids assistant entries even when
-explicitly selected. Source/document and tool indexes are unaffected by these
-decisions.
+Whether a message enters the index is decided for the question and the answer
+of a turn separately. The first line that fits counts:
 
-A turn that was replaced by a regenerated answer is not indexed, neither its
-question nor its answer. In a branch where it is still in use, it is. While the
-new answer is written, the search leaves the earlier one out as well. The
-feedback on the question is copied to the new turn, so a question that was
-excluded stays excluded.
+```text
+A question or an answer of a saved chat, with memory switched on
+  │
+  ├─ its turn was replaced by a regenerated answer .......... no
+  ├─ an incomplete answer, or no text besides thinking ...... no
+  ├─ memory indexing of its intent is "never", or the
+  │  project does not define the intent ..................... no
+  ├─ disliked or excluded ................................... no
+  ├─ an answer, and the project has "answers": "none" ....... no
+  ├─ liked or saved ......................................... IN THE MEMORY
+  ├─ memory indexing of its intent is "explicit" ............ no
+  ├─ a question, and the project has "questions": "all" ..... IN THE MEMORY
+  ├─ an answer, and the project has "answers": "all" ........ IN THE MEMORY
+  └─ anything else .......................................... no
+```
 
-Assistant answers with a saved completion marker, including `incomplete` or
-`partial` results, are excluded. Hidden model thinking is removed from
-assistant text, and empty messages are skipped. The indexed text is limited
-to the first 12,000 characters after this preparation; saved questions and
-answers remain unchanged.
+The intent is the one that was saved with the turn. Its policy for memory
+indexing is taken from the **current effective configuration**: `never`,
+`explicit`, which asks for a like, or `automatic`, with which the settings
+`questions` and `answers` of the project decide. A disliked answer does not
+keep its question out. In a branch, a turn that was replaced elsewhere can
+still be in use, and is indexed there. While a new answer is written, the
+search leaves the earlier one out as well. The feedback on the question is
+copied to the new turn, so a question that was excluded stays excluded. Answers
+count as incomplete if they have a saved completion marker, such as
+`incomplete` or `partial`. The text is indexed without hidden thinking, and
+limited to its first 12,000 characters; saved questions and answers remain
+unchanged. The indexes of the documents and of tools do not depend on any of
+this.
 
 Each indexed occurrence is keyed by `(conversation_turn_uuid, role)`. Its
 embedding key is instead the SHA-256 fingerprint of role and normalized

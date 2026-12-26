@@ -27,7 +27,21 @@ one language about papers in another one:
 - `DOCUMENTS`: the text of papers and other sources, and what is quoted from
   them.
 
-A module names the file that it uses once and takes everything from there:
+```text
+a module asks for          one constant chooses       and the words are in
+
+MESSAGES.about_chat  ───►  MESSAGE_LANGUAGE    ───►   kilin/languages/en/
+(what users write)         = "en"                     about_chat.py
+
+DOCUMENTS.papers     ───►  DOCUMENT_LANGUAGE   ───►   kilin/languages/en/
+(text of papers)           = "en"                     papers.py
+
+MESSAGES of a tool   ───►  MESSAGE_LANGUAGE    ───►   kilin/tools/find_fact/
+(such as find_fact)        = "en"                     languages/en.py
+```
+
+Both constants are in `kilin/languages/__init__.py`. A module names the file
+that it uses once and takes everything from there:
 
 ```python
 from kilin.languages import MESSAGES, counted
