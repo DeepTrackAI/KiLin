@@ -89,6 +89,7 @@ from kilin.tools._shared.mentions import (
     mention_location,
     mention_snippet,
 )
+from kilin.tools._shared.model_results import reply_object
 from kilin.tools._shared.paths import short_names
 from kilin.tools._shared.planning import pack
 from kilin.tools._shared.scan_settings import (
@@ -553,12 +554,7 @@ def validated_categories(reply: str) -> tuple[str, ...]:
 
     """
 
-    match = re.search(r"\{.*\}", reply, flags=re.S)
-    try:
-        value = json.loads(match.group(0)) if match else None
-    except ValueError:
-        value = None
-    items = value.get("categories") if isinstance(value, dict) else None
+    items = reply_object(reply).get("categories")
     if not isinstance(items, list):
         return ()
     found: list[str] = []

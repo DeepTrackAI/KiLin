@@ -97,7 +97,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
-import json
 from pathlib import Path
 import re
 from typing import Final
@@ -128,7 +127,7 @@ from kilin.tools._shared.long_lists import (
     file_name,
     offer_export,
 )
-from kilin.tools._shared.model_results import selected_numbers
+from kilin.tools._shared.model_results import reply_object, selected_numbers
 from kilin.tools._shared.paths import short_names
 from kilin.tools._shared.planning import pack
 from kilin.tools._shared.search_sources import (
@@ -550,11 +549,9 @@ def _topic(
     system, prompt = topic_prompt(question)
     topic, document, by_file = "", None, False
     try:
-        reply = context.ask_router(
+        data = reply_object(context.ask_router(
             system, prompt, _config.TOPIC_REPLY_TOKENS
-        )
-        match = re.search(r"\{.*\}", reply, flags=re.S)
-        data = json.loads(match.group(0)) if match else {}
+        ))
         topic = str(data.get("topic") or "").strip()
         value = data.get("document")
         if isinstance(value, str) and value.casefold() in question.casefold():
@@ -823,38 +820,28 @@ def _result(
             lines.append(
                 f"- **{names[path]}** ({count}): “{first.text}” {cite}"
             )
-        if not found:
+    else:
+        listed = found[:limit]
+        current: Path | None = None
+        for sentence in listed:
+            if sentence.path != current:
+                current = sentence.path
+                lines.append(f"\n**{names[current]}**\n")
+            cite = _sentence_citations(sentence, citations)
             lines.append(
-                _WORDS.NO_FILE_SO_FAR
-                if summary.get("incomplete_items") or unavailable
-                else _WORDS.NO_FILE
+                f"- “{sentence.text}” "
+                f"({_WORDS.LINE.format(number=sentence.line)}) {cite}"
             )
-        return partial_result(
-            ToolResult("\n".join(lines), tuple(evidence), summary),
-            summary.get("incomplete_items", []),
-            completed=summary.get("batches_completed", 1) > 0,
-        )
-
-    listed = found[:limit]
-    current: Path | None = None
-    for sentence in listed:
-        if sentence.path != current:
-            current = sentence.path
-            lines.append(f"\n**{names[current]}**\n")
-        cite = _sentence_citations(sentence, citations)
-        lines.append(
-            f"- “{sentence.text}” "
-            f"({_WORDS.LINE.format(number=sentence.line)}) {cite}"
-        )
-    if len(found) > len(listed):
-        text = _WORDS.LISTED.format(listed=len(listed), number=len(found))
-        lines.append(f"\n{text}")
+        if len(found) > len(listed):
+            text = _WORDS.LISTED.format(listed=len(listed), number=len(found))
+            lines.append(f"\n{text}")
     if not found:
-        lines.append(
-            _WORDS.NO_SENTENCE_SO_FAR
-            if summary.get("incomplete_items") or unavailable
-            else _WORDS.NO_SENTENCE
+        nothing, so_far = (
+            (_WORDS.NO_FILE, _WORDS.NO_FILE_SO_FAR) if by_file
+            else (_WORDS.NO_SENTENCE, _WORDS.NO_SENTENCE_SO_FAR)
         )
+        lines.append(so_far if summary.get("incomplete_items") or unavailable
+                     else nothing)
     return partial_result(
         ToolResult("\n".join(lines), tuple(evidence), summary),
         summary.get("incomplete_items", []),

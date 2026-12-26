@@ -88,7 +88,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -513,6 +513,33 @@ def claim_passages(
     return tuple(cited[index] for index in sorted(picked))
 
 
+def _listed_passages(passages: Sequence[Chunk], cited: Path) -> str:
+    """Return the passages of a work as a numbered list for a prompt.
+
+    Parameters
+    ----------
+    passages: Sequence[Chunk]
+        The passages.
+    cited: pathlib.Path
+        The file of the work. A passage of another file, such as its
+        supplement, is given with the name of that file.
+
+    Returns
+    -------
+    str
+        "Passage 1:" and its text, and so on.
+
+    """
+
+    return "\n\n".join(
+        f"Passage {index}:\n"
+        + (f"Related source: {chunk.path.as_posix()}\n"
+           if chunk.path != cited else "")
+        + _located_text(chunk).strip()
+        for index, chunk in enumerate(passages, start=1)
+    )
+
+
 def verification_prompt(
     claim: Claim, passages: Sequence[Chunk]
 ) -> tuple[str, str]:
@@ -560,13 +587,6 @@ def verification_prompt(
             f"{source}. Judge whether the cited work backs that; the rest "
             "of the sentence is context."
         )
-    listed_passages = "\n\n".join(
-        f"Passage {index}:\n"
-        + (f"Related source: {chunk.path.as_posix()}\n"
-           if chunk.path != claim.cited else "")
-        + _located_text(chunk).strip()
-        for index, chunk in enumerate(passages, start=1)
-    )
     preceding = (
         f'Preceding context: "{claim.before}"\n'
         if claim.before else ""
@@ -593,7 +613,7 @@ not infer a match just from a shared topic; require specific evidence.
 Passages of the cited work [{number}] ({claim.cited.name}), the parts most
 related to the sentence:
 
-{listed_passages}
+{_listed_passages(passages, claim.cited)}
 
 What does the sentence use reference [{number}] for, and do these passages
 back it? Choose one verdict:
@@ -650,13 +670,6 @@ def support_prompt(
         "of a sentence. Judge only from the passages given, never from "
         "what you know. Be strict and fair, and copy quotes exactly."
     )
-    listed_passages = "\n\n".join(
-        f"Passage {index}:\n"
-        + (f"Related source: {chunk.path.as_posix()}\n"
-           if chunk.path != cited else "")
-        + _located_text(chunk).strip()
-        for index, chunk in enumerate(passages, start=1)
-    )
     user = f"""A writer needs a reference for this sentence:
 
 "{statement}"
@@ -664,7 +677,7 @@ def support_prompt(
 Passages of a candidate work ({cited.name}), the parts most related to
 the sentence:
 
-{listed_passages}
+{_listed_passages(passages, cited)}
 
 Could this work be cited for the sentence? Choose one verdict:
 - supported: the passages state what the sentence says.
@@ -718,6 +731,24 @@ def _reply_fields(reply: str) -> dict[str, str]:
     return fields
 
 
+def _said_quote(fields: Mapping[str, str]) -> str:
+    """Return the quote that a reply gives, without quotation marks.
+
+    Parameters
+    ----------
+    fields: Mapping[str, str]
+        The lines of the reply by their labels.
+
+    Returns
+    -------
+    str
+        The quote, ``"NONE"``, or ``""``.
+
+    """
+
+    return fields.get("QUOTE", "").strip().strip("\"“”'")
+
+
 def parse_verdict(
     reply: str, passages: Sequence[Chunk]
 ) -> tuple[str, str, Chunk | None, str]:
@@ -754,7 +785,7 @@ def parse_verdict(
     if verdict is None:
         return VERDICT_UNCLEAR, "", None, " ".join(reply.split())[:300]
 
-    said_quote = fields.get("QUOTE", "").strip().strip("\"“”'")
+    said_quote = _said_quote(fields)
     quote, chunk = "", None
     wanted = said_quote.upper() != "NONE"
     if wanted and len(said_quote) >= _QUOTE_MIN_CHARACTERS:
@@ -807,8 +838,7 @@ def _checked_verdict(
     """
 
     verdict, quote, chunk, comment = parse_verdict(reply, passages)
-    fields = _reply_fields(reply)
-    claimed = fields.get("QUOTE", "").strip().strip("\"“”'")
+    claimed = _said_quote(_reply_fields(reply))
     if chunk is not None:
         original = _HYPHENATED.sub("", chunk.text)
         claimed, original = (

@@ -394,19 +394,12 @@ def quote_citations(
             citation = inspect_citations(
                 groups[0].group(0), max(passages, default=0)
             )
-            if (
-                not citation.valid or citation.invalid_numbers
-                or citation.invalid_groups
-            ):
-                pieces.append(sentence)
-                if end is not None:
-                    pieces.append(end.group(0))
-                    position = end.end()
-                continue
-            cited = citation.valid
-            if not any(
+            valid = bool(citation.valid) and not (
+                citation.invalid_numbers or citation.invalid_groups
+            )
+            if valid and not any(
                 quote in texts.get(number, "")
-                for quote in quotes for number in cited
+                for quote in quotes for number in citation.valid
             ):
                 found = {
                     number

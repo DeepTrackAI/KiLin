@@ -45,11 +45,11 @@ Examples
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Final
 
 from kilin.languages import MESSAGES
+from kilin.tools._shared.model_results import reply_object
 
 __all__ = [
     "CATEGORIES_REPLY_TOKENS",
@@ -184,7 +184,7 @@ def validated_terms(reply: str, text: str) -> tuple[str, ...]:
 
     """
 
-    value = _reply_json(reply)
+    value = reply_object(reply)
     if not isinstance(value.get("terms"), list):
         return ()
 
@@ -219,7 +219,7 @@ def validated_document(reply: str, text: str) -> str | None:
 
     """
 
-    phrase = _reply_json(reply).get("document")
+    phrase = reply_object(reply).get("document")
     if not isinstance(phrase, str):
         return None
 
@@ -283,27 +283,3 @@ def term_pattern(
             body = rf"{body}(?!\w)"
 
     return re.compile(body, 0 if case_sensitive else re.IGNORECASE)
-
-
-def _reply_json(reply: str) -> dict:
-    """Return the JSON object in a model reply, or {} when there is none.
-
-    Parameters
-    ----------
-    reply: str
-        Model reply to parse.
-
-    Returns
-    -------
-    dict
-        the JSON object in a model reply, or {} when there is none.
-
-    """
-
-    match = re.search(r"\{.*\}", reply, flags=re.S)
-    try:
-        value = json.loads(match.group(0)) if match else None
-    except ValueError:
-        value = None
-
-    return value if isinstance(value, dict) else {}
