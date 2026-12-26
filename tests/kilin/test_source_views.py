@@ -199,6 +199,28 @@ class TestSourceViews(unittest.TestCase):
                 self.assertEqual(lookup.lookup, (path,))
                 self.assertEqual(lookup.candidates, ())
 
+    def test_preferred_lookup_also_offers_the_other_files(self):
+        view = self.view(SourcePolicy(purpose="lookup"),
+                         SourceScope("preferred", (self.si, self.bib)))
+        self.assertEqual(view.targets[:2], (self.si, self.bib))
+        self.assertEqual(set(view.targets), set(self.paths))
+        self.assertEqual(len(view.targets), len(self.paths))
+
+    def test_an_unresolved_file_brings_no_other_file_with_it(self):
+        policy = SourcePolicy(purpose="lookup",
+                              related_lookup=("supplement_to",))
+        scope = SourceScope("restricted", (self.si,))
+        self.assertEqual(self.view(policy, scope).lookup,
+                         (self.si, self.nested))
+        (self.project.source / self.si).unlink()
+        self.edit()
+        (self.project.source / self.si).write_bytes(b"another source")
+        self.edit()
+        inspected = self.inspect()
+        view = resolve_source_view(inspected, self.capture(inspected),
+                                   policy, scope)
+        self.assertEqual(view.lookup, (self.si,))
+
     def test_restricted_empty_and_invalid_scope_never_widen(self):
         empty = self.view(scope=SourceScope("restricted"))
         self.assertEqual(empty.targets, ())
@@ -347,6 +369,13 @@ class TestSourceViews(unittest.TestCase):
                 self.inventory, self.policy, self.scope,
             )
 
+    def test_a_view_whose_file_lost_its_role_is_a_conflict(self):
+        view = self.view()
+        self.edit(RoleEdit(self.b.as_posix(), "reference"))
+        with self.assertRaisesRegex(SourceViewConflict, "no longer valid"):
+            validate_source_view(view, self.inspect(), self.inventory,
+                                 self.policy, self.scope)
+
     def test_operation_conflicts_include_physical_contents_and_selection(self):
         view = self.view()
         (self.project.source / self.b).write_bytes(b"updated source")
@@ -475,6 +504,63 @@ class TestSourceViews(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "eligible evidence"):
             RetrievalResult(bib_passages, (self.bib,), {}, bib_coverage, view)
 
+    def test_a_result_must_agree_with_its_view(self):
+        view = self.view()
+        shared = chunk("shared", "original supplement", path=str(self.si))
+        groups = tuple(group_coverage(group, (shared,))
+                       for group in view.groups)
+        valid = {"passages": (shared,), "sources": (self.si,),
+                 "coverage": {}, "groups": groups, "view": view}
+        self.assertEqual(RetrievalResult(**valid).groups, groups)
+        for changes, message in (
+            ({"groups": list(groups)}, "tuple of SourceGroupCoverage"),
+            ({"groups": view.groups}, "tuple of SourceGroupCoverage"),
+            ({"groups": (*groups, groups[0])}, "Duplicate group"),
+            ({"view": None}, "requires a resolved view"),
+            ({"view": None, "groups": (), "coverage": {"groups": []}},
+             "requires a resolved view"),
+            ({"view": view.operation}, "resolved SourceView"),
+            ({"passages": [shared]}, "index generation"),
+            ({"passages": (chunk("a", path=str(self.a)),)},
+             "index generation"),
+            ({"coverage": {"groups": []}}, "Conflicting"),
+        ):
+            with self.subTest(changes=list(changes), message=message), \
+                    self.assertRaisesRegex(ValueError, message):
+                RetrievalResult(**{**valid, **changes})
+        with self.assertRaisesRegex(ValueError, "requires a SourceGroup"):
+            SourceGroupCoverage(self.a, ())
+        with self.assertRaisesRegex(ValueError, "nonmembers"):
+            SourceGroupCoverage(view.groups[0], (self.peer,))
+
+    def test_operations_and_views_check_themselves(self):
+        view = self.view()
+        absent = Path("absent.md")
+        preferred = self.view(scope=SourceScope("preferred", (self.a,)))
+        for record, changes, message in (
+            (view.operation, {"revision": -1}, "revision"),
+            (view.operation, {"revision": True}, "revision"),
+            (view.operation, {"source_root": "sources"}, "declaration"),
+            (view.operation, {"retained_versions": (absent,)},
+             "must be selected"),
+            (view.operation,
+             {"scope": SourceScope("restricted", (absent,))}, "unselected"),
+            (view, {"operation": view.operation.scope}, "SourceOperation"),
+            (view, {"groups": list(view.groups)}, "tuple of SourceGroup"),
+            (view, {"groups": view.groups[::-1]}, "ordered anchors"),
+            (view, {"targets": view.targets[:1],
+                    "candidates": view.candidates[:1],
+                    "groups": view.groups[:1]}, "restricted scope"),
+            (preferred, {"operation": replace(
+                preferred.operation,
+                scope=SourceScope("preferred", (self.nested,)),
+            )}, "must remain targets"),
+        ):
+            with self.subTest(record=type(record).__name__,
+                              message=message), \
+                    self.assertRaisesRegex(ValueError, message):
+                replace(record, **changes)
+
     def test_request_keeps_view_and_rejects_incompatible_strategy(self):
         view = self.view()
         request = RetrievalRequest("memory", EvidenceLimits(3, 1, 3, 1000),
@@ -548,6 +634,21 @@ class TestSourceViewDeclarations(unittest.TestCase):
             SourceFileState(Path("a.md"), None, True)
         with self.assertRaises(ValueError):
             SourceGroup(Path("a.md"), (Path("refs.bib"),), (Path("a.md"),))
+
+    def test_groups_name_their_anchor_and_what_is_missing(self):
+        a, b = Path("a.md"), Path("b.md")
+        missing = UnavailableMember(b, "unindexed")
+        self.assertEqual(
+            SourceGroup(a, (a, b), (), (missing,)).unavailable, (missing,),
+        )
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            UnavailableMember(b, "hidden")
+        with self.assertRaisesRegex(ValueError, "include its anchor"):
+            SourceGroup(a, (b,), ())
+        for unavailable in ([missing], (b,), (missing, missing)):
+            with self.subTest(unavailable=unavailable), \
+                    self.assertRaisesRegex(ValueError, "unavailable"):
+                SourceGroup(a, (a, b), (), unavailable)
 
 
 if __name__ == "__main__":

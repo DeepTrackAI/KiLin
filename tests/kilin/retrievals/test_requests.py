@@ -96,6 +96,16 @@ class TestRetrievalRequest(unittest.TestCase):
         with self.assertRaises(ValueError):
             RetrievalRequest("text", self.limits, compare=1)
 
+    def test_bibliographies_are_a_choice_of_source_first(self) -> None:
+        request = RetrievalRequest("text", self.limits,
+                                   include_bibliographies=True)
+        self.assertIs(request.include_bibliographies, True)
+        with self.assertRaisesRegex(ValueError, "must be boolean"):
+            RetrievalRequest("text", self.limits, include_bibliographies=1)
+        with self.assertRaisesRegex(ValueError, "requires source_first"):
+            RetrievalRequest("text", self.limits, strategy="hybrid",
+                             include_bibliographies=False)
+
     def test_result_keeps_original_chunk_objects(self) -> None:
         result = RetrievalResult((), (Path("a.pdf"),), {"complete": False})
         self.assertEqual(result.passages, ())
