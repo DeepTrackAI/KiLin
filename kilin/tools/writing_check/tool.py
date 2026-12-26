@@ -862,7 +862,7 @@ def _rewrite(
     decision = resolve_tool_documents(
         request, context, SourcePolicy(purpose="lookup"), route=False,
     )
-    if not decision.resolved or len(decision.paths) > 1:
+    if not decision.resolved:
         record_resolution(context, decision)
         context.done("No document chosen", evidence_count=0)
         return ToolResult(decision.message(), (), summary)
@@ -876,9 +876,15 @@ def _rewrite(
             path = paths[0] if len(paths) == 1 else None
             break
     if decision.paths and decision.paths != (path,):
-        path, findings = decision.paths[0], []
+        # Another document than the one that was checked, or several.
+        path = decision.paths[0] if len(decision.paths) == 1 else None
+        findings = []
     if path is None:
-        chosen = _choose_physical(request, context)
+        chosen = _choose_physical(
+            request, context,
+            question="In which document should I rewrite the line?",
+            example=f"rephrase line {line} of draft.tex",
+        )
         if isinstance(chosen, str):
             context.done("No document chosen", evidence_count=0)
             return ToolResult(chosen, (), summary)
@@ -1026,7 +1032,9 @@ def _paragraph_evidence(
 
 
 def _choose_physical(
-    request: ToolRequest, context: ToolContext,
+    request: ToolRequest, context: ToolContext, *,
+    question: str = "Which document should I check?",
+    example: str = "check the grammar and style of draft.tex",
 ) -> tuple[Path, str] | str:
     """Choose the file to check, without the files linked to it.
 
@@ -1036,6 +1044,12 @@ def _choose_physical(
         The question, with the earlier turns it points back to.
     context: ToolContext
         KíLín's services.
+    question: str, optional
+        What to ask when several files are meant. Defaults to the question
+        for a check.
+    example: str, optional
+        A request that names one file, for the answer when none was chosen.
+        Defaults to one for a check.
 
     Returns
     -------
@@ -1054,9 +1068,7 @@ def _choose_physical(
         record_resolution(context, decision)
         return decision.message()
     return choose_document(
-        request, context,
-        question="Which document should I check?",
-        example="check the grammar and style of draft.tex",
+        request, context, question=question, example=example,
         prefer=(".tex", ".md", ".docx", ".txt"),
         policy=policy, allow_unindexed=True, decision=decision,
     )

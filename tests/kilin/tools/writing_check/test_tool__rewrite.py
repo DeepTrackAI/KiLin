@@ -82,6 +82,35 @@ class TestRewrites(WritingCheckFixture):
         result, _ = self._run("rephrase line 6", context)
         self.assertIn("**Rewriting line 6 of draft.tex**", result.answer)
 
+    def test_rewrite_in_two_documents(self) -> None:
+        files = ("draft.tex", "notes.tex")
+        (self.root / "sources" / "notes.tex").write_text(
+            "\\section{Notes}\nWe tracks cells.\n", encoding="utf-8"
+        )
+        context = self._context(
+            chunks=[chunk(name, "text", path=name) for name in files],
+            source_files=lambda: dict.fromkeys(map(Path, files), 1),
+        )
+        question = "rephrase line 2 of draft.tex and notes.tex"
+        earlier = (EarlierTurn(
+            1, "check notes.tex", paths=(Path("notes.tex"),),
+            answer="**Writing check of notes.tex** (the whole document)",
+        ),)
+        for turns in ((), earlier):
+            with self.subTest(earlier=len(turns)):
+                context.choose = None
+                answer = self._run(question, context, turns)[0].answer
+                self.assertIn("No single document was chosen", answer)
+                self.assertIn("draft.tex, notes.tex", answer)
+                self.assertIn("rephrase line 2 of draft.tex", answer)
+                context.choose = Mock(return_value=1)
+                answer = self._run(question, context, turns)[0].answer
+                self.assertIn("**Rewriting line 2 of notes.tex**", answer)
+                self.assertEqual(
+                    context.choose.call_args.args[0],
+                    "In which document should I rewrite the line?",
+                )
+
     def test_document_that_was_removed(self) -> None:
         earlier = (EarlierTurn(
             1, "check the grammar of old.tex", paths=(Path("old.tex"),),

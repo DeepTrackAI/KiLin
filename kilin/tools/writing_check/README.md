@@ -179,9 +179,10 @@ split, shorten, simplify, phrasing, alternatives) and "line N", in either
 order. The other intents see only the few words that the answer showed, and
 would invent the rest.
 
-1. The document is the one of the latest writing check in the conversation.
-   Without one, the question names it ("rephrase line 6 of draft.tex"), or
-   KíLín asks.
+1. The document is the one that the question names ("rephrase line 6 of
+   draft.tex"), otherwise the one of the latest writing check in the
+   conversation. If the question names several, or there was no check, KíLín
+   asks.
 2. The text is the whole sentence with the finding that the check listed at
    this line: one that the question quotes, otherwise a long sentence if the
    question says "split" or "long", otherwise the first. If no finding is
