@@ -1,10 +1,10 @@
 """Partition MATLAB text using recognizable declaration boundaries.
 
 The extractor recognizes class and function declarations and selected class
-blocks using line-oriented patterns. It preserves intervening source context
-and marks class children such as methods or constructors where recognized.
-It is not a full MATLAB parser: multiline declarations, block comments, and
-nested constructs can require interpretation beyond these heuristics.
+blocks using line-oriented patterns, and skips comments. It preserves
+intervening source context and marks class children such as methods or
+constructors where recognized. It is not a full MATLAB parser: nested
+constructs can require interpretation beyond these heuristics.
 
 Key Features
 ------------
@@ -37,6 +37,7 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 import re
 
@@ -51,8 +52,9 @@ __all__ = [
     "extract_source_units",
 ]
 
+# A line that begins a block of a class, such as "methods (Static)".
 MATLAB_BLOCK = re.compile(
-    r"^\s*(properties|methods|events|enumeration)\b",
+    r"^\s*(properties|methods|events|enumeration)\s*(?:\([^;]*|%.*)?$",
     re.IGNORECASE,
 )
 MATLAB_CLASS = re.compile(
@@ -60,35 +62,43 @@ MATLAB_CLASS = re.compile(
     re.IGNORECASE,
 )
 MATLAB_FUNCTION = re.compile(r"^\s*function\b", re.IGNORECASE)
+# Spaces, or the end of a line that goes on after "...".
+_GAP = r"(?:[ \t]|\.\.\.[^\n]*\n)*"
+# The name in a declaration, after the outputs. A method that reads or sets a
+# property is named "get.Power" or "set.Power".
+MATLAB_DECLARATION = re.compile(
+    rf"^[ \t]*function\b{_GAP}"
+    rf"(?:(?:\[(?:{_GAP}[^]. \t\n])*{_GAP}\]|[A-Za-z]\w*){_GAP}={_GAP})?"
+    rf"((?:[gs]et\.)?[A-Za-z]\w*)\b(?!{_GAP}=)",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
-def _matlab_function_name(line: str) -> str | None:
-    """Return the declared name from one MATLAB function line.
+def _code_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
+    """Yield the lines outside comments, with their numbers.
 
     Parameters
     ----------
-    line: str
-        MATLAB source line beginning with function.
+    lines: list[str]
+        Source lines with their endings.
 
-    Returns
-    -------
-    str | None
-        Declared function name, or None for an incomplete declaration.
+    Yields
+    ------
+    tuple[int, str]
+        One-based line number, and the line. A block between ``%{`` and
+        ``%}``, each alone on a line, is a comment and can hold others.
 
     """
 
-    signature = line.split("%", 1)[0].strip()
-    signature = re.sub(
-        r"^function\b",
-        "",
-        signature,
-        flags=re.IGNORECASE,
-    ).strip()
-    if "=" in signature:
-        signature = signature.split("=", 1)[1].strip()
-
-    match = re.match(r"([A-Za-z]\w*)", signature)
-    return match.group(1) if match is not None else None
+    depth = 0
+    for line_number, line in enumerate(lines, start=1):
+        text = line.strip()
+        if text == "%{":
+            depth += 1
+        elif text == "%}":
+            depth = max(depth - 1, 0)
+        elif not depth and not text.startswith("%"):
+            yield line_number, line
 
 
 def _matlab_markers(
@@ -116,13 +126,18 @@ def _matlab_markers(
     """
 
     markers: list[tuple[int, str, str | None]] = []
-    for line_number in range(first_line, len(lines) + 1):
-        line = lines[line_number - 1]
-        if line.lstrip().startswith("%"):
+    for line_number, line in _code_lines(lines):
+        if line_number < first_line:
             continue
 
         if MATLAB_FUNCTION.match(line) is not None:
-            name = _matlab_function_name(line)
+            end = line_number
+            while "..." in lines[end - 1] and end < len(lines):
+                end += 1
+            declaration = MATLAB_DECLARATION.match(
+                "".join(lines[line_number - 1:end])
+            )
+            name = None if declaration is None else declaration.group(1)
             if class_name is None:
                 kind = kinds.MATLAB_FUNCTION
                 symbol = name
@@ -138,7 +153,8 @@ def _matlab_markers(
             markers.append((line_number, kind, symbol))
             continue
 
-        block = MATLAB_BLOCK.match(line)
+        # Outside a class, such a word is a variable or a function.
+        block = MATLAB_BLOCK.match(line) if class_name else None
         if block is not None:
             name = block.group(1).lower()
             markers.append(
@@ -250,9 +266,7 @@ def _matlab_units(path: Path, lines: list[str]) -> list[SourceUnit]:
 
     class_line: int | None = None
     class_name: str | None = None
-    for line_number, line in enumerate(lines, start=1):
-        if line.lstrip().startswith("%"):
-            continue
+    for line_number, line in _code_lines(lines):
         match = MATLAB_CLASS.match(line)
         if match is not None:
             class_line = line_number

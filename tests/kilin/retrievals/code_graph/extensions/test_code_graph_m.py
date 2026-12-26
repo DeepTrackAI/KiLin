@@ -50,6 +50,24 @@ class TestMatlabCodeGraphExtension(unittest.TestCase):
         result = matlab.extract_code_relations(f, {})
         self.assertIn(cg.CodeRelation("fit.fit", "calls", "helper"), result)
 
+    def test_every_form_of_declaration_has_its_calls(self) -> None:
+        """Find the calls of functions without inputs and of properties.
+
+        """
+        for declaration, name in (
+            ("function run", "run"),
+            ("function r = run", "run"),
+            ("function [r, ... run(x)\n  s] = ...\n  run(x)", "run"),
+            ("function r = get.Power(obj)", "get.Power"),
+            ("function obj = set.Power(obj, value)", "set.Power"),
+        ):
+            f = source_file("fit.m", f"{declaration}\nhelper(1);\nend\n")
+            with self.subTest(declaration=declaration):
+                self.assertEqual(
+                    matlab.extract_code_relations(f, {}),
+                    {cg.CodeRelation(f"fit.{name}", "calls", "helper")},
+                )
+
     def test_no_functions_produces_no_relations(self) -> None:
         """Non-function MATLAB content should not invent relationships.
 
@@ -78,13 +96,14 @@ class TestMatlabCommentsAndStrings(unittest.TestCase):
 
     def test_comments_and_strings_are_skipped(self) -> None:
         text = (
+            "%{\nfunction old(x)\nblock(1)\n%{\n%}\nblock(2)\n%}\n"
             "function out = run(x)\n"
             "% RUN(X) calls helper(x) in this comment\n"
             "%{\nblock(1)\n%}\n"
             "msg = 'quoted(1)';\n"
             'other = "double(2)";\n'
             "y = x';\n"
-            "out = helper(y); % trailing(3)\n"
+            "out = helper(y, ... continued(2)\n    1); % trailing(3)\n"
             "end\n"
         )
         relations = matlab.extract_code_relations(

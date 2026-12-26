@@ -50,6 +50,7 @@ from kilin.retrievals.code_graph.code_graph import (
     _module_name,
     _resolve_name,
 )
+from kilin.sources.extensions import sources_m
 from kilin.sources.sources import SourceFile
 
 __all__ = [
@@ -68,18 +69,14 @@ _CLASS = re.compile(
     r"(?:\s*<\s*([A-Za-z]\w*))?",
     re.IGNORECASE | re.MULTILINE,
 )
-_FUNCTION = re.compile(
-    r"^\s*function\s+(?:(?:\[[^]]*\]|[A-Za-z]\w*)\s*=\s*)?"
-    r"([A-Za-z]\w*)\s*\(",
-    re.IGNORECASE | re.MULTILINE,
-)
 # A call, possibly through a dotted name ("obj.save(", "py.mod.f(").
 _CALL = re.compile(r"(?<![\w.])([A-Za-z]\w*(?:\.[A-Za-z]\w*)*)\s*\(")
-# Comments and strings, removed before looking for calls. A quote right
-# after a name, bracket or another quote is the transpose operator.
+# Comments and strings in a line. A quote right after a name, bracket or
+# another quote is the transpose operator. A line goes on after "...", and the
+# rest of it is a comment.
 _SKIPPED = re.compile(
-    r"^\s*%\{.*?^\s*%\}"
-    r"|%[^\n]*"
+    r"%[^\n]*"
+    r"|(?<=\.\.\.)[^\n]+"
     r'|"(?:[^"\n]|"")*"'
     r"|(?<![\w)\]}'.])'(?:[^'\n]|'')*'",
     re.DOTALL | re.MULTILINE,
@@ -111,15 +108,19 @@ def extract_code_relations(
     Notes
     -----
     Regular-expression matches are structural hints, not full MATLAB parsing.
-    Comments and strings are skipped. Multiline declarations and nested
-    definitions can be ambiguous or missed. ``py.module.function(...)`` is
-    a call into Python (``CALLS_INTO``).
+    Comments and strings are skipped. Nested definitions can be ambiguous or
+    missed. ``py.module.function(...)`` is a call into Python
+    (``CALLS_INTO``).
 
     """
 
     relations: set[CodeRelation] = set()
     module = _module_name(source_file.path)
-    class_match = _CLASS.search(source_file.text)
+    lines = source_file.text.splitlines(keepends=True)
+    code = _SKIPPED.sub(
+        " ", "".join(line for _, line in sources_m._code_lines(lines)),
+    )
+    class_match = _CLASS.search(code)
     parent = module
 
     # A class becomes the parent entity for functions declared in the file.
@@ -138,7 +139,7 @@ def extract_code_relations(
 
     # Bound each function by the next function declaration so calls are
     # attached to the function that contains them.
-    functions = list(_FUNCTION.finditer(source_file.text))
+    functions = list(sources_m.MATLAB_DECLARATION.finditer(code))
     for index, function_match in enumerate(functions):
         function = f"{parent}.{function_match.group(1)}"
         end = (
@@ -146,9 +147,7 @@ def extract_code_relations(
             if index + 1 < len(functions)
             else None
         )
-        body = _SKIPPED.sub(" ", source_file.text[function_match.end() : end])
-
-        for call_match in _CALL.finditer(body):
+        for call_match in _CALL.finditer(code[function_match.end():end]):
             parts = call_match.group(1).split(".")
             # A call through an object is matched by its last name; a call
             # into another language keeps its prefix.
