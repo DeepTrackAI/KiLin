@@ -9,6 +9,7 @@ from io import BytesIO, StringIO, TextIOWrapper
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -144,6 +145,25 @@ class TestVersionInfo(unittest.TestCase):
         ):
             kilin.version_info()
         self.assertEqual(calls, ["tools", "types", "installed", "pending"])
+
+    def test_every_saved_format_is_listed(self):
+        """A module that declares a format cannot be forgotten here."""
+
+        formats = kilin.version_info()["persistent_formats"]
+        self.assertEqual(formats["generation_sweep"], 1)
+        listed = set(map(str, formats.values()))
+        root = Path(kilin.__file__).parent
+        found = {}
+        for path in sorted(root.rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for name, value in re.findall(
+                r'^(_?(?:[A-Z]+_)*FORMAT)(?:: Final\[\w+\])? = "?([\w-]+)"?$',
+                text, flags=re.MULTILINE,
+            ):
+                found[f"{path.relative_to(root).as_posix()}:{name}"] = value
+        self.assertGreater(len(found), 10)
+        self.assertEqual({name: value for name, value in found.items()
+                          if value not in listed}, {})
 
 
 class TestVersionCommands(unittest.TestCase):

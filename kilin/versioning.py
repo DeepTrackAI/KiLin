@@ -116,7 +116,7 @@ def _persistent_formats() -> dict[str, int | str]:
     from kilin import project_behavior, question_suggestions, rag
     from kilin import repository, settings_info, source_card_policy
     from kilin._trace_project import OPERATION_RECORDING_VERSION
-    from kilin.conversation_memory import feedback, persistence
+    from kilin.conversation_memory import feedback, persistence, remembered
     from kilin.plugins._management import PENDING_OPERATION_FORMAT_VERSION
     from kilin.retrievals.document_headers import DOCUMENT_HEADER_FORMAT
     from kilin.retrievals.source_cards import persistence as cards
@@ -127,6 +127,7 @@ def _persistent_formats() -> dict[str, int | str]:
     from kilin.system_testing.replay_management import (
         REPLAY_RECEIPT_FORMAT_VERSION,
     )
+    from kilin.system_testing import sweep
     from kilin.workspace import SOURCE_MANIFEST_VERSION
     from kilin.source_manifest import SOURCE_ORGANIZATION_FORMAT
 
@@ -139,6 +140,7 @@ def _persistent_formats() -> dict[str, int | str]:
         "comparison_report": COMPARISON_FORMAT_VERSION,
         "reference_receipt": REFERENCE_RECEIPT_FORMAT_VERSION,
         "replay_receipt": REPLAY_RECEIPT_FORMAT_VERSION,
+        "generation_sweep": sweep._FORMAT,
         "source_cards": cards._CARD_FORMAT,
         "source_card_vectors": cards._VECTOR_FORMAT,
         "document_headers": DOCUMENT_HEADER_FORMAT,
@@ -151,6 +153,7 @@ def _persistent_formats() -> dict[str, int | str]:
         "project_behavior": project_behavior._FORMAT,
         "conversation_memory_feedback": feedback._FORMAT,
         "conversation_memory_index": persistence._FORMAT,
+        "conversation_memory_remembered": remembered._FORMAT,
     }
     for identifier in SOURCE_CARD_KINDS.identifiers():
         kind = SOURCE_CARD_KINDS.get(identifier)

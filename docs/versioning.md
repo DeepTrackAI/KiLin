@@ -202,6 +202,11 @@ for the trace format or the application version.
 | Comparison report | `kilin.system_testing.comparison.COMPARISON_FORMAT_VERSION` |
 | Reference receipt | `kilin.system_testing.reference.REFERENCE_RECEIPT_FORMAT_VERSION` |
 | Replay receipt | `kilin.system_testing.replay_management.REPLAY_RECEIPT_FORMAT_VERSION` |
+| Generation sweep | `kilin.system_testing.sweep._FORMAT` |
+
+Other files have a name instead of a number, for example `project_behavior.json`
+and the three files of the conversation memory: the ratings, the remembered
+entries and the index. `kilin --versions` lists every format.
 
 Readers of a conversation document reject an explicitly declared trace
 version that is not a supported integer. A state-only conversation can
