@@ -50,14 +50,12 @@ Examples
 
 from __future__ import annotations
 
-from configparser import ConfigParser
 from dataclasses import asdict
-from io import StringIO
 import json
 from pathlib import Path
 from typing import Final
 
-from kilin.atomic_writes import atomic_write_text
+from kilin._profile_file import read_profile, write_profile
 from kilin.project import QAProject, open_project
 from kilin.project_type import ProjectTypeId, project_type
 from kilin.tools import ToolUse
@@ -173,10 +171,7 @@ def save_tool_settings(
         for key, value in values.items()
         if value != type_settings[key]
     }
-    path = project.root / "profile.ini"
-    # JSON values may contain "%", so no interpolation.
-    parser = ConfigParser(interpolation=None)
-    parser.read(path, encoding="utf-8")
+    parser = read_profile(project.root)
     section = f"{TOOL_SECTION_PREFIX}{name}"
     before = _saved_settings(project.root).get(name, {})
     kept = {
@@ -190,9 +185,7 @@ def save_tool_settings(
         parser.add_section(section)
         for key, value in {**kept, **changed}.items():
             parser.set(section, key, json.dumps(value))
-    stream = StringIO()
-    parser.write(stream)
-    atomic_write_text(path, stream.getvalue())
+    write_profile(project.root, parser)
     active_trace.emit(
         "project.tool_settings.saved",
         component="project",
@@ -371,8 +364,7 @@ def _saved_settings(root: Path) -> dict[str, dict[str, object]]:
 
     """
 
-    parser = ConfigParser(interpolation=None)
-    parser.read(Path(root) / "profile.ini", encoding="utf-8")
+    parser = read_profile(root)
     saved: dict[str, dict[str, object]] = {}
     for section in parser.sections():
         if not section.startswith(TOOL_SECTION_PREFIX):

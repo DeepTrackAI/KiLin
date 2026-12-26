@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import kilin
 from kilin import model_settings
+from kilin.atomic_writes import atomic_write_text
 from kilin.gui import model_settings as gui_settings
 from kilin.gui import preferences
 from kilin.runtime import BACKEND_MLX, BACKEND_TORCH
@@ -95,8 +96,8 @@ class TestRouterSettings(unittest.TestCase):
         """Editing the router must not change other project options."""
 
         with patch(
-            "kilin.model_settings.atomic_write_text",
-            wraps=model_settings.atomic_write_text,
+            "kilin._profile_file.atomic_write_text",
+            wraps=atomic_write_text,
         ) as writer:
             kilin.write_router_model(
                 self.root, BACKEND_MLX, "example/independent-router"

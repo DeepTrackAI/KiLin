@@ -121,7 +121,6 @@ from __future__ import annotations
 from configparser import ConfigParser
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
-from io import StringIO
 import json
 from math import isfinite
 from pathlib import Path
@@ -131,6 +130,9 @@ from tempfile import NamedTemporaryFile
 from typing import Callable, Final, Iterator, Literal, TYPE_CHECKING, cast
 
 from kilin._paths import is_linked
+from kilin._profile_file import (
+    PROFILE_FILE, parse_profile, profile_text, read_profile, write_profile,
+)
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin._source_ownership import (
     read_mirror_manifest, source_ownership, validate_mirror_manifest,
@@ -455,11 +457,40 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
 
     _require_project_type(type_id, "type_id")
     extensions = ", ".join(load_project_types()[type_id].extensions)
-    parser = ConfigParser(interpolation=None)
-    parser.read_string(
-        _default_profile_text(type_id, extensions)
+    return _read_profile(
+        parse_profile(_default_profile_text(type_id, extensions))
     )
-    return _read_profile(parser)
+
+
+def _apply_settings(
+    parser: ConfigParser, settings: dict[str, object],
+) -> None:
+    """Put settings into a profile, each one into its section.
+
+    Parameters
+    ----------
+    parser: ConfigParser
+        Sections and options of the profile, changed in place.
+    settings: dict[str, object]
+        New values by the names that ``configure_project`` accepts.
+
+    Raises
+    ------
+    ValueError
+        If a name is unknown. The values are checked by ``_read_profile``.
+
+    """
+
+    for key, value in settings.items():
+        section = _EDITABLE_SETTINGS.get(key)
+        if section is None:
+            raise ValueError(f"Unknown project setting: {key}")
+        if key == "extensions" and isinstance(value, (list, tuple)):
+            value = ", ".join(value)
+        if not parser.has_section(section):
+            parser.add_section(section)
+        option = "count" if key == "retrieval_count" else key
+        parser.set(section, option, str(value))
 
 
 def configure_project(
@@ -518,27 +549,15 @@ def configure_project(
             "before": before,
         },
     )
-    parser = ConfigParser(interpolation=None)
-    parser.read(project.root / "profile.ini", encoding="utf-8")
-    for key, value in settings.items():
-        section = _EDITABLE_SETTINGS.get(key)
-        if section is None:
-            raise ValueError(f"Unknown project setting: {key}")
-        option = "count" if key == "retrieval_count" else key
-        if key == "extensions" and isinstance(value, (list, tuple)):
-            value = ", ".join(value)
-        if section == "pdf" and not parser.has_section(section):
-            parser.add_section(section)
-        parser.set(section, option, str(value))
+    parser = read_profile(project.root)
+    _apply_settings(parser, settings)
     updated = _read_profile(parser)
     if "seed" in settings and updated.seed is None:
         parser.set("generation", "seed", str(new_seed()))
     if "ocr_mode" in settings or "extensions" in settings:
         _validate_pdf_policy(updated)
-    path = project.root / "profile.ini"
-    stream = StringIO()
-    parser.write(stream)
-    atomic_write_text(path, stream.getvalue())
+    path = project.root / PROFILE_FILE
+    write_profile(project.root, parser)
     configured = open_project(project.root)
     effective = asdict(configured.profile)
     active_trace.emit(
@@ -1069,18 +1088,8 @@ def _prepared_profile(
     """
 
     extensions = ", ".join(load_project_types()[type_id].extensions)
-    text = _default_profile_text(type_id, extensions)
-    parser = ConfigParser(interpolation=None)
-    parser.read_string(text)
-    if settings:
-        for key, value in settings.items():
-            section = _EDITABLE_SETTINGS.get(key)
-            if section is None:
-                raise ValueError(f"Unknown project setting: {key}")
-            option = "count" if key == "retrieval_count" else key
-            if key == "extensions" and isinstance(value, (list, tuple)):
-                value = ", ".join(value)
-            parser.set(section, option, str(value))
+    parser = parse_profile(_default_profile_text(type_id, extensions))
+    _apply_settings(parser, settings or {})
     profile = _read_profile(parser)
     if profile.seed is None:
         profile = replace(profile, seed=new_seed())
@@ -1090,9 +1099,7 @@ def _prepared_profile(
     parser["metadata"] = {
         key: str(value) for key, value in asdict(provenance).items()
     }
-    stream = StringIO()
-    parser.write(stream)
-    return stream.getvalue(), profile, provenance
+    return profile_text(parser), profile, provenance
 
 
 @contextmanager
@@ -1743,8 +1750,7 @@ def _read_project(
     if not profile_path.is_file():
         raise FileNotFoundError(f"Missing project profile: {profile_path}")
 
-    parser = ConfigParser(interpolation=None)
-    parser.read(profile_path, encoding="utf-8")
+    parser = read_profile(root)
     profile = _read_profile(
         parser, require_registered_type=require_registered_type,
     )

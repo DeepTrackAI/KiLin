@@ -61,10 +61,8 @@ True
 
 from __future__ import annotations
 
-from configparser import ConfigParser
 from dataclasses import dataclass
 from hashlib import sha256
-from io import StringIO
 import json
 from math import isfinite
 from pathlib import Path
@@ -72,7 +70,7 @@ from typing import Final
 
 from huggingface_hub.utils import validate_repo_id
 
-from kilin.atomic_writes import atomic_write_text
+from kilin._profile_file import read_profile, write_profile
 from kilin.defaults import (
     load_defaults_section,
     require_default_bool,
@@ -99,7 +97,6 @@ __all__ = [
 ]
 
 _ROUTER_SECTION: Final[str] = "router"
-_PROFILE_FILE: Final[str] = "profile.ini"
 _SOURCE_CARD_SECTION: Final[str] = "source_card_generation"
 _MAX_SOURCE_CARD_TOKENS: Final[int] = 200_000
 _SOURCE_CARD_DEFAULTS = load_defaults_section("SOURCE_CARD_GENERATION")
@@ -213,9 +210,7 @@ def read_router_model(
 
     default = default_router_model(backend)
     if root is not None:
-        directory = Path(root)
-        profile = ConfigParser(interpolation=None)
-        profile.read(directory / _PROFILE_FILE, encoding="utf-8")
+        profile = read_profile(root)
         if profile.has_option(_ROUTER_SECTION, backend):
             return validate_model_id(
                 profile.get(_ROUTER_SECTION, backend)
@@ -253,15 +248,11 @@ def write_router_model(root: Path, backend: str, model_id: str) -> None:
 
     default_router_model(backend)
     model_id = validate_model_id(model_id)
-    profile = ConfigParser(interpolation=None)
-    path = Path(root) / _PROFILE_FILE
-    profile.read(path, encoding="utf-8")
+    profile = read_profile(root)
     if not profile.has_section(_ROUTER_SECTION):
         profile.add_section(_ROUTER_SECTION)
     profile.set(_ROUTER_SECTION, backend, model_id)
-    stream = StringIO()
-    profile.write(stream)
-    atomic_write_text(path, stream.getvalue())
+    write_profile(root, profile)
 
 
 @dataclass(frozen=True, slots=True)
@@ -426,8 +417,7 @@ def read_source_card_generation_settings(
     defaults = default_source_card_generation_settings(backend)
     if root is None:
         return defaults
-    profile = ConfigParser(interpolation=None)
-    profile.read(Path(root) / _PROFILE_FILE, encoding="utf-8")
+    profile = read_profile(root)
     section = _SOURCE_CARD_SECTION
     if not profile.has_section(section):
         return defaults
@@ -484,9 +474,7 @@ def write_source_card_generation_settings(
         raise ValueError("Expected SourceCardGenerationSettings.")
     # Validate even if a caller circumvented the immutable dataclass.
     settings.__post_init__()
-    profile = ConfigParser(interpolation=None)
-    path = Path(root) / _PROFILE_FILE
-    profile.read(path, encoding="utf-8")
+    profile = read_profile(root)
     if not profile.has_section(_SOURCE_CARD_SECTION):
         profile.add_section(_SOURCE_CARD_SECTION)
     options = {
@@ -498,6 +486,4 @@ def write_source_card_generation_settings(
     }
     for key, setting in options.items():
         profile.set(_SOURCE_CARD_SECTION, key, setting)
-    stream = StringIO()
-    profile.write(stream)
-    atomic_write_text(path, stream.getvalue())
+    write_profile(root, profile)
