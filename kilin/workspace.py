@@ -138,9 +138,8 @@ import stat
 from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import (
-    Callable, Final, Iterator, Literal, Mapping, NotRequired, Sequence,
-    TypeAlias,
-    TypedDict, cast,
+    Callable, Final, Iterator, Literal, Mapping, NamedTuple, NotRequired,
+    Sequence, TypeAlias, TypedDict, cast,
 )
 import unicodedata
 
@@ -210,6 +209,13 @@ _VERSION_DIRECTORY: Final[str] = ".kilin_versions"
 SourceAction: TypeAlias = Literal[
     "import", "replace", "keep", "keep_both", "delete"
 ]
+# What can be decided for each kind of difference.
+_ACTIONS: Final[dict[str, tuple[SourceAction, ...]]] = {
+    "added": ("import", "keep"),
+    "changed": ("replace", "keep", "keep_both"),
+    "deleted": ("delete", "keep"),
+    "edited": ("replace", "keep", "keep_both", "delete"),
+}
 
 
 class _CopyStamp(TypedDict):
@@ -317,6 +323,31 @@ class _SourceRecord(TypedDict):
     stamps: dict[str, _CopyStamp]
     kind: Literal["file", "folder"]
     versions: NotRequired[list[_StoredVersion]]
+
+
+class _Difference(NamedTuple):
+    """One file that is not the same in a source and in the project.
+
+    Attributes
+    ----------
+    record: _SourceRecord
+        Record of the source it belongs to.
+    group: Literal["added", "changed", "deleted", "edited"]
+        The original is new, changed, or gone, or the copy was edited.
+    source: pathlib.Path
+        The original.
+    copy: pathlib.Path
+        Its copy below ``sources/``, or where the copy would be.
+    relative: str
+        Name relative to the original folder.
+
+    """
+
+    record: _SourceRecord
+    group: Literal["added", "changed", "deleted", "edited"]
+    source: Path
+    copy: Path
+    relative: str
 
 
 def default_workspace_path(
@@ -2035,10 +2066,8 @@ def find_source_changes(project: QAProject) -> SourceChanges:
     root = _managed_root(project)
     changes = _empty_changes()
     records = _source_records(root, allow_mirror=True)
-    for _record, group, _source, copy, _relative in _differences(
-        project, root, records
-    ):
-        changes[group].append(copy.relative_to(root).as_posix())
+    for item in _differences(project, root, records):
+        changes[item.group].append(item.copy.relative_to(root).as_posix())
     for paths in changes.values():
         paths.sort()
     return changes
@@ -2147,83 +2176,41 @@ def sync_project_sources(
     done = _empty_changes()
     manifest = root / "sources.json"
     records = _source_records(root)
-    pending = _differences(project, root, records)
-    changes_by_path = {
-        copy.relative_to(root).as_posix(): (
-            record, group, source, copy, relative
-        )
-        for record, group, source, copy, relative in pending
+    pending = {
+        item.copy.relative_to(root).as_posix(): item
+        for item in _differences(project, root, records)
     }
     if decisions is not None:
-        if not isinstance(decisions, Mapping):
-            raise ValueError("Source decisions must map paths to actions.")
-        for path, action in decisions.items():
-            if not isinstance(path, str) or path not in changes_by_path:
-                raise ValueError(
-                    f"Source is not pending synchronization: {path}"
-                )
-            group = changes_by_path[path][1]
-            allowed = {
-                "added": ("import", "keep"),
-                "changed": ("replace", "keep", "keep_both"),
-                "deleted": ("delete", "keep"),
-                "edited": ("replace", "keep", "keep_both", "delete"),
-            }[group]
-            if not isinstance(action, str) or action not in allowed:
-                raise ValueError(
-                    f"Invalid action for {group} source: {action}"
-                )
-            source = changes_by_path[path][2]
-            if group == "edited" and action in ("replace", "keep_both"):
-                if not _regular_original(source):
-                    raise ValueError(
-                        f"Cannot replace a copy of a deleted source: {path}"
-                    )
-            if group == "edited" and action == "delete":
-                if _regular_original(source):
-                    raise ValueError(
-                        f"Cannot delete a copy of an existing source: {path}"
-                    )
-            if action == "import" and (
-                changes_by_path[path][3].exists()
-                or changes_by_path[path][3].is_symlink()
-            ):
-                raise ValueError(
-                    f"New source conflicts with a workspace copy: {path}"
-                )
+        _check_decisions(decisions, pending)
+    actions = {
+        path: _sync_action(path, item, decisions)
+        for path, item in pending.items()
+    }
+    # Check everything and plan the versions before a file is changed.
     paths = []
     archives: dict[str, _StoredVersion] = {}
     removed: set[str] = set()
-    for record, group, source, copy, relative in pending:
-        path = copy.relative_to(root).as_posix()
-        action = (
-            decisions.get(path, "keep") if decisions is not None else
-            {
-                "added": "keep", "changed": (
-                    "replace" if relative in record["files"] else "keep"
-                ),
-                "deleted": "delete", "edited": "keep",
-            }[group]
-        )
-        if action == "delete":
+    for path, (record, _, source, copy, relative) in pending.items():
+        if actions[path] == "delete":
             removed.add(copy.relative_to(project.source).as_posix())
-        if action in ("import", "replace", "keep_both") and (
-            _regular_original(source)
-            and not _eligible_file_size(
-                source, project.profile.max_file_bytes
-            )
-        ):
-            raise ValueError(
-                f"Source is empty or exceeds the file-size limit: {source}"
-            )
-        if action in ("import", "replace", "keep_both"):
+        elif actions[path] != "keep":
             if _regular_original(source):
+                if not _eligible_file_size(
+                    source, project.profile.max_file_bytes
+                ):
+                    raise ValueError(
+                        "Source is empty or exceeds the file-size limit: "
+                        f"{source}"
+                    )
                 reason = _unsupported_format_reason(source)
                 if reason is not None:
                     raise ValueError(f"{reason}: {source}")
             canonical_path(relative)
             paths.append(copy.relative_to(project.source).as_posix())
-            if action == "keep_both" and not _same_contents(source, copy):
+            if (
+                actions[path] == "keep_both"
+                and not _same_contents(source, copy)
+            ):
                 version = _plan_source_version(root, record, relative, copy)
                 archives[path] = version
                 paths.append(version["path"])
@@ -2242,18 +2229,11 @@ def sync_project_sources(
                 _write_records(manifest, records)
 
         with _finish_source_batch(persist):
-            for record, group, source, copy, relative in pending:
-                path = copy.relative_to(root).as_posix()
-                action = (
-                    decisions.get(path, "keep") if decisions is not None else
-                    {
-                        "added": "keep", "changed": (
-                            "replace" if relative in record["files"]
-                            else "keep"
-                        ),
-                        "deleted": "delete", "edited": "keep",
-                    }[group]
-                )
+            for path, (record, group, source, copy, relative) in (
+                pending.items()
+            ):
+                action = actions[path]
+                original = Path(record["original"])
                 if action == "keep":
                     if decisions is not None and group == "deleted":
                         _untrack_file(record, relative)
@@ -2270,16 +2250,15 @@ def sync_project_sources(
                 if action == "import":
                     if (
                         not _regular_original(source)
-                        or _linked_source_parent(
-                            Path(record["original"]), source
-                        )
+                        or _linked_source_parent(original, source)
                     ):
                         raise ValueError(
                             "The newly selected file is no longer safe: "
                             f"{source}"
                         )
-                    size = source.stat().st_size
-                    if not 0 < size <= project.profile.max_file_bytes:
+                    if not _eligible_file_size(
+                        source, project.profile.max_file_bytes
+                    ):
                         raise ValueError(
                             f"New file is empty or exceeds the limit: {source}"
                         )
@@ -2290,19 +2269,29 @@ def sync_project_sources(
                         )
                     _copy_file(source, copy)
                     modified = True
-                    record["files"] = sorted(
-                        set(record["files"]) | {relative}
-                    )
-                    stamps = record["stamps"]
-                    stamps.pop(relative, None)
-                    stamps[relative] = _copy_stamp(copy)
+                    _track_file(record, relative, copy)
                     done["added"].append(path)
-                elif action in ("replace", "keep_both"):
+                elif action == "delete":
+                    if _regular_original(source) or source.is_symlink():
+                        raise ValueError(
+                            f"The original source is available again: {source}"
+                        )
+                    copy.unlink()
+                    modified = True
+                    _untrack_file(record, relative)
+                    folder = project.source / record["name"]
+                    parent = copy.parent
+                    while (
+                        parent != folder and parent.is_relative_to(folder)
+                        and not any(parent.iterdir())
+                    ):
+                        parent.rmdir()
+                        parent = parent.parent
+                    done["deleted"].append(path)
+                else:
                     if (
                         not _regular_original(source)
-                        or _linked_source_parent(
-                            Path(record["original"]), source
-                        )
+                        or _linked_source_parent(original, source)
                     ):
                         raise FileNotFoundError(
                             "Source disappeared during synchronization: "
@@ -2325,30 +2314,8 @@ def sync_project_sources(
                     else:
                         _copy_file(source, copy, replace_existing=True)
                     modified = True
-                    record["files"] = sorted(
-                        set(record["files"]) | {relative}
-                    )
-                    stamps = record["stamps"]
-                    stamps.pop(relative, None)
-                    stamps[relative] = _copy_stamp(copy)
+                    _track_file(record, relative, copy)
                     done["changed"].append(path)
-                elif action == "delete":
-                    if _regular_original(source) or source.is_symlink():
-                        raise ValueError(
-                            f"The original source is available again: {source}"
-                        )
-                    copy.unlink()
-                    modified = True
-                    _untrack_file(record, relative)
-                    folder = root / PROJECT_SOURCES_DIRECTORY / record["name"]
-                    parent = copy.parent
-                    while (
-                        parent != folder and parent.is_relative_to(folder)
-                        and not any(parent.iterdir())
-                    ):
-                        parent.rmdir()
-                        parent = parent.parent
-                    done["deleted"].append(path)
                 active_trace.emit(
                     "workspace.sync.file", component="workspace",
                     data={
@@ -2367,6 +2334,82 @@ def sync_project_sources(
     return done
 
 
+def _check_decisions(
+    decisions: Mapping[str, SourceAction], pending: Mapping[str, _Difference]
+) -> None:
+    """Refuse decisions that do not fit the differences found now.
+
+    Parameters
+    ----------
+    decisions: Mapping[str, SourceAction]
+        Chosen action by the path of a copy in the project.
+    pending: Mapping[str, _Difference]
+        Present differences by the same paths.
+
+    Raises
+    ------
+    ValueError
+        If a file has no difference any more, or if the action is not
+        possible for it.
+
+    """
+
+    if not isinstance(decisions, Mapping):
+        raise ValueError("Source decisions must map paths to actions.")
+    for path, action in decisions.items():
+        if not isinstance(path, str) or path not in pending:
+            raise ValueError(f"Source is not pending synchronization: {path}")
+        _, group, source, copy, _ = pending[path]
+        if not isinstance(action, str) or action not in _ACTIONS[group]:
+            raise ValueError(f"Invalid action for {group} source: {action}")
+        if group == "edited" and action in ("replace", "keep_both"):
+            if not _regular_original(source):
+                raise ValueError(
+                    f"Cannot replace a copy of a deleted source: {path}"
+                )
+        if group == "edited" and action == "delete":
+            if _regular_original(source):
+                raise ValueError(
+                    f"Cannot delete a copy of an existing source: {path}"
+                )
+        if action == "import" and (copy.exists() or copy.is_symlink()):
+            raise ValueError(
+                f"New source conflicts with a workspace copy: {path}"
+            )
+
+
+def _sync_action(
+    path: str, item: _Difference,
+    decisions: Mapping[str, SourceAction] | None,
+) -> SourceAction:
+    """Return what the synchronization does with one file.
+
+    Parameters
+    ----------
+    path: str
+        Path of the copy in the project.
+    item: _Difference
+        How the copy and its original differ.
+    decisions: Mapping[str, SourceAction] | None
+        Checked decisions, or None for a synchronization without questions.
+
+    Returns
+    -------
+    SourceAction
+        The decision, or "keep" for a file without one. Without decisions,
+        copies that nobody edited follow their originals, and new files are
+        not taken over.
+
+    """
+
+    if decisions is not None:
+        return decisions.get(path, "keep")
+    if item.group == "deleted":
+        return "delete"
+    tracked = item.relative in item.record["files"]
+    return "replace" if item.group == "changed" and tracked else "keep"
+
+
 def _empty_changes() -> SourceChanges:
     """Create distinct mutable lists for source change categories.
 
@@ -2378,6 +2421,26 @@ def _empty_changes() -> SourceChanges:
     """
 
     return SourceChanges(added=[], changed=[], deleted=[], edited=[])
+
+
+def _track_file(record: _SourceRecord, relative: str, copy: Path) -> None:
+    """Enter a new or replaced copy in the record of its source.
+
+    Parameters
+    ----------
+    record: _SourceRecord
+        Mutable persisted source inventory.
+    relative: str
+        Filename relative to the original.
+    copy: pathlib.Path
+        The copy, whose present size and time are saved.
+
+    """
+
+    record["files"] = sorted(set(record["files"]) | {relative})
+    # If the copy cannot be read, no stamp is better than the old one.
+    record["stamps"].pop(relative, None)
+    record["stamps"][relative] = _copy_stamp(copy)
 
 
 def _untrack_file(record: _SourceRecord, relative: str) -> None:
@@ -2651,15 +2714,7 @@ def _linked_source_parent(original: Path, source: Path) -> bool:
 
 def _differences(
     project: QAProject, root: Path, records: list[_SourceRecord]
-) -> list[
-    tuple[
-        _SourceRecord,
-        Literal["added", "changed", "deleted", "edited"],
-        Path,
-        Path,
-        str,
-    ]
-]:
+) -> list[_Difference]:
     """Compare tracked files and discover eligible new originals recursively.
 
     Parameters
@@ -2673,8 +2728,8 @@ def _differences(
 
     Returns
     -------
-    list[tuple]
-        Source record, change category, original, copy, and relative name.
+    list[_Difference]
+        Tracked files that differ, and new files, source by source.
 
     Notes
     -----
@@ -2731,7 +2786,7 @@ def _differences(
                     group = "changed"
             if _copy_stamp(copy) != stamp:
                 group = "edited"
-            found.append((record, group, source, copy, relative))
+            found.append(_Difference(record, group, source, copy, relative))
 
         # Discovery is deliberately independent of archive storage and does
         # not turn inaccessible source folders into an empty selection.
@@ -2748,7 +2803,7 @@ def _differences(
                         managed, record["name"]
                     ) else "added"
                 )
-                found.append((
+                found.append(_Difference(
                     record, group, original, destination, original.name
                 ))
         elif original.is_dir() and not is_linked(original):
@@ -2765,7 +2820,7 @@ def _differences(
                             destination, relative
                         ) else "added"
                     )
-                    found.append((
+                    found.append(_Difference(
                         record, group, original / relative,
                         destination / relative, relative
                     ))
