@@ -11,6 +11,7 @@ fixed replies instead of a recognition model.
 
 import builtins
 from hashlib import sha256
+from importlib.metadata import PackageNotFoundError
 from importlib.util import find_spec
 import math
 from pathlib import Path
@@ -18,7 +19,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from pypdf import PdfWriter
 
@@ -49,6 +50,8 @@ class TestPageRecognition(unittest.TestCase):
         for width in (0, -1, float("nan"), float("inf")):
             with self.assertRaises(ValueError):
                 _pdf_ocr._render_scale(width, 10)
+        with self.assertRaisesRegex(ValueError, "exceed rendering limits"):
+            _pdf_ocr._render_scale(1e200, 1e200)
 
     def test_image_overlap_does_not_inflate_coverage(self) -> None:
         obj = Mock()
@@ -67,6 +70,11 @@ class TestPageRecognition(unittest.TestCase):
         self.assertAlmostEqual(confidence, 0.9)
         engine.return_value.scores = (0.8, 0.9, float("nan"))
         self.assertIsNone(_pdf_ocr._recognize_image(engine, object())[1])
+        engine.return_value.scores = (0.8, 0.9)
+        self.assertIsNone(_pdf_ocr._recognize_image(engine, object())[1])
+        engine.return_value.txts = ("First", None)
+        with self.assertRaisesRegex(ValueError, "Invalid OCR recognition"):
+            _pdf_ocr._recognize_image(engine, object())
 
     def test_missing_and_corrupt_local_models_fail_closed(self) -> None:
         with TemporaryDirectory() as directory:
@@ -135,6 +143,94 @@ class TestPageRecognition(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "dictionary is missing"):
                 _pdf_ocr._make_engine()
         rapid.RapidOCR.assert_not_called()
+
+    def test_missing_packages_have_an_identity_of_their_own(self) -> None:
+        def installed(name: str) -> SimpleNamespace:
+            if name in missing:
+                raise PackageNotFoundError(name)
+            return SimpleNamespace(version=versions.get(name, "1.0"))
+
+        missing, versions = set(), {}
+        with (
+            patch.object(_pdf_ocr, "distribution", side_effect=installed),
+            patch.object(_pdf_ocr, "_local_model_paths") as models,
+        ):
+            complete = _pdf_ocr._ocr_environment_identity()
+            self.assertTrue(complete["models_valid"])
+            self.assertTrue(_pdf_ocr._ocr_available())
+            versions["onnxruntime"] = "2.0"
+            self.assertNotEqual(_pdf_ocr._ocr_environment_identity(),
+                                complete)
+            missing.add("pypdfium2")
+            self.assertIsNone(_pdf_ocr._ocr_environment_identity()
+                              ["packages"]["pypdfium2"])
+            self.assertFalse(_pdf_ocr._ocr_available())
+            missing.clear()
+            models.side_effect = ValueError("Local OCR model missing: det")
+            self.assertFalse(_pdf_ocr._ocr_available())
+
+    def test_another_version_of_the_package_is_refused(self) -> None:
+        with patch.object(_pdf_ocr, "distribution",
+                          return_value=SimpleNamespace(version="3.9.0")):
+            with self.assertRaisesRegex(ValueError, "3.10.0 is required"):
+                _pdf_ocr._local_model_paths()
+
+
+class TestPagesWithoutRecognition(unittest.TestCase):
+    """Automatic mode keeps the native text and says why; forced mode stops."""
+
+    def _recognize(self, mode, *, pages=2, opens=True, reply="Scan"):
+        """Recognize two pages with a renderer and an engine of the test."""
+
+        document = MagicMock()
+        document.__enter__.return_value = document
+        document.__len__.return_value = pages
+        pdfium = Mock()
+        pdfium.PdfDocument.side_effect = (
+            None if opens else ValueError("damaged file")
+        )
+        pdfium.PdfDocument.return_value = document
+        runtime = _pdf_ocr._OcrRuntime()
+        runtime._renderer = (pdfium, 3)
+        runtime._engine = Mock(return_value=SimpleNamespace(
+            txts=(reply,), scores=(0.9,),
+        ))
+        with patch.object(_pdf_ocr, "_render_page",
+                          return_value=(MagicMock(), 300.0)):
+            return _pdf_ocr._recognize_pages(
+                Path("paper.pdf"), ["", "7"], ["", "7"], mode, str,
+                runtime=runtime,
+            )
+
+    def test_a_document_that_does_not_open_or_fit(self) -> None:
+        for options, message in (({"opens": False}, "damaged file"),
+                                 ({"pages": 3}, "page counts differ")):
+            with self.subTest(message=message):
+                pages, records = self._recognize("auto", **options)
+                self.assertEqual(pages, ["", "7"])
+                self.assertEqual([record.method for record in records],
+                                 ["empty", "native"])
+                for record in records:
+                    self.assertIn(message, record.diagnostic)
+                with self.assertRaisesRegex(ValueError, message):
+                    self._recognize("force", **options)
+
+    def test_one_page_that_cannot_be_judged_does_not_stop_the_others(self):
+        with patch.object(_pdf_ocr, "_needs_ocr",
+                          side_effect=(RuntimeError("broken page"), True)):
+            pages, records = self._recognize("auto")
+        self.assertEqual(pages, ["", "Scan"])
+        self.assertEqual(records[0].diagnostic,
+                         "OCR failed on page 1: broken page")
+        self.assertEqual((records[1].method, records[1].diagnostic),
+                         ("ocr", None))
+
+    def test_forced_mode_never_keeps_native_text(self) -> None:
+        pages, records = self._recognize("force", reply=" ")
+        self.assertEqual(pages, ["", ""])
+        self.assertEqual([record.method for record in records],
+                         ["empty", "empty"])
+        self.assertEqual(records[1].diagnostic, "OCR recognized no text.")
 
 
 class TestBatchOcrRuntime(unittest.TestCase):

@@ -10,6 +10,7 @@ Questions about text that was read before never start recognition.
 # pylint: disable=C0103:invalid-name
 
 from dataclasses import replace
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -154,6 +155,55 @@ class TestPdfTextCache(unittest.TestCase):
                 "paper.pdf": entry, "notes.txt": {"sha256": "h", "text": "x"},
             })
             self.assertEqual(set(rag._read_text_cache(indexes)), {"notes.txt"})
+
+    def test_a_damaged_file_loses_only_its_damaged_entries(self):
+        good = {"sha256": "h", "text": "x"}
+        path = self.indexes / "source_text.json"
+        path.write_text(json.dumps({
+            "good.txt": good, "list.txt": ["h", "x"], "null.txt": None,
+            "no text.txt": {"sha256": "h"},
+            "number.txt": {"sha256": "h", "text": 1},
+            "no hash.txt": {"text": "x"},
+        }), encoding="utf-8")
+        self.assertEqual(cache._read_text_cache(self.indexes),
+                         {"good.txt": good})
+        for text in ("[]", '"text"', '{"good.txt": {"sha256"', ""):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(cache._read_text_cache(self.indexes), {})
+        path.unlink()
+        self.assertEqual(cache._read_text_cache(self.indexes), {})
+
+    def test_only_forced_recognition_needs_its_packages(self):
+        for mode, available, works in (("force", False, False),
+                                       ("force", True, True),
+                                       ("auto", False, True)):
+            with self.subTest(mode=mode, available=available), patch.object(
+                cache, "_ocr_available", return_value=available,
+            ):
+                if works:
+                    settings = cache._pdf_index_metadata(
+                        (".pdf",), mode, identity_for=str.upper,
+                    )
+                    self.assertEqual(settings["pdf_ocr_mode"], mode)
+                    self.assertEqual(settings["pdf_ocr_identity"],
+                                     mode.upper())
+                else:
+                    with self.assertRaisesRegex(ValueError, "requires local"):
+                        cache._pdf_index_metadata(
+                            (".pdf",), mode, identity_for=str.upper,
+                        )
+        with self.assertRaisesRegex(ValueError, "Invalid PDF OCR mode"):
+            cache._pdf_text_cache_identity("always")
+
+    def test_projects_without_pdfs_need_no_recognized_text(self):
+        notes = {"files": {"notes.txt": {"sha256": "h"}}}
+        for manifest, identity in ((notes, self.identity),
+                                   (self.manifest, None)):
+            with self.subTest(identity=identity):
+                self.assertTrue(cache._pdf_cache_current(
+                    self.indexes, manifest, identity,
+                ))
 
 
 class TestSourceExtractionReport(unittest.TestCase):
