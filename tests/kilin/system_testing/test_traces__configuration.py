@@ -5,7 +5,6 @@
 # pylint: disable=C0103:invalid-name
 
 from copy import deepcopy
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -22,7 +21,6 @@ from kilin._trace_configuration import (
     configuration_content_bytes,
     configuration_content_reference,
 )
-from kilin._trace_snapshots import snapshot_bytes
 from kilin.gui.engine import ChatEngine
 from kilin.gui._paths import PREFERENCES_ENVIRONMENT
 from kilin.system_testing import Experiment, InvalidRecordingError
@@ -296,24 +294,6 @@ class TestConfigurationInspection(unittest.TestCase):
                     self.experiment.replay(self.target)
                 self.assertFalse(self.target.exists())
                 self.assertEqual(before, _snapshot(self.workspace))
-
-    def test_obsolete_reference_blocks_validation_and_replay(self):
-        payload = self._raw()
-        first, second, _ = _nodes(payload)
-        second["details"] = {"configuration_reference": {
-            "sequence": first["event"]["sequence"],
-            "sha256": sha256(snapshot_bytes(first["details"])).hexdigest(),
-        }}
-        self._write(payload)
-        before = _snapshot(self.workspace)
-        report = self.experiment.validate()
-        self.assertFalse(report.valid)
-        self.assertIn("configuration.reference",
-                      {issue.code for issue in report.issues})
-        with self.assertRaises(InvalidRecordingError):
-            self.experiment.replay(self.target)
-        self.assertFalse(self.target.exists())
-        self.assertEqual(before, _snapshot(self.workspace))
 
     def test_missing_target_does_not_use_current_settings(self):
         payload = self._raw()

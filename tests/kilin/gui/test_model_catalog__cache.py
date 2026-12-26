@@ -233,8 +233,8 @@ class TestCachedDownloadCompleteness(unittest.TestCase):
         ]
         self.assertEqual(self._downloaded(*entries), set())
 
-    def test_unindexed_legacy_weight_formats_remain_supported(self) -> None:
-        """Preserve simple nonempty NPZ and GGUF cache representations."""
+    def test_weights_in_one_npz_or_gguf_file(self) -> None:
+        """Accept a single weight file of these formats without an index."""
 
         entries = [
             self._snapshot(f"demo/{suffix}", {

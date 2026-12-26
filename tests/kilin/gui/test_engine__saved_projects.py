@@ -153,7 +153,7 @@ class TestEngineSavedProjects(unittest.TestCase):
                 [str(default)],
             )
 
-    def test_retired_source_layouts_are_not_advertised_as_projects(self):
+    def test_only_folders_with_their_own_sources_are_projects(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             outside = root / "outside"

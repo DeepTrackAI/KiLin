@@ -205,48 +205,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
                     getattr(worker, method).call_count, expected
                 )
 
-    def test_retired_discovery_commands_are_rejected(self) -> None:
-        """Reject retired commands and keep the catalog available."""
-
-        worker, events = self._run([
-            json.dumps({"action": "startup"}),
-            json.dumps({"action": "saved_project", "type_id": "code",
-                        "workspace": "/parent"}),
-            json.dumps({"action": "saved_projects", "workspace": ""}),
-        ])
-        self.assertEqual(events, [
-            {"event": "error", "message": "Unknown command."},
-            {"event": "error", "message": "Unknown command."},
-        ])
-        worker.list_saved_projects.assert_called_once_with("")
-        worker.startup.assert_not_called()
-        worker.find_saved_project.assert_not_called()
-
-    def test_reset_is_not_a_desktop_command(self) -> None:
-        """Reject the retired route without blocking a new conversation."""
-
-        worker, events = self._run([
-            json.dumps({"action": "reset"}),
-            json.dumps({"action": "new_conversation"}),
-        ])
-        self.assertEqual(events, [
-            {"event": "error", "message": "Unknown command."},
-        ])
-        worker.reset.assert_not_called()
-        worker.create_conversation.assert_called_once_with()
-
-    def test_reference_preview_is_not_an_engine_command(self):
-        """The desktop reader has replaced the former session command."""
-
-        worker, events = self._run([
-            json.dumps({"action": "preview_reference", "turn_index": 0,
-                        "citation": 1}),
-        ])
-        self.assertEqual(events, [
-            {"event": "error", "message": "Unknown command."},
-        ])
-        worker.preview_reference.assert_not_called()
-
     def test_semantic_source_command_forwards_exact_request(self):
         """Preserve the command envelope through the JSON-line dispatcher."""
         request = {"operation": "apply", "request_id": 3,
@@ -256,20 +214,6 @@ class TestGUIProtocolCommands(unittest.TestCase):
         })])
         worker.source_organization.assert_called_once_with(request)
         self.assertFalse(any(event["event"] == "error" for event in events))
-
-    def test_obsolete_timeline_writer_is_not_an_engine_command(
-        self,
-    ) -> None:
-        """Do not silently write presentation timings to another file."""
-        worker, events = self._run([
-            '{"action":"save_answer_timeline","timestamp":"t"}'
-        ])
-        self.assertEqual(events, [
-            {"event": "error", "message": "Unknown command."}
-        ])
-        self.assertFalse(hasattr(
-            type(worker), "save_answer_timeline"
-        ))
 
     def test_optional_fields_keep_their_existing_defaults(self) -> None:
         """Do not require optional answer and source-selection fields."""

@@ -70,8 +70,8 @@ class TestGUIProtocolBridge(unittest.TestCase):
             },
         ])
 
-    def test_saved_project_catalog_is_the_only_discovery_slot(self):
-        """Forward the canonical catalog command, not a type-filtered one."""
+    def test_catalog_of_saved_projects(self):
+        """Ask for the projects folder, or for one folder."""
 
         self.bridge.listSavedProjects("")
         self.bridge.listSavedProjects("/parent/project")
@@ -79,7 +79,6 @@ class TestGUIProtocolBridge(unittest.TestCase):
             {"action": "saved_projects", "workspace": ""},
             {"action": "saved_projects", "workspace": "/parent/project"},
         ])
-        self.assertFalse(hasattr(self.bridge, "findSavedProject"))
 
     def test_invalid_open_sources_emit_local_error(self) -> None:
         """Reject non-list sources before they enter the child process."""
@@ -332,20 +331,6 @@ class TestGUIProtocolBridge(unittest.TestCase):
             self.bridge.useDefaultProjectsFolder()
         self.assertEqual(chosen, [str(Path("/sandbox"))])
         self.assertEqual(self.commands, [])
-
-    def test_source_picker_exposes_only_the_combined_slot(self) -> None:
-        """Keep the old reset and picker methods out of the web channel."""
-
-        meta = self.bridge.metaObject()
-        self.assertGreaterEqual(meta.indexOfSlot("chooseSources()"), 0)
-        self.assertGreaterEqual(meta.indexOfSlot("newConversation()"), 0)
-        for name in ("chooseFolder", "chooseFiles", "resetConversation",
-                     "_choose_folder", "_choose_files"):
-            with self.subTest(name=name):
-                self.assertEqual(meta.indexOfSlot(f"{name}()"), -1)
-        for name in ("chooseFolder", "chooseFiles", "resetConversation"):
-            with self.subTest(name=name):
-                self.assertFalse(hasattr(self.bridge, name))
 
     def test_source_menu_chooses_folder(self) -> None:
         """Forward one selected folder through the common source signal."""

@@ -186,7 +186,7 @@ class TestSourceSnapshotInspection(unittest.TestCase):
         return report
 
     def _full_payload(self, payload, report):
-        """Expand an in-memory copy to the equivalent legacy raw format."""
+        """Give a copy in which every observation is complete."""
         by_sequence = {event.sequence: event for event in report.events}
         full = deepcopy(payload)
         for node in writer_tests.observations(full):
@@ -229,9 +229,9 @@ class TestSourceSnapshotInspection(unittest.TestCase):
                          .encode("utf-8"))
         self.assertLess(compact_bytes, full_bytes)
         self.path.write_text(json.dumps(full), encoding="utf-8")
-        legacy = self._report()
-        self.assertEqual(legacy, report)
-        self.assertEqual(inspect_receipt(self.workspace, legacy)["status"],
+        complete = self._report()
+        self.assertEqual(complete, report)
+        self.assertEqual(inspect_receipt(self.workspace, complete)["status"],
                          "inspection_only")
         self.assertEqual(receipt_before, receipt.read_bytes())
 

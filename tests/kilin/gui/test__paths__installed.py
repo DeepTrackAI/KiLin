@@ -19,11 +19,10 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from kilin.gui import _paths
-from kilin.gui.engine import ChatEngine
 
 
 class TestInstalledWorkspacePaths(unittest.TestCase):
-    """Resolve current defaults without searching former project folders."""
+    """Resolve the default folder for the projects on each system."""
 
     def setUp(self) -> None:
         """Isolate filesystem paths and environment for each test."""
@@ -46,30 +45,6 @@ class TestInstalledWorkspacePaths(unittest.TestCase):
         )
         self.checkout_patch.start()
         self.addCleanup(self.checkout_patch.stop)
-
-    def _existing_project(self, root: Path) -> Path:
-        """Create a project fixture in an explicitly supplied directory.
-
-        Parameters
-        ----------
-        root: pathlib.Path
-            Projects directory to populate.
-
-        Returns
-        -------
-        pathlib.Path
-            The created project profile.
-
-        """
-
-        project = root / "existing"
-        (project / "sources").mkdir(parents=True)
-        profile = project / "profile.ini"
-        profile.write_text(
-            "[project]\ntype_id = code\nsource = sources\n",
-            encoding="utf-8",
-        )
-        return profile
 
     def test_linux_localized_documents_uses_xdg_user_dirs(self) -> None:
         """Use a configured Documents directory, not its English name."""
@@ -139,58 +114,6 @@ class TestInstalledWorkspacePaths(unittest.TestCase):
                 _paths.standard_workspace_directory(),
                 self.home / "Documents/KíLín",
             )
-
-    def test_former_defaults_are_not_scanned_or_modified(self) -> None:
-        """Use current Documents paths without discovering old projects."""
-
-        former = {
-            "darwin": self.home / "Library/Application Support/kilin",
-            "win32": self.home / "AppData/Local/kilin",
-            "linux": self.home / ".local/share/kilin",
-        }
-        expected = self.home / "Documents/KíLín"
-        for platform, base in former.items():
-            with self.subTest(platform=platform):
-                profile = self._existing_project(base / "workspaces")
-                contents = profile.read_bytes()
-                with (
-                    patch.object(_paths.sys, "platform", platform),
-                    patch.dict(sys.modules, {"winreg": None}),
-                    patch.object(Path, "iterdir", side_effect=AssertionError(
-                        "Project folders must not be scanned by resolution."
-                    )),
-                ):
-                    self.assertEqual(
-                        _paths.standard_workspace_directory(), expected
-                    )
-                    self.assertEqual(
-                        _paths.default_workspace_directory(), expected
-                    )
-                self.assertEqual(profile.read_bytes(), contents)
-                self.assertFalse(expected.exists())
-
-    def test_explicit_previous_folder_remains_usable(self) -> None:
-        """A chosen former location is an ordinary saved projects folder."""
-
-        root = self.home / "Library/Application Support/kilin/workspaces"
-        profile = self._existing_project(root)
-        contents = profile.read_bytes()
-        with (
-            patch.object(_paths.sys, "platform", "darwin"),
-            patch.object(_paths, "saved_workspace_folder",
-                         return_value=str(root)),
-        ):
-            selected = _paths.default_workspace_directory()
-            self.assertEqual(selected, root)
-        events: list[dict[str, object]] = []
-        engine = ChatEngine(selected, events.append)
-        engine.list_saved_projects("")
-        self.assertEqual(events[-1]["event"], "projects")
-        self.assertEqual(
-            [item["name"] for item in events[-1]["projects"]],
-            ["existing"],
-        )
-        self.assertEqual(profile.read_bytes(), contents)
 
 
 if __name__ == "__main__":

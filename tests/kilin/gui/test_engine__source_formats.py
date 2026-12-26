@@ -52,7 +52,7 @@ class TestSourceFormatPreview(unittest.TestCase):
         self.assertEqual(folder["files"], [text.name])
 
 
-    def test_resume_legacy_project_reports_unsupported_copy(self) -> None:
+    def test_resumed_project_reports_unsupported_copy(self) -> None:
         """Use the real resume path and check its opened-project payload."""
 
         with TemporaryDirectory() as temporary:

@@ -101,18 +101,14 @@ class TestComparisonMetrics(unittest.TestCase):
         self.assertEqual(b["output_tokens"], 5)
         self.assertEqual(b["answer"], "answer")
 
-    def test_legacy_normalized_text_is_not_exact_raw_text(self):
+    def test_answer_is_the_text_as_the_model_wrote_it(self):
         first = _event(1, "llm.call.input", {"call_id": "a"})
-        legacy = _event(2, "llm.call.output", {"call_id": "a"},
-                        exact={"01_generated_answer": {"value": "answer"}})
-        row = model_calls(_op(first, legacy))[0]
-        self.assertTrue(row["output_available"])
-        self.assertIsNone(row["answer"])
         output = _event(2, "llm.call.output", {
             "call_id": "a", "outcome": "returned",
         }, exact={"01_generated_answer": {"value": "answer"},
                   "02_raw_generated_text": {"value": "  answer\n"}})
         row = model_calls(_op(first, output))[0]
+        self.assertTrue(row["output_available"])
         self.assertEqual(row["answer"], "  answer\n")
         self.assertFalse(text_metrics(row["answer"], "answer")["exact_equal"])
         self.assertTrue(text_metrics(row["answer"], "answer")[

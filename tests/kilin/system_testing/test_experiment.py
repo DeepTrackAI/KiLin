@@ -177,7 +177,7 @@ class TestExperiment(ExperimentFixture):
     def test_default_only_history_requires_semantic_creation(self):
         """Reject complete physical traces without semantic observations."""
         self.engine.close()
-        for name, sources in (("legacy_empty", []), ("legacy_default", [
+        for name, sources in (("no_files", []), ("one_file", [
                 str(self.fixture.root / "source.txt")])):
             with self.subTest(name=name):
                 root = self.fixture.root / name
@@ -196,8 +196,7 @@ class TestExperiment(ExperimentFixture):
                 self.assertEqual({issue.code for issue in report.issues},
                                  {"source.organization.unsupported"})
                 self.assertEqual(before, _snapshot(root))
-                # Even without the saved manifest, missing history is an
-                # error rather than an accepted pre-organization recording.
+                # The same without the saved manifest.
                 (root / "source_manifest.json").unlink()
                 self.assertInvalid("source.organization.unsupported",
                                    experiment)
@@ -205,7 +204,7 @@ class TestExperiment(ExperimentFixture):
     def test_additive_history_requires_semantic_creation(self):
         """Core reconciliations alone cannot establish a creation state."""
         self.engine.close()
-        root = self.fixture.root / "legacy_additive"
+        root = self.fixture.root / "more_files"
         source = self.fixture.root / "extra.txt"
         source.write_text("Additional source", encoding="utf-8")
         with patch.object(self.engine, "_record_source_organization"):
@@ -221,7 +220,7 @@ class TestExperiment(ExperimentFixture):
                             for e in report.events))
         self.assertEqual({issue.code for issue in report.issues},
                          {"source.organization.unsupported"})
-        target = root.with_name("legacy_additive_replay")
+        target = root.with_name("more_files_replay")
         with self.assertRaises(InvalidRecordingError):
             experiment.replay(target)
         self.assertFalse(target.exists())

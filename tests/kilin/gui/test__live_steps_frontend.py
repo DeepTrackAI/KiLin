@@ -142,12 +142,12 @@ assert.deepEqual(labels({ parameters: {
   "Model: other-model (thinking requested: off, T=0.3, 1,024 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
-  usage, chat_model: "legacy-override", thinking: true,
+  usage, chat_model: "other-model", thinking: true,
   thinking_effective: false, temperature: 0.9,
   max_new_tokens: 8192,
 } }), [
   "Tokens: 5,127 read, 545 written",
-  "Model: legacy-override (thinking requested: off, T=0.9, 8,192 max tokens)",
+  "Model: other-model (thinking requested: off, T=0.9, 8,192 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
   usage, chat_model: "configured-model", thinking: true,
