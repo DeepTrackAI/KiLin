@@ -9,12 +9,15 @@ user prompt. Returned ``Evidence`` records identify the supplied excerpts;
 the module checks citation identifiers against the supplied evidence
 without attempting to judge whether claims are scientifically supported.
 
-When routing is required, a router chat model assigns the question one of
+A request to remember something is confirmed, and a question about the chat
+or the project itself is answered with the saved turns, without retrieval.
+Every other question is routed: a router chat model assigns it one of
 the project type's configured intents. Its model is selected from the
 explicit ``router_model`` argument, the saved project setting, or the
 packaged backend default, in that order. It shares the answering session
 when the model identifiers match; otherwise it loads a separate session
 on demand.
+
 The intent's configuration, not the router, then selects the history policy,
 the retrieval mode (search, one document, reused evidence, or none), and
 optionally a tool that writes the answer itself. An unusable router reply
@@ -33,8 +36,9 @@ The shared project trace retains its activation and ownership through
 conversation switches. Failed initialization closes loaded models even when
 the final readiness diagnostics or progress callback raise.
 
-History and expanded evidence are not summarized for the answering prompt.
-Compact representations of eligible answers support subsequent routing.
+No model summarizes history or evidence for the answering prompt. Shortened
+earlier answers serve the routing and, if there is room, the optional
+excerpts of turns that are not sent as history (``kilin._chat_context``).
 Source-first intents enforce hard passage and estimated evidence-token budgets
 after expansion and related-turn additions. These budgets do not cover chat
 history or guarantee exact model context-token accounting. Explicit cleanup
@@ -120,11 +124,15 @@ Module Structure
 
 - ``ProgressEvent``
 
-    One structured progress update emitted while opening a RAG session.
+    One structured progress update emitted while sources are prepared.
 
 - ``RAGSession``
 
     A loaded project, reusable indexes, models, and conversation.
+
+- ``SourceMetadataRefresh``
+
+    Accepted roles and links of the sources, with new example questions.
 
 Private helpers implement the normalization, validation, and bookkeeping
 used by these operations; they are not added to the package-level API.
@@ -548,9 +556,9 @@ RETRIEVAL_TEXT_FORMAT: Final[str] = "code-path-and-module-summary-v1"
 # Languages whose passages are searched with their file path; recorded in
 # the index of projects that read JavaScript or R.
 CODE_PATH_LANGUAGES: Final[str] = "python-matlab-js-r"
-# Code-graph semantics are independent of retrieval text and source-unit
-# formats. Invalidate graphs built before files sharing a module name, such
-# as pkg/utils.py and pkg/utils.js, got distinct names (issue 188).
+# How the code graph is built, independent of the retrieval text and the
+# source units; a change rebuilds saved indexes. Files that share a module
+# name, such as pkg/utils.py and pkg/utils.js, have distinct names in it.
 CODE_GRAPH_FORMAT: Final[str] = "qualified-cross-language-v4"
 _GRAPH_SOURCE_EXTENSIONS: Final[frozenset[str]] = frozenset(
     {".py", ".ipynb", ".m", ".js", ".r"}
@@ -890,48 +898,6 @@ def _invalid_citations(
 class Evidence:
     """One source chunk supplied to the chat model.
 
-    Parameters
-    ----------
-    citation: int
-        One-based citation number used in the answer prompt.
-    path: pathlib.Path
-        Source path relative to the configured source folder.
-    start_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
-    end_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
-    symbol: str | None
-        Function, class, or section name when available.
-    text: str
-        Exact retrieved source text.
-    cell: int | None, optional
-        One-based notebook cell number, when this evidence came from a
-        ``.ipynb`` source. None for every other source type. Required to tell
-        two notebook cells apart when they happen to share the same local
-        start_line/end_line range. Defaults to ``None``.
-    context_role: "direct" | "related" | "alternative" | None, optional
-        Retrieval provenance: a requested target, supporting context, or an
-        unresolved name-match alternative. ``None`` denotes unclassified
-        evidence. Persisted records explicitly store this field, including
-        a null value for unclassified evidence. Defaults to ``None``.
-    page: int | None, optional
-        One-based physical PDF page. None when unavailable or not a PDF.
-        Defaults to ``None``.
-    kind: str | None, optional
-        Source-unit kind, including the reading mode where applicable.
-        Defaults to ``None`` when unknown.
-    section: str | None, optional
-        Original source-unit section or heading. Defaults to ``None``.
-    pdf_extraction: PdfPageExtraction | None, optional
-        Recorded extraction metadata for the cited PDF page.
-        Defaults to ``None`` when the extraction method is unknown.
-
     Attributes
     ----------
     citation: int
@@ -939,40 +905,39 @@ class Evidence:
     path: pathlib.Path
         Source path relative to the configured source folder.
     start_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
+        First line, counted from one: inside the cell of a notebook, inside
+        the page of a PDF, and otherwise inside the file.
     end_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
+        Last line, counted in the same way.
     symbol: str | None
         Function, class, or section name when available.
     text: str
         Exact retrieved source text.
     cell: int | None
-        One-based notebook cell number, when this evidence came from a
-        ``.ipynb`` source. None for every other source type. Required to tell
-        two notebook cells apart when they happen to share the same local
-        start_line/end_line range.
+        One-based notebook cell number. None for every other source type.
+        Defaults to ``None``.
     context_role: "direct" | "related" | "alternative" | None
-        Retrieval provenance, not an assessment of factual correctness.
+        Retrieval provenance: a requested target, supporting context, or an
+        unresolved name-match alternative. It does not assess whether the text
+        is correct. ``None`` denotes unclassified evidence, which saved
+        records state as null. Defaults to ``None``.
     page: int | None
-        Physical PDF page, not a printed page label or citation number.
+        One-based physical PDF page, not a printed page label. None when
+        unavailable or not a PDF. Defaults to ``None``.
     kind: str | None
-        Original unit kind or the coordinate kind of a raw-document tool.
+        Source-unit kind, including the reading mode where applicable, or the
+        coordinate kind of a tool that reads raw documents. Defaults to
+        ``None`` when unknown.
     section: str | None
-        Original section label, not a model-generated heading.
+        Original source-unit section or heading. Defaults to ``None``.
     pdf_extraction: PdfPageExtraction | None
-        Original page extraction metadata, when recorded.
+        Recorded extraction metadata for the cited PDF page. Defaults to
+        ``None`` when the extraction method is unknown.
 
     Notes
     -----
-    Line numbers refer to extractor coordinates. Notebook lines are
-    cell-local; PDF lines are page-local. The page and cell fields identify
-    those coordinate systems independently of the answer citation number.
+    Two cells of a notebook, or two pages of a PDF, can have the same line
+    range. Only ``cell`` and ``page`` tell them apart.
 
     """
 
@@ -992,31 +957,7 @@ class Evidence:
 
 @dataclass(frozen=True, slots=True)
 class ProgressEvent:
-    """One structured progress update emitted while opening a RAG session.
-
-    Parameters
-    ----------
-    stage: str
-        Stable machine-readable stage name for notebook or GUI clients.
-    percent: float
-        Approximate overall session-preparation progress from 0 to 100.
-    message: str
-        Short human-readable description of the current work.
-    current: int | None, optional
-        Optional item counts when a stage has a meaningful count. Defaults to
-        ``None``.
-    total: int | None, optional
-        Optional item counts when a stage has a meaningful count. Defaults to
-        ``None``.
-    remaining: int | None, optional
-        Number of items still remaining in the current counted stage. Defaults
-        to ``None``.
-    elapsed_seconds: float | None, optional
-        Elapsed time for the current counted stage. Defaults to ``None``.
-    eta_seconds: float | None, optional
-        Estimated seconds remaining for the current counted stage. This is an
-        estimate based on the average throughput observed so far. Defaults to
-        ``None``.
+    """One structured progress update emitted while sources are prepared.
 
     Attributes
     ----------
@@ -1027,16 +968,16 @@ class ProgressEvent:
     message: str
         Short human-readable description of the current work.
     current: int | None
-        Optional item counts when a stage has a meaningful count.
+        Finished items of a counted stage. Defaults to ``None``.
     total: int | None
-        Optional item counts when a stage has a meaningful count.
+        All items of a counted stage. Defaults to ``None``.
     remaining: int | None
-        Number of items still remaining in the current counted stage.
+        Unfinished items of a counted stage. Defaults to ``None``.
     elapsed_seconds: float | None
-        Elapsed time for the current counted stage.
+        Elapsed time for the current counted stage. Defaults to ``None``.
     eta_seconds: float | None
-        Estimated seconds remaining for the current counted stage. This is an
-        estimate based on the average throughput observed so far.
+        Estimated seconds remaining for the current counted stage, from the
+        average throughput observed so far. Defaults to ``None``.
 
     """
 
@@ -1061,25 +1002,6 @@ class ConversationTurn:
     The record stores what was supplied and generated; it does not certify
     answer correctness or citation grounding.
 
-    Parameters
-    ----------
-    timestamp: str
-        UTC time in ISO 8601 form.
-    question: str
-        Original user question.
-    answer: str
-        Chat-model response.
-    evidence: tuple[Evidence, ...]
-        Source chunks supplied for this answer.
-    parameters: dict[str, object]
-        Exact project and model settings used for this turn.
-    timeline: AnswerTimeline | None, optional
-        Core-measured activities and elapsed time before the checkpoint.
-        None for a turn without a recorded timeline. Defaults to ``None``.
-    conversation_turn_uuid: str, optional
-        Stable UUID4 allocated when this completed turn is constructed and
-        persisted with the checkpoint. Preserved by branching.
-
     Attributes
     ----------
     timestamp: str
@@ -1087,15 +1009,17 @@ class ConversationTurn:
     question: str
         Original user question.
     answer: str
-        Chat-model response.
+        Answer as it was shown, written by a model, a tool or KíLín itself.
     evidence: tuple[Evidence, ...]
         Source chunks supplied for this answer.
     parameters: dict[str, object]
         Exact project and model settings used for this turn.
     timeline: AnswerTimeline | None
-        Persisted execution timeline when available.
+        Core-measured activities and elapsed time before the checkpoint.
+        Defaults to ``None`` for a turn without a recorded timeline.
     conversation_turn_uuid: str
-        Unique persistent identifier of this completed turn.
+        Stable UUID4, allocated when the completed turn is constructed, saved
+        with it and preserved by branching.
 
     Notes
     -----
@@ -1154,8 +1078,8 @@ class RAGSession:
     conversation_path: str | pathlib.Path | None, optional
         Optional conversation_*.json path under project logs. Relative paths
         start at the project root; None chooses a new path under logs/traces.
-        When tracing is enabled, writes go through the sink, so configure its
-        output path consistently with this path. Defaults to ``None``.
+        An enabled trace writes to the same file; another output path is
+        rejected. Defaults to ``None``.
     router_model: str | None, optional
         Chat model that classifies each question's intent. None uses the
         saved project router or core router default. Defaults to ``None``.
@@ -1212,8 +1136,18 @@ class RAGSession:
         Release both models while keeping indexes and logs on disk.
     refresh_sources(project)
         Reconcile metadata and update physical retrieval indexes.
+    ensure_sources_current()
+        Refresh the sources if files changed since the last preparation.
     refresh_source_metadata()
         Inspect current semantics and refresh suggestions without inference.
+    refresh_source_cards()
+        Write missing or outdated source cards.
+    regenerate_source_cards()
+        Write all source cards again.
+    source_view(policy, scope)
+        Resolve which sources an operation may use.
+    sync_conversation_memory()
+        Bring the index of the conversation memory up to date.
     outline()
         Outline the active conversation without calling a model.
     use_chat_model(model_id)
@@ -1249,9 +1183,7 @@ class RAGSession:
     resumable state can contain complete source excerpts and conversations.
     Source-first retrieval enforces passage and estimated evidence-token
     budgets. Completion and citation-ID checks do not verify the semantic
-    support of claims. Conversation history is not compressed automatically;
-    routing can use compact answer summaries. Close explicitly to release
-    owned resources.
+    support of claims. Close explicitly to release owned resources.
 
     """
 
@@ -1659,8 +1591,8 @@ class RAGSession:
         """Publish pending project events without changing conversation I/O.
 
         The shared project sink may be caller-owned. Publication is not
-        closure. Standalone sessions may use a conversation-only sink;
-        leave its existing publication policy unchanged.
+        closure. A sink that belongs to one conversation, as in standalone
+        sessions, decides itself when it publishes.
 
         """
 
@@ -1917,10 +1849,12 @@ class RAGSession:
         earlier turns, or skipped. An intent with a tool lets the tool write
         the answer instead of the answering model.
 
-        A question about the chat or the project itself, such as "What did we
-        decide about the laser?", is recognized before the routing and
-        answered with the saved turns, without a model; see
-        ``kilin.chat_answers``. If they do not tell anything about it, it is
+        What a message asks to remember is saved with its turn; see
+        ``kilin.to_remember``. If it asks for nothing else, KíLín confirms
+        it without a model. A question about the chat or the project itself,
+        such as "What did we decide about the laser?", is recognized before
+        the routing too and answered with the saved turns, without a model;
+        see ``kilin.chat_answers``. If they tell nothing about it, it is
         answered like any other question.
 
         Parameters
@@ -1990,13 +1924,13 @@ class RAGSession:
             including routing and tools. Once it returns True the answer
             ends with ``GenerationCancelled`` and nothing is saved. Defaults
             to ``None``.
-        on_organization: callable or None, optional
-            Observer of automatic source reconciliation before answering.
-            Defaults to None.
-        on_sources_synchronized: callable or None, optional
-            Notified after an automatic source refresh succeeds, including
-            completed indexing. Not called for unchanged sources. Defaults
-            to None.
+        on_organization: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` of an automatic source
+            reconciliation before answering. Defaults to ``None``.
+        on_sources_synchronized: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` after an automatic source
+            refresh succeeds, including completed indexing. Not called for
+            unchanged sources. Defaults to ``None``.
         seed: int | None, optional
             Seed of this turn, from 0 to 2**63 - 1. It determines every
             random choice of the turn: the seed saved with an answer repeats
@@ -2017,7 +1951,7 @@ class RAGSession:
         Returns
         -------
         str
-            Grounded chat-model answer.
+            The answer, as it is saved with the turn.
 
         Raises
         ------
@@ -2025,10 +1959,14 @@ class RAGSession:
             If ``stop_requested`` returned True before the turn was saved.
         RuntimeError
             If the session is closed.
+        SourceViewConflict
+            If the sources cannot be brought up to date, or change while the
+            question is answered.
+        TypeError
+            If an observer of the sources is not callable.
         ValueError
-            If the question is empty.
-            Also if an optional argument has the wrong type or value,
-            ``reuse_evidence`` is True before any answered turn, or
+            If the question is empty, another argument has a wrong type or
+            value, ``reuse_evidence`` is True before any answered turn, or
             ``replaces`` does not name the last turn and its question.
 
         Notes
@@ -3813,9 +3751,8 @@ class RAGSession:
                 answer = _numbered_citations(answer)
                 invalid = _invalid_citations(answer, evidence)
                 if invalid:
-                    # The existing checkpoint records the flag in turn
-                    # metadata; avoid an additional trace event on the
-                    # answer path.
+                    # The checkpoint of the turn records this; it needs no
+                    # trace event of its own.
                     effective["invalid_citations"] = list(invalid)
                 placeholders = count_citation_placeholders(
                     strip_thinking(answer)
@@ -4596,14 +4533,24 @@ class RAGSession:
         project: QAProject
             The project after its sources changed. The saved profile is
             reopened and the captured source directory validated first.
-        on_organization: Callable or None, optional
-            Observe the semantic outcome before indexing starts, including
-            when subsequent indexing fails. Defaults to None.
+        on_organization: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` before indexing starts,
+            also when the indexing fails afterwards. Defaults to ``None``.
 
         Returns
         -------
         SourceLifecycleResult
             Semantic reconciliation outcome independent of indexing.
+
+        Raises
+        ------
+        SourceViewConflict
+            If an answer is being written, the roles and links cannot be
+            reconciled, or the sources change meanwhile.
+        TypeError
+            If ``on_organization`` is not callable.
+        ValueError, OSError
+            If the source folder, a source or an index cannot be used.
 
         Notes
         -----
@@ -4693,9 +4640,9 @@ class RAGSession:
         Notes
         -----
         Intended after a committed role/link edit, not a physical source
-        change. Do not change the active profile, chunks, vectors, cards,
-        conversation or models. Role-aware retrieval views are a separate
-        boundary; suggestions retain the existing physical-file policy.
+        change. The active profile, chunks, vectors, cards, conversation and
+        models stay as they are. The suggestions name indexed files, whatever
+        their roles are.
 
         """
         if self._closed:
@@ -4720,8 +4667,8 @@ class RAGSession:
         Notes
         -----
         The card model is loaded only while the answering and router
-        models are released. The conversation is restored afterwards.
-        Existing chunk, semantic, lexical, and graph indexes are retained.
+        models are released. The conversation is restored afterwards. The
+        chunks and the semantic, lexical, and graph indexes stay as they are.
 
         """
 
@@ -4760,8 +4707,8 @@ class RAGSession:
 
         Notes
         -----
-        Only missing or outdated cards need inference. A changed model
-        configuration does not invalidate previously valid cards.
+        Only missing or outdated cards need inference. A card is not
+        outdated because another model is configured now.
 
         """
 
@@ -5056,11 +5003,16 @@ class RAGSession:
             type, naming the project's files and topics, chosen anew on
             every call; empty without sources.
 
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+
         Notes
         -----
         When generating, the router picks topics once per source/model
-        fingerprint and the pool is saved in the project index. Existing
-        saved words can be filled into questions without model inference.
+        fingerprint and the pool is saved in the project index. Filling
+        saved words into questions calls no model.
 
         """
 
@@ -5101,6 +5053,11 @@ class RAGSession:
             chosen anew on every call. Empty without sources, and when the
             project's own settings replace the type's headings, so the
             user's headings are shown.
+
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
 
         Notes
         -----
@@ -5240,34 +5197,40 @@ class RAGSession:
         Parameters
         ----------
         embedding_session: EmbeddingSession
-            Loaded embedding session used for tokenizer-aware chunking and/or
-            index/query embedding.
+            Loaded embedding session, whose tokenizer measures the chunks.
         report: dict[str, object] | None, optional
-            Optional existing scan report. None causes a scan using the project
-            profile. Defaults to ``None``.
+            Scan report with the selected files. Defaults to ``None``, which
+            scans the source folder with the settings of the profile.
         cached_chunks: dict[pathlib.Path, list[Chunk]] | None, optional
             Chunks of unchanged files from the saved index, by path; these
             files are not chunked again. Defaults to ``None`` (chunk every
             file).
-        pdf_ocr_mode: {"off", "auto", "force"}, optional
-            Explicit extraction policy. Native reading is the default
-            for standalone calls.
+        pdf_ocr_mode: "off" | "auto" | "force", optional
+            How the text of PDFs is read. Defaults to ``"off"``, which uses
+            only the text in the file.
         pdf_identity: str | None, optional
-            Extraction identity already established by index preparation.
-            None calculates the identity once for a direct source read.
-        on_unreadable: callable | None, optional
-            Observe file-local failures during project ingestion. Defaults
-            to None, preserving strict standalone extraction.
-
-        _expected_hashes: Mapping or None, optional
-            Accepted source digest records from retrieval preparation.
-        _validate_sources: callable or None, optional
-            Check the generation before writing extracted text.
+            Extraction identity that index preparation has calculated.
+            Defaults to ``None``, which calculates it here.
+        on_unreadable: Callable[..., None] | None, optional
+            Receives the path and the error of each file that cannot be read,
+            which is then left out. Defaults to ``None``, which raises the
+            error instead.
+        _expected_hashes: Mapping | None, optional
+            Records with the accepted digest of each file, by path. Defaults
+            to ``None``, which accepts what is read.
+        _validate_sources: Callable[[], None] | None, optional
+            Checks before the extracted text is written that the sources are
+            still the same. Defaults to ``None``.
 
         Returns
         -------
         tuple[list[Chunk], CodeGraph]
             Pair (chunks, code_graph) derived from the selected source files.
+
+        Raises
+        ------
+        SourceViewConflict
+            If a file differs from its accepted digest.
 
         Notes
         -----
@@ -5645,8 +5608,8 @@ class RAGSession:
         Parameters
         ----------
         embedding_session: EmbeddingSession
-            Loaded embedding session used for tokenizer-aware chunking and/or
-            index/query embedding.
+            Loaded embedding session, whose tokenizer measures the chunks and
+            whose model embeds them.
 
         Returns
         -------
@@ -5659,11 +5622,13 @@ class RAGSession:
         ValueError
             If the embedding model is unavailable, the saved index model
             identity differs, or cached embedding vectors are invalid.
+        SourceViewConflict
+            If the selection or a file changes during the preparation.
 
         Notes
         -----
         The index source state and stored configuration metadata control
-        reuse. Existing vectors are loaded only if the stored bundle is
+        reuse. Saved vectors are loaded only if the stored bundle is
         accepted. A complete selection is checked around preparation;
         reusable settings are published last after the index and state.
         Empty collections keep a current inventory in memory but write no
@@ -6331,12 +6296,12 @@ class RAGSession:
             Cause of the external synchronization.
         organization: SourceLifecycleResult
             Semantic reconciliation outcome.
-        before: Mapping or None, optional
-            Previously accepted index source state. Defaults to None.
-        changes: Mapping or None, optional
-            Detected physical source changes. Defaults to None.
-        semantic_before: SourceManifestSnapshot or None, optional
-            Previous semantic manifest identity. Defaults to None.
+        before: Mapping | None, optional
+            Index source state before the change. Defaults to ``None``.
+        changes: Mapping | None, optional
+            Detected physical source changes. Defaults to ``None``.
+        semantic_before: SourceManifestSnapshot | None, optional
+            Roles and links before the change. Defaults to ``None``.
 
         """
         inspection = organization.inspection
@@ -6377,19 +6342,31 @@ class RAGSession:
 
         Parameters
         ----------
-        on_organization: callable or None, optional
-            Observer of the semantic lifecycle result. Defaults to None.
+        on_organization: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` of a refresh. Defaults to
+            ``None``.
 
         Returns
         -------
-        SourceLifecycleResult or None
+        SourceLifecycleResult | None
             Refresh outcome, or None when no refresh was needed.
+
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+        SourceViewConflict
+            If the sources cannot be checked or refreshed, or if settings
+            that need a reopened project changed.
+        TypeError
+            If ``on_organization`` is not callable.
 
         Notes
         -----
-        The unchanged path performs a metadata-only scan. File bytes used
-        as evidence are checked independently against the accepted hashes.
-        A failed refresh never authorizes the previously loaded generation.
+        If nothing changed, only the metadata of the files is read. File
+        bytes used as evidence are checked independently against the accepted
+        hashes. After a failed refresh the loaded indexes are not used until
+        one succeeds.
 
         """
         if on_organization is not None and not callable(on_organization):
@@ -6461,7 +6438,15 @@ class RAGSession:
             ) from error
 
     def _validate_index_behavior(self) -> None:
-        """Reject a live change to settings that determine indexed text."""
+        """Reject a live change to settings that determine indexed text.
+
+        Raises
+        ------
+        SourceViewConflict
+            If the code graph, the reading of HTML or the document headers
+            would be different now.
+
+        """
         prepared = self._prepared_index_metadata
         current = self._index_metadata()
         keys = (
@@ -6474,7 +6459,15 @@ class RAGSession:
             )
 
     def _validate_source_snapshot(self) -> None:
-        """Ensure the physical selection has not changed since preparation."""
+        """Ensure the physical selection has not changed since preparation.
+
+        Raises
+        ------
+        SourceViewConflict
+            If files, their selection or index settings changed, or if they
+            cannot be checked.
+
+        """
         snapshot = getattr(self, "_source_snapshot", None)
         if snapshot is None:
             return
@@ -6542,6 +6535,11 @@ class RAGSession:
         paths: Iterable[pathlib.Path]
             Evidence operands that can be used by the current operation.
 
+        Raises
+        ------
+        SourceViewConflict
+            If the bytes of a file are not those that were indexed.
+
         """
         snapshot = getattr(self, "_source_snapshot", None)
         if snapshot is None:
@@ -6583,6 +6581,12 @@ class RAGSession:
             Request including the authorized earlier turns.
         result: ToolResult
             Registry-validated evidence dictionaries and summary.
+
+        Raises
+        ------
+        SourceViewConflict
+            If an excerpt is neither that of the earlier turn nor from the
+            sources as they are indexed.
 
         Notes
         -----
@@ -6642,10 +6646,20 @@ class RAGSession:
         ----------
         committed_messages: list[dict]
             Previous committed model history, restored on source conflicts.
-        verified: tuple or None, optional
+        verified: tuple | None, optional
             Content check made by the synchronization immediately before
             this operation, as returned by ``_content_key``. Defaults to
-            None, which verifies the content again.
+            ``None``, which verifies the content again.
+
+        Yields
+        ------
+        None
+            Control while the answer is written.
+
+        Raises
+        ------
+        SourceViewConflict
+            If another operation is active, or the sources change.
 
         """
         if getattr(self, "_source_snapshot", None) is None:
@@ -6682,7 +6696,12 @@ class RAGSession:
         rehash: bool, optional
             Recheck accepted bytes when change timestamps are unreliable.
             Use immediately before publishing durable results. Defaults
-            to False for intermediate checkpoints.
+            to ``False`` for intermediate checkpoints.
+
+        Raises
+        ------
+        SourceViewConflict
+            If the sources are not those with which the operation began.
 
         """
         frozen = getattr(self, "_frozen_source_state", None)
@@ -6808,14 +6827,15 @@ class RAGSession:
         intent: Intent
             Effective ordinary-intent retrieval settings.
         compare: bool, optional
-            Existing caller hint for source-first coverage. Documentary
-            scope is determined by the request, not this hint.
+            Has no effect: the request alone determines the scope. Defaults
+            to ``False``.
         route_scope: bool, optional
-            Use the existing document-scope router for search. Document
-            reading and reuse need no additional model call. Defaults to
-            False.
-        record: dict, optional
+            Let the router model resolve what the words of the request leave
+            open. Only a search needs it, not reading a document or reusing
+            evidence. Defaults to ``False``.
+        record: dict[str, object] | None, optional
             Turn parameters to receive the resolution and generation.
+            Defaults to ``None``.
 
         Returns
         -------
@@ -6872,7 +6892,7 @@ class RAGSession:
         -------
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
-            Old records without source-content identity are not reused.
+            Evidence without a recorded digest of its source is left out.
             Only a unique exact indexed passage with matching recorded
             provenance and verified source identity is eligible. Saved
             turns are unchanged; missing provenance is never reconstructed.
@@ -6947,14 +6967,13 @@ class RAGSession:
         Parameters
         ----------
         question: str
-            User question supplied to query formatting or evidence retrieval.
+            Text to search with.
         retrieval_count: int | None, optional
-            Optional positive initial retrieval-result count; None uses the
-            project profile. Explicit context expansion may produce more
-            evidence. Defaults to ``None``.
+            Positive number of initial results. Explicit context expansion
+            may produce more evidence. Defaults to ``None``, which uses the
+            project profile.
         trace_turn_id: str | None, optional
-            Optional identifier associating trace events with one conversation
-            turn. Defaults to ``None``.
+            Turn for the trace events. Defaults to ``None``.
         status_callback: Callable[[str], None] | None, optional
             Receives a short message before and after each search step, for
             progress display. Defaults to ``None``.
@@ -6971,14 +6990,13 @@ class RAGSession:
             fused results (at least the retrieval count). Defaults to
             ``False``.
         source_first: tuple[int, bool] | None, optional
-            Activate the independent four-channel source ranking. The tuple
+            Rank sources first, with four independent channels. The tuple
             supplies the maximum selected sources and whether a named source
-            can be compared with others. ``None`` preserves the existing
-            hybrid retrieval. Defaults to ``None``.
-
+            can be compared with others. Defaults to ``None``, which ranks
+            passages without selecting sources.
         source_limits: EvidenceLimits | None, optional
-            Source-first hard evidence limits. None preserves the original
-            source-first behavior for direct callers without evidence limits.
+            Hard limits for the evidence of a source-first search. Defaults
+            to ``None``, for no limits.
         source_report: dict[str, object] | None, optional
             Optional mutable output for selected and available source paths
             and evidence-budget diagnostics. Defaults to ``None``.
@@ -6986,18 +7004,20 @@ class RAGSession:
             Only these card kinds participate in source-first discovery.
             Empty permits every kind. Defaults to ``()``.
         include_bibliographies: bool | None, optional
-            Source-first bibliography lookup policy. None recognizes an
-            explicit bibliography query or scope; False excludes containers
-            from independent-document discovery. Defaults to None.
-        view: SourceView | None, optional
-            Frozen operation. Only its ranked physical members participate.
-        scope_mode: ScopeMode
-            Normalized project, preferred or restricted mode. A resolved
-            view supplies the authoritative scope and physical membership.
+            Source-first bibliography lookup policy. False excludes
+            bibliography files from the discovery of documents. Defaults to
+            ``None``, which recognizes an explicit bibliography query or
+            scope.
         _query_vectors: dict[str, list[float]] | None, optional
             Request-local cache of embeddings for repeated retrieval of
             the exact same formatted question. Never persisted or reused
             across turns. Defaults to ``None``.
+        view: SourceView | None, optional
+            Frozen operation. Only its ranked physical members participate.
+            Defaults to ``None``.
+        scope_mode: ScopeMode
+            Normalized project, preferred or restricted mode. A resolved
+            view supplies the authoritative scope and physical membership.
 
         Returns
         -------
@@ -7005,15 +7025,23 @@ class RAGSession:
             Evidence tuple numbered from one after rank fusion and context
             expansion.
 
+        Raises
+        ------
+        SourceViewConflict
+            If the sources or indexes are not those of the view.
+        ValueError
+            If the scope mode is unknown, or options for a source-first
+            search are invalid or given without it.
+
         Notes
         -----
         Semantic search receives the configured query format, while lexical
         and code searches use the raw question. Source-first evidence limits
-        apply after expansion; other strategies keep their prior expansion
-        behavior. Trace details use previews and evidence keeps full text.
+        apply after expansion. Trace details use previews and evidence keeps
+        full text.
 
-        The semantic loop already scores every eligible chunk. Retain that
-        ranking for source selection and related-passage scoring. Preferred
+        The semantic search scores every eligible chunk. Its ranking also
+        serves source selection and related-passage scoring. Preferred
         scopes rank eligible passages before prioritizing their operands;
         restricted scopes rank only authorized physical members. Query
         scores are local to this call and are never reused across different
@@ -7657,7 +7685,7 @@ class RAGSession:
 
         Notes
         -----
-        Reuse the answering pipeline's indexing and query embeddings.
+        The search uses the indexes and query embeddings of the session.
         This method makes no language-model calls and does not change the
         active conversation. Caller limits are independent of project-type
         answering intents; full ``ToolContext.rank`` remains available.
@@ -7898,7 +7926,7 @@ class RAGSession:
             Rejected turns never supplied to this tool's context.
         incomplete_thoughts: list[str] | None, optional
             Turn-owned diagnostic collector for thinking from rejected
-            model calls, including calls recovered by the existing retry.
+            model calls, including those that a second attempt replaced.
             Never supplied to a tool parser or model prompt. Defaults to
             ``None``.
         incomplete_answers: list[str] | None, optional
@@ -8420,7 +8448,7 @@ class RAGSession:
         ----------
         view: SourceView | None, optional
             Limit discovery to the operation's independent candidates.
-            None retains the existing unscoped tool-host contract.
+            Defaults to ``None``, for all sources.
 
         Returns
         -------
@@ -8458,6 +8486,7 @@ class RAGSession:
             The source's indexed path.
         view: SourceView | None, optional
             Restrict metadata to eligible independent document candidates.
+            Defaults to ``None``, for every source.
 
         Returns
         -------
@@ -8810,6 +8839,11 @@ class RAGSession:
             The document read and its selected chunks, or None when the
             index is empty.
 
+        Raises
+        ------
+        ValueError
+            If the view is grouped.
+
         Notes
         -----
         Every chunk is ranked (semantic, lexical, and code graph, fused),
@@ -9001,13 +9035,13 @@ class RAGSession:
         Parameters
         ----------
         question: str
-            User question supplied to query formatting or evidence retrieval.
+            Text to search with.
 
         Returns
         -------
         str
-            Unmodified question for plain format, or instruction-prefixed
-            software/literature query for qwen3.
+            The text itself for the plain format. For ``qwen3``, the text
+            behind the retrieval instruction of the project type.
 
         Notes
         -----
@@ -9052,8 +9086,8 @@ class RAGSession:
         turns: Sequence[ConversationTurn]
             Saved turns whose original one-based positions are preserved.
         config: ProjectType | None, optional
-            Effective project settings, reused when already loaded.
-            None resolves current project behavior.
+            Effective project settings, if they are loaded already. Defaults
+            to ``None``, which loads them.
 
         Returns
         -------
@@ -9533,8 +9567,8 @@ class RAGSession:
         Returns
         -------
         ChatSession
-            The existing answering session if it also routes, otherwise the
-            lazily loaded routing session.
+            The answering session if it also routes, otherwise the routing
+            session, loaded when it is first needed.
 
         """
 
@@ -9723,8 +9757,8 @@ class RAGSession:
         Returns
         -------
         Callable[[Chunk], float]
-            The existing cosine similarity, or minus infinity for a passage
-            absent from the ranking. No embedding or vector rescoring occurs.
+            The cosine similarity of the search, or minus infinity for a
+            passage that is not in the ranking.
 
         """
 
@@ -9750,21 +9784,21 @@ class RAGSession:
         return score
 
     def _index_metadata(self: RAGSession) -> dict[str, object]:
-        """Return settings that determine reusable index compatibility.
+        """Return the settings with which an index has to agree to be reused.
 
         Returns
         -------
         dict[str, object]
-            Settings that determine reusable index compatibility.
+            Embedding and chunking settings, and the formats of what the
+            index of this project contains.
 
         Notes
         -----
-        These fields identify configured embedding and chunking choices.
-        A code-graph format marker invalidates indexes after graph-semantic
-        changes only for profiles that can build code relationships. The
-        retrieval preparation step also records the loaded model identity
-        and source; library versions are not tracked. A selected-source
-        manifest is compared separately.
+        A format is recorded only if the project has files that it concerns,
+        so a new format rebuilds no other index. The retrieval preparation
+        step also records the loaded model identity and source; library
+        versions are not tracked. A selected-source manifest is compared
+        separately.
 
         """
 
@@ -9780,26 +9814,24 @@ class RAGSession:
             "max_tokens": profile.max_tokens,
             "overlap_tokens": profile.overlap_tokens,
         }
-        # Recorded only when off, so existing indexes stay valid by default.
+        # Recorded only when it is off, which is not the default.
         if self._behavior_config().code_graph is False:
             metadata["code_graph"] = False
         # HTML reads differently as code, so a project that reads it is
         # indexed again when this changes.
         if ".html" in profile.extensions:
             metadata["html_as_code"] = self._reads_as_code()
-        # JSON now splits large objects at top-level keys. Older indexes
-        # keep the previous whole-file chunks unless rebuilt once.
+        # How a large JSON object is divided at its top-level keys.
         if ".json" in profile.extensions:
             metadata["json_source_units"] = JSON_SOURCE_UNITS_FORMAT
-        # Indexes built from plain chunk text are rebuilt once.
+        # What stands in front of a passage when it is searched.
         metadata["retrieval_text"] = RETRIEVAL_TEXT_FORMAT
-        # JavaScript and R passages are searched with their file path, as
-        # Python and MATLAB ones are; projects reading them re-index once.
+        # The passages of these languages are searched with their file path.
         extensions = {suffix.lower() for suffix in profile.extensions}
         if {".js", ".r"} & extensions:
             metadata["code_path_languages"] = CODE_PATH_LANGUAGES
-        # The graph's resolver and cross-language edges have changed. Old
-        # graph data must not be reused with unchanged source manifests.
+        # A saved graph of another format is not reused, even if no source
+        # changed.
         if self._behavior_config().code_graph is not False and (
             _GRAPH_SOURCE_EXTENSIONS & extensions
             or ".html" in extensions and self._reads_as_code()
@@ -9808,7 +9840,7 @@ class RAGSession:
         metadata.update(_pdf_index_metadata(
             profile.extensions, getattr(profile, "ocr_mode", "off"),
         ))
-        # Recorded only for paper projects, so other indexes stay valid.
+        # Recorded only for projects that index papers.
         if self._uses_document_headers():
             metadata["document_headers"] = DOCUMENT_HEADER_FORMAT
         return metadata
@@ -9837,8 +9869,7 @@ class RAGSession:
         Returns
         -------
         bool
-            The project type's ``document_headers`` capability; false when the
-            profile names no type or an unregistered one.
+            The project type's ``document_headers`` capability.
 
         """
 
@@ -9918,7 +9949,7 @@ class RAGSession:
         chunks: Sequence[Chunk]
             Current source chunks, already indexed for ordinary retrieval.
         indexes: PersistentIndexes
-            Existing indexes, used to check the card vector dimension.
+            Indexes of these chunks, used to check the size of the vectors.
         embedding_session: EmbeddingSession
             Shared embedding model; no additional model is loaded for vectors.
         force_regenerate: bool, optional
@@ -9994,24 +10025,20 @@ class RAGSession:
         Parameters
         ----------
         retrieval_count: int | None, optional
-            Optional positive initial retrieval-result count; None uses the
-            project profile. Explicit context expansion may produce more
-            evidence. Defaults to ``None``.
+            Number of initial results of this answer. Defaults to ``None``,
+            for that of the project profile.
 
         Returns
         -------
         dict[str, object]
-            The complete settings snapshot recorded for one turn.
+            Project, index, model and generation settings by name.
 
         Notes
         -----
-        Returns configured project metadata and the active answering model
-        rather than the profile default, plus live generation settings. A
-        retrieval-count argument records an answer-specific
-        override; callers omitting it record the profile count. Thinking
-        remains the configured session value at the time of the turn;
-        ``ask`` separately records ``thinking_effective`` for direct
-        model answers after resolving the selected intent.
+        The model and its generation settings are those of the session, not
+        those of the profile. ``thinking`` is the setting of the session;
+        ``ask`` separately records ``thinking_effective`` for direct model
+        answers, once the intent is known.
 
         """
 
@@ -10118,10 +10145,18 @@ class RAGSession:
         pending_turn: ConversationTurn | None, optional
             New turn to save with the already committed conversation. It is
             appended to the in-memory list only after the checkpoint write
-            succeeds. ``None`` saves the existing state unchanged.
+            succeeds. Defaults to ``None``, which saves the turns that are
+            there.
         trace_turn_id: str | None, optional
-            Optional identifier associating trace events with one conversation
-            turn. Defaults to ``None``.
+            Turn for the trace events. Defaults to ``None``.
+
+        Raises
+        ------
+        ValueError
+            If the saved conversation is no regular file or its content is
+            invalid.
+        OSError
+            If the conversation cannot be written.
 
         Notes
         -----
@@ -10239,8 +10274,8 @@ class RAGSession:
         Returns
         -------
         ConversationFileLock | None
-            Trace logger's held file lock or the RAG session's direct-write
-            lock. ``None`` is possible in minimal test fixtures.
+            Trace logger's held file lock or, without a trace, the lock of
+            the session itself.
 
         Notes
         -----
@@ -10371,13 +10406,15 @@ def _conversation_trace(
     Returns
     -------
     tuple[TraceSink, bool]
-        Trace sink and whether the caller owns its lifetime.
+        Trace sink, and whether the session has to close it.
 
     Raises
     ------
     ValueError
-        If an enabled configuration or existing sink targets a different path,
-        or if ``trace`` is not supported by the trace factory.
+        If an enabled configuration or sink has another path, or if ``trace``
+        is not supported by the trace factory.
+    RuntimeError
+        If a given logger does not hold the lock of the conversation file.
 
     Notes
     -----
@@ -10419,7 +10456,7 @@ def _check_conversation_trace(
     Parameters
     ----------
     trace: TraceSink
-        Existing trace sink to validate. Disabled sinks need no output path.
+        Trace sink to validate. A disabled one needs no output path.
     conversation_path: pathlib.Path
         Authoritative conversation JSON path used for resumable state.
 
@@ -10427,6 +10464,8 @@ def _check_conversation_trace(
     ------
     ValueError
         If an enabled sink has no output path or resolves to another file.
+    RuntimeError
+        If an enabled logger does not hold the lock of this file.
 
     """
 
@@ -10580,9 +10619,9 @@ def _add_related_evidence(
     turns: list[ConversationTurn]
         Earlier turns the router marked as related, oldest first.
     exact_identity: bool, optional
-        Preserve distinct physical cells and exact text for grouped evidence.
-        False retains coordinate-only deduplication for file-wide text.
-        Both modes preserve distinct PDF pages and notebook cells.
+        Whether passages with the same coordinates and different text are
+        different ones, as grouped evidence needs. PDF pages and notebook
+        cells are distinguished in both cases. Defaults to ``False``.
 
     Returns
     -------
@@ -10590,7 +10629,8 @@ def _add_related_evidence(
         Fresh evidence followed by up to ``_MAX_RELATED_EVIDENCE`` related
         items, renumbered after it. Items a related answer cited come
         first, newest turn first; an answer without citations contributes
-        its first three items. Chunks already present are skipped.
+        its first ``_UNCITED_RELATED_EVIDENCE`` items. Chunks already
+        present are skipped.
 
     """
 
@@ -10744,7 +10784,7 @@ def _answer_prompt(
     Parameters
     ----------
     question: str
-        User question supplied to query formatting or evidence retrieval.
+        Question to answer.
     evidence: tuple[Evidence, ...]
         Ordered retrieved chunks with citation numbers and source provenance.
     guidance: object, optional
@@ -10752,26 +10792,28 @@ def _answer_prompt(
         Defaults to ``None``.
     memory_hits: tuple[MemoryHit, ...], optional
         Independently retrieved previous messages with non-evidentiary
-        provenance. An empty tuple preserves the old prompt byte for byte
-        for ordinary requests.
+        provenance. Defaults to ``()``.
     memory_recall_checked: bool, optional
-        Whether the project memory was checked for an explicit historical
-        topic; include cautious interpretation even when no match is found.
+        Whether the project memory was searched because the question asks
+        about an earlier discussion. The prompt then says how to read the
+        result, also if nothing was found. Defaults to ``False``.
     groups: Sequence[SourceGroupCoverage], optional
         Selected logical groups with actual physical evidence representation.
-        Defaults to empty, preserving the ungrouped prompt.
+        Defaults to ``()``.
     allow_implicit_documents: bool, optional
         Assume documents for otherwise unresolved plural pronouns.
         Defaults to ``True``; disabled for source-code-oriented intents.
     conditional_guidance: frozenset[str], optional
-        Configured condition names (including disabled ones). Replace
-        legacy citation placement and bounded-coverage wording only for
-        the named configurable behaviors, retaining the technical rules.
+        Names of the conditions for which the project has a wording of its
+        own, also a disabled one. For these, the packaged sentences about
+        the place of citations and about what a search does not cover are
+        left out; the technical rules always stay. Defaults to an empty set.
     final_guidance: tuple[str, ...], optional
         Resolved project-owned guidance to place near the final request.
+        Defaults to ``()``.
     compact_context: str, optional
-        Optional bounded prior-chat data, distinct from source evidence
-        and memory. Empty preserves the existing prompt exactly.
+        Shortened earlier turns of the chat, apart from source evidence and
+        memory. Defaults to an empty string, for none.
 
     Returns
     -------
@@ -10781,8 +10823,8 @@ def _answer_prompt(
 
     Notes
     -----
-    The prompt names the valid evidence numbers, because a passage's own
-    reference markers ("... memory capacity [23]") were copied as
+    The prompt names the valid evidence numbers, because models otherwise
+    copy a passage's own reference markers ("... memory capacity [23]") as
     citations. A question about several documents ("the five articles",
     "all the papers") also asks for each source of the evidence in turn
     (``_per_source_instruction``), and a question that asks for pages asks
@@ -11172,7 +11214,7 @@ def _write_json(path: Path, data: dict[str, object]) -> None:
     path: pathlib.Path
         Destination JSON path.
     data: dict[str, object]
-        Dictionary decoded from or prepared for persisted conversation JSON.
+        Content of a conversation, or the state or settings of an index.
 
     Notes
     -----
@@ -11232,7 +11274,7 @@ def _ranked_trace_data(
     *,
     include_text: bool = False,
 ) -> dict[str, object]:
-    """Return ranked chunks, adding exact text when tracing is enabled.
+    """Describe ranked chunks for the trace.
 
     Parameters
     ----------
@@ -11246,7 +11288,7 @@ def _ranked_trace_data(
     Returns
     -------
     dict[str, object]
-        Ranked chunks, adding exact text when tracing is enabled.
+        ``count``, and ``results`` with the rank, score and chunk of each.
 
     Notes
     -----
