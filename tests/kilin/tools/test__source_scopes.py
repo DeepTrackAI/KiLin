@@ -1,7 +1,8 @@
-"""Check scoped remaining tools against mixed physical source roles.
+"""Test which files tools read when files have roles and links.
 
-Exercise accepted views, historical evidence and export validation without
-loading a model. The fixture uses the real source-view resolver.
+Check papers, their supplements and bibliographies in searches, saved
+passages of changed files, and the check before an export, with the real
+source-view resolver and without a model.
 
 """
 
@@ -27,7 +28,7 @@ from kilin.trace_logging import NullTraceLogger
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
-class TestRemainingSourceConsumers(unittest.TestCase):
+class TestSourceScopes(unittest.TestCase):
     def setUp(self) -> None:
         self.parent = Path("study.md")
         self.child = Path("appendix.md")
