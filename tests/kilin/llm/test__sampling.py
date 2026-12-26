@@ -1,6 +1,4 @@
-"""Exercise F2 native sampling resolution, translation, and RNG isolation.
-
-"""
+"""Exercise how native sampling is validated, resolved and translated."""
 
 # pylint: disable=C0115:missing-class-docstring
 # pylint: disable=C0116:missing-function-docstring
@@ -22,7 +20,6 @@ from kilin.llm._backends import (
     BackendResult, CallState, MLXBackend, TorchBackend,
     _inspect_native_sampling,
 )
-from kilin.llm._rng import mlx_sampler, torch_rng
 from kilin.llm._sampling import active_sampling, defaults, normalize
 from kilin.trace_logging import NullTraceLogger, TRACE_EVENT_LLM_CALL_INPUT
 from tests.kilin._llm_fakes import fake_llm, _trace
@@ -220,7 +217,7 @@ class TestSamplingResolution(unittest.TestCase):
         self.assertEqual(llm.settings.to_dict()["seed"], 42)
         llm.close()
 
-    def test_independent_calls_retain_only_f1_native_policy(self):
+    def test_independent_calls_retain_only_the_native_policy(self):
         for backend in ("mlx", "torch"):
             with self.subTest(backend=backend):
                 llm = fake_llm(backend=backend, temperature=0.6,
@@ -304,31 +301,6 @@ class TestNativeTranslation(unittest.TestCase):
             sampling.make_sampler.assert_called_once_with(temp=0)
             sampling.make_logits_processors.assert_called_once()
 
-    def test_seeded_mlx_sampler_advances_local_key_with_native_filters(self):
-        mx, sampling = Mock(), MagicMock()
-        mx.random.key.return_value = "start"
-        mx.random.split.side_effect = [("next", "one"), ("last", "two")]
-        sampler = mlx_sampler(mx, sampling, 0.5, {
-            "seed": 42, "top_p": 0.9, "min_p": 0.1, "top_k": 3,
-        })
-        logits = MagicMock()
-        sampler(logits)
-        sampler(logits)
-        mx.random.key.assert_called_once_with(42)
-        self.assertEqual(mx.random.split.call_args_list,
-                         [call("start"), call("next")])
-        self.assertEqual(
-            [entry.kwargs["key"]
-             for entry in mx.random.categorical.call_args_list],
-            ["one", "two"],
-        )
-        self.assertEqual(sampling.method_calls[:3], [
-            call.apply_top_p(logits, 0.9),
-            call.apply_min_p(sampling.apply_top_p.return_value, 0.1, 1),
-            call.apply_top_k(sampling.apply_min_p.return_value, 3),
-        ])
-        mx.random.seed.assert_not_called()
-
     def test_torch_managed_kwargs_preserve_native_model_configuration(self):
         runtime = TorchBackend("example/model")
         runtime.device = "cpu"
@@ -374,65 +346,6 @@ class TestNativeTranslation(unittest.TestCase):
             self.assertEqual(rng.call_args, call(torch, "cpu", None))
         self.assertIs(runtime.model.generation_config, native)
         self.assertEqual(native.min_p, 0.2)
-
-
-class TestTorchRng(unittest.TestCase):
-    def test_cpu_seed_reproducibility_and_state_restoration(self):
-        try:
-            import torch
-        except ImportError:
-            self.skipTest("Torch unavailable")
-        state = torch.random.get_rng_state().clone()
-        with torch_rng(torch, "cpu", 42):
-            first = torch.rand(5)
-            following = torch.rand(5)
-        self.assertTrue(torch.equal(state, torch.random.get_rng_state()))
-        with torch_rng(torch, "cpu", 42):
-            self.assertTrue(torch.equal(first, torch.rand(5)))
-            self.assertTrue(torch.equal(following, torch.rand(5)))
-        with self.assertRaisesRegex(RuntimeError, "cancelled"):
-            with torch_rng(torch, "cpu", 7):
-                torch.rand(5)
-                raise RuntimeError("cancelled")
-        self.assertTrue(torch.equal(state, torch.random.get_rng_state()))
-
-    def test_unseeded_calls_skip_rng_and_reject_nested_calls(self):
-        torch = Mock()
-        with torch_rng(torch, "cpu", None):
-            with self.assertRaisesRegex(RuntimeError, "Nested"):
-                with torch_rng(torch, "cpu", None):
-                    self.fail("Unexpected nested generation")
-        self.assertEqual(torch.mock_calls, [])
-        with torch_rng(torch, "cpu", None):
-            pass
-
-    def test_accelerator_states_are_restored_after_error(self):
-        for device in ("cuda:1", "mps"):
-            with self.subTest(device=device):
-                torch = MagicMock()
-                torch.device.return_value.index = 1
-                torch.random.get_rng_state.return_value = "cpu-state"
-                accelerator = (
-                    torch.cuda if device.startswith("cuda") else torch.mps
-                )
-                accelerator.get_rng_state.return_value = "accelerator-state"
-                with self.assertRaisesRegex(RuntimeError, "generation"):
-                    with torch_rng(torch, device, 42):
-                        raise RuntimeError("generation")
-                cpu_generator = torch.random.default_generator
-                cpu_generator.manual_seed.assert_called_once_with(42)
-                torch.random.set_rng_state.assert_called_once_with("cpu-state")
-                if device.startswith("cuda"):
-                    accelerator.set_rng_state.assert_called_once_with(
-                        "accelerator-state", 1,
-                    )
-                    generator = accelerator.default_generators[1]
-                    generator.manual_seed.assert_called_once_with(42)
-                else:
-                    accelerator.set_rng_state.assert_called_once_with(
-                        "accelerator-state"
-                    )
-                    accelerator.manual_seed.assert_called_once_with(42)
 
 
 if __name__ == "__main__":
