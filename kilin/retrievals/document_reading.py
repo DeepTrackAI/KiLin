@@ -159,7 +159,7 @@ _DOCUMENT_SUFFIXES: Final[frozenset[str]] = frozenset(
 # boundary too, so that no shorter number is found. Behind a dot, a word
 # character makes a qualified name, not a new sentence.
 _AUTHOR: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w./-])[a-z]{3,}\d*(?![\w/-]|\.+[\w/-])"
+    r"(?<![\w./-])[^\W\d_]{2,}\d*(?![\w/-]|\.+[\w/-])"
 )
 
 
@@ -538,8 +538,34 @@ def _names_stem(text: str, path: Path) -> bool:
         markers = _WORDS.NOTEBOOK_MARKERS
     else:
         markers = _WORDS.CODE_MARKERS
-    name = rf"(?<![\w./-]){re.escape(stem)}(?![\w/-])"
-    return bool(re.search(rf"{name}\s+{markers}", text))
+    return _marked_by_noun(
+        text, rf"(?<![\w./-]){re.escape(stem)}(?![\w/-])", markers)
+
+
+def _marked_by_noun(text: str, name: str, nouns: str) -> bool:
+    """Whether the noun behind a word makes it the name of a file.
+
+    Parameters
+    ----------
+    text: str
+        Case-folded question.
+    name: str
+        Regular expression of the word.
+    nouns: str
+        Regular expression of the nouns.
+
+    Returns
+    -------
+    bool
+        True for "the review article", but not for "a review article", which
+        can be one that is still to be written.
+
+    """
+
+    return any(
+        not _WORDS.INDEFINITE.search(text[:match.start()])
+        for match in re.finditer(rf"{name}\s+{nouns}", text)
+    )
 
 
 def _names_author(
@@ -575,9 +601,11 @@ def _names_author(
         "article", or "study" ("smith paper", "smith's review",
         "lee et al. review"). If the file name has a number, as for a year,
         also when the word is one of the authors, or is written as a name
-        ("What does Smith say?"). Document nouns are never authors: "What
-        does the paper report?" does not name ``paper_a.pdf``. Neither are
-        determiners and other small words, such as "our" in "our paper".
+        ("What does Smith say?"). In small letters, an author counts only if
+        the question has no capital letter at all. Document nouns are never
+        authors: "What does the paper report?" does not name
+        ``paper_a.pdf``. Neither are determiners and other small words, such
+        as "our" in "our paper".
 
     """
 
@@ -587,31 +615,30 @@ def _names_author(
         return False
     if any(character.isdigit() for character in word):
         return True
+    question = unicodedata.normalize("NFC", question)
+    name = rf"(?<![\w./-]){re.escape(word)}(?![\w/-]|\.+[\w/-])"
+    # Inspect the original tokens instead of constructing a particular
+    # spelling of the author name (for example, McDonald or SMITH).
+    typed = [
+        (match[0][0].isupper(), match["of"]) for match in re.finditer(
+            rf"{name}(?P<of>{_WORDS.POSSESSIVE}(?!\w|\.\w))?", question,
+            re.IGNORECASE)
+    ]
     written = any(
         match["name"].casefold() == word and match["name"][0].isupper()
         for match in _WORDS.NAME.finditer(question)
     )
     if word in _WORDS.NO_NAMES and not written:
         return False
-    name = rf"(?<![\w./-]){re.escape(word)}(?![\w/-]|\.+[\w/-])"
-    # Inspect the original token instead of constructing a particular
-    # spelling of the author name (for example, McDonald or SMITH).
-    if any(
-        match.group(0)[0].isupper()
-        for match in re.finditer(
-            rf"{name}{_WORDS.POSSESSIVE}(?!\w|\.\w)", question,
-            re.IGNORECASE
-        )
-    ):
-        return True
-    if re.search(
-        rf"{name}(?:{_WORDS.POSSESSIVE}|{_WORDS.AND_OTHERS})?\s+"
+    if any(upper and of for upper, of in typed) or _marked_by_noun(
+        text, rf"{name}(?:{_WORDS.POSSESSIVE}|{_WORDS.AND_OTHERS})?",
         rf"{_WORDS.DOCUMENT_NOUNS}(?!\w|\.\w)",
-        text,
     ):
         return True
     return any(character.isdigit() for character in path.stem) and (
-        written or word in _author_names(authors))
+        written or word in _author_names(authors)
+        and (question.islower() or any(upper for upper, _ in typed))
+    )
 
 
 def _starts_stem(stem: str, word: str) -> bool:
@@ -635,7 +662,7 @@ def _starts_stem(stem: str, word: str) -> bool:
 
     """
 
-    stem = stem.casefold()
+    stem = unicodedata.normalize("NFC", stem.casefold())
     rest = stem[len(word):]
     return stem.startswith(word) and (
         word[-1].isdigit() or not rest or rest[0].isdigit()

@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError
 import math
 from pathlib import Path
+import unicodedata
 import unittest
 
 from kilin.defaults import load_defaults_section
@@ -156,20 +157,45 @@ class TestDocumentPathMatching(unittest.TestCase):
                     [Path(name) for name in names])
 
     def test_words_that_name_nobody(self) -> None:
+        """No determiner is an author, and "a review" is no known file."""
         paths = [Path(name) for name in (
-            "the_role_of_noise.pdf", "our_model.pdf", "one_shot2020.pdf",
-            "noise2021.pdf",
+            "the_role_of_noise.pdf", "our_model.pdf", "in_vivo.pdf",
+            "one_shot2020.pdf", "review.docx", "noise2021.pdf",
         )]
         for question, names in (
             ("Summarize the paper.", ()),
             ("Improve our paper.", ()),
+            ("What is shown in paper 3?", ()),
             ("Is there one paper about lasers?", ()),
+            ("Write a review article about lasers.", ()),
+            ("Write a short review article about lasers.", ()),
+            ("Is there a noise paper?", ()),
+            ("Summarize the review article.", ("review.docx",)),
+            ("Compare a draft with the review article.", ("review.docx",)),
+            ("Write a summary of review article.", ("review.docx",)),
             ("Summarize the noise paper.", ("noise2021.pdf",)),
         ):
             with self.subTest(question=question):
                 self.assertEqual(
                     dr.named_paths(question, paths, authors=True),
                     [Path(name) for name in names])
+
+    def test_short_names_and_names_with_accents(self) -> None:
+        paths = [Path(name) for name in (
+            "li2019.pdf", "he2016.pdf", "m\u00fcller_2020.pdf",
+            unicodedata.normalize("NFD", "bj\u00f6rk21.pdf"))]
+        for question, position in (
+            ("Summarize the Li paper.", 0), ("What does Li say?", 0),
+            ("What does He say about residual networks?", 1),
+            ("Summarize the He et al. paper.", 1),
+            ("What does he say about residual networks?", None),
+            ("Summarize the M\u00fcller paper.", 2),
+            ("Does M\u00fcller agree?", 2), ("Does Bj\u00f6rk agree?", 3),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [] if position is None else [paths[position]])
 
     def test_authors_written_as_names(self) -> None:
         paths = [Path(name) for name in (

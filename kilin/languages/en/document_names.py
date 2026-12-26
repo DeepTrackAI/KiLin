@@ -27,9 +27,9 @@ from typing import Final
 __all__ = [
     "AFTER_NAME", "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
     "DOCUMENT_MARKERS", "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS",
-    "IGNORED", "JOINING", "LINKED_CONTENT_WORDS", "LINKED_FILE_WORDS",
-    "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS", "NO_NAMES", "OLDEST",
-    "POSSESSIVE", "TEST_WORDS", "YEAR_AFTER",
+    "IGNORED", "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
+    "LINKED_FILE_WORDS", "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS",
+    "NO_NAMES", "OLDEST", "POSSESSIVE", "TEST_WORDS", "YEAR_AFTER",
 ]
 
 # Nouns that end a description of one document.
@@ -94,6 +94,13 @@ NO_NAMES: Final[frozenset[str]] = frozenset(
     "his if in into is it its me my no of on one or other our same she so "
     "some than that the their these they this those to two up us was we were "
     "what which with you your".split()
+)
+# In front of a document that need not exist: "write a short review article",
+# but not "a summary of review.docx".
+INDEFINITE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:an?|another|any|some)\s+"
+    r"(?:(?!(?:about|as|at|between|by|for|from|in|into|of|on|the|to|with)\b)"
+    r"[\w-]+\s+){0,2}$"
 )
 
 # Nouns that mark the word before them as an author ("smith paper").

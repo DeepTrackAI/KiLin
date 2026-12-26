@@ -774,13 +774,17 @@ _Q200_9 = ("Revisit our first comparison using study_c.txt too. Identify the "
 class TestAuthors(_SystemTestCase):
     """A word names a document by its author only if it is used as a name."""
 
-    def test_author_of_the_metadata_needs_no_capital_letter(self):
-        known = _paths("smith2020.pdf", "memory_2019.pdf", "park_notes.md")
+    def test_author_of_the_metadata_can_be_written_in_small_letters(self):
+        """Only if the question has no capital letter at all."""
+        known = _paths("smith2020.pdf", "memory_2019.pdf", "park_notes.md",
+                       "young18.pdf")
         cards = {path: {"authors": authors} for path, authors in zip(
-            known, ("J. Smith1, A. Kumar2", "S. Rossi", "S. Park"))}
+            known, ("J. Smith1, A. Kumar2", "S. Rossi", "S. Park", "T. Young"),
+            strict=True)}
         for question, name in (
             ("what does smith say about dyes?", "smith2020.pdf"),
             ("Smith uses a dye. Which one?", "smith2020.pdf"),
+            ("Are the young mice faster?", None),
             ("How does memory decay?", None),
             # Without a number, the file name can be about anything.
             ("Which mice were kept in the park?", None),

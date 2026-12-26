@@ -444,11 +444,15 @@ are named in this way, never code files or notebooks. The word counts if it
 includes digits ("lee25"), starts with a capital letter in a possessive
 ("Smith's", "SMITH's", "McDonald's"), or precedes a document noun ("smith
 paper", "smith's review"). If the file name has a number, as for a year, the
-word also counts if it is one of the authors on the source card, or has a
-capital letter inside a sentence ("What does Smith say?") without being a label
-("Figure 3") or an abbreviation ("DNA"). Some words are never authors: nouns
-for documents ("What does the paper report?", `paper_a.pdf`) and words that
-point to one ("the paper", "our paper", `our_model.pdf`).
+word also counts if it has a capital letter inside a sentence ("What does Smith
+say?") without being a label ("Figure 3") or an abbreviation ("DNA"), or if it
+is one of the authors on the source card. In small letters, such an author
+counts only in a question without any capital letter: "Are the young mice
+faster?" does not name `young2018.pdf`.
+Some words are never authors: nouns for documents ("What does the paper
+report?", `paper_a.pdf`) and words that point to one ("the paper", "our paper",
+`our_model.pdf`). Behind "a" or "an", a noun marks no file: "Write a review
+article." does not name `review.docx`, but "the review article" does.
 Author candidates must be complete tokens, not parts of numeric,
 underscore-separated, hyphenated, dotted or path-qualified identifiers
 ("model" in `download_model`, `model2024_loader`,
