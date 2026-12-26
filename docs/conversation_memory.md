@@ -535,21 +535,18 @@ redacted. See [Security](security.md) for the local trust boundary.
 
 ## Tests and verification
 
-Focused deterministic tests live in
-`tests/kilin/test__conversation_memory_integrated.py`,
-`tests/kilin/test_rag__historical_recall.py`,
-`tests/kilin/conversation_memory/test_inspection.py`,
-`tests/kilin/test__conversation_memory_index.py`,
-`tests/kilin/test__conversation_memory_retrieval.py`, and
-`tests/kilin/test_rag__conversation_memory.py`, alongside
-`tests/kilin/conversation_memory/test_feedback.py`, checkpoint tests, and
-`tests/kilin/test_rag__disliked_history.py`. GUI protocol coverage lives
-in `tests/kilin/gui/test_engine__conversation_memory.py`,
+The tests of the package are in `tests/kilin/conversation_memory/`, with a
+file for each module. How an answer uses the memory is tested in
+`tests/kilin/test_rag__conversation_memory.py`,
+`tests/kilin/test_rag__historical_recall.py` and
+`tests/kilin/test_rag__disliked_history.py`, and the app in
+`tests/kilin/gui/test_engine__conversation_memory.py`,
 `tests/kilin/gui/test_engine__memory_management.py`,
 `tests/kilin/gui/test__memory_management_frontend.py` and
-`tests/kilin/gui/test__conversation_memory_frontend.py`. They exercise branch
-identity, duplicate content, explicit/hard-never policies, edits to feedback,
-index corruption, archiving, model changes, search budgets, historical
-lookups, exclusion lifecycle, and the four source/memory prompt
-configurations. Native model/backend and Qt tests
-remain necessary for end-to-end production verification.
+`tests/kilin/gui/test__conversation_memory_frontend.py`.
+
+They need no model. They exercise branch identity, duplicate content,
+explicit/hard-never policies, edits to feedback, index corruption, archiving,
+model changes, search budgets, historical lookups, exclusion lifecycle, and
+the four source/memory prompt configurations. Native model/backend and Qt
+tests remain necessary for end-to-end production verification.

@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from kilin import rag
 from kilin.conversation_format import conversation_state
@@ -341,3 +342,119 @@ class TestConversationMemoryIndex(unittest.TestCase):
         )
         result = self._sync()
         self.assertEqual([entry.role for entry in result.records], ["user"])
+
+
+class TestMemoryLifecycle(unittest.TestCase):
+    def setUp(self):
+        holder = TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name).resolve()
+        (self.root / "indexes").mkdir()
+        self.store = ConversationStore(self.root)
+        self.first = self.store.create()
+        self.turn = _turn(
+            "Could optical tweezers measure folding?",
+            "It may be worth testing.",
+            parameters={"intent": "writing"},
+        )
+        self._write(self.first, [self.turn])
+        self.embedding = FakeEmbedding()
+        self.config = project_type("writing")
+
+    def _write(self, info, turns):
+        path = self.store.state_path(info)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(saved)["system_prompt"] = "Use project sources."
+        conversation_state(saved)["turns"] = [
+            rag._turn_to_data(item) for item in turns
+        ]
+        path.write_text(json.dumps(saved), encoding="utf-8")
+
+    def _sync(self):
+        return synchronize_memory(
+            self.root, self.config, self.embedding,
+            model_identity="model-A",
+        )
+
+    def test_exclusion_survives_save_like_and_index_rebuild(self):
+        uuid = self.turn.conversation_turn_uuid
+        feedback = FeedbackStore(self.root)
+        current = feedback.update(
+            self.first.conversation_id, uuid, "assistant",
+            saved=True, reaction="liked",
+        )
+        self.assertEqual(len(self._sync().records), 2)
+        after = feedback.update(
+            self.first.conversation_id, uuid, "assistant",
+            saved=None, reaction=None, excluded=True,
+            expected_revision=current.revision,
+        )
+        self.assertTrue(after.get(uuid, "assistant").excluded)
+        self.assertTrue(after.get(uuid, "assistant").saved)
+        indexed = self._sync()
+        self.assertEqual([r.role for r in indexed.records], ["user"])
+        feedback.update(
+            self.first.conversation_id, uuid, "assistant",
+            saved=True, reaction="liked",
+        )
+        self.assertEqual([r.role for r in self._sync().records], ["user"])
+        restored = feedback.update(
+            self.first.conversation_id, uuid, "assistant",
+            saved=None, reaction=None, excluded=False,
+        )
+        self.assertFalse(restored.get(uuid, "assistant").excluded)
+        self.assertEqual(len(self._sync().records), 2)
+
+    def test_branch_exclusion_is_shared_by_turn_identity(self):
+        branch = self.store.create(
+            branch_from=self.first.conversation_id, turn_count=1
+        )
+        feedback = FeedbackStore(self.root)
+        feedback.update(
+            branch.conversation_id, self.turn.conversation_turn_uuid,
+            "user", saved=None, reaction=None, excluded=True,
+        )
+        self.assertEqual(self._sync().records, ())
+        self.store.archive(branch.conversation_id)
+        self.assertEqual(self._sync().records, ())
+
+    def test_diagnostic_only_changes_are_read_once_per_process(self):
+        self._sync()
+        path = self.store.state_path(self.first)
+        data = json.loads(path.read_text())
+        data["diagnostics"] = {"not_a_turn": "progress"}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        import kilin.conversation_memory.index as index_module
+        with patch.object(
+            index_module, "_read_records",
+            wraps=index_module._read_records,
+        ) as reading:
+            first = self._sync()
+            second = self._sync()
+        self.assertFalse(first.changed)
+        self.assertFalse(second.changed)
+        self.assertEqual(reading.call_count, 1)
+        self.assertEqual(self.embedding.embedded.count(
+            "Could optical tweezers measure folding?"
+        ), 1)
+
+    def test_checkpoint_edit_invalidates_diagnostic_stat_cache(self):
+        self._sync()
+        path = self.store.state_path(self.first)
+        data = json.loads(path.read_text())
+        data["diagnostics"] = {"progress": 1}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self._sync()
+        data = json.loads(path.read_text())
+        conversation_state(data)["turns"][0]["question"] = (
+            "Could optical tweezers measure protein kinetics?"
+        )
+        path.write_text(json.dumps(data), encoding="utf-8")
+        index = self._sync()
+        self.assertTrue(index.changed)
+        self.assertIn("protein kinetics", index.records[0].text)
+        self.assertTrue(memory_index_path(self.root).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
