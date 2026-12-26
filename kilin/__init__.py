@@ -291,7 +291,6 @@ from .repository import (
 )
 from .retrievals.requests import SourceGroupCoverage, group_coverage
 from .retrievals import (
-    DOCUMENT_REASON_CHOICES,
     DOCUMENT_REASON_NAMED_FILE,
     DOCUMENT_REASON_NAMED_FUNCTION,
     DOCUMENT_REASON_SEARCH,
@@ -530,7 +529,6 @@ __all__ = [
     "read_source_card_generation_settings",
     "DocumentSelection",
     "DocumentReason",
-    "DOCUMENT_REASON_CHOICES",
     "DOCUMENT_REASON_NAMED_FILE",
     "DOCUMENT_REASON_NAMED_FUNCTION",
     "DOCUMENT_REASON_SEARCH",

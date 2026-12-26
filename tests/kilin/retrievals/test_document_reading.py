@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError
 import math
 from pathlib import Path
+from typing import get_args
 import unicodedata
 import unittest
 
@@ -745,14 +746,16 @@ class TestReadDocument(unittest.TestCase):
         self.assertTrue(all(value.path == selected.path
                             for value in selected.chunks))
 
-    def test_document_reason_choices_are_canonical(self) -> None:
+    def test_document_reasons_are_canonical(self) -> None:
         """Keep the public selection reasons stable across the package.
 
         """
-        self.assertEqual(
-            dr.DOCUMENT_REASON_CHOICES,
-            ("named_function", "named_file", "search"),
+        reasons = (
+            dr.DOCUMENT_REASON_NAMED_FUNCTION, dr.DOCUMENT_REASON_NAMED_FILE,
+            dr.DOCUMENT_REASON_SEARCH,
         )
+        self.assertEqual(reasons, ("named_function", "named_file", "search"))
+        self.assertEqual(reasons, get_args(dr.DocumentReason))
 
 
 class TestDocumentProvenance(unittest.TestCase):
