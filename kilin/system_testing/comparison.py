@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+from itertools import zip_longest
 import json
 import math
 from pathlib import Path
@@ -37,8 +38,8 @@ from kilin.conversation_memory.remembered import RememberedStore
 
 from ._comparison_alignment import align, interaction_records
 from ._comparison_diagnostics import (
-    context_comparison, independent_questions, structured_prompt,
-    tool_comparison,
+    context_comparison, independent_questions, reference_names,
+    structured_prompt, tool_comparison,
 )
 from ._comparison_metrics import (
     EmbeddingEvaluator, evidence_metrics, file_changes, inventory,
@@ -408,12 +409,9 @@ def _call_comparison(original: TimelineOperation,
         artifacts exist, and text hashes instead of duplicated prompts.
 
     """
-    conversations, turns = maps
-    namespaces = (({k: k for k in turns}, {k: k for k in conversations}),
-                  ({v: k for k, v in turns.items()},
-                   {v: k for k, v in conversations.items()}))
     groups = []
-    for op, namespace in zip((original, replayed), namespaces, strict=True):
+    for op, namespace in zip((original, replayed), reference_names(*maps),
+                             strict=True):
         values = {}
         inputs = {e.sequence: e for e in op.matching("llm.call.input")}
         for row in _call_rows(op):
@@ -424,10 +422,8 @@ def _call_comparison(original: TimelineOperation,
     first, second = groups
     rows = []
     for stage in sorted(first.keys() | second.keys()):
-        a, b = first.get(stage, []), second.get(stage, [])
-        for i in range(max(len(a), len(b))):
-            old = a[i] if i < len(a) else None
-            new = b[i] if i < len(b) else None
+        pairs = zip_longest(first.get(stage, []), second.get(stage, []))
+        for occurrence, (old, new) in enumerate(pairs, 1):
             metrics = {}
             structures = [row.pop("structured_prompt", None) if row else None
                           for row in (old, new)]
@@ -453,7 +449,7 @@ def _call_comparison(original: TimelineOperation,
                         row[key + "_sha256"] = (sha256(text.encode("utf-8")
                                                        ).hexdigest()
                                                  if text is not None else None)
-            rows.append({"stage": stage, "occurrence": i + 1,
+            rows.append({"stage": stage, "occurrence": occurrence,
                          "original": old, "replayed": new,
                          "text": metrics,
                          "inference": inference_comparison(old, new, metrics)})
@@ -647,7 +643,7 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
                         "replayed": operation_duration(replayed)},
            "settings_differences": [asdict(d) for d in
                                     _configuration_differences(
-                                        (original,), (replayed,))],
+                                        original, replayed)],
            "plugin_provenance": compare_plugins(original, replayed),
            "source_organization": compare_semantics(original, replayed),
            "source_manifests": {"original": _source_manifest(original),

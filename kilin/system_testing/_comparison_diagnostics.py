@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections import Counter
 from copy import deepcopy
+from itertools import zip_longest
 import json
 import re
 
@@ -190,6 +191,30 @@ def _context_payload(event: TraceEvent, op: TimelineOperation,
             "enabled": data.get("enabled")}
 
 
+def reference_names(conversations: dict[str, str],
+                    turns: dict[str, str]) -> tuple:
+    """Name the turns and chats of both sides as the original does.
+
+    Parameters
+    ----------
+    conversations: dict[str, str]
+        Original-to-replay conversation map.
+    turns: dict[str, str]
+        Original-to-replay turn map.
+
+    Returns
+    -------
+    tuple[tuple[dict, dict], tuple[dict, dict]]
+        For the original and for the replay, the map of its turns and that of
+        its conversations to the names in the original.
+
+    """
+    return (({name: name for name in turns},
+             {name: name for name in conversations}),
+            ({new: old for old, new in turns.items()},
+             {new: old for old, new in conversations.items()}))
+
+
 def context_comparison(original: TimelineOperation,
                        replayed: TimelineOperation, catalogs: tuple,
                        maps: tuple) -> list[dict]:
@@ -214,23 +239,20 @@ def context_comparison(original: TimelineOperation,
         selections are distinct from unavailable observations.
 
     """
-    conversations, turns = maps
-    namespaces = (({k: k for k in turns}, {k: k for k in conversations}),
-                  ({v: k for k, v in turns.items()},
-                   {v: k for k, v in conversations.items()}))
+    namespaces = reference_names(*maps)
     rows = []
     for kind in _CONTEXT:
-        events = (original.matching(kind), replayed.matching(kind))
-        for i in range(max(map(len, events))):
-            row = {"event_type": kind, "occurrence": i + 1, "issues": []}
-            for side, group, op, catalog, namespace in zip(
+        pairs = zip_longest(original.matching(kind), replayed.matching(kind))
+        for occurrence, events in enumerate(pairs, 1):
+            row = {"event_type": kind, "occurrence": occurrence, "issues": []}
+            for side, event, op, catalog, namespace in zip(
                     ("original", "replayed"), events, (original, replayed),
                     catalogs, namespaces, strict=True):
                 row[side] = None
-                if i < len(group):
+                if event is not None:
                     try:
                         row[side] = _context_payload(
-                            group[i], op, catalog, *namespace)
+                            event, op, catalog, *namespace)
                     except (KeyError, TypeError, ValueError,
                             AttributeError) as error:
                         row["issues"].append(f"{side}: {error}")

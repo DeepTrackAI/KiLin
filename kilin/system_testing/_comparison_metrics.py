@@ -25,6 +25,7 @@ from collections import Counter
 from collections.abc import Collection
 from datetime import datetime
 from hashlib import sha256
+from itertools import zip_longest
 import math
 import json
 import os
@@ -526,17 +527,17 @@ def ranking_metrics(original: TimelineOperation,
     """
     comparisons = []
     for kind in _RANKINGS:
-        old, new = original.matching(kind), replayed.matching(kind)
-        for i in range(max(len(old), len(new))):
-            row = {"event_type": kind, "occurrence": i + 1,
+        pairs = zip_longest(original.matching(kind), replayed.matching(kind))
+        for occurrence, events in enumerate(pairs, 1):
+            row = {"event_type": kind, "occurrence": occurrence,
                    "identity": ("source_path" if kind ==
                                 "retrieval.sources.ranked" else "passage")}
             errors = []
-            for side, events in (("original", old), ("replayed", new)):
+            for side, event in zip(("original", "replayed"), events):
                 row[side] = None
-                if i < len(events):
+                if event is not None:
                     try:
-                        row[side] = _ranked(events[i])
+                        row[side] = _ranked(event)
                     except (ValueError, TypeError, KeyError,
                             AttributeError) as error:
                         errors.append(f"{side}: {error}")

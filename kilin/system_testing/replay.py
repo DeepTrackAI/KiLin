@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -287,126 +288,139 @@ def _differences(sequence: int, field: str, original: object,
 
 
 def _configuration_differences(
-    original: tuple[TimelineOperation, ...],
-    reproduced: tuple[TimelineOperation, ...],
+    before: TimelineOperation, after: TimelineOperation,
 ) -> list[ReplayDifference]:
-    """Compare actual effective settings at matching command boundaries.
+    """Compare the effective settings of a command and its replay.
 
     Parameters
     ----------
-    original: tuple[TimelineOperation, ...]
-        Reference operations.
-    reproduced: tuple[TimelineOperation, ...]
-        Complete or partial replay operations in command order.
+    before: TimelineOperation
+        Command of the reference.
+    after: TimelineOperation
+        The same command in the replay.
 
     Returns
     -------
     list[ReplayDifference]
-        Observed setting changes for the unambiguous common prefix.
+        Observed setting changes.
 
     """
     changes = []
-    for before, after in zip(original, reproduced):
-        if before.kind != after.kind:
-            break
-        for event_type, field in (
-            ("gui.project.configuration.effective", "configuration"),
-            ("gui.question.settings.resolved", "question.resolved"),
-            ("turn.settings.snapshot", "question.effective"),
-        ):
-            old, new = before.matching(event_type), after.matching(event_type)
-            if len(old) != 1 or len(new) != 1:
-                continue
-            first, second = deepcopy(old[0].details), deepcopy(new[0].details)
-            # The workspace is intentionally relocated. Its absolute source
-            # path and the behavior editor's project ID are not settings.
-            if event_type == "gui.project.configuration.effective":
-                for values in (first, second):
-                    values.pop("plugins", None)
-                    if isinstance(values.get("behavior"), dict):
-                        values["behavior"].pop("project", None)
-                # The project of a reference from before seeds had none.
-                if "seed" not in (first.get("profile") or {}):
-                    (second.get("profile") or {}).pop("seed", None)
-            elif event_type == "turn.settings.snapshot":
-                for values in (first, second):
-                    values.pop("source", None)
-                    values.pop("project_type_plugin", None)
-            changes.extend(_differences(before.start_sequence, field,
-                                        first, second))
+    for event_type, field in (
+        ("gui.project.configuration.effective", "configuration"),
+        ("gui.question.settings.resolved", "question.resolved"),
+        ("turn.settings.snapshot", "question.effective"),
+    ):
+        old, new = before.matching(event_type), after.matching(event_type)
+        if len(old) != 1 or len(new) != 1:
+            continue
+        first, second = deepcopy(old[0].details), deepcopy(new[0].details)
+        # The workspace is intentionally relocated. Its absolute source
+        # path and the behavior editor's project ID are not settings.
+        if event_type == "gui.project.configuration.effective":
+            for values in (first, second):
+                values.pop("plugins", None)
+                if isinstance(values.get("behavior"), dict):
+                    values["behavior"].pop("project", None)
+            # The project of a reference from before seeds had none.
+            if "seed" not in (first.get("profile") or {}):
+                (second.get("profile") or {}).pop("seed", None)
+        elif event_type == "turn.settings.snapshot":
+            for values in (first, second):
+                values.pop("source", None)
+                values.pop("project_type_plugin", None)
+        changes.extend(_differences(before.start_sequence, field,
+                                    first, second))
     return changes
 
 
 def _plugin_differences(
-    original: tuple[TimelineOperation, ...],
-    reproduced: tuple[TimelineOperation, ...],
+    before: TimelineOperation, after: TimelineOperation,
 ) -> list[ReplayDifference]:
     """Report observed identity changes separately from setting changes.
 
     Parameters
     ----------
-    original: tuple[TimelineOperation, ...]
-        Reference operations.
-    reproduced: tuple[TimelineOperation, ...]
-        Complete or partial replay operations in command order.
+    before: TimelineOperation
+        Command of the reference.
+    after: TimelineOperation
+        The same command in the replay.
 
     Returns
     -------
     list[ReplayDifference]
-        Known differences in the common command prefix. Unavailable
-        identities are not inferred differences; comparison reports retain
-        their explicit unknown status.
+        Known differences. Unavailable identities are not inferred
+        differences; comparison reports retain their explicit unknown status.
 
     """
 
     changes = []
-    for before, after in zip(original, reproduced):
-        if before.kind != after.kind:
-            break
-        for pair in compare_plugins(before, after):
-            if pair["status"] == "changed":
-                field = ".".join(("plugins", pair["scope"], pair["kind"],
-                                  pair["name"]))
-                changes.extend(_differences(
-                    before.start_sequence, field,
-                    pair["original"]["identity"],
-                    pair["replayed"]["identity"],
-                ))
+    for pair in compare_plugins(before, after):
+        if pair["status"] == "changed":
+            field = ".".join(("plugins", pair["scope"], pair["kind"],
+                              pair["name"]))
+            changes.extend(_differences(
+                before.start_sequence, field, pair["original"]["identity"],
+                pair["replayed"]["identity"],
+            ))
     return changes
 
 
 def _semantic_differences(
-    original: tuple[TimelineOperation, ...],
-    reproduced: tuple[TimelineOperation, ...],
+    before: TimelineOperation, after: TimelineOperation,
 ) -> list[ReplayDifference]:
     """Report independently recorded source-organization observations.
 
     Parameters
     ----------
-    original: tuple[TimelineOperation, ...]
-        Reference operations.
-    reproduced: tuple[TimelineOperation, ...]
-        Complete or partial replay history.
+    before: TimelineOperation
+        Command of the reference.
+    after: TimelineOperation
+        The same command in the replay.
 
     Returns
     -------
     list[ReplayDifference]
-        Comparable differences in the common chronological prefix.
+        Differences that both sides recorded.
 
     """
     changes = []
-    for before, after in zip(original, reproduced):
-        if before.kind != after.kind:
-            break
-        for pair in compare_semantics(before, after):
-            if pair["equal"] is False:
-                field = (f"source_organization.{pair['event_type']}."
-                         f"{pair['occurrence']}")
-                changes.extend(_differences(
-                    before.start_sequence, field,
-                    pair["original"]["value"], pair["replayed"]["value"],
-                ))
+    for pair in compare_semantics(before, after):
+        if pair["equal"] is False:
+            field = (f"source_organization.{pair['event_type']}."
+                     f"{pair['occurrence']}")
+            changes.extend(_differences(
+                before.start_sequence, field, pair["original"]["value"],
+                pair["replayed"]["value"],
+            ))
     return changes
+
+
+def _history_differences(
+    original: tuple[TimelineOperation, ...],
+    reproduced: tuple[TimelineOperation, ...],
+) -> list[ReplayDifference]:
+    """Compare what the commands observed, up to the first other command.
+
+    Parameters
+    ----------
+    original: tuple[TimelineOperation, ...]
+        Commands of the reference.
+    reproduced: tuple[TimelineOperation, ...]
+        Commands of the complete or partial replay.
+
+    Returns
+    -------
+    list[ReplayDifference]
+        Differences of the settings, then of the plugins, then of the source
+        organization; each in the order of the commands.
+
+    """
+    pairs = list(takewhile(lambda pair: pair[0].kind == pair[1].kind,
+                           zip(original, reproduced)))
+    return [change for compare in (_configuration_differences,
+                                   _plugin_differences, _semantic_differences)
+            for pair in pairs for change in compare(*pair)]
 
 
 class _Runner:
@@ -1178,15 +1192,8 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
         if target.is_dir():
             try:
                 partial = build_timeline(read_recording(target))
-                runner.differences.extend(_configuration_differences(
-                    operations, partial
-                ))
-                runner.differences.extend(_plugin_differences(
-                    operations, partial
-                ))
-                runner.differences.extend(_semantic_differences(
-                    operations, partial
-                ))
+                runner.differences.extend(
+                    _history_differences(operations, partial))
             except Exception as inspection:
                 error.add_note(f"Partial inspection failed: {inspection!r}")
         raise ReplayError(target, runner.sequence, runner.completed,
@@ -1194,15 +1201,8 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
     from .experiment import Experiment
 
     validation = Experiment(target).validate()
-    runner.differences.extend(_configuration_differences(
-        operations, validation.operations
-    ))
-    runner.differences.extend(_plugin_differences(
-        operations, validation.operations
-    ))
-    runner.differences.extend(_semantic_differences(
-        operations, validation.operations
-    ))
+    runner.differences.extend(
+        _history_differences(operations, validation.operations))
     if (not validation.valid or [op.kind for op in validation.operations] !=
             [op.kind for op in operations]):
         message = (validation.issues[0].message if validation.issues else
