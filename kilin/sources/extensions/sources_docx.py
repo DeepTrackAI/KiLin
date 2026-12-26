@@ -121,6 +121,26 @@ _NO_CONTENT: Final[XPath] = XPath(
     "w:sdtPr/w:showingPlcHdr | w:sdtPr/w:docPartObj/w:docPartGallery"
     "[@w:val = 'Table of Contents']", namespaces=nsmap,
 )
+# The font "Symbol" has signs of its own at the codes of other characters.
+# Word writes such a code as 0xF000 plus the number in the font.
+_SYMBOL_FONT: Final[str] = "Symbol"
+_SYMBOL_SIGNS: Final[dict[int, str]] = {
+    0xF000 + first + number: sign
+    for first, signs in (
+        (0x20, " !∀#∃%&∋()∗+,−./0123456789:;<=>?"),
+        (0x40, "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_"),
+        (0x61, "αβχδεφγηιϕκλµνοπθρστυϖωξψζ{|}∼"),
+        (0xA1, "ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…"),
+        (0xBF, "↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓"),
+        (0xE0, "◊⟨®©™∑"),
+        (0xF1, "⟩∫"),
+    )
+    for number, sign in enumerate(signs)
+}
+_SYMBOL_TEXTS: Final[XPath] = XPath(
+    ".//w:r[w:rPr/w:rFonts[@w:ascii = $font or @w:hAnsi = $font]]/w:t",
+    namespaces=nsmap,
+)
 # The two kinds of notes: the mark in the text, the part of the file with the
 # notes, and the word in front of a note.
 _NOTES: Final[tuple[tuple[str, str, str], ...]] = (
@@ -179,6 +199,7 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     try:
         document = _open_document(str(target))
         _unwrap_content(document.element.body)
+        _write_symbols(document.element.body)
         _insert_notes(document)
         blocks = _block_texts(document.iter_inner_content())
     except _READ_ERRORS as error:
@@ -217,6 +238,39 @@ def _unwrap_content(body: _Element) -> None:
         parent = element.getparent()
         position = parent.index(element)
         parent[position:position + 1] = content
+
+
+def _write_symbols(body: _Element) -> None:
+    """Write inserted symbols, such as µ and ≤, as ordinary characters.
+
+    Parameters
+    ----------
+    body: lxml.etree._Element
+        Body or notes of the opened document, changed in memory only.
+
+    Notes
+    -----
+    Word saves an inserted symbol as a font and a code, or as text in that
+    font. ``python-docx`` leaves out the first and gives the bare code of the
+    second. Pictures of other such fonts, such as "Wingdings", are left out.
+
+    """
+
+    for symbol in list(body.iter(qn("w:sym"))):
+        try:
+            code = int(symbol.get(qn("w:char"), ""), 16)
+        except ValueError:
+            continue
+        if symbol.get(qn("w:font")) == _SYMBOL_FONT:
+            sign = _SYMBOL_SIGNS.get(code | 0xF000, "")
+        else:
+            # Below are control characters, above the codes of pictures.
+            sign = chr(code) if 0x20 <= code < 0xD800 else ""
+        text = OxmlElement("w:t")
+        text.text = sign
+        symbol.getparent().replace(symbol, text)
+    for text in _SYMBOL_TEXTS(body, font=_SYMBOL_FONT):
+        text.text = (text.text or "").translate(_SYMBOL_SIGNS)
 
 
 def _insert_notes(document: Document) -> None:
@@ -284,6 +338,7 @@ def _note_texts(document: Document) -> dict[tuple[str, str], str]:
             continue
         notes = parse_xml(part.blob)
         _unwrap_content(notes)
+        _write_symbols(notes)
         for note in notes:
             paragraphs = (item.text for item in note.iter(qn("w:p")))
             texts[mark, note.get(qn("w:id"))] = " ".join(

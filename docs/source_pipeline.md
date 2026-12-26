@@ -141,10 +141,11 @@ project indexing also recognizes scanned pages. See [PDF OCR](#pdf-ocr).
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
 lines, and each table row becomes one line of cells separated by ` | `.
-Indented paragraphs without numbering are not turned into list items. A binary
-Word `.doc` file is read with `olefile`: paragraphs, table rows and notes are
-kept the same way, but headings are not recognized. Word files are recognized
-by their first bytes, so a `.doc` renamed to `.docx` (or the reverse) is still
+Indented paragraphs without numbering are not turned into list items. Signs of
+the font "Symbol", such as µ and ≤, become ordinary characters. A binary Word
+`.doc` file is read with `olefile`: paragraphs, table rows and notes are kept
+the same way, but headings are not recognized. Word files are recognized by
+their first bytes, so a `.doc` renamed to `.docx` (or the reverse) is still
 read by the right reader.
 
 The reader can consume selected files from an incomplete scan report, subject

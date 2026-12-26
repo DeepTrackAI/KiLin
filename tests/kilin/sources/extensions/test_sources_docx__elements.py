@@ -117,6 +117,37 @@ class TestShownText(_WordFile):
                     _run("Dyes bleach "), shown, _run("."),
                 )), "Dyes bleach (Smith 2020).\n")
 
+    def test_symbols_are_read_as_characters(self) -> None:
+        def symbol(code: str, font: str = "Symbol") -> str:
+            return ("<w:r><w:rPr/>"
+                    f'<w:sym w:font="{font}" w:char="{code}"/></w:r>')
+
+        font = '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr>'
+        self.assertEqual(self._read(
+            _paragraph(
+                _run("A force of 5 "), symbol("F06D"), _run("N at 20 "),
+                symbol("F0B0"), _run("C, "), symbol("61"),
+                f"<w:r>{font}<w:t> \uf0a3 </w:t></w:r>", _run("0.05"),
+            ),
+            # Another font gives the character itself, or only a picture.
+            _paragraph(symbol("00E9", "Arial"), symbol("?", "Arial"),
+                       _run("t"), symbol("E9", "Arial"),
+                       symbol("F04A", "Wingdings"), symbol("F0FF")),
+            # Codes that are no characters, as in a damaged file.
+            _paragraph(*(symbol(code, "Arial") for code in (
+                "0", "1F", "-5", "D800", "110000",
+            )), _run("Methods")),
+        ), "A force of 5 µN at 20 °C, α ≤ 0.05\n\nété\n\nMethods\n")
+
+    def test_the_signs_of_the_font_symbol(self) -> None:
+        signs = "".join(
+            f'<w:sym w:font="Symbol" w:char="F0{code}"/>'
+            for code in ("61 62 67 64 44 53 57 "
+                         "B1 B3 B4 B9 BB A5 AE CE D6 E5 F2").split()
+        )
+        self.assertEqual(self._read(_paragraph(_around("r", signs))),
+                         "αβγδΔΣΩ±≥×≠≈∞→∈√∑∫\n")
+
     def test_text_that_was_deleted_or_moved_away_is_left_out(self) -> None:
         deleted = "<w:r><w:delText>three</w:delText></w:r>"
         self.assertEqual(self._read(
@@ -223,10 +254,12 @@ class TestNotes(_WordFile):
             footnotes=_note(1, _paragraph(
                 _run("See "), _control(_run("(Smith 2020)")),
                 _around("ins", _run(", p. 5"), CHANGE),
-                _around("moveFrom", _run(", p. 6"), CHANGE), _run("."),
+                _around("moveFrom", _run(", p. 6"), CHANGE), _run(": 2 "),
+                '<w:r><w:sym w:font="Symbol" w:char="F06D"/></w:r>',
+                _run("m."),
             ), _paragraph(), _paragraph(_run("# Not a heading."))),
         ), "Dyes bleach.\n\n"
-           "Footnote 1: See (Smith 2020), p. 5. # Not a heading.\n")
+           "Footnote 1: See (Smith 2020), p. 5: 2 µm. # Not a heading.\n")
 
     def test_only_shown_marks_of_word_are_counted(self) -> None:
         self.assertEqual(self._read(
