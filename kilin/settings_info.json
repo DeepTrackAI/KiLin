@@ -104,7 +104,7 @@
     "project.profile.block_unrequested_cjk": {
       "title": "Unrequested CJK blocking",
       "summary": "Controls filtering of unsolicited Chinese, Japanese, or Korean text.",
-      "description": "Affects post-generation language filtering rather than retrieval or model selection."
+      "description": "While an answer is written, characters of these scripts are left out unless you use them or ask for them. The sources and their search are not affected."
     },
     "project.profile.seed": {
       "title": "Random seed",
@@ -124,7 +124,7 @@
     "project_behavior.global.conditional_prompts": {
       "title": "Conditional instructions",
       "summary": "Configures instructions that apply only to matching answer context.",
-      "description": "Use framework text, enter custom text, or disable a named condition. An absent project setting leaves legacy behavior unchanged. Intent settings can override these choices. Conditional prompts affect ordinary answers and explicitly opted-in tool operations, not routing or structured model calls."
+      "description": "Use framework text, enter custom text, or disable a named condition. A condition without a setting adds nothing. Intent settings can override these choices. Conditional prompts affect ordinary answers and explicitly opted-in tool operations, not routing or structured model calls."
     },
     "project_behavior.global.answer_guidance": {
       "title": "Default answer guidance",
@@ -149,7 +149,7 @@
     "project_behavior.global.history.compact_context.max_tokens": {
       "title": "Compact context token budget",
       "summary": "Limits additional prompt tokens, including context labels and instructions.",
-      "description": "Defaults to 512; zero disables compact excerpts. The existing output allowance and evidence are preserved."
+      "description": "Defaults to 512; zero disables compact excerpts. Excerpts never shorten the possible answer or its evidence."
     },
     "project_behavior.memory.enabled": {
       "title": "Conversation memory",
