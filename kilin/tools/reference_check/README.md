@@ -1,447 +1,350 @@
-# reference_check
+# `reference_check`
 
-This package owns the `reference_check` registered tool. It checks one
-paper's reference list against the other files of the project and finds
-where each reference is cited in the paper's text. Finding the references,
-their files and their citations calls no language model: those results are
-deterministic and state their reasons. Checking whether each citing
-sentence is supported by the cited work uses the answering model. A plan
-is shown for confirmation when required by the confirmation policy.
+Checks the references of one paper against the other files of the project:
+"Check the references of the Smith paper". It tells which cited works the
+project has and which are missing, where the paper cites each of them, and
+whether the cited works say what the paper cites them for. References, files
+and citations are found by rules, without a model, and each result has its
+reason. Only the last question goes to the answering model.
 
-For "check the references of the Smith paper", the tool:
+## How it works
 
-1. Chooses the citing paper with `choose_document` (the named paper, the
-   paper the earlier turns discussed, or the user's choice).
-2. Reads the reference list with the shared extractor
-   (`kilin/tools/_shared/references.py`). A PDF's list is read again in
-   column order, and each entry keeps its printed number. The list ends at
-   the next heading (Acknowledgements, Supplementary information, another
-   reference list), a table or figure caption, or numbering that starts
-   again at 1, so a table printed after it adds no entries; a number that
-   does not follow the previous entry's (a page range wrapped onto a new
-   line, "…919–\n927. https://doi…") stays inside its entry. A paper with
-   several lists (for example main and supplementary references, each
-   numbered from 1) has one list checked: the one the question names
-   ("the supplementary references"), otherwise the user chooses; without
-   anyone to ask, the first list is checked and the answer says so. The
-   in-text citations are looked for in the text that cites that exact
-   selected list. The same bounded representation supplies the entries
-   and the indexed citing passages. Unheaded lists need at least five
-   ordered numbered entries (brackets, a full stop or a closing
-   parenthesis, including detached numbers), bibliographic author/date
-   or locator structure (or standalone strong publication identifiers),
-   and a recognizable end. Dated milestones and instructions that merely
-   mention identifiers do not establish bibliographic structure.
-   Compact interior notes and supplementary links can be retained
-   between printed numbers when the surrounding list is clear. Mixed headed
-   and unheaded lists can be selected independently. A completed entry
-   includes its DOI/PMID continuations but not following ordinary prose
-   or captions. If an earlier plausible bibliography cannot be
-   securely separated, citing passages are withheld and citation/claim
-   assessment is explicitly reported as unavailable. PDF column order
-   is used only when the alternate bibliography content corresponds
-   to the indexed lists in order; native page replacements must also
-   match the indexed physical page's content. OCR pages retain the
-   accepted indexed order, and unindexed pages do not supply lists.
-   Where correspondence cannot be established, the indexed text wins;
-   no missing list is guessed. Standalone article-number page footers
-   are blanked only when corroborated across indexed physical pages,
-   together with corresponding repeated article-number running heads.
-   Unconfirmed numeric locators and meaningful words are retained.
-   Failure to identify a list reliably does not establish that the paper
-   has no references. No additional model calls are needed.
-3. Matches each entry to a project file (`_matching.py`): by the file's
-   DOI, by its PDF metadata title and the entry's first author, or by the
-   file's first page. Each entry is **found**, **probable** (for example
-   the same title with another first author: usually a preprint of the
-   published file), **missing**, or **unreadable** (too short to identify).
-4. Finds numbered in-text citations (`_citations.py`): bracketed (`[3]`,
-   `[2, 5–7]`) or parenthesized (`(6,7)`, not equation or step numbers)
-   in any file, written out (`Ref. 50`, `refs. 12,13`, `refs 8,19,20`),
-   and superscripts in PDFs, confirmed by the printed font size and
-   raised position (exponents in formulas and subscripts are left out).
-   Papers using only written-out numbered references are recognized.
-   A sentence broken by a page break (page number, footer, running head)
-   is joined first. A recognized figure or table caption at the start of
-   the next consecutive PDF page can also be separated from an interrupted
-   sentence, even across several contiguous indexed passages. Captions and
-   their links remain independent of the body sentence. Reconstruction
-   relies on physical page and line provenance, not on ranked adjacency;
-   ambiguous or missing boundaries are not treated as proof of continuity.
-   The original sentence start identifies its preceding paragraph context,
-   including short initial fragments. A superscript marker broken over two
-   lines
-   ("accumulation⁵⁹⁻" / "⁶¹") is read whole when the rest is printed small
-   at the start of the next line; and a count in parentheses before a
-   superscript ("high (3)⁴⁵,⁴⁶") is not taken for a function argument.
-   It reports references never cited and numbers cited beyond the list.
+1. **The paper** is the one that the question names or points back to;
+   otherwise the user chooses. A bibliography file is never taken for a paper.
+2. **The references** are read from the paper and numbered; see
+   [Reading the reference list](#reading-the-reference-list). A
+   [LaTeX paper](#latex-papers) is read in its own way.
+3. **The files** of the project are compared with each entry; see
+   [Matching references to files](#matching-references-to-files).
+4. **The citations** in the text are found, each with its sentence; see
+   [Finding the citations](#finding-the-citations).
+5. **The claims** are checked: each sentence with each cited work that the
+   project has. See [Checking the claims](#checking-the-claims). First the plan
+   is shown; see
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The quick version checks the first `QUICK_CLAIMS` claims. The user can also
+   skip this step.
+6. **The report** is saved, and the chat shows the most important results; see
+   [The answer and the report](#the-answer-and-the-report).
+7. **Links** for missing works are added, without any network access. If the
+   user wants, they are looked up online; see
+   [Links and online lookup](#links-and-online-lookup).
 
-   A list that prints no numbers (an alphabetical, author-year list) is
-   numbered in its order, and author-year citations are looked for too
-   (`kilin/tools/_shared/author_year.py`): in parentheses ("(Smith 2020)",
-   "(Smith et al., 2020; Lee and Wu 2019a, b)", with "e.g.", "see" or a
-   page) and in the sentence ("Smith and Lee (2020)", "Smith et al.
-   (2020a, 2021)"). Each cited work is resolved to the entry with the same
-   first author (last word of a personal surname, without accents or
-   case; full normalized name for an organization) and year. Known second
-   authors and author counts must agree; recognizable institutional
-   names (including short names and names with "of") retain their full
-   identity; incomplete entries remain
-   candidates rather than overriding contradictory author information;
-   entries of the same first author and year without a printed suffix are
-   given "a", "b", ... in list order, as these styles print them. This
-   style is used when more author-year citations resolve than numbered
-   ones are found. Works matching several entries are listed as
-   ambiguous (and those entries are not called uncited); works matching
-   none are listed as not in the list when the form leaves no doubt ("et
-   al.", two authors, or beside a resolved work), so "(Phase 2020)" is
-   ignored. The model sees each citation as printed with the numbers it
-   resolved to ("(Smith et al., 2020) [12]").
+## Reading the reference list
 
-   A LaTeX paper (`.tex`) is read by `_latex.py` instead of steps 2 and 4.
-   Its references come from an inline `thebibliography` environment,
-   else an accepted compiled `.bbl` companion, else accepted `.bib`
-   databases (declared order first, then explicitly linked databases).
-   The citing view permits only the configured lookup relations and
-   roles. Literature and Reviewing enable `bibliography_for`; an
-   unlinked or suppressed file cannot be reopened merely because a TeX
-   directive names it. The full selected inventory supplies names for
-   ambiguity and unavailable-file diagnostics, not access authority.
-   File reads verify original bytes against the captured index generation.
-   Independent publication candidates are selected separately from the
-   citing view; permitted related evidence may support a matched paper
-   without becoming a publication identity. Related quotes retain their
-   physical source path. No bibliography entry is scientific evidence.
-   The workspace source boundary, including symlink and traversal checks,
-   is described in [Security](../../../docs/security.md). `\bibitem` entries keep their
-   printed order; `.bib` entries are assigned inferred numbers in
-   order of first citation and only cited ones are listed, since a
-   `.bib` file often holds a whole library. These inferred numbers need
-   not match the order in a compiled bibliography. Each `\cite`-family
-   command (`\citep`, `\citet`,
-   `\parencite`, `\autocite`, ...) is read as the numbers it prints, the
-   rest of the LaTeX is reduced to readable text line by line, and the
-   bibliography environment is left out of the text searched for
-   citations. Dashes, letters, accents and common signs are printed
-   (`--` as an en dash, `{\o}` as "ø"), and a command that the paper
-   defines without arguments is read as its text. Bibliography keys and
-   source files stay as they are.
-   Keys cited but missing from the bibliography are listed in
-   a note, not numbered; `\nocite` does not count as a citation.
-5. Checks each claim (a citing sentence and one cited work that is in the
-   project) with the answering model (`_shared/claims.py`). The model reads
-   the cited file's passages most related to the sentence and to what
-   the reference is cited for. To resolve phrases such as "this study",
-   up to two preceding sentences and one following sentence from the
-   same paragraph are supplied as context, within 140 words including
-   the cited sentence. For anaphoric claims, the preceding context also
-   augments the existing retrieval query, without another model call.
-   Publication-attribution sentences (such as "The results of this
-   study were published [22]") retrieve using the specific preceding
-   study description, rather than requiring the cited work to say that
-   it was published. The model must still find evidence that the cited
-   paper actually reports the described study. The model answers
-   with a verdict (supported, partly supported, not supported,
-   contradicted, background, or no matching passage), the passage
-   sentence it rests on, and a critical comment. A sentence citing
-   several references together receives a model-proposed focus for each
-   reference (one call per sentence), used only as an additional retrieval
-   query. The original citing sentence stays authoritative for the
-   verdict; a model-generated rewrite cannot establish support for
-   something not asserted in that sentence. When such a sentence does
-   not say which part each reference backs (one marker such as
-   "[11-18]" after a list), a work that backs some parts but not others
-   is partly supported, and the comment names the part it backs and
-   leaves the rest to the other cited references.
-   A claim found not supported, or without a matching passage, is read
-   again with the next best-ranked passages (`RETRY_PASSAGES`) in a
-   second call; a better verdict from that reading replaces the first,
-   the comment identifies the second reading. Traces include passages
-   from both readings and identify the final verdict stage. A cited
-   file without searchable text requires no model call. Python
-   checks the answer: a quote not found in the passages is dropped, and a
-   reference is called contradicted only with a confirmed quote, otherwise
-   not supported. The plan is traced, and the user can choose all
-   claims, the first few, or none when confirmation is requested.
-6. Rates eligible verdicts with the shared half-star citation-suitability
-   rubric: 0–9 gives `½☆☆☆☆`, 10–19 `★☆☆☆☆`, and each additional ten
-   points adds a half-star, with 90–100 giving `★★★★★`. The score is
-   shown in parentheses, for example `★★★★½ (88/100)`. The score is the same
-   value already stored in structured results and traces, not a new
-   calculation. Unsupported, contradicted, unclear,
-   failed, no-text and no-matching-passage results show unfilled stars
-   marked **unrated**, not a fabricated zero-confidence score. So do
-   supported or partly supported verdicts without a found quote, which
-   are counted and marked **to check**, and background verdicts without
-   one. Ratings
-   reflect verified quotations and textual overlap within verdict bands,
-   never scientific quality or a calibrated probability. The detailed
-   report shows the preceding and following context and exact retrieval
-   query strings for each checked claim; trace records the context,
-   selected passage identifiers and location, quote passage identifier,
-   evidence status, bibliography match status, exact quote line range
-   when identifiable, and the rating. The report and chat separately
-   give logical model requests by stage (focusing, initial checks,
-   second looks). When the KíLín adapter is used, they also give actual
-   generation attempts, including an eligible recovery attempt. The
-   confirmation plan estimates requests, not a strict bound on attempts.
-   No additional model calls or network operations are used.
-7. Saves `outputs/<paper>_reference_check.md` with every reference, its
-   file, the sentences citing it and their verdicts, and answers in the
-   chat with the counts, the found, probable and missing references, the
-   problems, and the claims that are not fully supported, citing the
-   quoted passages as evidence. Citing sentences are shown with their
-   markers as superscripts and the checked reference in bold; reference
-   numbers are never written "[12]", which the chat would read as a link
-   to evidence. Missing references have offline Google Scholar searches:
-   by article title when recognizable, or by author, journal, year,
-   volume, and first page/article number for title-less references. A
-   title of one word is searched together with its author, without
-   "GitHub repository" and the address behind it.
-   References with a printed DOI link directly to that identifier,
-   labeled as unverified. An explicitly numbered, very short reference
-   with a DOI or journal coordinates is retained by the extractor,
-   even when below its normal minimum word count. An entry classified
-   as too short for local matching still receives a search link when it
-   contains journal coordinates.
-   Links appear in the chat and beside every linkable entry in the report.
-8. When the user requests online links, or enables `ONLINE_LOOKUP`,
-   explicitly asks permission **before** any request to Crossref or
-   OpenAlex. Refusal or absence of a confirmation interface leaves the
-   existing offline links intact. An approved request sends only the
-   missing entries and verified identifiers, never the manuscript body.
-   A web-link request skips model-based claim checking. Lookup and
-   claim-verification permissions are distinct, and approval does not
-   authorize downloading PDFs. Search hits become verified DOI links
-   only after corroborating the author, year and article title, or for
-   title-less entries the journal, volume, first page/article number,
-   year, and author when printed. Short entries with these fields remain
-   eligible for optional lookup even if local file matching is uncertain.
-   Ambiguous coordinate-only matches are
-   not verified. Failed or uncertain lookups retain offline links.
-   What these services answer can change, so an answer with an online
-   lookup cannot be repeated exactly, not even with the same
-   [seed](../../../docs/model_management.md#seeds-of-projects-and-turns).
+The rules are in `kilin/tools/_shared/references.py`; other tools use them with
+their own limits. They copy the entries of the paper and invent nothing.
 
-Links are rendered as clickable HTTPS links in the KíLín chat GUI. The
-system browser opens only when the user clicks one; generating a link
-never opens a website. No PDFs are downloaded or added to sources.
+- **Beginning and end.** A list begins at its heading. It ends at the next
+  heading (acknowledgements, supplementary information, another list), at the
+  caption of a table or figure, or where the numbers start again at 1. A number
+  that does not follow the one before, such as the second half of a range of
+  pages ("…919–\n927."), stays inside its entry.
+- **Several lists.** A paper can have a main and a supplementary list, each
+  numbered from 1. The one that the question names is checked; otherwise the
+  user chooses. Where nobody can be asked, it is the first one, and the answer
+  says so. Citations are looked for in the text that belongs to the chosen
+  list.
+- **No heading.** A list without one needs at least five entries in order,
+  numbered with brackets, a full stop or a closing parenthesis, with authors
+  and dates, a place in a journal or a strong identifier, and a recognizable
+  end. Dates in a chronology or instructions that mention an identifier are not
+  enough. A heading in the same list counts more than such a run of numbers.
+- **What belongs to an entry.** Its DOI or PMID on the next line does; text and
+  captions after it do not. Short notes and links to supplements between two
+  printed numbers are kept if the list around them is clear. Page numbers,
+  running heads and the number of the article at the foot of a page are
+  removed, the latter only if it is confirmed by several pages. Lines that two
+  indexed passages share are read once.
+- **PDF.** Two columns can be mixed in the extracted text, so the pages are
+  read again column by column. This text is used only if it has the same list
+  in the same order and belongs to the same pages. Pages from text recognition
+  keep their order, and a page that is not indexed adds nothing. In doubt, the
+  indexed text counts.
 
+If the text of the paper cannot be separated safely from an earlier list, it is
+not used, and the answer says that citations and claims could not be checked.
+That no list is found does not mean that the paper has none.
 
-For **probable** bibliography matches, verification results are explicitly
-provisional until the identity of the cited file has been checked. Each
-verdict shows Python's quote check: quote found (`exact`), quote close
-(`approximate`), quote not found (`rejected`), quote too short (`short`, not
-looked for) or no quote (`missing`); traces keep these statuses and error
-states, so an unquoted model verdict is not presented as verified source
-evidence. Structured tool summaries (including saved conversation and
-trace diagnostics) preserve `verdicts` as accepted, quote-checked model
-verdict counts before the display recategorization. Use
-`display_verdicts` for the same counts shown in chat and the saved report:
-unconfirmed positive or partial support is counted under `to check`,
-not under supported or partly supported. `evidence_status_counts` retains
-exact, approximate, missing and other quotation-check states separately.
-Each suitability row and claim trace also records `display_verdict`
-alongside `verdict` and `evidence_status`. Background without a found
-quotation remains background but unrated. A quote found or close match
-is a text-location check, not independent scientific verification.
-Older summaries lacking these fields retain their original semantics;
-do not infer confirmed support from the raw verdict counts.
+## Matching references to files
 
-Quote validation rejects altered numbers, negations and
-common changes of direction, while accepting harmless PDF extraction
-artifacts. When the quote occurs verbatim, the reported source location is
-narrowed from the chunk to the matching line(s). Repeated claim queries use
-request-local ranking memoization, without changing the retrieved results.
+Each entry is compared with every file of the project that can be a cited work
+(`_matching.py`), in this order:
 
-The **answering model** used for internal verification inherits the main
-interface's thinking, temperature and maximum output tokens. The tool
-imposes no separate output cap for verification; `PASSAGE_TOKENS` instead
-limits the *input* evidence. See [Generation settings](#generation-settings)
-and the [shared policy](../../../docs/tool_packages.md#generation-settings-for-tools).
-The router remains nonthinking and deterministic.
+1. The DOI of the file stands in the entry. For an entry without a title: its
+   year and its first page or article number stand on the first page of the
+   file, with its first author.
+2. The entry has the words of the title in the metadata of a PDF. The title
+   counts only if it has enough telling words and most of them are printed on
+   the first page, so not "Microsoft Word - draft.docx".
+3. Otherwise, the words of the entry stand on the first page of the file.
 
-Limits: author-year citations are read from common forms only, and a
-reference cited in a form not read is reported as never cited;
-superscripts are recognised only in PDFs; an unusual layout can still split
-or join reference entries. A claim is judged from a few passages of the
-cited work, not all of it, so "no matching passage" means none of the
-passages read is about the sentence, not that the paper has none; and the
-model's verdicts can be wrong, so they are pointers for the
-reader to check, with the quote and the place to look.
+The first author of the entry has to be among the authors in the metadata or on
+the first page of the file. The result is:
 
-Its `defaults.json` is independent of `kilin_defaults.json`.
-Project-type tool settings override the keys in `SETTINGS`; saved
-project-specific settings can override the project type. See
-[configuration precedence](../../../docs/configuration.md) for the full
-order. Other sections are internal thresholds. All values are read and
-validated on import.
+| Result | Meaning |
+| --- | --- |
+| found | The file is the cited work. |
+| probable | It is probably the cited work, with the reason. The same title with another first author is usually a preprint. |
+| missing | The project does not have it. |
+| unreadable | The entry is too short to tell. |
 
-The citing document and publication candidates exclude bibliography containers.
-Selected `.bib` and `.bbl` companions remain available to the existing LaTeX
-reference-resolution pipeline, without changing its lookup precedence.
+Other files that fit too are listed. For a probable match, the results of the
+claims are provisional until the file has been checked.
 
-## Defaults
+## Finding the citations
 
-### `SETTINGS`
+The text before the list is searched for these forms (`_citations.py`):
 
-- `TARGET_ROLES` (default `[]`): Accepted roles for selecting the citing anchor.
-  Empty means unrestricted roles.
-- `CANDIDATE_ROLES` (default `[]`): Accepted roles for independent publication candidates.
-  Empty means unrestricted roles.
-- `EVIDENCE_ROLES` (default `[]`): Accepted roles for related scientific evidence.
-  Empty means unrestricted roles.
-- `LOOKUP_ROLES` (default `[]`): Accepted roles for related bibliography lookup.
-  Empty means unrestricted roles.
-- `RELATED_EVIDENCE` (default `[]`): One-hop relations permitting supporting passages.
-  Empty disables expansion.
-- `RELATED_LOOKUP` (default `[]`): One-hop relations permitting bibliography lookup.
-  Empty disables expansion.
+- **Numbers in brackets** (`[3]`, `[2, 5–7]`) or parentheses (`(6,7)`), if the
+  paper uses parentheses more often. The number of an equation or a step is no
+  citation.
+- **Raised numbers** in a PDF. The font size and position of the print have to
+  confirm them; exponents, units and subscripts are left out, and so are the
+  numbers in a list of authors. A range that is broken over two lines
+  ("accumulation⁵⁹⁻" / "⁶¹") is read as one. The count in "high (3)⁴⁵,⁴⁶" is no
+  argument of a function.
+- **Written numbers**: `Ref. 50`, `refs. 12,13`, `refs 8,19,20`, also in a
+  paper that has no others.
+- **Author and year**, if the list has no printed numbers. Then the entries are
+  numbered in their order, and these forms are looked for: "(Smith 2020)",
+  "(Smith et al., 2020; Lee and Wu 2019a, b)", with "e.g.", "see" or a page,
+  and "Smith and Lee (2020)" or "Smith et al. (2020a, 2021)" in a sentence
+  (`kilin/tools/_shared/author_year.py`). This form is used if more of its
+  citations fit entries than numbers are found.
 
-- `MAX_LISTED` (default `20`): Most items listed in the chat for each kind
-  (found, probable and missing references, checked claims, those needing
-  attention first); the saved report lists all. Allowed range: 1–1000.
-- `VERIFY` (default `true`): Whether to check claims with the answering
-  model. Allowed values: true, false.
-- `PASSAGES` (default `6`): Most passages of the cited work read per claim.
-  Allowed range: 1–20.
-- `PASSAGE_TOKENS` (default `5000`): Most estimated tokens of those
-  passages (an indexed passage is often 700-1000); the best-ranked one is
-  always read. Allowed range: 300–16000 (integer, not `null`). This is an
-  *input* limit; the generation allowance is inherited separately.
-- `RETRY_PASSAGES` (default `8`): When a claim comes out not supported
-  or without a matching passage, this many further passages of the cited
-  work (the next best-ranked, within `PASSAGE_TOKENS`) are read in a
-  second model call before deciding; 0 turns the second look off.
-  Allowed range: 0–20.
-- `FOCUS_CLAIMS` (default `true`): For a sentence citing several
-  references, the answering model proposes a reference-specific search
-  hint. The original citing sentence remains authoritative for the
-  verdict: the proposed wording is never used as independent evidence.
-  One extra model call per such sentence. Allowed values: true, false.
-- `MAX_CHECKED_CLAIMS` (default `100`): Most claims selected for
-  verification; later ones are reported unchecked. This is not a model-
-  call budget: a claim can need a focusing call and a second reading.
-  Allowed range: 1–1000. The corresponding intent setting is
-  `max_checked_claims`; `max_model_calls` is not accepted by this tool.
-- `QUICK_CLAIMS` (default `5`): Claims checked by the quick version, in
-  reading order. Allowed range: 1–100.
-- `CONFIRMATION` (default `"when_large"`): When to ask before checking
-  claims. Allowed values: always, when_large, never.
-- `LARGE_BATCHES` (default `10`): With `when_large`, plans with more
-  claims than this ask first. Allowed range: 0–1000.
-- `ONLINE_LOOKUP` (default `false`): Offer online lookup during an
-  ordinary reference check (without a link request). This is **not**
-  authorization: an actual confirmation callback and affirmative user
-  choice are required for each operation. Allowed values: true, false.
-- `MAX_ONLINE` (default `100`): Maximum number of missing entries offered
-  for one online lookup. Other missing references keep offline search
-  links. Allowed range: 1–1000.
+A citation by author and year means the entry with the same first author and
+year. The last word of a family name counts, without accents and case. Names of
+organizations count as a whole, also those with "of". A second author and the
+number of authors have to agree, as far as they are known. Entries with the
+same first author and year get "a", "b", ... in the order of the list, if these
+letters are not printed. A citation that fits several entries is listed as
+ambiguous, and these entries are not called uncited. One that fits none is
+listed as not in the list, but only if its form is certain ("et al.", two
+authors, or next to another citation), so "(Phase 2020)" is ignored.
 
-### `REFERENCES`
+A sentence that is broken by the end of a page is put together first, also
+around a page number, a running head, or the caption of a figure at the top of
+the next page. The caption keeps its own citations. This follows the pages and
+lines of the file; where they are missing or unclear, nothing is joined.
 
-Thresholds passed to the shared reference-list extractor as a
-`ReferenceLayout`.
+The answer names references that are never cited, and numbers that are cited
+but not in the list. The latter usually means that the list was divided
+wrongly.
 
-- `REFERENCE_CHARACTERS` (default `100000`): Most characters read from the
-  beginning of the reference entries; long reviews need more than a
-  report does. Allowed range: 1–1000000.
-- `NUMBERED_ENTRIES_MIN` (default `5`): Fewest numbered lines in a headed
-  list for entries to be split at their numbers. Allowed range: 1–1000.
-- `RUNNING_LINE_REPEATS` (default `3`): Repetitions that make a short line
-  a running head or footer. Allowed range: 1–1000.
-- `RUNNING_LINE_WORDS` (default `12`): Most words of a running head or
-  footer. Allowed range: 1–1000.
-- `ENTRY_MIN_WORDS` (default `5`): Fewest words of an entry. Allowed range:
-  1–1000.
+### LaTeX papers
 
-### `MATCHING`
+A `.tex` file is read by `_latex.py`. Its references are, in this order:
 
-Thresholds for matching entries to files (`MatchRules`).
+1. the `thebibliography` environment in the file, in its printed order;
+2. a compiled `.bbl` file;
+3. `.bib` databases: first those that the paper names, in its order, then other
+   linked ones. Only cited entries are listed, because a database often holds a
+   whole library. They are numbered by their first citation, which can differ
+   from the compiled paper.
 
-- `FIRST_CHARACTERS` (default `1500`): Characters at the start of a file
-  read as its first page. Allowed range: 100–100000.
-- `TITLE_WORDS_MIN` (default `3`): Fewest distinctive words of a metadata
-  title worth trusting. Allowed range: 1–100.
-- `TITLE_ON_PAGE` (default `0.6`): Share of the metadata title's words that
-  must be printed on the first page for it to be trusted (so "Microsoft
-  Word - draft.docx" is not). Allowed range: 0–1.
-- `TITLE_FOUND` (default `0.8`): Share of a trusted title's words an entry
-  must contain to be found. Allowed range: 0–1.
-- `TITLE_PROBABLE` (default `0.5`): Lower share that makes the file
-  probable, with a matching first author. At most `TITLE_FOUND`.
-- `PAGE_FOUND` (default `0.85`): Without a trusted title, share of the
-  entry's words that must be on the first page. Allowed range: 0–1.
-- `PAGE_PROBABLE` (default `0.65`): Lower share that makes the file
-  probable, with a matching first author. At most `PAGE_FOUND`.
-- `ENTRY_WORDS_MIN` (default `4`): Fewest distinctive words of an entry;
-  shorter entries are unreadable. Allowed range: 1–100.
-- `COMMON_WORDS` (default 17 words): Lowercase words that do not tell works
-  apart (`journal`, `review`, ...); distinct lowercase words.
+The files of 2 and 3 are used only if they are linked to the paper by a
+relation in `RELATED_LOOKUP` and have a permitted role. The Literature and the
+Reviewing Assistant project types have the relation `bibliography_for`. That
+the paper names a file is not enough to open it; other selected files are named
+only to explain what is missing or ambiguous. See
+[Security](../../../docs/security.md).
 
-### `CITATIONS`
+Citation commands (`\cite`, `\citep`, `\citet`, `\parencite`, `\autocite`, ...)
+are read as the numbers that they print. The rest is turned into readable text,
+line by line: dashes, letters, accents and common signs as they are printed,
+and a command that the paper defines without arguments as its text. Keys that
+are cited but not in the bibliography are listed in a note. `\nocite` is no
+citation.
 
-Thresholds for finding in-text citations (`CitationRules`).
+## Checking the claims
 
-- `BRACKET_MARKERS_MIN` (default `5`): Fewest bracketed markers for a PDF
-  to use brackets rather than superscripts; a file without superscripts
-  uses any brackets. Allowed range: 1–1000.
-- `SUPERSCRIPT_RATIO` (default `0.85`): A glyph smaller than this share of
-  its line's median letter size is a superscript. Allowed range: 0.1–1.
-- `SIGNATURE_CHARACTERS` (default `8`): Letters and digits before a
-  superscript compared between the PDF and the text. Allowed range: 3–100.
-- `MAX_RANGE` (default `50`): Longest range a marker may span ("1–4" spans
-  3). Allowed range: 1–1000.
-- `UNIT_WORDS` (default 15 words): Lowercase words after which a single
-  digit is an exponent, not a citation (`cm2`, but `nm23` is cited);
-  distinct lowercase words.
-- `BYLINE_SHARE` (default `0.5`): Share of capitalized words above which a
-  sentence is an author list or affiliations, whose superscripts are not
-  citations. Allowed range: 0–1.
+A claim is one citing sentence with one cited work. For each, the model reads
+the passages of the cited work that are closest to the sentence
+(`_shared/claims.py`).
 
-### `ESTIMATES`
+- **Context.** The model also gets up to two sentences before and one after it
+  from the same paragraph, at most 140 words with the sentence itself. If the
+  sentence points back with words such as "this", "these" or "it", the
+  sentences before it are also used for the search.
+- **Several references in one sentence.** The model is first asked what each of
+  them is cited for (one call for the sentence). This only helps the search;
+  the sentence of the paper is what is judged. If the sentence does not tell
+  which part each reference is for, as with "[11-18]" after a list, a work that
+  supports some parts is *partly supported*, and the comment says which.
+- **A sentence about a publication**, such as "The results of this study were
+  published [22]", is compared by the study that the sentences before describe.
+  The cited work need not say that it was published, but it has to report this
+  study.
+- **Second look.** If the verdict is *not supported* or *no matching passage*,
+  the model reads the next `RETRY_PASSAGES` passages in another call. A better
+  verdict replaces the first one, and the comment says so.
 
-- `JUDGE_REPLY_TOKENS` (default `256`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
+A file without searchable text needs no call. If a judgment cannot be
+completed, the claim is *failed*, which says nothing about the work; the others
+go on, and the result is
+[partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
 
-Planning assumptions for the time shown before claims are checked; they
-are estimates, not limits.
+### Verdicts
 
-- `PROMPT_TOKENS_PER_SECOND` (default `700.0`): Estimated prompt-processing
-  throughput. Allowed range: 0.001–1000000000.
-- `REPLY_TOKENS_PER_SECOND` (default `25.0`): Estimated generation
-  throughput. Allowed range: 0.001–1000000000.
-- `CALL_SECONDS` (default `1.0`): Fixed time of one model call, in seconds.
-  Allowed range: 0–1000000000.
-- `PROMPT_OVERHEAD_TOKENS` (default `450`): Instruction tokens around the
-  passages of one claim. Allowed range: 0–100000.
-- `REPLY_SHARE` (default `0.6`): Share of the answer budget a verdict uses
-  on average. Allowed range: 0–1.
+| Verdict | Meaning |
+| --- | --- |
+| supported | The passages say what the sentence attributes to the work. |
+| partly supported | They say a part of it, or something weaker, narrower or under other conditions. |
+| background | The sentence only names the work as the source of a method, a tool, a dataset or a topic, and the passages are about it. |
+| not supported | They are about the topic, but do not say it. |
+| contradicted | They say the opposite or give another result. |
+| no matching passage | None of the passages that were read is about the sentence. |
 
+The model also has to quote the sentence that its verdict rests on. Code looks
+for it in the passages: its words in their order, with the same numbers,
+negations and direction ("increased" or "reduced"). Case, spaces, citation
+numbers and words that a PDF divides at the end of a line do not matter.
 
-## Generation settings
+| Check of the quote | Name in the data | Meaning |
+| --- | --- | --- |
+| quote found | `exact` | It stands there word for word; its lines are given. |
+| quote close | `approximate` | Its words stand there in their order, but not without something in between, such as a citation. |
+| quote not found | `rejected` | It is dropped, and the comment says what the model quoted. |
+| quote too short | `short` | It was not looked for. |
+| no quote | `missing` | The model gave none. |
+| | `not required` | A verdict that finds no support needs none. |
 
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
+A work is *contradicted* only with a confirmed quote, otherwise it is *not
+supported*. A work that supports the sentence, fully or in part, without a
+found or close quote is counted as **to check**. That a quote is found shows
+where it stands, not that the verdict is right.
 
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"inherit"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
+### Rating
 
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
+A work with a verdict that says something for it gets up to five stars, with a
+score from 0 to 100: `★★★★½ (88/100)`. The verdict sets the band: 70–100 for
+*supported*, 40–70 for *partly supported*, 10–40 for *background*. A confirmed
+quote, and how many telling words of the sentence it has, decide the place in
+the band. Ten points are half a star. All other verdicts, and support or
+background without a found quote, are **unrated** and show empty stars, not a
+score of zero. A rating needs no model. It is a rule of thumb: neither a
+probability nor a measure of scientific quality.
 
-## Partial completion
+## The answer and the report
 
-An incomplete evidence judgment is `failed` and unrated, not unsupported.
-Other claims are still checked, and both the saved report and answer identify
-incomplete items with partial status. Existing support and quotation checks
-apply to every completed judgment. The shared internal adapter retries only
-length-exhausted unfinished thinking, once without thinking.
+The report is saved as `outputs/<paper>_reference_check.md`, and never
+[overwrites](../../../docs/tool_packages.md#generated-output-safety) another
+file. It has every reference with its file, the sentences that cite it, their
+verdicts, the context that the model read and the text of the searches. The
+chat has the numbers, the found, probable and missing references, the problems,
+and the claims that are not fully supported. The confirmed quotes are its
+evidence. Citing sentences are shown with their citations as raised numbers and
+the checked one in bold. The number of a reference is never written as `[12]`,
+because the chat would take it for a link to evidence.
+
+Both tell how many requests were made to the model, for each stage: what
+references are cited for, first judgments, second looks. If KíLín can count
+them, they also tell the attempts, which include
+[repeated calls](../../../docs/tool_packages.md#completion-display-and-accounting).
+The plan estimates requests; it is no strict limit.
+
+In the saved data, `verdicts` counts the verdicts of the model after the check
+of the quotes, and `display_verdicts` counts them as they are shown, with **to
+check**. `evidence_status_counts` has the checks of the quotes. Each rated work
+and each claim in the trace has `verdict`, `display_verdict` and
+`evidence_status`; the trace also has the passages of both readings, the place
+of the quote and the rating.
+
+## Links and online lookup
+
+Each missing reference gets a link, which is made without network access: its
+printed DOI, marked as not verified, or a search in Google Scholar by its
+title. A title of one word is searched together with its author. An entry
+without a title is searched by author, journal, year, volume and first page or
+article number. An entry that is too short for the comparison with files gets a
+link too if it has these, and can be looked up. A browser opens only when the
+user clicks.
+
+If the question asks for links, or if `ONLINE_LOOKUP` is on, the tool offers to
+look the missing works up in Crossref and OpenAlex. It **asks before every
+lookup**. Without a yes, or where nobody can be asked, the links stay as they
+are. A question for links checks no claims, and permission for one is not
+permission for the other.
+
+- Only the missing entries and verified identifiers are sent, never the text of
+  the paper.
+- A result becomes a verified DOI link only if author, year and title agree or,
+  for an entry without a title, journal, volume, first page or article number
+  and year, and the author if printed. If several results fit, none is taken.
+- Failed and uncertain lookups keep their search link.
+- No PDF is downloaded, and nothing is added to the sources.
+- The answers of these services change, so an answer with an online lookup
+  cannot be repeated exactly, not even with the same
+  [seed](../../../docs/model_management.md#seeds-of-projects-and-turns).
+
+## Limits
+
+- Citations by author and year are read only in common forms. A reference that
+  is cited in another form is called uncited.
+- Raised numbers are recognized only in PDFs.
+- An unusual layout can still divide or join entries wrongly.
+- A claim is judged from a few passages, and not from the whole work. The
+  verdict of the model can be wrong: it tells where to look.
+
+## Settings
+
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `MAX_LISTED` | 20 | 1–1000 | Most items of each kind in the chat, those that need attention first. The report has all. |
+| `VERIFY` | `true` | `true`, `false` | Whether claims are checked with the model. |
+| `PASSAGES` | 6 | 1–20 | Most passages of the cited work that are read for a claim. |
+| `PASSAGE_TOKENS` | 5000 | 300–16000 | Most estimated tokens of these passages; one often has 700 to 1000. The best one is always read. |
+| `RETRY_PASSAGES` | 8 | 0–20 | Most further passages of a second look, also within `PASSAGE_TOKENS`. 0 turns it off. |
+| `FOCUS_CLAIMS` | `true` | `true`, `false` | Whether the model is asked what each reference in a sentence is cited for. |
+| `MAX_CHECKED_CLAIMS` | 100 | 1–1000 | Most claims. Later ones are reported as not checked. The calls for a second look and for `FOCUS_CLAIMS` do not count, so this is no limit on model calls. |
+| `QUICK_CLAIMS` | 5 | 1–100 | Claims of the quick version, in the order of the paper. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 10 | 0–1000 | With `when_large`, plans with more claims than this ask first. |
+| `ONLINE_LOOKUP` | `false` | `true`, `false` | Whether an online lookup is offered after every check. The tool asks all the same. |
+| `MAX_ONLINE` | 100 | 1–1000 | Most missing references in one lookup. The others keep their search link. |
+| `TARGET_ROLES` | none | roles | Roles that the paper may have; an empty list permits all. |
+| `CANDIDATE_ROLES` | none | roles | Roles that a cited work may have; an empty list permits all. |
+| `EVIDENCE_ROLES` | none | roles | Roles that files linked to a cited work may have; an empty list permits all. |
+| `LOOKUP_ROLES` | none | roles | Roles that the bibliography files of the paper may have; an empty list permits all. |
+| `RELATED_EVIDENCE` | none | relations | Relations of the linked files that can support a claim too; an empty list uses only the cited work. |
+| `RELATED_LOOKUP` | none | relations | Relations of the bibliography files; an empty list uses none. |
+
+## Internal values
+
+Only the tool uses these values; a project cannot change them.
+
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `REFERENCES.REFERENCE_CHARACTERS` | 100000 | 1–1000000 | Most characters of the list, from its beginning. |
+| `REFERENCES.NUMBERED_ENTRIES_MIN` | 5 | 1–1000 | Fewest numbered lines for dividing a list with a heading at its numbers. |
+| `REFERENCES.RUNNING_LINE_REPEATS` | 3 | 1–1000 | Repetitions that make a short line a running head or foot. |
+| `REFERENCES.RUNNING_LINE_WORDS` | 12 | 1–1000 | Most words of such a line. |
+| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. A shorter one is kept if it has a number and a DOI or a place in a journal. |
+| `MATCHING.FIRST_CHARACTERS` | 1500 | 100–100000 | Characters of a file that count as its first page. |
+| `MATCHING.TITLE_WORDS_MIN` | 3 | 1–100 | Fewest telling words of a title in the metadata. |
+| `MATCHING.TITLE_ON_PAGE` | 0.6 | 0–1 | Least share of them on the first page, so that the title counts. |
+| `MATCHING.TITLE_FOUND` | 0.8 | 0–1 | Least share of them in the entry for *found*. |
+| `MATCHING.TITLE_PROBABLE` | 0.5 | 0–1 | The same for *probable*, with the first author. Not above `TITLE_FOUND`. |
+| `MATCHING.PAGE_FOUND` | 0.85 | 0–1 | Without such a title: least share of the entry's words on the first page for *found*. |
+| `MATCHING.PAGE_PROBABLE` | 0.65 | 0–1 | The same for *probable*, with the first author. Not above `PAGE_FOUND`. |
+| `MATCHING.ENTRY_WORDS_MIN` | 4 | 1–100 | Fewest telling words of an entry; one with fewer is *unreadable*. |
+| `MATCHING.COMMON_WORDS` | 17 words | lowercase words | Words that do not tell works apart ("journal", "review"). |
+| `CITATIONS.BRACKET_MARKERS_MIN` | 5 | 1–1000 | Fewest citations in brackets for a PDF to use brackets and not raised numbers. A file without raised numbers can have fewer. |
+| `CITATIONS.SUPERSCRIPT_RATIO` | 0.85 | 0.1–1 | A digit smaller than this share of the letters of its line is raised. |
+| `CITATIONS.SIGNATURE_CHARACTERS` | 8 | 3–100 | Letters and digits before a raised number that have to agree in the PDF and in the text. |
+| `CITATIONS.MAX_RANGE` | 50 | 1–1000 | Longest range in a citation; "1–4" has 3. |
+| `CITATIONS.UNIT_WORDS` | 15 words | lowercase words | Words after which a single digit is an exponent ("cm2"; but in "nm23" it is a citation). |
+| `CITATIONS.BYLINE_SHARE` | 0.5 | 0–1 | A sentence with a larger share of capitalized words is a list of authors or addresses, whose raised numbers are no citations. |
+| `ESTIMATES.PROMPT_OVERHEAD_TOKENS` | 450 | 0–100000 | Expected tokens of the instructions for a claim. |
+| `ESTIMATES.JUDGE_REPLY_TOKENS` | 256 | 1–131072 | Expected tokens of a judgment. |
+| `ESTIMATES.REPLY_SHARE` | 0.6 | 0–1 | Share of these tokens that a judgment uses on average. |
+| `MODEL_CALLS.THINKING` | `inherit` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it judges. |
+
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

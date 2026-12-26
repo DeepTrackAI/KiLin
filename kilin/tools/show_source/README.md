@@ -1,55 +1,50 @@
-# show_source
+# `show_source`
 
-This package owns the `show_source` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Shows the exact text behind an earlier answer, and explains it: "Show me that
+sentence", "Where exactly does it say that?", "What is that passage talking
+about?" It works on what the earlier answer cited, and searches nothing else.
 
-The earlier turn supplies the saved citation text and physical coordinates.
-The tool searches only those selected physical files in the accepted indexed
-generation, without ranking unrelated files. It adds neighboring sentences
-only when the saved quotation can be located unambiguously. Missing or
-changed passages are shown as saved earlier evidence, not verified current
-text. This is an indexed-text comparison, not a fresh raw-file verification.
+## How it works
 
-## Defaults
+1. The earlier turn is the one that the question points back to. Its cited
+   passages are compared with the words of the question and of the earlier
+   answer. Rare words that they share decide which passages are shown, and
+   which sentence of them is meant.
+2. Each passage is looked up in the index, by its file, its place and its text.
+   The meant sentence is marked and shown with the sentences before and after
+   it, also across passages.
+3. The model explains what the shown text is about, from this text only. It
+   gets the instructions of the project and of the intent, and what the user
+   wishes for answers, such as their language. It does not get what the user
+   has settled in the conversation: the explanation says what the source says.
 
-### `SETTINGS`
+If the index no longer has a passage at its place, the text that was saved with
+the earlier answer is shown on its own, and the answer says so. If no sentence
+shares a word with the question or the earlier answer, the whole passage is
+shown without a marked sentence.
 
-- `CONTEXT_SENTENCES` (default `2`): Sentences shown before and after the cited sentence (0-10). Allowed range: 0–10.
-- `MAX_PASSAGES` (default `3`): Most cited passages shown (1-10). Allowed range: 1–10.
+If the explanation cannot be completed, the passages are shown all the same,
+and the result is partial.
 
-### `HEURISTICS`
+## Limits
 
-- `MIN_WORDS` (default `4`): Minimum number of words required when splitting cited passages into sentences. Allowed range: 1–100.
+The passages are compared with the index, not with the files themselves.
 
-## Generation settings
+## Settings
 
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
 
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"inherit"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `CONTEXT_SENTENCES` | 2 | 0–10 | Sentences shown before and after the meant one. |
+| `MAX_PASSAGES` | 3 | 1–10 | Most cited passages shown. |
 
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
+## Internal values
 
-## Partial completion
+Only the tool uses these values; a project cannot change them.
 
-If the optional model explanation remains incomplete, verbatim source
-passages and citations are still returned. The result is explicitly partial
-and labels the missing explanation. The shared internal adapter may retry
-unfinished, exhausted thinking once; it never supplies truncated text as the
-explanation. Source selection and routing are unchanged.
-
-## Behavioral instructions
-
-The generated source explanation opts into project and intent instructions;
-the original quoted source text is unchanged. After the question it gets the
-user's wishes about the answers, but not what the user has settled: the
-explanation says what the source says.
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `HEURISTICS.MIN_WORDS` | 4 | 1–100 | Fewest words of a sentence, when the passages are divided into sentences. |
+| `MODEL_CALLS.THINKING` | `inherit` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before the explanation. |

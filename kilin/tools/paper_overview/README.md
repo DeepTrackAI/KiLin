@@ -1,63 +1,53 @@
-# paper_overview
+# `paper_overview`
 
-This package owns the `paper_overview` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Gives a short summary of one paper in the chat: "Give me a short summary of the
+Smith paper", "Summarize another paper". A search would mix the passages of
+several papers. This tool first settles which paper is meant, and then reads
+only this one.
 
-Bibliography containers (`.bib` and `.bbl`) are excluded from paper
-selection. To inspect entries, ask an explicit bibliography question instead.
+## How it works
 
-## Defaults
+1. The paper is the one that the question names or points back to. Otherwise
+   the user chooses from at most four, the likeliest first. Where nobody can be
+   asked, or the user cancels, no paper is guessed: the answer names the best
+   matches and asks for a file. A bibliography file is never taken for a paper.
+2. The model gets the first passages of the paper (title, abstract,
+   introduction), then the passages closest to the question, and then the
+   others, as far as they fit into `MAX_TOKENS`. They are put back into the
+   order of the paper. Permitted
+   [linked files](../../../docs/tool_packages.md#roles-and-linked-files) share
+   this limit.
+3. The model writes the summary in one call. The result lists citations to
+   passages that do not exist.
 
-### `SETTINGS`
+The summary follows the
+[instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools).
 
-- `MAX_TOKENS` (default `6000`): Most estimated passage-text tokens across the chosen document and its permitted related members (1000-20000). Allowed range: 1000–20000.
+## Limits
 
-### `HEURISTICS`
+A long paper is summarized from a part of its text, and the answer says so. To
+have all of it read, ask to read the whole paper
+([`batch_review`](../batch_review/README.md)) or for a report
+([`generate_paper_summary`](../generate_paper_summary/README.md)). For the
+entries of a bibliography, ask about the bibliography.
 
-- `OPENING_PASSAGES` (default `2`): Number of first passages used to introduce a paper. Allowed range: 1–100.
+## Settings
 
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
 
-## Generation settings
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `MAX_TOKENS` | 6000 | 1000–20000 | Most estimated tokens that are read of the paper and its linked files together. |
+| `TARGET_ROLES` | none | roles | Roles that the paper may have; an empty list permits all. |
+| `EVIDENCE_ROLES` | none | roles | Roles that files linked to it may have; an empty list permits all. |
+| `RELATED_EVIDENCE` | none | relations | Relations of the linked files that are read too; an empty list reads only the paper. |
 
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
+## Internal values
 
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"inherit"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
+Only the tool uses these values; a project cannot change them.
 
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
-
-### Source organization settings
-
-- `TARGET_ROLES` (`target_roles`, default `[]`): eligible anchor roles.
-- `EVIDENCE_ROLES` (`evidence_roles`, default `[]`): eligible related roles.
-- `RELATED_EVIDENCE` (`related_evidence`, default `[]`): accepted relation
-  identifiers to expand. Empty disables expansion. Empty role lists impose
-  no extra role restriction. Project overrides retain their precedence.
-
-Only original indexed passages of the chosen target and explicitly permitted
-related evidence are used. Bibliography links are not scientific evidence.
-Coverage identifies each physical member; unindexed or omitted material is
-not negative evidence.
-
-One aggregate passage-text budget is used; anchor opening passages are
-preferred when they fit, and the selected evidence is restored to physical
-source order.
-
-## Behavioral instructions
-
-The overview synthesis opts into the effective project and intent
-instructions. Source selection remains isolated.
-
-The final synthesis supplies conditional evidence facts based on
-the distinct physical sources represented in its selected passages. Indexed excerpts
-and notes cannot establish exhaustive coverage of the originals.
-Technical citation instructions and validation remain unchanged.
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `HEURISTICS.OPENING_PASSAGES` | 2 | 1–100 | First passages of the paper that are read before all others. |
+| `MODEL_CALLS.THINKING` | `inherit` | `inherit`, `on`, `off` | Has no effect here: the tool makes no internal call, and the summary follows the chat. |

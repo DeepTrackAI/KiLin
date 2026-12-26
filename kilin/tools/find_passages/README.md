@@ -1,79 +1,76 @@
-# find_passages
+# `find_passages`
 
-This package owns the `find_passages` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Lists every sentence, or every file, about a topic, judged by meaning: "List
+the sentences that discuss network analysis", "Which papers use XYZ 2 as an
+analysis tool?" A sentence can be about a topic without naming it, and can name
+it in passing. A search shows only the best passages; this tool has the model
+judge every sentence. The sentences are then copied word for word.
 
-Passage searches use the same accepted source view for exact matches,
-ranking and exhaustive reading. Paper-oriented wording selects independent
-current document anchors; physical lookup includes selected dependents,
-retained versions and bibliographies. No related-file expansion is implicit.
-Selected files without indexed text are reported, and long-list exports
-validate the view after confirmation before writing.
-Exhaustive reading preserves the indexed PDF page order. Quick samples of
-ranked or term-matching passages are split independently rather than joined
-across unverified gaps. A reconstructed sentence retains its original start
-and cites each contributing passage as evidence.
+## How it works
 
-## Defaults
+1. The router model names the topic, the document if the question names one,
+   and whether the user wants sentences or files. If its reply cannot be used,
+   the topic is the question without words such as "list the sentences that".
+2. The files are chosen:
+   [which files a search reads](../../../docs/tool_packages.md#which-files-a-search-reads).
+3. The plan shows the number of sentences and of model calls, and the expected
+   time. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The quick version depends on the question: with exact terms, it takes the
+   sentences that contain them, without the model; otherwise, it judges the
+   sentences of the best-ranked passages.
+4. The text of each file is divided into sentences, in the order of its pages.
+   A sentence in two overlapping passages counts once. Sentences of fewer than
+   four words, such as headings and labels, are left out. In the quick version,
+   passages that do not follow each other are divided separately, so that no
+   sentence is put together across a gap.
+5. The model gets the sentences in batches and answers with the numbers of
+   those about the topic, or with `NONE`. Numbers that are not in the batch are
+   ignored if at least one is valid.
+6. The answer lists the sentences by file, each with its place and with every
+   passage that it comes from as evidence. If the question asks for files and
+   more than one was read, it lists the files, each with its number of
+   sentences and one example.
 
-### `SETTINGS`
+A list of more than 20 can be saved as a Markdown file in `outputs/`; otherwise
+the chat shows at most 20. Where nobody can be asked, as in a notebook, it
+shows up to `MAX_LISTED`.
 
-- `BATCH_TOKENS` (default `2500`): Estimated tokens of sentences per model call (500-8000). Allowed range: 500–8000.
-- `MAX_MODEL_CALLS` (default `200`): Most batches (1-500). Allowed range: 1–500.
-- `QUICK_PASSAGES` (default `40`): Best-ranked passages read by the quick sample (5-200). Allowed range: 5–200.
-- `MAX_LISTED` (default `100`): Most sentences listed in the answer (10-1000); all are counted. Allowed range: 10–1000.
-- `CONFIRMATION` (default `"when_large"`): When to ask before running. Allowed values: always, when_large, never.
-- `LARGE_BATCHES` (default `3`): With ``when_large``, plans with more batches than this ask first. Allowed range: 0–100.
+A batch whose reply is incomplete or cannot be used counts as not read. The
+answer and a saved list name it, the other batches go on, and the result is
+[partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
+Only `NONE` means that nothing in a batch is about the topic. Any other error
+of the model stops the tool. Selected files without searchable text are named
+too.
 
-### `HEURISTICS`
+## Settings
 
-- `MIN_WORDS` (default `4`): Minimum words for a candidate sentence. Allowed range: 1–100.
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
 
-### `ESTIMATES`
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `BATCH_TOKENS` | 2500 | 500–8000 | Estimated tokens of sentences in one model call. |
+| `MAX_MODEL_CALLS` | 200 | 1–500 | Most batches. Sentences beyond them are not read, and the answer says so. |
+| `QUICK_PASSAGES` | 40 | 5–200 | Best-ranked passages that the quick version reads. |
+| `MAX_LISTED` | 100 | 10–1000 | Most sentences listed with a citation. The counts include all. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 3 | 0–100 | With `when_large`, plans with more batches than this ask first. |
 
-- `TOPIC_REPLY_TOKENS` (default `128`): Topic reply tokens used by this tool during execution. Allowed range: 1–100000.
-- `SENTENCE_NUMBER_TOKENS` (default `2`): Sentence number tokens used by this tool during execution. Allowed range: 0–100000.
-- `PROMPT_TOKENS_PER_SECOND` (default `700.0`): Estimated prompt-processing throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `REPLY_TOKENS_PER_SECOND` (default `25.0`): Estimated model generation throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `JUDGE_PROMPT_TOKENS` (default `150`): Judge prompt tokens used by this tool during execution. Allowed range: 0–100000.
-- `JUDGE_REPLY_ESTIMATE_TOKENS` (default `15`): Judge reply estimate tokens used by this tool during execution. Allowed range: 0–100000.
-- `CALL_SECONDS` (default `1.0`): Fixed per-call overhead, seconds, for planning estimates. Allowed range: 0–1000000000.0.
+## Internal values
 
+Only the tool uses these values; a project cannot change them.
 
-## Model completion
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `HEURISTICS.MIN_WORDS` | 4 | 1–100 | Fewest words of a sentence. |
+| `ESTIMATES.TOPIC_REPLY_TOKENS` | 128 | 1–100000 | Longest reply of the router model that names the topic. This is a real limit, not an estimate. |
+| `ESTIMATES.SENTENCE_NUMBER_TOKENS` | 2 | 0–100000 | Tokens that the number of a sentence adds, when sentences are put into batches. |
+| `ESTIMATES.JUDGE_PROMPT_TOKENS` | 150 | 0–100000 | Expected tokens of the instructions in each call. |
+| `ESTIMATES.JUDGE_REPLY_ESTIMATE_TOKENS` | 15 | 0–100000 | Expected tokens of a reply. |
+| `MODEL_CALLS.THINKING` | `off` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it judges. |
 
-Model calls must finish with usable final text. A token-limit stop, unfinished
-thinking block or missing final answer makes the operation incomplete; it is
-not a zero-match result. The coordinator saves an explicit failure notice
-and completion metadata without adding retries. Internal parsers never
-receive thinking text.
-
-A selector must return item numbers or the explicit `NONE` sentinel. Empty
-or malformed text cannot establish that no items matched.
-
-## Generation settings
-
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
-
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"off"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
-
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
-
-## Partial completion
-
-A failed model batch remains unassessed, not a zero-match result. Other
-batches continue; only completed responses reach the number parser. The answer
-and any exported list identify partial coverage and failed batches. Successful
-`NONE` replies remain valid negatives. The shared adapter retries exhausted,
-unfinished thinking once when applicable; the default nonthinking failure is
-not retried.
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

@@ -101,7 +101,7 @@ No other `{...}` placeholders are allowed.
 ## Reports on the whole project
 
 Place those templates in `templates/project_summary/`, not here. That
-tool ships its own format guide.
+folder has a guide of its own.
 
 ## When a template cannot be used
 
@@ -111,4 +111,5 @@ the problem without running on a document; "which templates do I have?"
 lists every template with its problem, if any.
 
 The model can still get facts wrong: the checks cover the report's
-structure and lengths, not whether its content is correct.
+structure, its lengths, and whether its numbers are in the document, not
+whether its content is correct.

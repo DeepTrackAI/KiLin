@@ -1,214 +1,287 @@
 # Modular tools in KíLín
 
+A tool answers one kind of request in its own way, instead of the usual search
+and answer: it counts mentions, reads a whole paper, or checks a list of
+references. This page explains how tools are built, what they have in common,
+and what they may do. What each tool does, and its own settings, is in
+[the README of the tool](extension_interfaces.md#available-built-in-tools).
+
 ## Ownership and boundaries
 
-KíLín's bundled tools are Python subpackages under `kilin/tools/`.
-The registry (`kilin/tools/_registry.py`) discovers distribution and user
-packages exposing
-a `PLUGIN` descriptor, validates their contracts and binds each descriptor
-to its observed package root. The descriptor connects a stable tool identifier
-to `parse_settings`, `run` and optional hooks such as `workspace_resources`. Project-type JSON may
-select and configure registered tools, but cannot load arbitrary code.
+KíLín's tools are Python packages under `kilin/tools/`. The registry
+(`kilin/tools/_registry.py`) finds these packages and those that the user has
+installed. A package is a tool if it exposes a `PLUGIN` descriptor, which
+connects the name of the tool with its `parse_settings`, its `run` and optional
+functions such as `workspace_resources`. The registry checks the descriptor and
+binds it to the folder that it was read from. A project type selects registered
+tools by name and configures them; it cannot load code.
 
-Each bundled tool owns its implementation, its validated packaged
-`defaults.json`, and its local `README.md`. When a tool needs packaged templates, those
-resources also live in its package. The workspace planner rejects files
-outside their declaring tool package. Only the configured resources are
-installed into new project workspaces. The core always creates the
-`templates/` folder, including when the selected tools have no templates.
-Declared template files are installed under `templates/<registered_tool_name>/`.
-Each tool owns its formats and validation rules.
+A tool owns its code, its checked default values (`defaults.json`), its
+`README.md`, and the files that it brings into a project, such as report
+templates, with their format and their checks. It declares these files, and the
+core installs those that the project type needs; see
+[Tool resource contract](project_workspaces.md#tool-resource-contract).
 
-The following files and directories form private infrastructure rather
-than tools callable by project types:
+These modules and this folder are private. They are not tools that a project
+type can name:
 
-- `_contract.py`: request, context, result, and validation contracts.
-- `_registry.py`: controlled registration and tool selection.
-- `_defaults.py`: cached, defensive loading of tool-owned JSON files.
-- `_shared/`: reusable source-processing, conversation, planning, and
-  output services. Shared algorithms never import executable tool packages.
+- `_contract.py`: what a tool gets and returns (request, context, result).
+- `_registry.py`: finding, checking and running tools.
+- `_defaults.py`: reading and checking a `defaults.json`.
+- `_model_calls.py`: the thinking policy of a tool's own model calls.
+- `_shared/`: services for reading, searching, planning, citing and saving.
 
-Do not import one executable tool to reuse an implementation detail from
-another. Extract the reusable operation into a private `_shared/` module
-with its own tests. Tool packages may import private shared services,
-but shared infrastructure should not depend on a tool's configuration.
+A tool does not import another tool to use a part of it. What two tools need
+becomes a module of `_shared/` with its own tests. Tools may import shared
+modules; a shared module does not import a tool, and does not depend on the
+configuration of one.
 
 ## Standard tool layout
 
 ```text
 kilin/tools/example_tool/
-    __init__.py        # PLUGIN descriptor and documented exports
-    tool.py            # Settings dataclass, parser, runner
-    _configuration.py  # Strictly validate defaults on import
-    defaults.json      # Tool-owned settings and internal parameters
-    settings_info.json # Descriptive metadata for settings
+    __init__.py        # The PLUGIN descriptor and the documented exports
+    tool.py            # The settings, their parser, and run()
+    _configuration.py  # Checks the defaults when the tool is imported
+    defaults.json      # Settings, and values that only the tool uses
+    settings_info.json # What each setting means, for the app
     languages/         # Words it recognizes and texts it writes, by language
-    README.md          # Explanation of every default
-    templates/         # Only when this tool ships resources
+    README.md          # What the tool does, and every default
+    CHANGELOG.md       # Changes of the tool, by version
+    templates/         # Only when the tool ships files for a project
 ```
 
-The reference `generate_paper_summary` tool additionally has a private
-report-template parser and a pure report HTML formatter. Qt-based PDF writing
-remains an optional private GUI adapter (`kilin/gui/_report_pdf.py`), passed
-to the tool as a callback. The tool does not import the GUI, and it
-saves validated Markdown even without a PDF backend. Other tools can add private
-modules as needed.
-All registered built-in tools use packages, not flat `.py` modules. New
-packages are discovered without editing a central implementation list.
-User packages follow the same descriptor contract; see the
-[plugin API](PLUGIN_API.md#user-storage-discovery-and-validation) for their
-storage, validation, trust boundary and restart requirements.
-The words that a tool recognizes in a message or a document, and the texts that it
-writes without a model, stand in `languages/en.py` and not between the code; see
-[Languages](languages.md). A tool without any needs no such folder.
-Use relative imports for package-local modules. The
-[public plugin API](PLUGIN_API.md) defines the descriptor and optional files. Use
-their documented package exports.
+A tool can have more private modules, such as the report parser of
+`generate_paper_summary`. All of KíLín's tools are packages, not single
+modules, and a new package is found without a central list. Tools of the user
+have the same descriptor; see the
+[plugin API](PLUGIN_API.md#user-storage-discovery-and-validation) for where
+they are stored, how they are checked, and when a restart is needed. The
+[public plugin API](PLUGIN_API.md) also tells which files are optional.
 
-## Generated output safety
+The words that a tool recognizes in a message or a document, and the texts that
+it writes without a model, stand in `languages/en.py` and not between the code;
+see [Languages](languages.md). A tool without any needs no such folder. Import
+the modules of a package relatively, and other packages by their documented
+exports.
 
-Tools that create files use the private shared output service in
-`kilin/tools/_shared/outputs.py`. Names must be single, portable basenames;
-absolute paths, parent traversal, path separators, and Windows device names
-are rejected. Existing filenames and symbolic links are not overwritten.
+A tool never imports the GUI. What only the GUI can do reaches the tool as a
+callback: `generate_paper_summary` gets a function that writes a PDF
+(`kilin/gui/_report_pdf.py`), and saves its Markdown report also without one.
 
-Markdown and optional PDF reports are written to exclusively created,
-hidden staging files inside the project's `outputs/` directory. Complete
-files are preferably published through an atomic, no-replace hard link.
-Where the filesystem cannot create hard links, an exclusive-create copy
-preserves the no-overwrite guarantee, though the copy is not atomic. If a
-name is already occupied, the next numbered name is used. Staging files
-are cleaned up on both success and failure. Tool writers must not choose
-a free name and open that path for ordinary truncating output.
+## Settings that several tools have
 
-The PDF callback receives a staging filename, **not** the eventual public
-filename. A renderer can replace the temporary file's contents; only the
-tool publishes the finished report. If PDF rendering fails, the saved
-Markdown report remains available.
+These settings mean the same in every tool that has them. Their default values
+are in the README of each tool, because they differ. The unit of a plan differs
+too: `batch_review` counts parts of a document, `reference_check` claims,
+`suggest_reference` papers.
+
+### Asking before a run
+
+| Setting | Meaning |
+| --- | --- |
+| `CONFIRMATION` | When the tool shows its plan and asks before it starts: `always`, `never`, or `when_large`. |
+| `LARGE_BATCHES` | With `when_large`, a plan with more units than this is large. |
+
+The plan says what will be read, with how many model calls, and about how long
+it takes. The user can continue, run the quick version, or cancel. The quick
+version is a smaller job, not the same answer faster; the README of each tool
+tells what it leaves out. Any other answer cancels. Where nobody can be asked,
+as in a notebook without a callback, the tool runs the whole plan.
+
+The expected time comes from the section `ESTIMATES` of the tool's
+`defaults.json`: how many tokens the instructions and the replies have, and how
+fast the model is. The packaged speeds are those of an 8B model in 4 bits on
+Apple silicon: 700 tokens of a prompt read and 25 tokens written in a second,
+and one second for each call. A larger model is slower. Estimates never limit a
+run or a reply, unless the README of the tool says so for a value.
+
+| Value | Default | Range |
+| --- | --- | --- |
+| `PROMPT_TOKENS_PER_SECOND` | 700 | 0.001–1000000000 |
+| `REPLY_TOKENS_PER_SECOND` | 25 | 0.001–1000000000 |
+| `CALL_SECONDS` | 1 | 0–1000000000 |
+
+### How much is read
+
+| Setting | Meaning |
+| --- | --- |
+| `PART_TOKENS`, `BATCH_TOKENS` | Estimated tokens of one part or batch, which is one model call. A single passage that is longer is a part of its own. |
+| `MAX_MODEL_CALLS` | Most parts or batches of one answer. Later ones are not read, and the answer says so. |
+
+`MAX_MODEL_CALLS` limits what was planned. A model call that is repeated
+without thinking, or a part that is read again in halves, comes on top; see
+[Completion, display and accounting](#completion-display-and-accounting). In
+`writing_check` it counts every request, also the one that describes the
+document.
+
+These settings are not those of an ordinary search. The limits of an intent's
+`retrieval` object (`max_sources`, `passages_per_source`, `max_passages`,
+`evidence_tokens`, `coverage`) apply when the model answers from a search. An
+intent with a `tool` runs the tool instead, and the tool has its own settings.
+A tool can use `kilin.retrievals.evidence_budget.EvidenceLimits` and
+`allocate_evidence` for limits of this kind, but then it has to offer, check
+and document them itself. See
+[source-first configuration](retrieval_pipeline.md#per-intent-source-first-configuration).
+
+### Which files a search reads
+
+`scan_and_list`, `batch_classify`, `find_passages` and `find_fact` settle which
+files they read before they read anything:
+
+- A question that names files, or points back to them, reads only these.
+- A question about papers ("which papers use …") reads the documents that stand
+  on their own: no supplements and other linked files, no old versions, no
+  bibliographies.
+- Any other question reads every selected file, with all of these.
+
+A file that the question names and that cannot be used stops the search. It
+never widens to other files. Selected files without searchable text, such as a
+scanned PDF without text recognition, are named in the answer: that nothing was
+found in them means nothing. No other linked file is added, except by the
+relations in the settings of `find_fact`.
+
+### Roles and linked files
+
+A project knows which role each file has, such as `paper` or `supplementary`,
+and how files are linked, such as `supplement_to`; see
+[Source organization](source_manifest.md). Tools that read one document, or one
+document after the other, have settings for both:
+
+| Setting | Meaning |
+| --- | --- |
+| `TARGET_ROLES` | Roles that the document may have. |
+| `EVIDENCE_ROLES` | Roles that files linked to it may have. |
+| `RELATED_EVIDENCE` | Relations of the linked files that are read too. |
+
+An empty list of roles permits all roles. An empty list of relations reads only
+the document. The values are identifiers of the project; an unknown one is
+refused.
+
+- Only files that are linked directly are read, not those linked to them.
+- The document is read first, then its linked files in the order of their
+  paths. A part never mixes files, and a citation names the file it is from.
+- A bibliography is never read as evidence.
+- A linked file without searchable text is named as not read.
+
+### Thinking
+
+`MODEL_CALLS.THINKING` tells whether the model may think in the tool's own
+calls: `inherit` (as in the chat), `on` or `off`. The text that the user sees
+always follows the chat. See
+[Internal thinking policy](#internal-thinking-policy).
 
 ## Tool-owned settings information
 
-Every existing bundled tool supplies a `settings_info.json` next to its
-`defaults.json`. The metadata contains the descriptive `title`, `summary`
-and `description` of **each public key in `SETTINGS`**, with lowercase
-keys matching the normalized names returned by the tool-settings API.
-It does not contain default values, validation policy or UI-specific help
-markup. The core resolves this metadata through
-`kilin.get_tool_settings_info(tool_name)` and includes it in the complete
-`kilin.get_settings_info()` catalog. Core validation verifies the
-metadata keys against the tool's `defaults.json` without loading a model.
-Unknown or invalid descriptions are not used by tool execution and cannot
-change a tool's behavior. Future interfaces can consume the same metadata. A minimal plugin may omit
-the help file; the metadata interface then returns an empty mapping. Supplied
-metadata remains subject to validation.
+Every tool of KíLín has a `settings_info.json` beside its `defaults.json`. It
+has a `title`, a `summary` and a `description` for **each key of `SETTINGS`**,
+in lowercase, as the settings are named everywhere else. The app shows the
+title and the summary beside the setting. The file has no default values, no
+ranges and nothing about how the app looks. The core gives these texts through
+`kilin.get_tool_settings_info(tool_name)` and `kilin.get_settings_info()`, and
+checks their keys against `defaults.json` without loading a model. A wrong or
+missing text never changes what a tool does. A small plugin may leave the file
+out and then has no texts; a file that is there is checked.
 
 ## Configuration precedence
 
-A tool's effective settings are resolved before `run()` through the
-[configuration layers](configuration.md#tool-configuration-and-resources).
-That page owns packaged/intent/project precedence, `[tool.<name>]`
-persistence, reset behavior and the restriction on differing per-intent
-values. The tool remains responsible for validating all accepted settings.
+A setting has its value from up to three places. The project counts before the
+project type, and the project type before the tool:
 
-Internal sections such as `MODEL_CALLS` and `ESTIMATES` are tool-owned,
-process-cached resources, not settings that a project can override. Their
-exact values and constraints belong in the tool's README and
-`_configuration.py`. Invalid JSON or missing, unknown, mistyped or
-out-of-range values must fail validation rather than change policy silently.
+```text
+Example: how many parts does find_fact read at most?
 
-## Retrieval evidence budgets and tool-owned limits
+3. The project        profile.ini                  [tool.find_fact]
+   Settings → Tools                                max_model_calls = 120
+        │ not set
+        ▼
+2. The project type   project_types/<type>.json    "tool": {"name":
+   intent fact_finding                               "find_fact",
+        │                                            "max_model_calls": 200}
+        │ not set
+        ▼
+1. The tool           find_fact/defaults.json      "SETTINGS": {
+   always has a value                                "MAX_MODEL_CALLS": 200}
 
-Source-first retrieval budgets (`max_sources`, `passages_per_source`,
-`max_passages`, `evidence_tokens`, `coverage`) belong to an ordinary
-model-answering intent's `retrieval` object in its project-type JSON.
-They are not generic tool inference limits. An intent with a `tool`
-executes the registered tool in place of the ordinary answer pipeline;
-its own validated `part_tokens`, batch sizes, number of model calls,
-confirmation policy and other exposed settings apply instead.
+The first value from above counts: here 120.
+```
 
-Tools can reuse the pure `kilin.retrievals.evidence_budget.EvidenceLimits`
-and `allocate_evidence` functions for **their own** source/passage limits,
-but must explicitly expose, validate and document any such settings in
-their own tool package. Existing tools do not silently inherit source-first
-budgets.
+The tool checks the value in every place. A setting that differs between the
+intents of a project type, such as the template of a report, cannot be changed
+for a project.
+[Configuration](configuration.md#tool-configuration-and-resources) owns these
+layers: how they are saved, reset and checked.
 
-See [Source-first configuration and coverage](retrieval_pipeline.md#per-intent-source-first-configuration)
-for exact accepted values, limits, estimate semantics, and coverage notices.
+The other sections of `defaults.json`, such as `ESTIMATES` and `MODEL_CALLS`,
+exist only in the file of the tool: neither a project type nor a project can
+change them. The file is read once, so restart KíLín or the notebook after
+editing it. Broken JSON and a value that is missing, unknown, of the wrong type
+or out of range are refused; they never change a tool silently. Exact values
+and ranges are in the README of the tool and in its `_configuration.py`.
 
 ## Tool retrieval and settings
 
-`ToolContext.rank(query)` remains a complete hybrid ranking of original
-chunks. For tools needing source-card discovery and answer-ready bounded
-evidence, `ToolContext.retrieve(RetrievalRequest(...))` is an optional
-service. `RetrievalRequest` from `kilin.retrievals.requests` contains the
-strategy, explicit `EvidenceLimits`, source scope, optional comparison, and
-optional registered card-kind filter; `RetrievalResult` contains original
-chunks, selected source paths, and coverage metadata. No answering model is
-called by retrieval. Tools do not automatically inherit the ordinary
-question-answering intent's evidence budgets.
+`ToolContext.rank(query)` gives the complete hybrid ranking of the original
+passages. `ToolContext.retrieve(RetrievalRequest(...))` is an optional service
+for tools that find documents by their source cards and need limited evidence.
+A `RetrievalRequest` (`kilin.retrievals.requests`) has the strategy, explicit
+`EvidenceLimits`, the scope, optionally a comparison and the kinds of cards;
+the `RetrievalResult` has original passages, the paths of the selected sources,
+and the coverage. Retrieval calls no answering model, and a tool does not get
+the limits of an intent that answers from a search.
 
-`ToolContext.card(path)` is optional too: it returns the fields of an
-indexed source's valid cards by name, the metadata (`title`, `authors`,
-`year`, `venue`, `identifiers`) and statements (`abstract`, `aim`,
-`methods`, `findings`, `limitations`, ...), or `None` when the source has
-no valid card or the context has no cards. It reads the cards built at
-indexing and calls no model, so a tool can describe a document (its
-field, aim and main findings) without a summary call of its own.
+`ToolContext.card(path)` is optional too. It gives the fields of a source's
+valid cards by name: metadata (`title`, `authors`, `year`, `venue`,
+`identifiers`) and statements (`abstract`, `aim`, `methods`, `findings`,
+`limitations`, ...), or `None` when the source has no valid card or the context
+has no cards. It reads the cards made at indexing and calls no model, so a tool
+can describe a document without a summary of its own. A card is written by a
+model: it can help to find a passage, but it is no evidence.
 
-For `suggest_reference`, the tool-local `SETTINGS` values in
-`defaults.json` define `DISCOVERY_STRATEGY` (default `hybrid`) and
-`DISCOVERY_TOKENS` (default `8000`). The project-type intent's `tool` object
-may override these settings, followed by saved project `[tool.name]`
-settings. When `source_first` is explicitly selected, candidate papers
-are source-ranked using scientific-paper cards where present. The tool
-continues to verify claims against separately ranked original passages in
-its verification view. Each ranking operation is constrained by its own
-resolved membership; matching formatted-query embeddings are reused across
-bound views within the operation. Candidate selection does not establish
-scientific support. `FILES`, `PASSAGES`, and `PASSAGE_TOKENS` determine how
-many papers are judged and how much content is selected for each judgment.
+`suggest_reference` uses both ways, by its setting
+[`DISCOVERY_STRATEGY`](../kilin/tools/suggest_reference/README.md#settings).
+That a paper is found does not mean that it supports the statement: the tool
+judges it from its original passages, which it ranks separately.
 
-Documentary tools share the same operand resolution as ordinary RAG:
-identification of explicit paths, descriptions and earlier documentary
-references precedes retrieval. Ambiguity or unavailable explicit inputs
-produces a clarification rather than an unrestricted search. Tools retain
-their operation-specific role policies, selection budgets and reading
-strategies, including single-document versus multi-document operations.
-Output filenames remain separate from documentary input operands.
-A selected source does not imply that every passage was read or that the
-source supports the claim.
+A tool finds the documents that a question means in the same way as an ordinary
+answer: by path, by description, or because an earlier turn was about them,
+before any passage is ranked. An unclear or unavailable document leads to a
+question to the user and not to a wider search. Tools keep their own rules on
+roles, on how much they read, and on whether they read one document or several.
+The name of a file in `outputs/` is never taken for a source. That a source is
+selected does not mean that all of it was read, or that it supports a claim.
 
 ## Creating a tool
 
-Follow the [registration and extension checklist](extension_interfaces.md#implementing-a-built-in-tool)
-for the parser, runner, descriptor, project intent, packaging and tests.
-The layout and shared-service boundary above remain part of that contract.
-A tool needing workspace files declares resources; it does not copy them
-from a GUI handler. Tool-specific parameters, outputs and confirmation cost
-belong in its own README rather than in a second global tool manual.
+Follow the [checklist](extension_interfaces.md#implementing-a-built-in-tool)
+for the parser, the runner, the descriptor, the intent of a project type, the
+packaging and the tests. The layout and the boundaries above belong to it. A
+tool that needs files in the project declares them; it does not copy them. Its
+settings, its results and its cost belong in its own README, not in a second
+manual of all tools.
 
 ## Behavioral instructions for tools
 
-The coordinator resolves the effective project and selected intent system
-prompts once per request, including saved overrides. Direct answering uses
-the same composition as before. In a tool, opt in explicitly at each model
-call that writes text for the user, and leave the calls that find something
-on their own system prompt:
+A project type, and the user, can tell KíLín how to answer: the system prompts
+of the project and of the intent. The coordinator puts them together once for
+each question. Direct answers use them. A tool decides for each model call: a
+call that writes text for the user takes them, and a call that finds something
+keeps only its own system prompt.
 
 ~~~python
 notes = context.ask_model(notes_system, notes_prompt, None)
 answer = context.write(context.instruct(system), prompt, None)
 ~~~
 
-The helper preserves the original task system prompt and places it after
-the project and intent text, with an explicit instruction to retain required
-technical output formats. It does not change the user prompt, inherited
-answer guidance, generation settings, parsers, or evidence checks. Compose
-only once per system prompt, before any operation-owned prompt-size check or
-actual prompt-work accounting. No additional inference is required.
+`context.instruct` puts the text of the project and of the intent before the
+tool's own system prompt, with an instruction to keep the format that the tool
+needs. It calls no model, and it changes neither the request, nor the answer
+guidance, the generation settings, the parsers or the checks of evidence. Use
+it once for a system prompt, and before the tool measures the prompt.
 
-For final evidence-based prose, tools may also opt into configured
-conditional instructions using call-local facts:
+A final answer from evidence can also take the
+[conditional instructions](PROJECT_TYPE_SCHEMA.md#conditional-instructions) of
+the project:
 
 ~~~python
 system = context.instruct(
@@ -219,106 +292,87 @@ system = context.instruct(
 answer = context.write(system, prompt, None)
 ~~~
 
-Count distinct physical paths actually represented by citable material
-in the final prompt, not all selected files or conversation turns.
-`source_count=0` means no citable sources; omitting it (the default)
-means conditional instructions are not applied. Report incomplete or
-unestablished original-document coverage explicitly. Do not opt
-structured intermediate outputs into final-answer citation prose merely
-because they refer to evidence. See the
-[conditional instructions schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
+Count the files that the evidence of this prompt comes from, not all selected
+files and not the turns. `source_count=0` means that nothing can be cited;
+without it, no conditional instruction is used. Say when the documents were not
+read completely, or when this is not known. Do not give these instructions to a
+call whose reply the tool reads, only because it is about evidence.
 
-Use this for the final answer or synthesis, report prose (including
-headlines and repairs), source explanations, and rewrites. Leave reading
-notes, per-document notes and checks, note condensation, grammar and style
-findings, routing, term/document selection, evidence sufficiency, literal
-extraction, reference verification, numeric item selection, and other
-operational classifications on their original isolated prompts. A tool may
-do both kinds of work. For instance, a report's reading notes and
-bibliography selection stay isolated while its sections are composed, and a
-writing check's document brief and findings stay isolated while a requested
-rewrite is composed.
+| Take the instructions | Keep their own system prompt |
+| --- | --- |
+| The final answer | Notes on a document and checks of it |
+| Report sections, headlines and their repairs | Condensing notes, choosing documents or references |
+| The explanation of a source | Grammar and style findings, the description of a document |
+| The rewrite of a sentence | Routing, choosing terms, judging whether evidence is enough |
+| | Copying passages, checking references, choosing item numbers, sorting |
 
-The project and intent text says how to answer. A small model can apply it to
-the extraction itself, merging separate facts into one note per topic,
-transcribing passages until the output limit, wrapping the `NOTHING` sentinel
-in a bullet, or reporting correct wording as an error. Later calls read those
-replies as data, so what is lost there cannot be recovered. A project's own
-instructions therefore shape what a tool writes, not what it notes or flags;
-put reading criteria in the question or the report template.
+Why the right column stays alone: the instructions of a project say how to
+answer. A small model applies them to the reading as well. It merges separate
+facts into one note per topic, copies passages until its limit, wraps the word
+for an empty part in a bullet, or reports correct wording as an error. Later
+calls read these replies as data, so what is lost there is lost. Put criteria
+for the reading into the question or the template of the report.
 
-In a standalone context without request instructions, the helper returns the
-local prompt unchanged. Do not fetch project configuration from a tool or
-insert untrusted source material in the system prompt. Local output
-contracts remain enforced by the existing deterministic parsers and
-validators; prompt composition alone cannot guarantee model adherence.
+Without instructions, as in a context made by a test, `context.instruct`
+returns the tool's prompt unchanged. A tool never reads the configuration of
+the project itself, and never puts text from a source into a system prompt. Its
+parsers and checks still decide: an instruction cannot guarantee what a model
+does.
 
-The full composed system prompt is tokenized with the other model messages.
-Auto generation allowances therefore include the added tokens. Explicit
-numeric output allowances retain their existing policy (not clamped to
-context metadata). Passage and batch limits are still evidence/content
-limits, not whole-model-context guarantees. Where a call is composed, writing
-check's hard combined-character limit and project summary's actual
-prompt-work counter include the added instructions.
+The instructions count as part of the prompt when the automatic length of a
+reply is worked out. A length that the user set stays as it is. The limits for
+passages and batches count only passages, not the whole prompt; the limit on
+characters of `writing_check` and the measured work of `project_summary` count
+the instructions too.
 
 ### Compact chat context: direct answers only
 
-The project-wide compact chat context setting applies exclusively to direct
-answers composed by RAG after history selection and memory retrieval.
-It does not change `ToolRequest.text`, `ToolRequest.earlier`, the existing
-instruction helper, a model callback's messages, or any tool-owned size
-check. Substantive tool synthesis and writing are also excluded: introducing
-excerpts there would require a separate tool-specific placement and budget
-contract. The existing conditional final-answer guidance is likewise not
-propagated into tool-owned prompts by this feature.
+The setting for compact chat context adds excerpts of the chat only to direct
+answers, after the history is chosen and the memory is read. Tools never get
+them: not in `ToolRequest.text` or `ToolRequest.earlier`, not through
+`context.instruct`, and not in any model call. Excerpts in the final text of a
+tool would need a place and a limit of their own.
 
-The callback audit covers the following model consumers. In every case
-the existing call and prompt are retained:
+| Tools and services | Why their model calls get no excerpts |
+| --- | --- |
+| `batch_review`, `find_fact`, `paper_overview`; `document_notes` | Notes and answers stay with the document, its citations and the size that the tool checks. |
+| `project_summary`, `generate_paper_summary`; `report_headlines` | A report keeps its structure and exact selection, and pays each addition once per document. |
+| `writing_check` | It checks this document, and the tool reads its replies. |
+| `show_source` | It explains this source. |
+| `batch_classify`, `filter_results`, `find_passages`, `scan_and_list` | The tool reads the replies as numbers, labels or terms. |
+| `reference_check`, `suggest_reference`; `claims` | An excerpt of a chat is no evidence. |
+| `choose_document`, `group_reading`, `search_sources`, `mentions`, `term_filter`, `enough_evidence` | Which source may be read is decided separately. |
+| `assistant_guide`, `project_inventory` | They do not call the answering model. |
 
-| Consumers | Existing purpose | Why no compact excerpts |
-| --- | --- | --- |
-| `batch_review`, `find_fact`, `paper_overview`; shared `document_notes` | Intermediate document reading and final synthesis | Preserve document-local reasoning, citations and tool-owned size checks. |
-| `project_summary`, `generate_paper_summary`; shared `report_headlines` | Document notes, key-document selection, report synthesis, headlines and repairs; reference selection | Protect report structure, exact selection and repeated document-call costs. |
-| `writing_check`, including `_review` | Document brief, review, writing suggestions and repair | Keep technical output contracts and current-document scope. |
-| `show_source` | Source-specific explanation | Preserve source identity and scope. |
-| `batch_classify`, `filter_results`, `find_passages`, `scan_and_list` | Classification, ordered filtering, topic/passage extraction and optional router term selection | Preserve structured/operational contracts. |
-| `reference_check`, `suggest_reference`; shared `claims` | Claim focus, literal extraction, matching and evidence verification | Excerpts are not documentary evidence. |
-| Shared `choose_document`, `group_reading`, `search_sources`, `mentions`, `term_filter`, `enough_evidence` | Source selection/reformulation, term selection and evidence sufficiency | Preserve source authorization and isolated router/check calls. |
-| `assistant_guide`, `project_inventory` | Operations without the answering model | No new model work is introduced. |
-
-The coordinator's `ask_model`, `write`, `ask_router` and `ask_check`
-adapters retain their existing settings, language inputs, cancellation and
-completion handling. Custom tools receive exactly the same host contract.
-Routing and the existing per-answer router summary also remain independent
-of compact context. These boundaries prevent optional continuity data from
-being injected implicitly into machine-readable inputs or multiplied by
-per-document and per-chunk calls.
+`ask_model`, `write`, `ask_router` and `ask_check` therefore work the same with
+and without this setting, also for tools of the user. The router and the
+summary of an answer are independent of it as well.
 
 ## Generation settings for tools
 
-The implementation owners are `tools/_model_calls.py`,
-`answering.side_reply()` and the adapters in `RAGSession._run_tool()`.
-The policy separates internal judgments from final visible writing while
-preserving the active answering model, temperature and user allowance.
+A tool calls models through its context. Internal judgments and the text for
+the user are kept apart; both use the active answering model, its temperature
+and the length that the user allows. The code is in `tools/_model_calls.py`,
+`answering.side_reply()` and `RAGSession._run_tool()`.
 
-| Adapter | Thinking policy | Returned and displayed text |
+| Service | Thinking | What the tool gets |
 | --- | --- | --- |
-| `ToolContext.ask_model` | Tool-owned `MODEL_CALLS.THINKING` | Returns thinking-free text for parsers; completed thinking is captured separately for display and persistence. |
-| `ToolContext.write` | Inherits the active session setting | Streams and returns the full user-visible reply, including thinking. |
-| `ToolContext.ask_router` | Separate deterministic, nonthinking router policy | Isolated router reply; not controlled by the tool's answering-model policy. |
+| `ToolContext.ask_model` | `MODEL_CALLS.THINKING` of the tool | The reply without thinking. Completed thinking is shown and saved separately. |
+| `ToolContext.write` | As in the chat | The whole reply with its thinking, which is also streamed to the user. |
+| `ToolContext.ask_router` | Never | The reply of the router model, which does not depend on the tool's policy. |
+| `ToolContext.ask_check` | Never | A short yes or no of the answering model. |
 
-Side calls supply isolated messages and immutable per-call settings. They
-do not mutate conversation history or configured thinking preferences, and
-their replies are not inserted as extra persistent conversation turns. Models
-still need to support the existing template control; a policy request does not guarantee
-that an unsupported model obeys it.
+These calls do not change the conversation or the settings of the chat, and
+their replies are not turns of it. The model has to support the switch for
+thinking; if it does not, a policy cannot make it obey.
 
-Every sampled call of a turn gets its [seed](model_management.md#seeds-of-projects-and-turns)
-from the chat session, whichever adapter makes it. `ToolContext.rng` starts from
-the same turn's seed and serves everything else that a tool chooses at random;
-of the shipped tools only `assistant_guide` uses it. If a tool drew from it,
-the answer's `parameters.random_choices` is true, and the app shows the seed.
-The rules for tools are in
+Every sampled call of a turn gets its
+[seed](model_management.md#seeds-of-projects-and-turns) from the chat session,
+whichever service makes it. `ToolContext.rng` starts from the same turn's seed
+and serves everything else that a tool chooses at random; of the shipped tools
+only `assistant_guide` uses it. If a tool drew from it, the answer's
+`parameters.random_choices` is true, and the app shows the seed. The rules for
+tools are in
 [Plugin authoring](PLUGIN_AUTHORING.md#give-the-same-answer-again). Two tests
 apply them to all shipped tools: one reads
 [their code](../tests/kilin/tools/test__architecture.py) for random numbers,
@@ -327,12 +381,11 @@ clocks, models and network access, the other
 
 ### Internal thinking policy
 
-Bundled tools that make internal answering-model calls declare a
-`MODEL_CALLS` section in their packaged `defaults.json`. The deterministic
-`assistant_guide`, `project_inventory` and `scan_and_list` tools omit it
-because they do not call the answering model. A plugin may omit this
-section or the entire file; any internal calls then inherit the active
-session. When supplied, the section must satisfy the same strict validation:
+A tool that calls the answering model for its own work has a `MODEL_CALLS`
+section in its `defaults.json`. `assistant_guide`, `project_inventory` and
+`scan_and_list` have none, because they do not call it. A tool of the user may
+leave out the section or the whole file, and then its calls do as the chat
+does. A section that is there is checked:
 
 ```json
 {
@@ -342,111 +395,119 @@ session. When supplied, the section must satisfy the same strict validation:
 }
 ```
 
-This is a valid excerpt, not a complete replacement defaults file.
-`THINKING` accepts `inherit`, `on` or `off` for internal `ask_model` calls.
-There is no short-reply threshold or token-based thinking switch, and `write`
-is unaffected. See each tool's README/defaults for its chosen policy: the
-selection tools and document-processing tools can deliberately opt out of
-thinking for machine-readable requests without changing the user's main
-session. Changing the packaged policy requires a process/kernel restart.
+This is an excerpt, not a complete `defaults.json`. `THINKING` can be
+`inherit`, `on` or `off`, applies to `ask_model`, and is the only key. Thinking
+is never switched by the length of a reply. Tools whose replies are numbers,
+labels or notes can switch it off without changing the chat. After a change of
+the packaged value, restart KíLín or the notebook.
 
 ### Output-limit resolution
 
-The allowance is **per call**, includes thinking and final output together,
-and incorporates the active per-question `generation_settings`. It is not
-a target prose length or an aggregate allowance for a complete tool run.
-Input passage/batch/reading budgets and report-template word limits have
-different purposes.
+The length that the user allows applies to **each call**. It includes thinking
+and the final text, and follows the `generation_settings` of the question. It
+is no target for the length of a text, and no budget for the whole run. The
+sizes of passages, batches and parts, and the limits on words in a template,
+are something else.
 
-1. A thinking call uses the active session maximum, ignoring a local cap.
-2. A nonthinking call without a local cap also inherits that maximum.
-3. A nonthinking call with a cap uses the smaller of that cap and the
-   session maximum. It cannot silently raise the user's selected maximum.
+1. A call with thinking uses the full allowance, and ignores a smaller limit of
+   the tool.
+2. A call without thinking and without a limit of the tool uses it too.
+3. A call without thinking and with a limit of the tool uses the smaller of the
+   two. It can never exceed what the user allows.
 
-With a session maximum of `None`, inherited calls keep the backend/context-
-derived budget; an explicit nonthinking local cap still applies. Caps must
-be positive integers, excluding booleans. User limits are not rounded or
-restricted to powers of two, and no minimum generation length is imposed.
+When the user sets no maximum (`None`), the length follows from the model and
+its context; a limit of the tool still applies to a call without thinking. A
+limit is a positive integer. What the user sets is neither rounded nor raised.
 
-Use `None` for ordinary analysis, source explanations, document notes,
-report sections, reference judgments and variable-length selection lists.
-A small cap is reserved for genuinely short metadata. The report tool's
-`WRITING.HEADLINE_TOKENS` and `WRITING.REFERENCES_TOKENS` are such exceptions:
-they apply only when thinking is off and are documented in its
+Use `None` for analysis, explanations, notes, report sections, judgments and
+lists of any length. A small limit is only for a really short reply. The report
+tool has two, `WRITING.HEADLINE_TOKENS` and `WRITING.REFERENCES_TOKENS`, which
+apply only without thinking; see its
 [README](../kilin/tools/generate_paper_summary/README.md).
 
-Router intent decisions, document selection, term/topic extraction,
-category/statement extraction and GUI conversation titles have separate
-nonthinking limits; they are not capped by the answering session's maximum.
-Their owners are the [answering defaults](package_defaults.md#answering--routing-and-conversation-heuristics),
-shared tool services and the GUI title helper. Do not copy these limits into
-a new universal tool budget. A tool's `ESTIMATES.*_REPLY_TOKENS` values are
-planning estimates only, particularly approximate when thinking is enabled.
+The router has limits of its own, whatever the user allows in the chat: for
+choosing an intent or a document, for naming terms, topics, categories or a
+statement, and for the title of a conversation. They belong to the
+[answering defaults](package_defaults.md#answering--routing-and-conversation-heuristics),
+to the shared services, or to the GUI. Do not make a common limit out of them.
+The values `*_REPLY_TOKENS` in `ESTIMATES` are only estimates, and rough ones
+with thinking.
 
 ### Completion, display and accounting
 
-Output-limit resolution itself never retries a call. The core's separate
-[completion and recovery contract](answering_pipeline.md#model-output-completion-and-bounded-recovery)
-permits one narrowly eligible internal thinking recovery; it excludes final
-streaming `write`, direct answers and routers. Both attempts count toward
-actual usage, even though planning and existing `model_calls` counters count
-logical requests. The shared reading notes can also read a part again
-[in halves](answering_pipeline.md#reading-a-document-part-again-in-halves),
-which adds calls in the same way. The reference checker additionally samples the
-adapter's attempt count around each verification request, reporting
-`model_attempts` by stage; other tools are unchanged.
+A call is not repeated because of its length limit. There are two exceptions:
+the core repeats an internal call
+[once without thinking](answering_pipeline.md#model-output-completion-and-bounded-recovery)
+when its thinking used up the allowance, and the shared reading notes read a
+part
+[again in halves](answering_pipeline.md#reading-a-document-part-again-in-halves).
+`write`, direct answers and the router are never repeated. All attempts count
+toward the actual usage, while plans and `model_calls` count requests.
+`reference_check` also reports the attempts of each stage as `model_attempts`.
 
-Successful internal replies are stripped of thinking before tool parsers
-consume them. The coordinator emits captured thinking after each completed
-call, not the intermediate structured reply, and saves it before the tool's
-composed answer. Failed/truncated text remains diagnostic, never parser
-input or successful thinking displayed to the user. `write` retains the
-full streamed reply. The tool summary records `internal_generation.policy`
-and `internal_generation.calls` with requested thinking, caps, attempts and
-completion status; model traces record the effective allowance. See
-[trace records](trace_recording.md#recorded-data) for diagnostic ownership.
+Thinking is removed before a tool reads a reply. After each completed call it
+is shown to the user, without the reply itself, and saved before the tool's
+answer. A failed or cut reply is kept for diagnosis; it is never read by a
+parser and never shown as completed thinking. The summary of the tool has
+`internal_generation.policy` and `internal_generation.calls`, with requested
+thinking, limits, attempts and how each call ended; the traces of the model
+have the effective allowance. See
+[trace records](trace_recording.md#recorded-data).
 
 ### Validation of customized tool configuration
 
-Use the documented tool-specific `SETTINGS` keys for customized intent
-settings. Output allowances inherit the active session as described above;
-`answer_tokens`, `note_tokens` and `section_tokens` are not accepted as
-intent settings, nor are their uppercase equivalents in packaged
-`SETTINGS`. Unknown or invalid settings fail validation.
-
-`reference_check` accepts `max_checked_claims` as its claim limit, not
-`max_model_calls`. Other tools may define their own `max_model_calls`
-settings; consult each tool's configuration documentation.
-
-`MODEL_CALLS` accepts only `THINKING`. Internal estimate groups must match
-the owning tool's validated defaults. They do not set generation limits;
-use the active session settings and the documented output-limit policy.
-Restart the process/kernel after editing packaged defaults. These settings
-changes require neither source reindexing nor rewriting saved answers.
+The settings of a tool are the keys of its `SETTINGS`, in lowercase. An unknown
+or invalid one is refused. There are no settings for the length of replies:
+`answer_tokens`, `note_tokens` and `section_tokens` are not accepted, neither
+in an intent nor in uppercase in `SETTINGS`. The names can differ between
+tools: `reference_check` has `max_checked_claims` and no `max_model_calls`.
+Neither the reading of sources nor saved answers have to be redone after a
+change.
 
 ## Partial tool completion
 
-A tool may catch `IncompleteModelResponse` at an independent item boundary
-and retain checked successes using the shared `partial_result` helper. The
+A tool that works on independent items can catch `IncompleteModelResponse` for
+one of them, keep the checked results of the others, and return them with the
+shared `partial_result`. The
 [completion contract](answering_pipeline.md#independent-work-and-partial-results)
-owns status meanings, dependency failure, history reuse and partial-report
-publication. Tools must not add another generation retry, parse truncated
-text or turn an unassessed item into a negative finding. Reading a document
-part again [in halves](answering_pipeline.md#reading-a-document-part-again-in-halves)
-belongs to the shared `take_notes` service: use it rather than a loop of your
-own.
+owns what the status means, what happens to work that depends on a failed part,
+how such an answer is used later, and when a partial report is saved. A tool
+must not repeat a failed call, read a cut reply, or treat an item that was not
+judged as a negative result. Reading a part
+[again in halves](answering_pipeline.md#reading-a-document-part-again-in-halves)
+belongs to the shared `take_notes`; use it instead of a loop of your own.
 
-Keep the normal evidence/template checks in that path. Output publication
-still follows [generated output safety](#generated-output-safety); a partial
-result does not authorize overwriting a completed report.
+The usual checks of evidence and templates still apply, and so does
+[Generated output safety](#generated-output-safety): a partial report never
+replaces a complete one.
+
+## Generated output safety
+
+A tool writes files with `kilin/tools/_shared/outputs.py`, into the `outputs/`
+folder of the project. A name is a single file name that every system accepts.
+Absolute paths, `..`, path separators and device names of Windows are refused.
+An existing file or symbolic link is never overwritten: a name that is taken
+gets the next number.
+
+A Markdown report and its PDF are first written to a hidden file that the tool
+creates for itself in `outputs/`. The complete file then gets its name in one
+step, by a hard link that never replaces a file. Where the file system has no
+hard links, it is copied to a file that must not exist yet; this cannot
+overwrite anything either, but it is not a single step. The hidden file is
+removed in every case. A tool must not look for a free name and then open it
+for writing.
+
+The PDF callback gets the path of the hidden file, **not** the later name. It
+may replace the content of this file; only the tool gives the report its name.
+If the PDF fails, the saved Markdown report stays.
 
 ## Change impact and verification
 
-The adapter boundary keeps model-policy changes out of individual tools.
-When changing it, review `ToolContext`, `_model_calls.py`, `side_reply` and
-`RAGSession._run_tool` together, then inspect each affected tool parser.
-New caps, retries or model calls change user cost and completion behavior;
-they are not merely implementation cleanups.
+The services of the context keep changes of the model policy out of the tools.
+Before changing them, look at `ToolContext`, `_model_calls.py`, `side_reply`
+and `RAGSession._run_tool` together, and then at what each tool reads from its
+replies. A new limit, repetition or model call changes what a user pays and
+what an answer contains; it is not merely a cleanup.
 
 Run [model-call policy tests](../tests/kilin/tools/test__model_calls.py),
 [budget inheritance](../tests/kilin/test_rag__tool_budgets.py),
@@ -454,12 +515,13 @@ Run [model-call policy tests](../tests/kilin/tools/test__model_calls.py),
 [bounded recovery](../tests/kilin/test_rag__tool_recovery.py),
 [partial results](../tests/kilin/tools/test__partial_recovery.py),
 [repeated runs](../tests/kilin/tools/test__repeatability.py) and
-[output publication](../tests/kilin/tools/_shared/test_outputs.py), plus the
-affected tool's tests. Shared-service tests live under
-`tests/kilin/tools/_shared/`; native PDF acceptance remains a separate GUI
-check. Preserve a useful headless path without Qt.
+[output publication](../tests/kilin/tools/_shared/test_outputs.py), and the
+tests of the tools concerned. The tests of the shared modules are under
+`tests/kilin/tools/_shared/`; the PDF writer is checked with the GUI. A tool
+must stay useful without Qt.
 
 ## Related
 
-[Extension interfaces](extension_interfaces.md), [Configuration](configuration.md),
-[Answering pipeline](answering_pipeline.md), [Project workspaces](project_workspaces.md).
+[Extension interfaces](extension_interfaces.md),
+[Configuration](configuration.md), [Answering pipeline](answering_pipeline.md),
+[Project workspaces](project_workspaces.md).

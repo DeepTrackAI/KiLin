@@ -1,306 +1,248 @@
-# writing_check
+# `writing_check`
 
-This package owns the `writing_check` registered tool. It checks the
-grammar and style of one document of the project (an article, thesis
-chapter, report or proposal), or a part of it, and suggests changes; it
-never changes the document. The checks across the whole document
-(acronyms, terms, spelling) are done in code, deterministically; each
-paragraph is checked by the answering model, and every suggestion it
-makes is checked before it is reported. A plan is shown for confirmation
-when required by the confirmation policy.
+Checks the grammar and style of one document of the project, or of a part of
+it, and suggests changes: "Check the grammar and style of draft.tex",
+"Proofread the methods section", "Are there typos in the abstract?" It never
+changes the document. What can only be seen in the whole document (acronyms,
+terms, spelling) is checked by rules; each paragraph is checked by the
+answering model, and every suggestion of the model is checked before it is
+shown.
 
-The `writing_check` intent is offered in the literature, the writing
-(Writing Assistant) and the reviewing (Reviewing Assistant) project types.
-Its cues send questions such as "check the grammar of …", "proofread the
-manuscript" or "are there typos …" to it without the router, ahead of the
-writing assistant's own rewriting intent; "rewrite this", "polish the
-introduction" or "proofread this: <text>" stay with that intent. In the
-Reviewing Assistant it checks the document under review, language only;
-it comes after `review_writing`, so the reviewer's own text ("proofread my
-comments", "check the English of my review") stays with that intent.
-Other questions reach it only when they use words such as grammar,
-spelling, typos, style or wording (`requires`).
+The Literature, Writing Assistant and Reviewing Assistant project types have
+it. Words such as "check the grammar of", "proofread the manuscript" or "are
+there typos" lead to it without the router; other questions reach it only with
+a word such as grammar, spelling, typos, style or wording. "Rewrite this",
+"polish the introduction" and "proofread this: …" stay with the writing
+assistant's own intent for rewriting. In the Reviewing Assistant it checks the
+language of the reviewed document; "proofread my comments" and "check the
+English of my review" stay with the intent for the review.
 
-For "check the grammar and style of the methods of draft.tex", the tool:
+## How it works
 
-1. Resolves one selected physical file. Explicit names can identify
-   dependent or retained files; automatic discovery uses independent
-   current document candidates. It reads verified captured bytes through
-   a restricted raw source view (`_shared/source_access.py`): `.tex`,
-   `.md` and
-   `.txt` as written; `.docx` through its source reader, as Markdown;
-   `.doc` and `.pdf` through theirs, as plain text (their line numbers are
-   those of the extracted text).
-2. Reads it into sections and paragraphs (`_document.py`) and chooses the
-   part the question names (`_scope.py`). When it names a part the
-   document does not have, the user chooses among the headings (or the
-   whole document); where nobody can be asked, the answer lists them.
-3. Runs the checks done in code on the whole document (`_checks.py`) and
-   keeps the findings in the chosen part; their glossary goes into every
-   model call.
-4. Plans one model call per paragraph and check (grammar, and style when the
-   question asks for it or at level `all` or `style`), plus one to describe
-   the document when it has no card, and asks first when the plan is large.
+1. **The document** is one file. Every selected file can be named, also a
+   supplement or an old version; otherwise the current documents of the project
+   are considered, and the user is asked when it is unclear. Files with the
+   extensions `.tex`, `.md` and `.txt` are read as they are written, `.docx` as
+   Markdown, `.doc` as plain text, and `.pdf` as its indexed text.
+2. **The part** is the one that the question names; see
+   [The part to check](#the-part-to-check).
+3. **The rules** run on the whole document, and the findings in the part are
+   kept; see [Checks by rules](#checks-by-rules).
+4. **The plan** shows the number of model calls: one for each paragraph and
+   kind of check, and one to describe a document without a source card. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
    The quick version checks the grammar of the first `QUICK_PARAGRAPHS`
-   paragraphs; cancelling keeps the findings made in code.
-5. Checks each paragraph (`_review.py`) and drops suggestions that fail
-   the checks below.
-6. Answers with the first `CHAT_FINDINGS` findings under their section
-   headings ("line 12 · grammar: “We tracks” → “We tracked” (agreement)
-   [1]") and saves the full report, one table per section, as
-   `outputs/<document>_writing_check.md`. The paragraphs of the findings
-   shown are the answer's evidence (`[1]`, `[2]`, ...), so a follow-up
-   that reuses evidence has the whole paragraph, not only the words the
-   answer shows. Text checked from the question is not in a file and
-   gives no evidence. A follow-up asking to rewrite a line comes back
-   to this tool (see "Rewriting a line").
+   paragraphs. If the user cancels, the findings of the rules are still shown.
+5. **The model** checks each paragraph; see
+   [Checks by the model](#checks-by-the-model).
+6. **The answer** has the first `CHAT_FINDINGS` findings under the headings of
+   the document: "line 12 · grammar: “We tracks” → “We tracked” (agreement)
+   [1]". Their paragraphs are the evidence, so that a later question about them
+   has the whole paragraph. The report has all findings, with one table for
+   each section, and is saved as `outputs/<document>_writing_check.md`. It is
+   not saved if there are no findings, no dropped suggestions and no failed
+   calls. See
+   [Generated output safety](../../../docs/tool_packages.md#generated-output-safety).
 
-Failed model calls are reported per paragraph (a partial result); the
-other paragraphs are still checked. Related files are never assembled
-implicitly. Before returning a rewrite or saving a report, the tool
-validates the operation and verifies the physical file has not changed.
+A call that fails is reported for its paragraph; the others go on, and the
+result is
+[partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
+If the file changes during the check, the check stops, and nothing is saved.
 
 ## Sections and paragraphs
 
-- **LaTeX** (`.tex`): the document text between `\begin{document}` and
-  `\end{document}` (the whole file for an `\input` chapter). Sections come
-  from `\part` to `\subsubsection`, numbered as LaTeX prints them, and from
-  the `abstract` environment. Math, float, verbatim and bibliography
-  environments, and display math, are not prose, except the `\caption` of
-  a figure, table or other float, read as its own paragraph. Each line is
-  reduced to the text it prints with `kilin/tools/_shared/latex_text.py`;
-  citations become `[cite]`, `\citeauthor` and `\citeyear` `[author]` and
+- **LaTeX**: the text between `\begin{document}` and `\end{document}`, or the
+  whole file for a chapter. Sections are those from `\part` to
+  `\subsubsection`, numbered as LaTeX prints them, and the `abstract`
+  environment. Math, floats, literal text and bibliographies are left out, but
+  the `\caption` of a float is a paragraph of its own. Each line is reduced to
+  the text that it prints (`kilin/tools/_shared/latex_text.py`). Citations
+  become `[cite]`, `\citeauthor` and `\citeyear` become `[author]` and
   `[year]`. A command that the file defines without arguments, such as
-  `\newcommand{\ours}{Our Toolbox}`, is read as its text. A command that is
-  defined in another file is read as its name when it stands like a word
-  (`\ours{}`), and is left out otherwise.
-- **Markdown** (`.md`): ATX headings, numbered when the title starts with
-  a number ("2.1 Data"); code fences and table rows are not prose; links
-  and emphasis are reduced to their words.
-- **Plain text** (`.txt` and other suffixes): paragraphs only.
+  `\newcommand{\ours}{Our Toolbox}`, is read as its text. One that is defined
+  in another file is read as its name when it stands like a word (`\ours{}`),
+  and left out otherwise.
+- **Markdown**: headings with `#`, numbered if the title begins with a number
+  ("2.1 Data"). Code blocks and tables are left out, links and emphasis are
+  reduced to their words.
+- **PDF**: the text as it was indexed, page by page. Sections begin at headings
+  that are numbered in order or have a usual name, such as "Methods". A
+  sentence that the layout interrupts with an empty line is put together again,
+  but only on the same page: a paragraph never goes over the end of a page.
+  Words that are divided at the end of a line are joined.
+- **Plain text** has only paragraphs.
 
-A paragraph ends at a blank line, a heading, a list item, or a line that
-prints nothing; a comment line does not end it. Each paragraph keeps its
-source lines, its readable text, its innermost section and its position
-among that section's paragraphs, so a finding can point at the file and a
-question can name "the second paragraph of the introduction".
+A paragraph ends at an empty line, a heading, a list item or a line that prints
+nothing; a comment line does not end it. It keeps its lines in the file, its
+section and its place in it.
 
 ## The part to check
 
-The part is read from the question in code, without a model call, in this
-order:
+It is read from the question without a model, in this order:
 
-| The question | Part checked |
+| The question has | What is checked |
 | --- | --- |
-| Text in quotes, or after a colon (four words or more) | the paragraphs containing it; the text on its own when it is not in the document |
-| "lines 120–180", "line 12" | the paragraphs touching those lines |
-| "the second paragraph of the introduction", "paragraph 2 of section 1", "the last paragraph" | that paragraph, counted within the section (subsections included) or the document |
-| "section 2.3", "§2" | that section, subsections included |
-| "the methods section", "the section on data analysis" | the section with that title, or the only one whose title has all its words |
-| "check the results", "check the methods" | a section whose title (or the only title containing the words) follows "the" |
-| anything else | the whole document |
+| Text in quotes or after a colon, of four words or more | The paragraphs with this text; if the document does not have it, the text itself. |
+| "lines 120–180", "line 12" | The paragraphs on these lines. |
+| "the second paragraph of the introduction", "paragraph 2 of section 1", "the last paragraph" | This paragraph, counted in the section with its subsections, or in the document. |
+| "section 2.3", "§2" | This section with its subsections. |
+| "the methods section", "the section on data analysis" | The section with this title, or the only one whose title has all these words. |
+| "check the results", "check the methods" | The section whose title follows "the", or the only one whose title has these words. |
+| Nothing of this | The whole document. |
 
-Names ignore case, numbers and a final "s"; file names in the question
-("methods.tex") and words naming what to check ("the grammar", "the
-style") are not section names. A section number or name the document does
-not have, several sections matching a name, or a paragraph position past
-the section's end gives a problem listing the headings, rather than
-checking the whole document.
+Case, numbers and a final "s" do not matter for names. The name of a file
+("methods.tex") and words for what is checked ("the grammar", "the style") are
+no names of sections. If the document does not have the section or the
+paragraph, or if several sections fit, the user chooses from the headings or
+takes the whole document. Where nobody can be asked, the answer lists the
+headings.
 
-## Checks done in code
+A text that only stands in the question is labelled as such: its findings have
+no citation, and its lines are not given as lines of the document.
 
-Problems visible only across the whole document are found by code, in one
-pass with no model call, before any paragraph is sent to a model:
+## Checks by rules
 
-| Check | Level | Finding |
+| Check | Kind | What is found |
 | --- | --- | --- |
-| Acronyms | consistency | first use before the definition; never defined (unless in `KNOWN_ACRONYMS`); defined again |
-| Terms | consistency | a term written as one word, two words or hyphenated ("data set", "dataset"): each less frequent form, with the most frequent as suggestion |
-| Spelling | consistency | US and UK spellings mixed: each use of the less frequent variant (`SPELLING_PAIRS`, with -d, -s, -ing, -ation and plural forms) |
-| Promotional words | style | each use of a word in `PROMOTIONAL_WORDS` |
-| Repeated words | grammar | a word written twice ("the the"); "that that" and "had had" allowed |
-| Long sentences | style | sentences over `LONG_SENTENCE_WORDS` words |
+| Acronyms | consistency | Used before the definition, never defined (unless in `KNOWN_ACRONYMS`), or defined again. |
+| Terms | consistency | A term written in several ways, such as "data set", "data-set" and "dataset": each less frequent form, with the most frequent one as the suggestion. |
+| Spelling | consistency | US and UK spelling together: each use of the less frequent one (`SPELLING_PAIRS`, with its common endings). |
+| Promotional words | style | Each word in `PROMOTIONAL_WORDS`. |
+| Repeated words | grammar | A word written twice ("the the"), but not "that that" and "had had". |
+| Long sentences | style | More than `LONG_SENTENCE_WORDS` words. In a caption, each part between full stops, semicolons and colons counts for itself. |
 
-A definition is "long form (ACR)" or "ACR (long form)", where the long
-form's initials spell the acronym (hyphenated parts count as words, small
-words such as "of" may be skipped). The abstract is checked on its own, as
-journals expect it to define its acronyms again. Ties (as many "data set"
-as "dataset", as many US as UK spellings) are not reported.
+A definition is "long form (ACR)" or "ACR (long form)". The first letters of
+the long form have to give the acronym, where parts of a word with a hyphen can
+count and small words such as "of" can be skipped; or its letters stand in this
+order inside the words, as in "multilayer perceptron (MLP)". The abstract is
+checked on its own, because journals expect that it defines its acronyms again.
+Captions are not checked for acronyms. Addresses, file names and names from
+code do not count as terms. If two forms or spellings are equally frequent,
+nothing is reported.
 
-Each finding has its paragraph, source line, level, the words as they read
-in the text, a suggestion (or none when it only flags) and a one-line
-reason. The same pass builds the glossary given to every model call: the
-defined acronyms, the preferred form of each term, and the spelling
-variant.
+The same pass gives the model what it has to keep: the defined acronyms, the
+preferred terms and the spelling.
 
-## Checks done by the model
+## Checks by the model
 
-Each paragraph is sent to the answering model on its own: once for
-grammar (clear errors only: agreement, verb forms, tense, articles,
-prepositions, punctuation, spelling, missing or extra words) and, when
-asked, once for style (at most five changes, only where a reader would
-stumble: wordy phrases, ambiguous references, awkward constructions).
-Neither may replace a correct word with a synonym or to sound more
-formal, nor add, remove or soften a claim, hedge or modal verb. Each call
-is told:
+Each paragraph is a call of its own: one for grammar (only clear errors) and,
+if asked for, one for style (at most five changes, only where a reader would
+stumble). The model must not replace a correct word to sound better, and not
+add, remove or weaken a statement, a hedge or a modal verb. It is told:
 
-1. the document: its card's title, venue, aim, methods and findings
-   (`ToolContext.card`), or, without a card, a two- or three-sentence brief
-   written by one model call from the headings and the first paragraphs;
-2. the glossary from the code checks (acronyms, preferred terms,
-   spelling), to keep;
-3. the section, with what it is for when the title says ("methods: what
-   was done, usually in the past tense");
-4. the paragraph's readable text, to check, and the last sentence before
-   it and the first sentence after it, marked as context not to check or
-   quote.
+1. what the document is: title, venue, aim, methods and findings of its source
+   card. Without a card, one call describes the document in two or three
+   sentences from its headings and first paragraphs. If this fails or its
+   prompt is too long, the checks go on without it;
+2. the acronyms, terms and spelling to keep;
+3. the section, and what a section with such a title is for ("methods: what was
+   done, usually in the past tense");
+4. the paragraph, with the last sentence before and the first one after it as
+   context. A sentence of more than 500 characters is cut there and marked as
+   abbreviated; the paragraph itself is never cut.
 
-The model answers with `ORIGINAL`, `SUGGESTION` and `REASON` blocks, or
-`NONE`. Its quoted words are found in the paragraph with spaces, quotation
-marks, dashes and case ignored, and without a full stop, comma or ellipsis
-it added at either end; the finding then shows the paragraph's own words,
-cut to the words that change with up to two words of context on each side
-(models often quote a whole sentence to change one word).
-A suggested change is dropped, not reported, when its original
-words are not in the paragraph, when nothing changes, or when it changes
-numbers, negations, citation placeholders (`[cite]`, `(ref)`, ...) or
-author-year citations ("(Smith et al., 2020)", compared by the works they
-cite, so moving one into the sentence is allowed; identifiable
-organization names, including two-word names, are preserved), hedges
-or modal verbs ("virtually", "approximately", "would", "may", ...), removes
-a defined acronym or preferred term, or writes a term form the document
-does not use, or when it quotes the surrounding sentences instead of the
-paragraph. Dropped suggestions are counted by reason in the chat and listed
-in the report's "Dropped suggestions" table with why each was dropped,
-except those that only quote the context or change nothing, which are only
-counted. A failed call is reported for that paragraph and the others
-are still checked; without a brief, the paragraphs are checked without it.
+The instructions of the project do not count here, so that they do not change
+what is an error.
+
+The model answers with the original words, its suggestion and a reason. The
+original is found in the paragraph regardless of spaces, quotation marks,
+dashes and case, and without a full stop, a comma or an ellipsis that the model
+added. The finding shows the words of the document, cut to those that change
+with two words on each side.
+
+### What is dropped
+
+A suggestion is dropped if its original words are not in the paragraph, if it
+quotes the sentences around it, or if nothing changes. It is also dropped if it
+
+- changes a number, a negation, a citation or its placeholder. Citations such
+  as "(Smith et al., 2020)" are compared by the works that they cite, so one
+  can move into the sentence; names of organizations are kept as a whole;
+- changes a hedge or a modal verb ("virtually", "would", "may"), or a word that
+  gives a statement its direction ("increased", "higher", "safe");
+- changes the order of such words, or moves them to another subject, such as
+  the other of two treatments;
+- removes a defined acronym or a preferred term, or uses a form that the
+  document does not use.
+
+The chat counts dropped suggestions by reason. The report lists them with the
+reason, except those that only quote the context or change nothing. These rules
+compare words: they can drop a harmless change, and they cannot show that the
+meaning is the same. **Read each suggestion before you use it.**
 
 ## Rewriting a line
 
-After a check, a question asking to rewrite a line ("suggest a better
-phrasing for line 75", "split the sentence at line 75", or a finding
-pasted with "rephrase it") comes back to `writing_check`
-(`_followup.py`): a cue in each of these project types matches a rewrite word
-(rephrase, rewrite, reword, split, shorten, simplify, phrasing,
-alternatives) with "line N", in either order. The general intents
-cannot do it well: they see only the few words the answer showed, and
-invent the rest.
+After a check, "suggest a better phrasing for line 75", "split the sentence at
+line 75", or a finding pasted with "rephrase it" comes back to this tool
+(`_followup.py`): a word that asks for a rewrite (rephrase, rewrite, reword,
+split, shorten, simplify, phrasing, alternatives) and "line N", in either
+order. The other intents see only the few words that the answer showed, and
+would invent the rest.
 
-1. The document is the one the latest writing check in the conversation
-   checked; without one, the question names it ("rephrase line 6 of
-   draft.tex") or KíLín asks.
-2. The text to rewrite is the whole sentence holding a finding the check
-   listed at that line (a quoted one first, then a long sentence when the
-   question says "split" or "long", else the first), read from the
-   document; when no finding is listed there, the paragraph at that line.
-   Both `line N` and `extracted-text line N` from PDF/Word reports are
-   recognized, so a pasted finding still targets the flagged sentence.
-3. One model call asks for two or three complete versions (split into
-   two or three sentences for a long sentence), told the document's card
-   and glossary, with the paragraph as context.
-4. A version is dropped, with why, when it is cut short with an ellipsis,
-   changes nothing, fails the meaning checks of the model's suggestions
-   (numbers, negations, citations, hedges, terms), or adds more than two
-   content words the paragraph does not have (a new claim).
+1. The document is the one of the latest writing check in the conversation.
+   Without one, the question names it ("rephrase line 6 of draft.tex"), or
+   KíLín asks.
+2. The text is the whole sentence with the finding that the check listed at
+   this line: one that the question quotes, otherwise a long sentence if the
+   question says "split" or "long", otherwise the first. If no finding is
+   listed there, it is the paragraph at this line. "extracted-text line N", as
+   in the reports on PDF and Word files, is recognized too.
+3. One call asks for two or three complete versions, and for two or three
+   sentences if the finding is a long sentence. The model gets the paragraph,
+   the description of the document and what to keep. This call follows the
+   [instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools).
+4. A version is dropped if it is cut short with an ellipsis, changes nothing,
+   breaks one of the [rules above](#what-is-dropped), or has more than two
+   telling words that the paragraph does not have.
 
-The answer shows the full text with the paragraph as evidence `[1]`, the
-versions kept, numbered, and those dropped.
+The answer has the text with its paragraph as evidence, the versions that are
+left, and those that were dropped, with the reason.
 
-## Settings (`defaults.json`)
+## Limits
 
-### `SETTINGS`
+- A LaTeX file is checked on its own. `\input` and `\include` are not followed:
+  check the other files one by one. A main file that only includes others gives
+  an answer that says so.
+- Numbers of sections are worked out from the usual commands. Own commands and
+  changed counters can print other numbers.
+- For PDF and Word files, line numbers are those of the extracted text and not
+  of the page. The citation opens the original file.
 
-Project types may override these in the intent's `tool` object (lower
-case), and users per project.
+## Settings
 
-- `LEVEL` (default `auto`): model checks to run: `auto` (grammar, and
-  style when the question asks about style, wording, clarity, concision,
-  readability, flow or tone), `grammar`, `style` or `all` (both). The
-  checks done in code always run.
-- `CONFIRMATION` (default `when_large`): when to show the plan first:
-  `always`, `when_large` or `never`.
-- `LARGE_BATCHES` (default `30`, range 0–1000): with `when_large`, plans
-  with more model calls than this ask first.
-- `MAX_MODEL_CALLS` (default `100`, range 1–500): hard cap on model
-  requests, including the optional document brief and paragraph checks,
-  even without an interactive confirmation callback. Unchecked model
-  work is explicitly reported as incomplete.
-- `MAX_PROMPT_CHARACTERS` (default `16000`, range 2000–100000): hard
-  character limit on the combined system and user prompt of each model
-  request, including the optional brief and follow-up rewrites. A request
-  that exceeds this limit is skipped, without truncating the paragraph.
-  Optional neighboring-sentence context longer than 500 characters is
-  explicitly marked as abbreviated, to keep a long neighbor from
-  preventing checks of otherwise short paragraphs.
-  It is not an exact model-token or context-window limit.
-- `QUICK_PARAGRAPHS` (default `10`, range 1–1000): paragraphs checked for
-  grammar by the quick version.
-- `CHAT_FINDINGS` (default `20`, range 0–200): findings shown in the chat;
-  all are in the saved report.
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
 
-### `CHECKS`
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `LEVEL` | `auto` | `auto`, `grammar`, `style`, `all` | What the model checks. `auto` is grammar, and style too when the question asks about style, wording, clarity, concision, readability, flow or tone. `all` is both. The rules always run. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 30 | 0–1000 | With `when_large`, plans with more model calls than this ask first. |
+| `MAX_MODEL_CALLS` | 100 | 1–500 | Most requests to the model, also failed ones and the one that describes the document. The limit holds for a plan that the user confirmed, too. Paragraphs beyond it are reported as not checked. |
+| `MAX_PROMPT_CHARACTERS` | 16000 | 2000–100000 | Longest prompt with its instructions, also for a rewrite and with the instructions of the project. A longer one is not sent and does not count as a request; nothing is cut. It limits characters, not tokens. |
+| `QUICK_PARAGRAPHS` | 10 | 1–1000 | Paragraphs of the quick version. |
+| `CHAT_FINDINGS` | 20 | 0–200 | Most findings in the chat. The report has all. |
 
-- `LONG_SENTENCE_WORDS` (default `40`, range 10–200): sentence length, in
-  words, reported as long.
-- `PROMOTIONAL_WORDS`: lowercase words or hyphenated phrases reported as
-  promotional ("novel", "state-of-the-art", ...).
-- `SPELLING_PAIRS`: `us:uk` entries ("color:colour"); "-ize"/"-ise" and
-  "-yze"/"-yse" verbs and "-or"/"-our" and "-er"/"-re" nouns also match
-  their inflected forms.
-- `KNOWN_ACRONYMS`: lowercase acronyms readers know without a definition
-  ("dna", "mri", roman numerals).
+The result counts the requests to the model (`model_calls`), the checks of
+paragraphs that were tried (`model_attempted_checks`) and completed
+(`model_checks`), and those left out because of the size of their prompt or the
+limit on calls.
 
-### `ESTIMATES`
+## Internal values
 
-Planning assumptions for one paragraph call, shown in the plan; not
-limits: `PROMPT_TOKENS_PER_SECOND` (`700`), `REPLY_TOKENS_PER_SECOND`
-(`25`), `CALL_SECONDS` (`1`), `PROMPT_OVERHEAD_TOKENS` (`700`, the
-context, paragraph and instructions) and `REPLY_TOKENS` (`150`).
+Only the tool uses these values; a project cannot change them.
 
-### `MODEL_CALLS`
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `CHECKS.LONG_SENTENCE_WORDS` | 40 | 10–200 | Words of a sentence that is not yet long. |
+| `CHECKS.PROMOTIONAL_WORDS` | 16 words | lowercase words | Words that praise ("novel", "state-of-the-art"). |
+| `CHECKS.SPELLING_PAIRS` | 82 pairs | `us:uk` | US and UK spelling ("color:colour"). The usual endings of verbs ("-ize", "-yze") and nouns ("-or", "-er") are recognized too. |
+| `CHECKS.KNOWN_ACRONYMS` | 41 words | lowercase words | Acronyms that need no definition ("dna", "pdf", Roman numerals). |
+| `ESTIMATES.PROMPT_OVERHEAD_TOKENS` | 700 | 0–100000 | Expected tokens of a prompt: instructions, context and paragraph. |
+| `ESTIMATES.REPLY_TOKENS` | 150 | 1–131072 | Expected tokens of a reply. |
+| `MODEL_CALLS.THINKING` | `off` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it checks a paragraph or rewrites a line. |
 
-- `THINKING` (default `off`): the tool's paragraph calls are short and
-  many, so thinking is off, as for the batch tools.
-
-## Scientific wording safeguards and attribution
-
-Automated checks reject visible changes to numbers, negations,
-claim-direction terms, citations, and defined terminology. They also
-reject changes that relocate protected expressions or rearrange common
-content words around a scientific claim, such as switching which
-treatment is effective. This conservative screen may reject a safe
-rephrasing; it cannot prove semantic equivalence. Researchers must
-verify suggestions before using them.
-
-When checking text supplied in the question rather than text found in an indexed document, findings are labelled as question text. No citation to the selected source is emitted and question-text line positions are not presented as document line numbers.
-
-## Source-format limits and resource accounting
-
-A selected LaTeX file is checked on its own. Commands such as `\input` and `\include` are not followed, because child files must be independently selected and indexed. A main file containing only child-file commands returns an explicit explanation. Heading numbers are inferred from standard section commands; custom macros and redefined counters can produce different printed numbers.
-
-For PDF and Word sources, line numbers identify lines in extracted text, not positions in the native document. References to passages remain linked to the selected source file.
-
-The confirmation plan is an estimate, not authorization to exceed
-`MAX_MODEL_CALLS`. The tool counts actual logical model requests,
-including failures and document-brief calls. A prompt larger than
-`MAX_PROMPT_CHARACTERS` is not submitted and consumes no model-call
-budget. If an optional document-brief prompt is too large, the checks
-continue without it. Oversized paragraph prompts appear as incomplete
-items; a follow-up rewrite is skipped with an explicit explanation.
-
-The summary reports actual model requests (`model_calls`), successfully
-completed paragraph checks (`model_checks`), attempted paragraph checks
-(`model_attempted_checks`), and checks skipped for prompt size or call
-budget. GUI completion messages report partial work rather than claiming
-that failed model checks completed. Unreviewed work is not silently
-counted as checked; deterministic findings remain available.
-
-A check with no findings, dropped suggestions or failed model calls does not create an empty report in `outputs/`.
-
-## Behavioral instructions
-
-Rewrites of a line opt into project and intent instructions; the combined-
-character prompt limit includes them before the call is made. Paragraph-level
-grammar and style checks and generic document briefs remain isolated, so
-project instructions do not change what is flagged.
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

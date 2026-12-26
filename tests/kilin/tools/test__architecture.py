@@ -142,7 +142,7 @@ class TestToolPackageArchitecture(unittest.TestCase):
     """Reject flat executable modules and cross-tool dependencies."""
 
     def test_each_registered_tool_has_local_resources(self) -> None:
-        """Require the standard tool layout and documented JSON keys.
+        """Require the standard tool layout.
 
         """
 
@@ -152,17 +152,14 @@ class TestToolPackageArchitecture(unittest.TestCase):
                 self.assertTrue((folder / "__init__.py").is_file())
                 self.assertTrue((folder / "tool.py").is_file())
                 self.assertTrue((folder / "_configuration.py").is_file())
+                self.assertTrue((folder / "README.md").is_file())
                 self.assertFalse((_ROOT / f"{name}.py").exists())
                 data = json.loads(
                     (folder / "defaults.json").read_text(encoding="utf-8")
                 )
-                readme = (folder / "README.md").read_text(encoding="utf-8")
                 self.assertIn("SETTINGS", data)
-                for section, values in data.items():
-                    self.assertIn(f"`{section}`", readme)
+                for values in data.values():
                     self.assertIsInstance(values, dict)
-                    for key in values:
-                        self.assertIn(f"`{key}`", readme)
 
     def test_executable_tools_do_not_import_each_other(self) -> None:
         """Keep reusable algorithms in private shared modules.

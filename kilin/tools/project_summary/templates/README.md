@@ -1,9 +1,19 @@
-# Whole-project report templates
+# Templates for reports on the whole project
 
-Add or edit Markdown files in the project directory
-`templates/project_summary/`. Name a template by title, filename, or its
-qualified path in chat. The report reads the selected project documents;
-no source indexing takes place when a template is edited.
+Each Markdown file in this folder (other than this one) is a template for a
+report on all documents of the project. To use one, name it in the chat by its
+title or file name:
+
+- "write a project overview"
+- "make a literature table"
+- "fill the lab overview template"
+
+KíLín reads an excerpt of every document, writes each section of the template
+from what it read, checks it, and saves the report to `outputs/`. A new or
+changed template can be used at the next question; nothing has to be indexed
+again. Two templates are shipped: `project_overview.md` and
+`literature_table.md`. To make your own, copy one of them, rename it, and edit
+it.
 
 ## A complete example
 
@@ -31,69 +41,73 @@ When: The document describes a dataset.
 Do: | Dataset | Size | Licence |
 ```
 
-## Basic format
+## The rules
 
-Use front matter with `title`, `description`, `scope: project`, and
-optionally `max_words` (at least 50) or `reference`. Start the title with
-`# ` and section headings with `## `. Limits such as `(80-150 words)`,
-`(max 100 words)` and `(3-5 items)` are checked. One-line fields use
-`**Label:** instruction`.
+**Front matter** (between the two `---` lines at the top):
 
-## Reports on the whole project
+- `scope: project`: makes this a report on the whole project. Without it, the
+  template is one for a single document and belongs in
+  `templates/generate_paper_summary/`.
+- `title` and `description`: the name of the template as you will say it, and
+  one line on what the report is for.
+- `max_words` (optional): the most words for all sections about all documents
+  together (at least 50). Entries for each document do not count.
+- `reference` (optional): where the format comes from.
 
-A template with `scope: project` in its front matter is a report on all
-the eligible logical documents of the project rather than one: KíLín maps
-each selected anchor and its permitted members once and writes the report
-from the successful excerpts ("write a project overview",
-"summarize the whole project", or the template's name). Two are shipped:
-`project_overview.md` and `literature_table.md`.
+**Headline**: a line starting with `# `. With a limit, such as
+`(max 90 characters)`, KíLín writes it; without one, the line is printed as the
+title.
 
-Its sections can be:
+**Sections about all documents**: a line starting with `## `, and under it what
+the section should say. It is written from the notes on all documents, and
+cites them as `[n]`. Limits in brackets are checked: `(80-150 words)`,
+`(max 100 words)`, `(3-5 items)`. With `all documents` in the brackets, such as
+`(80-120 words, all documents)`, the section has to cite every document that
+was read. Leave this out where only some documents belong, for example for
+agreements between them.
 
-- written from all documents, like `## Main Themes (180-260 words)`,
-  citing original physical evidence files as `[n]`;
-- **per document**: a condition and what to write for each document that
-  meets it, listed by KíLín with how many documents match:
+**Sections with an entry for each document**: a condition, and what to write
+for each document that meets it. KíLín adds how many documents meet it:
 
-  ```markdown
-  ## Deep-Learning Models (per document)
+```markdown
+## Deep-Learning Models (per document)
 
-  When: the document trains or uses a deep-learning model.
-  Do: name the architecture, the training data and the task (max 40 words).
-  ```
+When: the document trains or uses a deep-learning model.
+Do: name the architecture, the training data and the task (max 40 words).
+```
 
-  With `(per document, table)` and `Do: | Dataset | Size | Licence |`,
-  each matching logical group is a table row. The condition and each
-  nonmissing cell must be supported by the original text of the files that
-  were read. A cell without support says *not confirmed*.
-  A supporting file has its own physical citation even when the row names
-  the anchor. Unread material is not negative evidence.
+With `(per document, table)` and `Do: | Dataset | Size | Licence |`, each of
+these documents is a row of a table. The condition and each value have to be
+supported by the text that was read. A value without support says *not
+confirmed*. That nothing was found in this text does not mean that the document
+does not have it. A template can have at most 26 such sections.
 
-A section that must speak of every document, such as an overview of
-the collection, says so in its brackets: `## Scope of the Collection
-(80-120 words, all documents)`. KíLín then has it rewritten until it
-covers every successfully mapped logical group with independent physical
-evidence; a shared attachment alone cannot establish this. Leave it out where only some
-documents belong, such as agreements between documents.
+**One-line fields**: `**Label:** instruction` puts a single line in the report.
 
-Project templates use `**Documents:** {documents}` (the number of
-documents, written by code) and `{key_documents}` in a section's
-instruction (documents chosen from the project, with an item limit), not
-`{citation}` and `{references}`. Per-document sections do not count
-towards `max_words`.
+**Placeholders**:
 
-A report can label groups `G1`, `G2`, etc., while `[n]` always refers to
-a physical source. A logical group may have multiple physical members;
-shared members appear once in the physical source list. The tool settings
-`target_roles`, `evidence_roles`, and `related_evidence` govern membership.
-Templates do not change those policies or request extra reads.
+- `{documents}`: the number of documents, written by code
+  (`**Documents:** {documents}`).
+- `{key_documents}`: in a section's instruction, its items are chosen from the
+  documents of the project. Such a section needs a limit on items, such as
+  `(1-3 items)`.
+
+`{citation}` and `{references}` are only for reports on a single document.
+
+## Documents with several files
+
+A document can have files that are linked to it, such as a supplement, if the
+settings of the tool permit it (`target_roles`, `evidence_roles`,
+`related_evidence`). The report then numbers the documents `G1`, `G2`, ..., and
+`[n]` always means a file. A template cannot change which files are read.
 
 ## When a template cannot be used
 
-“Which templates do I have?” lists both report namespaces. “Check my
-lab_overview template” reports validation problems or the section limits.
-If a name is ambiguous, include its full `templates/project_summary/`
-path, for example `templates/project_summary/lab notes.md` in backticks
-or quotes. Include `.md` in an unquoted path followed by other words.
-Templates on individual documents belong in the other report tool's
-namespace. Structural validation does not establish factual accuracy.
+"Which templates do I have?" lists the templates of both kinds. "Check my
+lab_overview template" tells what is wrong with it, or its sections and limits.
+If a template for a single document has the same name, use the complete path in
+backticks or quotes, such as `templates/project_summary/lab notes.md`. A path
+without quotes needs its `.md` if words follow.
+
+The model can still get facts wrong: the checks compare words, numbers and
+citations with the documents, not whether a statement is right.

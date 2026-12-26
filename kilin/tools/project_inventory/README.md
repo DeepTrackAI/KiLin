@@ -1,20 +1,35 @@
-# project_inventory
+# `project_inventory`
 
-This package owns the `project_inventory` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Answers questions about the files of the project, not about their content: "How
+many papers are in this project?", "List the PDFs in papers", "Which files
+could not be read?" A search cannot count, and a model would guess from a few
+passages. This tool reads the list of selected files and the index, and calls
+no model.
 
-## Defaults
+## How it works
 
-### `SETTINGS`
+- The answer has the number of files by type and by folder, and names the
+  selected files without searchable text.
+- The question can narrow it to types ("PDFs", "markdown", "notebooks", ".py")
+  and folders ("in papers"). The files are then listed by name, with their
+  number of parts and their size; so are all files when the question asks for a
+  list.
+- A folder is one inside the folder that the user added. The other files of the
+  added folder, and files added one by one, count as "(top level)".
 
-- `MAX_LISTED` (default `200`): Files listed by name (1-2000); counts include all. Allowed range: 1–2000.
-- `MAX_FOLDERS` (default `20`): Folders shown in the per-folder counts (1-100). Allowed range: 1–100.
+## Limits
 
+- It counts files, and the answer says so: a folder of PDFs can hold tutorials
+  as well as papers.
+- Types and folders are recognized by their words. Other descriptions of files
+  ("the long ones", "last year's") are not understood.
 
-## Generation settings
+## Settings
 
-The tool derives counts and file listings deterministically from the
-selected source inventory and indexed chunks. It calls neither the
-answering model nor the router, so model-generation limits do not apply.
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
 
-The tool does not declare an internal model-call policy because it does
-not call the answering model.
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `MAX_LISTED` | 200 | 1–2000 | Most files listed by name. The counts include all. |
+| `MAX_FOLDERS` | 20 | 1–100 | Most folders listed, the largest first. The others are counted in one line. |

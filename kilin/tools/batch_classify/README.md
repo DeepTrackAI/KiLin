@@ -1,61 +1,66 @@
-# batch_classify
+# `batch_classify`
 
-This package owns the `batch_classify` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Finds every mention of a word, name or phrase and sorts the mentions into
+groups: "Which mentions of Python are the authors' own code, and which are
+citations?" Code finds and counts the mentions; the answering model only
+chooses a group for each. So a mention that it skips or invents cannot change
+the counts unnoticed.
 
-The scan uses the same accepted source view as `scan_and_list`. Literal
-physical scans include selected dependents, retained versions and
-bibliographies; paper-oriented wording selects independent current document
-anchors without automatic relationship expansion. Unsearchable members are
-reported separately and never classified as negative matches.
+## How it works
 
-## Defaults
+1. The mentions are found as in
+   [`scan_and_list`](../scan_and_list/README.md#how-it-works): the same terms,
+   files and rules.
+2. The groups come from the setting `CATEGORIES`. Without it, the router model
+   proposes two to six groups from the question. There is always one more,
+   `unclear`. If no groups can be made out, the answer asks for them.
+3. The plan shows the groups, the number of mentions and of model calls, and
+   the expected time. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The quick version sorts one batch, taken in turn from all files, and says
+   that its counts are those of a sample.
+4. The model gets the mentions in batches, with the lines around them, and
+   answers with a group and a short reason for each. Only numbers of the batch
+   and existing groups are accepted. For mentions without a valid group it is
+   asked once more, in smaller batches; what is still missing is reported as
+   not classified.
+5. The answer has the number of mentions in each group, and lists them with
+   their reasons and places. It says what was read, and names the files without
+   searchable text.
 
-### `SETTINGS`
+A batch whose reply is incomplete stays unclassified and is not asked again.
+The other batches go on, and the result is
+[partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
 
-- `CASE_SENSITIVE` (default `false`): Whether letter case must match.
-- `WHOLE_WORDS` (default `true`): Whether a term must not continue into adjacent letters or digits.
-- `CONTEXT_LINES` (default `2`): Lines around each mention that the model sees (0-5). Allowed range: 0–5.
-- `MAX_LISTED` (default `100`): Mentions listed with citations (1-1000); counts include all. Allowed range: 1–1000.
-- `CATEGORIES` (default `[]`): Fixed labels (two to eight distinct names of at most 40 characters). Empty lets the router suggest labels, which are shown in the plan before execution. Project types may override this list.
-- `BATCH_TOKENS` (default `2500`): Estimated tokens of mentions per model call (500-8000). Allowed range: 500–8000.
-- `MAX_MODEL_CALLS` (default `30`): Most model calls one answer may make (1-200); mentions beyond them are reported as not classified. Allowed range: 1–200.
-- `CONFIRMATION` (default `"when_large"`): When to ask before running. Allowed values: always, when_large, never.
-- `LARGE_BATCHES` (default `2`): With ``when_large``, plans with more calls than this ask first (0-100). Allowed range: 0–100.
+## Settings
 
-### `ESTIMATES`
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
 
-- `PROMPT_TOKENS_PER_SECOND` (default `700.0`): Estimated prompt-processing throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `REPLY_TOKENS_PER_SECOND` (default `25.0`): Estimated model generation throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `CALL_SECONDS` (default `1.0`): Fixed per-call overhead, seconds, for planning estimates. Allowed range: 0–1000000000.0.
-- `REPLY_TOKENS_PER_ITEM` (default `25`): Reply tokens per item used by this tool during execution. Allowed range: 0–100000.
-- `PROMPT_OVERHEAD_TOKENS` (default `350`): Prompt overhead tokens used by this tool during execution. Allowed range: 0–100000.
-- `RETRY_GROUP` (default `8`): Maximum number of missing labels included in a classification retry. Allowed range: 1–10000.
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `CASE_SENSITIVE` | `false` | `true`, `false` | Whether upper and lower case must match. |
+| `WHOLE_WORDS` | `true` | `true`, `false` | Whether a term has to be a whole word. |
+| `CONTEXT_LINES` | 2 | 0–5 | Lines before and after a mention that the model reads. |
+| `MAX_LISTED` | 100 | 1–1000 | Most mentions listed with a citation. The counts include all. |
+| `CATEGORIES` | none | 2–8 names of up to 40 characters | Fixed groups. An empty list lets the router model propose them. |
+| `BATCH_TOKENS` | 2500 | 500–8000 | Estimated tokens of mentions in one model call. |
+| `MAX_MODEL_CALLS` | 30 | 1–200 | Most batches. Mentions beyond them are reported as not classified. Asking again for missing groups does not count. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 2 | 0–100 | With `when_large`, plans with more model calls than this ask first. |
 
+## Internal values
 
-## Generation settings
+Only the tool uses these values; a project cannot change them.
 
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `ESTIMATES.REPLY_TOKENS_PER_ITEM` | 25 | 0–100000 | Expected tokens of the reply for one mention. |
+| `ESTIMATES.PROMPT_OVERHEAD_TOKENS` | 350 | 0–100000 | Expected tokens of the instructions in each call. |
+| `ESTIMATES.RETRY_GROUP` | 8 | 1–10000 | Most mentions in a call that asks again for missing groups. This is a real limit, not an estimate. |
+| `MODEL_CALLS.THINKING` | `off` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it chooses groups. |
 
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"off"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
-
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
-
-## Partial completion
-
-Incomplete batches remain unclassified while later batches continue. They do
-not enter the existing missing-label repair loop. Completed replies with
-missing labels still use that existing loop. Partial status and item-specific
-failure records distinguish unassessed mentions from classified categories.
-The shared internal adapter owns the eligible one-time nonthinking fallback;
-logical batch/repair counts are distinct from actual retry inference counts.
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.
