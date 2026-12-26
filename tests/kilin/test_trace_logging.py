@@ -592,47 +592,8 @@ class TestTraceArtifacts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.logger.artifact("...", 12)
 
-    def test_path_only_artifacts_are_not_read(self) -> None:
-        """Ignore path-only payloads without consulting the filesystem."""
-        (self.root / "payload.json").write_text(
-            '[1, 2]', encoding="utf-8"
-        )
-        outside = self.root.parent / "outside.json"
-        with patch.object(Path, "read_text") as read:
-            for reference in (
-                {"path": "payload.json", "format": "json"},
-                {"path": "../outside.json", "format": "json"},
-                {"path": str(outside), "format": "json"},
-                {"path": "missing.json"},
-            ):
-                with self.subTest(reference=reference):
-                    self.assertIsNone(self.logger._artifact_content(
-                        reference
-                    ))
-            self.assertEqual(self.logger._artifact_content({
-                "inline_content": "preferred", "path": "missing.json"
-            }), "preferred")
-            read.assert_not_called()
-
-    def test_linked_artifact_is_not_read(
-        self,
-    ) -> None:
-        """Do not load content through a path to a symbolic link."""
-        with TemporaryDirectory() as other_directory:
-            outside = Path(other_directory) / "secret.json"
-            outside.write_text('["private"]', encoding="utf-8")
-            link = self.root / "linked.json"
-            try:
-                link.symlink_to(outside)
-            except (OSError, NotImplementedError):
-                self.skipTest("Symbolic links are unavailable")
-            self.assertIsNone(self.logger._artifact_content({
-                "path": "linked.json", "format": "json"
-            }))
-
-
     def test_file_reference_is_not_projected_as_exact_content(self) -> None:
-        """Keep unsupported payloads without inventing exact artifacts."""
+        """Keep a path as it is, without looking for the file."""
         artifact = self.root / "prompt.txt"
         artifact.write_text("unrecorded prompt", encoding="utf-8")
         reference = {"path": artifact.name, "format": "text"}
@@ -656,23 +617,6 @@ class TestTraceArtifacts(unittest.TestCase):
         self.logger.close()
         self.assertIsNone(self.logger.artifact("after", "content"))
 
-    def test_file_artifact_types_are_ignored(self) -> None:
-        """Ignore file artifacts regardless of content or declared format."""
-        (self.root / "output.txt").write_text(
-            "legacy text", encoding="utf-8"
-        )
-        (self.root / "broken.json").write_text(
-            "not json", encoding="utf-8"
-        )
-        self.assertIsNone(
-            self.logger._artifact_content({"path": "output.txt"})
-        )
-        self.assertIsNone(self.logger._artifact_content({
-            "path": "broken.json", "format": "json"
-        }))
-        self.assertIsNone(self.logger._artifact_content({
-            "path": 5, "format": "json"
-        }))
 
     def test_unknown_event_values_are_serialized_as_strings(self) -> None:
         """Keep otherwise unsupported diagnostics JSON-representable."""

@@ -566,10 +566,7 @@ class TraceLogger:
                         or (
                             self.sequence_scope == "project"
                             and "event_count" in existing
-                            and (
-                                existing.get("sequence_scope") != "project"
-                                or "trace_format_version" not in existing
-                            )
+                            and existing.get("sequence_scope") != "project"
                         )
                     )
                 except (
@@ -581,16 +578,14 @@ class TraceLogger:
             # Keep prior trace state immutable during current writes.
             self._conversation = deepcopy(self._conversation)
             previous_conversation = self._previous_sessions.get(
-                CONVERSATION_SESSION_KEY
+                CONVERSATION_SESSION_KEY, {}
             )
-            if not isinstance(previous_conversation, Mapping):
-                previous_conversation = {}
             self._turn_offset = _numbered_record_offset(
-                previous_conversation.get("turns"),
+                previous_conversation.get("turns", {}),
                 r"turn_([0-9]+)",
             )
             self._conversation_operation_offset = _numbered_record_offset(
-                previous_conversation.get("operations"),
+                previous_conversation.get("operations", {}),
                 r"([0-9]+)_.+",
             )
             if scope == "conversation":
@@ -812,26 +807,23 @@ class TraceLogger:
                     if duration_ms is not None:
                         event["duration_ms"] = round(float(duration_ms), 3)
                     event["data"] = _json_value(dict(data or {}))
-                    if publish is not None:
-                        if status == "completed":
-                            if normalized_event_type == CONFIGURATION_EVENT:
-                                event["data"] = compact_project_configuration(
-                                    previous, event["data"], self._sequence
-                                )
-                            elif started_elapsed_ms is None:
-                                compact = (
-                                    compact_project_semantic_snapshot
-                                    if normalized_event_type in
-                                    SEMANTIC_SNAPSHOT_WRITERS else
-                                    compact_project_source_snapshot
-                                )
-                                event["data"] = compact(
-                                    previous, normalized_event_type,
-                                    event["data"], self._sequence,
-                                )
-                        self._write_event(event, publish_project=publish)
-                    else:
-                        self._write_event(event)
+                    if publish is not None and status == "completed":
+                        if normalized_event_type == CONFIGURATION_EVENT:
+                            event["data"] = compact_project_configuration(
+                                previous, event["data"], self._sequence
+                            )
+                        elif started_elapsed_ms is None:
+                            compact = (
+                                compact_project_semantic_snapshot
+                                if normalized_event_type in
+                                SEMANTIC_SNAPSHOT_WRITERS else
+                                compact_project_source_snapshot
+                            )
+                            event["data"] = compact(
+                                previous, normalized_event_type,
+                                event["data"], self._sequence,
+                            )
+                    self._write_event(event, publish_project=publish)
             except OSError as error:
                 # Release the publication lease before marking the recording
                 # incomplete or propagating the configured write failure.
@@ -1359,7 +1351,7 @@ class TraceLogger:
         progress_checkpoints: list[dict[str, object]] = []
         execution_trace: list[dict[str, object]] = []
         for event in self._events:
-            if event.get("event_type") == TRACE_EVENT_PROGRESS_UPDATED:
+            if event["event_type"] == TRACE_EVENT_PROGRESS_UPDATED:
                 progress_checkpoints.append(_progress_checkpoint(event))
             else:
                 execution_trace.append(self._readable_event(event))
@@ -1392,19 +1384,9 @@ class TraceLogger:
             return
         sessions = deepcopy(self._previous_sessions)
         for key, value in current_sessions.items():
-            if (
-                key == CONVERSATION_SESSION_KEY
-                and isinstance(sessions.get(key), dict)
-                and isinstance(value, dict)
-            ):
-                existing = sessions[key]
+            if key == CONVERSATION_SESSION_KEY and key in sessions:
                 for field in ("turns", "operations"):
-                    current_items = value.get(field)
-                    saved_items = existing.setdefault(field, {})
-                    if isinstance(current_items, dict) and isinstance(
-                        saved_items, dict
-                    ):
-                        saved_items.update(current_items)
+                    sessions[key][field].update(value.get(field, {}))
                 continue
             candidate = key
             number = 2
@@ -1464,9 +1446,7 @@ class TraceLogger:
         """
 
         readable = dict(event)
-        data = event.get("data")
-        if not isinstance(data, Mapping):
-            return readable
+        data = event["data"]
         artifact_fields = {
             "retrieval.context.expanded": ("chunks_artifact",),
             TRACE_EVENT_LLM_CALL_INPUT: (
@@ -1480,19 +1460,22 @@ class TraceLogger:
             TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS: (
                 "output_token_ids_artifact",
             ),
-        }.get(str(event.get("event_type")), ())
+        }.get(event["event_type"], ())
         readable_data = dict(data)
         resolved: dict[str, object] = {}
         for field in artifact_fields:
-            content = self._artifact_content(data.get(field))
+            reference = data.get(field)
+            content = (
+                reference.get("inline_content")
+                if isinstance(reference, Mapping) else None
+            )
             if content is not None:
                 key, title = _EXACT_CONTENT_SECTIONS[field]
                 section: dict[str, object] = {
                     "title": title,
                     "value": content,
                 }
-                if field in ("input_token_ids_artifact",
-                             "output_token_ids_artifact") and isinstance(
+                if field.endswith("_token_ids_artifact") and isinstance(
                     content, list
                 ):
                     section["token_count"] = len(content)
@@ -1503,29 +1486,6 @@ class TraceLogger:
             readable["artifact_content"] = resolved
         return readable
 
-    def _artifact_content(self, reference: object) -> object:
-        """Return exact inline content without reading artifact files.
-
-        Parameters
-        ----------
-        reference: object
-            Inline artifact payload produced by ``artifact()``.
-
-        Returns
-        -------
-        object
-            Inline content, or None when no inline content is available.
-
-        Notes
-        -----
-        Path-only payloads are not exact artifacts in the current format.
-        Never consult the filesystem to reconstruct historical content.
-
-        """
-
-        if not isinstance(reference, Mapping):
-            return None
-        return reference.get("inline_content")
 
     def _handle_io_failure(self, error: OSError) -> None:
         """Apply the configured policy after trace storage fails.
@@ -2100,9 +2060,7 @@ def _progress_checkpoint(event: Mapping[str, object]) -> dict[str, object]:
 
     """
 
-    data = event.get("data")
-    details = dict(data) if isinstance(data, Mapping) else {}
-    return {**details, **_event_metadata(event)}
+    return {**event["data"], **_event_metadata(event)}
 
 
 _SESSION_TITLES = {
@@ -2132,14 +2090,16 @@ _TURN_STAGE_TITLES = {
 }
 
 
-def _numbered_record_offset(records: object, pattern: str) -> int:
+
+def _numbered_record_offset(
+    records: Mapping[str, object], pattern: str
+) -> int:
     """Find the highest saved number in a readable record mapping.
 
     Parameters
     ----------
-    records: object
-        Decoded turn or operation mapping. A missing or non-mapping value
-        contributes no reserved numbers.
+    records: Mapping[str, object]
+        Saved turns or operations of a conversation.
     pattern: str
         Internal regular expression matching an entire record key. Its first
         capture group must contain the decimal number, for example
@@ -2149,8 +2109,7 @@ def _numbered_record_offset(records: object, pattern: str) -> int:
     -------
     int
         Highest matching number, or ``0`` when no numbered keys are present.
-        Non-string and non-matching keys are ignored but remain in the saved
-        mapping; this helper does not modify or validate their contents.
+        Other keys are ignored.
 
     Notes
     -----
@@ -2161,12 +2120,8 @@ def _numbered_record_offset(records: object, pattern: str) -> int:
 
     """
 
-    if not isinstance(records, Mapping):
-        return 0
     numbers = (
-        int(match.group(1))
-        for key in records
-        if isinstance(key, str)
+        int(match.group(1)) for key in records
         if (match := re.fullmatch(pattern, key)) is not None
     )
     return max(numbers, default=0)
@@ -2196,7 +2151,7 @@ def _is_conversation_event(event: Mapping[str, object]) -> bool:
 
     if isinstance(event.get("turn_id"), str):
         return True
-    return _event_session(str(event.get("event_type", ""))) == (
+    return _event_session(event["event_type"]) == (
         CONVERSATION_SESSION_CATEGORY
     )
 
@@ -2247,13 +2202,11 @@ def _readable_sessions(
     turn_count = turn_offset
     for event in events:
         operation_offset = 0
-        event_type = str(event.get("event_type", "event"))
+        event_type = event["event_type"]
         turn_id = event.get("turn_id")
         if isinstance(turn_id, str):
             session = _session_bucket(sessions, CONVERSATION_SESSION_CATEGORY)
             turns = session.setdefault("turns", {})
-            if not isinstance(turns, dict):
-                continue
             if turn_id not in turn_numbers:
                 turn_count += 1
                 turn_numbers[turn_id] = turn_count
@@ -2269,15 +2222,12 @@ def _readable_sessions(
             )
             if event_type == "turn.started":
                 turn["title"] = _turn_title(event, turn_number)
-            stages = turn["stages"]
-            if not isinstance(stages, dict):
-                continue
             stage_name = _turn_stage(event_type)
             stage_key = _numbered_key(
                 list(_TURN_STAGE_TITLES).index(stage_name) + 1,
                 stage_name,
             )
-            stage = stages.setdefault(
+            stage = turn["stages"].setdefault(
                 stage_key,
                 {
                     "title": _TURN_STAGE_TITLES[stage_name],
@@ -2291,31 +2241,18 @@ def _readable_sessions(
             operations = session.setdefault("operations", {})
             if category == CONVERSATION_SESSION_CATEGORY:
                 operation_offset = conversation_operation_offset
-        if isinstance(operations, dict):
-            _append_readable_operation(
-                operations,
-                event,
-                span_nodes,
-                offset=operation_offset,
-            )
+        _append_readable_operation(
+            operations, event, span_nodes, offset=operation_offset,
+        )
 
     for session in sessions.values():
-        turns = session.get("turns")
-        if not isinstance(turns, dict):
-            continue
-        for turn in turns.values():
-            if not isinstance(turn, dict):
-                continue
-            stages = turn.get("stages")
-            if isinstance(stages, dict):
-                turn["stages"] = dict(sorted(stages.items()))
+        for turn in session.get("turns", {}).values():
+            turn["stages"] = dict(sorted(turn["stages"].items()))
 
     for checkpoint in progress:
         category = _progress_session(str(checkpoint.get("stage", "")))
         session = _session_bucket(sessions, category)
         checkpoints = session.setdefault("progress_checkpoints", {})
-        if not isinstance(checkpoints, dict):
-            continue
         number = len(checkpoints) + 1
         percent = checkpoint.get("percent")
         label = (
@@ -2398,7 +2335,7 @@ def _append_readable_operation(
 
     """
 
-    event_type = str(event.get("event_type", "event"))
+    event_type = event["event_type"]
     span_id = event.get("span_id")
     lifecycle = event_type.rsplit(".", 1)[-1]
     if (
@@ -2417,23 +2354,21 @@ def _append_readable_operation(
             summary["started_status"] = summary["status"]
             summary["status"] = "running"
             return
-        summary = node.get("event") if isinstance(node, dict) else None
         if (
             lifecycle != "started"
-            and isinstance(summary, dict)
-            and summary.get("event_type") == f"{base}.started"
+            and node is not None
+            and node["event"]["event_type"] == f"{base}.started"
             and "completion" not in node
         ):
-            summary["finished_at_utc"] = event.get("timestamp_utc")
+            summary = node["event"]
+            summary["finished_at_utc"] = event["timestamp_utc"]
             summary["status"] = lifecycle
             node["completion"] = _event_metadata(event)
             if "duration_ms" in event:
                 timing = node.setdefault("timing", {})
-                if isinstance(timing, dict):
-                    timing["operation_duration_ms"] = event["duration_ms"]
-            data = event.get("data")
-            if isinstance(data, Mapping) and data:
-                node["result"] = data
+                timing["operation_duration_ms"] = event["duration_ms"]
+            if event["data"]:
+                node["result"] = event["data"]
             return
 
     key = _unique_operation_key(operations, event_type, offset=offset)
@@ -2480,30 +2415,21 @@ def _compact_event(event: Mapping[str, object]) -> dict[str, object]:
     """
 
     compact: dict[str, object] = {"event": _event_metadata(event)}
-    timing: dict[str, object] = {}
-    if "duration_ms" in event:
-        timing["operation_duration_ms"] = event["duration_ms"]
-    if timing:
-        compact["timing"] = timing
-    data = event.get("data")
-    if isinstance(data, Mapping) and data:
-        clean_data = dict(data)
-        operation_duration = event.get("duration_ms")
-        if isinstance(operation_duration, (int, float)):
-            for field, value in tuple(clean_data.items()):
-                if (
-                    field.endswith("_duration_ms")
-                    and isinstance(value, (int, float))
-                    and round(float(value), 3)
-                    == round(float(operation_duration), 3)
-                ):
-                    clean_data.pop(field)
-        artifact_content = event.get("artifact_content")
-        if isinstance(artifact_content, Mapping):
-            for name in artifact_content:
-                clean_data.pop(f"{name}_artifact", None)
-        if clean_data:
-            compact["details"] = clean_data
+    duration = event.get("duration_ms")
+    if duration is not None:
+        compact["timing"] = {"operation_duration_ms": duration}
+    details = {
+        field: value for field, value in event["data"].items()
+        # The duration of the operation itself is under "timing" already.
+        if not (
+            duration is not None
+            and field.endswith("_duration_ms")
+            and isinstance(value, (int, float))
+            and round(float(value), 3) == duration
+        )
+    }
+    if details:
+        compact["details"] = details
     if "artifact_content" in event:
         compact["exact_content"] = event["artifact_content"]
     return compact
@@ -2581,8 +2507,7 @@ def _turn_title(event: Mapping[str, object], number: int) -> str:
 
     """
 
-    data = event.get("data")
-    question = data.get("question") if isinstance(data, Mapping) else None
+    question = event["data"].get("question")
     if isinstance(question, str) and question.strip():
         clean = " ".join(question.split())
         return f"Turn {number}: {clean[:100]}"
