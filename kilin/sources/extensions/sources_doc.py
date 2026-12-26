@@ -47,9 +47,6 @@ Module Structure
 
     Return Markdown-style sections of the extracted text.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

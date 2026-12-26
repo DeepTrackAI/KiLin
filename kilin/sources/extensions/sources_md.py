@@ -27,9 +27,6 @@ Module Structure
 
     The ATX headings outside code fences, with their level.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

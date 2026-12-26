@@ -48,9 +48,6 @@ Module Structure
 
     Return one natural unit for each non-empty PDF page.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

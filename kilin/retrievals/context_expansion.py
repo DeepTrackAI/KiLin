@@ -66,9 +66,6 @@ Module Structure
 
     Plan requested, supporting, and alternative repository context.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

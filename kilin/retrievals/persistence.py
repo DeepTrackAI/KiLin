@@ -54,9 +54,6 @@ Module Structure
 
     Return whether saved retrieval data matches the current repository.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

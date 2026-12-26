@@ -39,9 +39,6 @@ Module Structure
     The document's text lines and its sectioning commands, with their
     level and number.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

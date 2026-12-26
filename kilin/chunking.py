@@ -57,9 +57,6 @@ Module Structure
 
     Create token-bounded chunks while preserving natural units.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 Use a simple character counter to illustrate the API without loading a model:

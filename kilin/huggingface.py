@@ -50,9 +50,6 @@ Module Structure
 
     Download or reuse a model snapshot in Hugging Face's shared cache.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

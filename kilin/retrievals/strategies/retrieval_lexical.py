@@ -47,9 +47,6 @@ Module Structure
 
     Rank indexed chunks by TF-IDF cosine similarity to one query.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

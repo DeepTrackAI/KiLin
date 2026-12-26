@@ -61,9 +61,6 @@ Module Structure
 
     Preview files selected from a local repository without reading them.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Module settings
 ---------------
 ``PROJECT_ROOT`` anchors relative repository paths to the package parent.

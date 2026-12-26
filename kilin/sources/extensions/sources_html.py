@@ -47,9 +47,6 @@ Module Structure
 
     The text a reader sees in an HTML document, as Markdown-style lines.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

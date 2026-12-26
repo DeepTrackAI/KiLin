@@ -55,9 +55,6 @@ Module Structure
 
     An entity's name without its module's qualifier, for matching words.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

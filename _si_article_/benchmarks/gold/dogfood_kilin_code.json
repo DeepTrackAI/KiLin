@@ -6,8 +6,8 @@
       "task_id": "A1",
       "question": "Why does chunk_source_units skip source units and chunks whose text is only whitespace?",
       "gold_citations": [
-        "kilin/chunking.py:367-368",
-        "kilin/chunking.py:835"
+        "kilin/chunking.py:364-365",
+        "kilin/chunking.py:832"
       ],
       "fact_checklist": [
         "The per-unit splitter rejects empty or whitespace-only text.",

@@ -36,9 +36,6 @@ Module Structure
 
     Return top-level SCREAMING_SNAKE_CASE constant names for one file.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin

@@ -48,9 +48,6 @@ Module Structure
 
     Stack one index's embeddings into a single numpy array.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
