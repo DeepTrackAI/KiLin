@@ -1,10 +1,10 @@
 """Route questions by intent and select conversation history.
 
-KíLín has one machine state for now, ``answering``. Within it, a router
-model classifies each question into one of the current project type's
-intents (see ``kilin/project_types/``). The configuration, not the
-router, then decides the intent's instructions, which earlier turns are
-included, and whether evidence is searched, reused, or skipped.
+KíLín has one machine state, ``answering``. Within it, a router model
+classifies each question into one of the current project type's intents
+(see ``kilin/project_types/``). The configuration, not the router, then
+decides the intent's instructions, which earlier turns are included, and
+whether evidence is searched, read from one document, reused, or skipped.
 
 Earlier turns enter the prompt as question and answer text only; their
 retrieved evidence stays with the turn it was retrieved for. Each turn keeps
@@ -216,9 +216,8 @@ __all__ = [
 
 _WORDS: Final = MESSAGES.routing
 
-# The operational state that decides KíLín's execution flow. Only
-# answering exists; later states (for example agentic workflows) would be
-# added here, and no state transitions exist yet.
+# The operational state that decides KíLín's execution flow. There is only
+# this one.
 MachineState: TypeAlias = Literal["answering"]
 MACHINE_STATE_ANSWERING: Final[MachineState] = "answering"
 # Import-time configuration is shared with the rest of KíLín core.
@@ -573,14 +572,15 @@ def side_reply(
     inherit_settings: bool, optional
         Keep session thinking, temperature, and advanced sampling settings.
         Only nonthinking calls may use a smaller local cap; it never exceeds
-        the user's maximum. False retains deterministic router behavior.
+        the user's maximum. Defaults to ``False``: the call is greedy and
+        without thinking, as the router's are.
     preserve_thinking: bool, optional
         Return the complete model output, including thinking text, for a
         visible answer or for separate capture by the tool coordinator.
-        Other side requests continue to strip thinking by default.
+        Defaults to ``False``, which removes thinking text.
     require_complete: bool, optional
         Reject truncated, thinking-only or empty output before a tool
-        consumes it. Defaults to ``False`` for router compatibility.
+        consumes it. Defaults to ``False``, which returns what there is.
     thinking: bool | None, optional
         Temporary thinking override for an inherited tool request.
         ``None`` inherits unchanged. Only valid with ``inherit_settings``
@@ -701,6 +701,11 @@ def _router_prompt(
         System prompt and user prompt. When the type has an intent that
         reuses evidence and earlier turns are listed, the user prompt ends
         with a structural example for the reuse intent and last listed turn.
+
+    Raises
+    ------
+    ValueError
+        If no intent is left to choose from.
 
     """
 
@@ -878,7 +883,8 @@ def _fields(decision: RouteDecision) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        the fields a checked decision copies from the router's.
+        Repairs, shortcut, wording and repetition of the router's decision,
+        by the names of their fields.
 
     """
 
@@ -907,14 +913,14 @@ def route_question(
         Router model session; its conversation is restored afterwards.
     project: ProjectType
         Current project type with its intents.
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     question: str
         The new question.
     excluded_turn_ids: frozenset[int], optional
         Saved one-based turn numbers excluded from routing. Their stored
-        representations are not read or shown to the router; numbering
-        of other turns remains unchanged. Defaults to empty.
+        representations are not read or shown to the router; the other
+        turns keep their numbers. Defaults to empty.
     choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
         ``choose(question, options)`` asks the user to pick one option and
         returns its index. Used only for a question asked twice in a row.
@@ -1177,7 +1183,7 @@ def _repeated_turn(
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     question: str
         Current question.
@@ -1212,7 +1218,7 @@ def _repeat_note(turns: list[object], number: int) -> str:
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     number: int
         The repeated turn, from ``_repeated_turn``.
@@ -1262,7 +1268,7 @@ def _repeat_choice(
         One representation per earlier turn.
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns; the last one asked the same question.
     choose: Callable[[str, tuple[str, ...]], int | None]
         Asks the user to pick one option.
@@ -1565,7 +1571,7 @@ def _without_text(
         on and the requests for one; without them the answer is False.
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     representations: list[dict[str, object]]
         One representation per earlier turn, with turns that are not used
@@ -1816,7 +1822,7 @@ def search_text(
     ----------
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns with ``question``.
     decision: RouteDecision
         The checked routing decision.
@@ -1855,7 +1861,7 @@ def _content_terms(text: str) -> set[str]:
     Parameters
     ----------
     text: str
-        Text to analyze or transform.
+        Text to analyze.
 
     Returns
     -------
@@ -2061,8 +2067,7 @@ def select_history(
     if policy == HISTORY_POLICY_NONE or turn_count == 0:
         return []
 
-    # Preserve the constant-window cost and unchanged selection when
-    # no rejected turns need filtering.
+    # Without rejected turns, the window needs no search for eligible ones.
     if not excluded_turn_ids:
         recent = list(range(
             max(1, turn_count - recent_turns + 1), turn_count + 1
@@ -2164,7 +2169,7 @@ def history_messages(
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Conversation turns with ``question`` and ``answer``.
     numbers: list[int]
         One-based numbers of the turns to include.

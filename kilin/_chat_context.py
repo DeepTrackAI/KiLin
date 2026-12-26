@@ -1,9 +1,9 @@
 """Construct bounded, request-local excerpts of the current chat.
 
 Compact context is historical data, not current documentary evidence,
-behavioral instructions or retrieved conversation memory. Selection uses
-the existing saved turn representations and history eligibility; it never
-summarizes with a model or writes back to the conversation.
+behavioral instructions or retrieved conversation memory. The excerpts are
+the representations that are saved with the turns; no model writes a
+summary here, and nothing is written back to the conversation.
 
 Key Features
 ------------
@@ -175,7 +175,7 @@ def _compact_pair(
     number: int
         Original one-based position of this turn in the active branch.
     project: ProjectType
-        Effective project configuration for historical intent fallback.
+        Effective project configuration, with its intents.
 
     Returns
     -------
@@ -245,7 +245,7 @@ def build_chat_context(
     turns: Sequence[object]
         Only committed turns in the active branch, in original order.
     project: ProjectType
-        Effective project configuration for historical intent fallback.
+        Effective project configuration, with its intents.
     history_policy: HistoryPolicy
         Current resolved history policy. Relevant may include earlier
         turns regardless of standalone classification; recent is
@@ -255,8 +255,9 @@ def build_chat_context(
     max_tokens: int
         Validated nonnegative aggregate estimated token budget.
     recent_turn_ids: Sequence[int], optional
-        Existing recent window from ``select_history``. Used only for
-        recent policy, without widening or backfilling the window.
+        Recent window from ``select_history``. Used only for the recent
+        policy, without widening or backfilling the window. Defaults to
+        ``()``.
     restored_turn_ids: Collection[int], optional
         Original positions of exact question/answer pairs actually
         restored for the consumer, not merely selected history IDs.
