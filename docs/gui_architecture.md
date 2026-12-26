@@ -15,9 +15,9 @@ are owned by [GUI protocol](gui_protocol.md).
 
 ## Processes and message boundaries
 
-![Qt hosts the JavaScript page and QWebChannel bridge; JSON-line commands and events connect Qt to a separate engine child process.](figures/gui-processes.svg)
+![Qt hosts the page and the window with its bridge; JSON-line commands and events connect the window to the engine, a process of its own. The project folder stays when the engine ends.](figures/gui-processes.svg)
 
-*Figure: QWebChannel traffic stays inside the Qt process; newline-delimited JSON messages cross the engine subprocess boundary.*
+*Figure: QWebChannel traffic stays inside the Qt process; newline-delimited JSON messages cross the engine subprocess boundary. The window reads some saved files itself, so that they can be shown while the engine is busy.*
 
 `gui/__main__.py` launches `gui.app.main()`. The `kilin --gui` CLI can
 first check/prepare optional dependencies using `uv` in a development
