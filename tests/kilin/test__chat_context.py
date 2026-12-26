@@ -15,13 +15,12 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 import unittest
 
 from kilin import answering
 from kilin._chat_context import CompactChatContext, build_chat_context
 from kilin.project_type import (
-    HISTORY_POLICY_NONE,
     HISTORY_POLICY_RECENT,
     HISTORY_POLICY_RELEVANT,
     project_type,
@@ -43,7 +42,6 @@ class TestCompactChatContext(unittest.TestCase):
             self.project,
             **{
                 "history_policy": HISTORY_POLICY_RELEVANT,
-                "enabled": True,
                 "max_tokens": 512,
                 **options,
             },
@@ -396,20 +394,6 @@ class TestCompactChatContext(unittest.TestCase):
         self.assertEqual(result.turn_ids, (5,))
         self.assertNotIn("Older", result.text)
 
-    def test_never_reads_turns_for_disabled_or_empty_policy(self):
-        turns = Mock()
-        turns.__len__ = Mock(side_effect=AssertionError("Read turns"))
-        for options, reason in (
-            ({"enabled": False}, "disabled"),
-            ({"max_tokens": 0}, "zero_budget"),
-            ({"history_policy": HISTORY_POLICY_NONE}, "history_none"),
-        ):
-            with self.subTest(options=options):
-                result = self.build(turns, **options)
-                self.assert_empty(result, reason)
-                self.assertEqual(result.omitted_count, 0)
-        turns.__len__.assert_not_called()
-
     def test_empty_chat_and_empty_recent_window(self):
         self.assert_empty(self.build([]), "no_candidates")
         self.assert_empty(
@@ -555,12 +539,11 @@ class TestCompactChatContext(unittest.TestCase):
         side.assert_not_called()
         filesystem.assert_not_called()
 
-    def test_validation_rejects_bad_budget_flag_policy_and_positions(self):
+    def test_validation_rejects_bad_budget_policy_and_positions(self):
         for options in (
             {"max_tokens": True},
             {"max_tokens": -1},
             {"max_tokens": 1.5},
-            {"enabled": "true"},
             {"history_policy": "unknown"},
             {"history_policy": HISTORY_POLICY_RECENT, "recent_turn_ids": [0]},
             {"history_policy": HISTORY_POLICY_RECENT, "recent_turn_ids": [2]},

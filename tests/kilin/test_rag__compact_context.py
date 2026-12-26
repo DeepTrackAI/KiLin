@@ -514,6 +514,7 @@ class TestDirectCompactContext(unittest.TestCase):
             ({"enabled": False}, "disabled"),
             ({"budget": 0}, "zero_budget"),
             ({"policy": "none"}, "history_none"),
+            ({"turns": ()}, "no_candidates"),
             ({"policy": "recent"}, "no_eligible_turns"),
             ({"question": "Make it shorter."}, "output_only"),
             (

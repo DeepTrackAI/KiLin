@@ -175,7 +175,7 @@ import re
 import sys
 from threading import RLock
 from time import perf_counter
-from typing import Final, Literal, TypeAlias
+from typing import Final, Literal, NamedTuple, TypeAlias
 
 from kilin._citation_text import cited_numbers, count_citation_placeholders
 from kilin._chat_context import CompactChatContext, build_chat_context
@@ -294,6 +294,7 @@ from kilin.repository_reason_codes import (
     SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
 )
 from kilin.project_type import (
+    ConversationMemorySettings,
     HISTORY_POLICY_NONE,
     Intent,
     HISTORY_POLICY_RECENT,
@@ -842,6 +843,29 @@ def _numbered_citations(answer: str) -> str:
 
     normalizer = _CitationNormalizer()
     return normalizer.feed(answer) + normalizer.finish()
+
+
+class _FoundEvidence(NamedTuple):
+    """What a search has found for an answer.
+
+    Attributes
+    ----------
+    evidence: tuple[Evidence, ...]
+        Passages, numbered from one.
+    groups: tuple[SourceGroupCoverage, ...]
+        Groups of sources to which they belong, if sources are grouped.
+    notice: str
+        What the passages do not cover, for the user. Empty if there is
+        nothing to say.
+    guidance: str
+        What the model is told because of it.
+
+    """
+
+    evidence: tuple[Evidence, ...]
+    groups: tuple[SourceGroupCoverage, ...] = ()
+    notice: str = ""
+    guidance: str = ""
 
 
 def _record_resolution(
@@ -2678,264 +2702,23 @@ class RAGSession:
                     reused=True,
                 )
             elif mode == RETRIEVAL_MODE_SEARCH:
-                if search_text != question:
-                    effective["retrieval_query"] = search_text
-                report_phase(
-                    ANSWER_PHASE_RETRIEVING,
-                    message="Retrieving evidence",
-                )
-                # A document the question names, or the one the earlier
-                # turns discussed, limits the search (see ``_retrieve``).
-                source_limits = None
-                source_report: dict[str, object] = {}
-                if (intent.retrieval_strategy
-                        == RETRIEVAL_STRATEGY_SOURCE_FIRST):
-                    source_limits = intent.source_limits()
-                    if all_sources:
-                        source_limits = replace(
-                            source_limits, coverage=COVERAGE_EXHAUSTIVE
-                        )
-                # One matched document is not enough for a comparison: the
-                # other one may be unresolved. Wording tells it, not a model.
-                comparison = bool(
-                    intent.intent_id == "compare_sources"
-                    or _CHOICE.COMPARES.search(question)
-                    or _CHOICE.SEVERAL_DOCUMENTS.search(question)
-                )
-                scope = resolution_scope.paths
-                search = partial(
-                    self._retrieve,
-                    search_text,
-                    trace_turn_id=turn_id,
-                    status_callback=lambda message: report_phase(
-                        ANSWER_PHASE_RETRIEVING, message=message
-                    ),
+                found = self._search_evidence(
+                    question, search_text,
+                    intent=intent,
+                    decision=decision,
                     view=operation_view,
-                    prefer_source_code=intent.prefer_source_code,
-                    source_limits=source_limits,
-                    compare=comparison,
-                    source_report=source_report,
-                    # Shared by the first and the wider searches.
-                    _query_vectors={},
+                    all_sources=all_sources,
+                    read_further=use_router,
+                    excluded_turn_ids=excluded_turn_ids,
+                    turn_id=turn_id,
+                    report_phase=report_phase,
+                    parameters=effective,
                 )
-                page = effective["retrieval_count"]
-                evidence = search(page)
-                # The answer may rank just below the first page. When the
-                # answering model says the passages found do not answer,
-                # read further down the same ranking of the user's words.
-                searches = 0
-                # Source-first already uses its complete source and
-                # passage budget, so asking for more results cannot help.
-                # Hybrid searches can widen within a separate hard cap.
-                while (
-                    use_router
-                    and source_limits is None
-                    and searches < _EXTRA_SEARCHES
-                    and evidence
-                ):
-                    next_count = min(
-                        page * (searches + 2),
-                        max(page, _MAX_EXPANDED_RESULTS),
-                    )
-                    if next_count <= page * (searches + 1):
-                        break
-                    texts = [_located_text(item) for item in evidence]
-                    if (
-                        passages_answer(
-                            question,
-                            texts,
-                            self._ask_check,
-                            max_characters=_MAX_EVIDENCE_CHECK_CHARACTERS,
-                        )
-                        is not False
-                    ):
-                        break
-                    searches += 1
-                    report_phase(
-                        ANSWER_PHASE_RETRIEVING,
-                        message="Searching further",
-                    )
-                    wider = search(next_count)
-                    trace.emit(
-                        "retrieval.search_again",
-                        component="rag",
-                        data={
-                            "round": searches,
-                            "retrieval_count": next_count,
-                            "evidence_count": len(wider),
-                        },
-                        turn_id=turn_id,
-                    )
-                    if len(wider) <= len(evidence):
-                        break  # The ranking has nothing further to add.
-                    evidence = wider
-                if searches:
-                    effective["extra_searches"] = searches
-                found = len(evidence)
-                related_turns = [
-                    number
-                    for number in decision.related_turn_ids
-                    if 0 < number <= len(self.turns)
-                    and number not in excluded_turn_ids
-                ]
-                if (
-                    intent.include_related_evidence
-                    and related_turns
-                    and not decision.another_way
-                ):
-                    # Follow-ups keep the sources their earlier answers
-                    # cited, whatever intent the router chose.
-                    earlier = self._current_evidence_turns(
-                        [self.turns[number - 1] for number in related_turns],
-                        operation_view,
-                    )
-                    grouped = operation_view.operation.policy.grouped
-                    if grouped:
-                        selected = _selected_groups(
-                            operation_view,
-                            source_report.get("selected_sources", ()),
-                        )
-                        members = {path for group in selected
-                                   for path in group.evidence}
-                        earlier = [replace(turn, evidence=tuple(
-                            item for item in turn.evidence
-                            if item.path in members
-                        )) for turn in earlier]
-                    evidence = _add_related_evidence(
-                        evidence, earlier, exact_identity=grouped,
-                    )
-                    effective["related_evidence_count"] = len(evidence) - found
-                    effective["evidence_from_turns"] = related_turns
-                if source_limits is not None:
-                    # This *final* limit includes context expansion and
-                    # related turns; neither can bypass the hard budget.
-                    chosen_sources = tuple(
-                        source_report.get("selected_sources", ())
-                    )
-                    grouped = operation_view.operation.policy.grouped
-                    groups = (_selected_groups(operation_view, chosen_sources)
-                              if grouped else ())
-                    limited = (
-                        allocate_group_evidence(
-                            evidence, source_limits, groups,
-                        ) if grouped else allocate_evidence(
-                            evidence, source_limits,
-                            priority_sources=chosen_sources,
-                        )
-                    )
-                    evidence = tuple(
-                        replace(item, citation=index)
-                        for index, item in enumerate(limited.items, 1)
-                    )
-                    indexed = tuple(
-                        dict.fromkeys(item.path for item in self.chunks)
-                    )
-                    # Exhaustive mode means *all requested sources*, not
-                    # merely those retained by the source-count cap.
-                    if source_limits.coverage != COVERAGE_EXHAUSTIVE:
-                        requested = tuple(dict.fromkeys(
-                            (*scope, *chosen_sources)
-                        ))
-                    elif grouped:
-                        requested = tuple(
-                            group.anchor for group in operation_view.groups
-                        )
-                    else:
-                        requested = rank_members(operation_view)
-                    unreadable = tuple(
-                        path for path in requested if path not in set(indexed)
-                    )
-                    raw_hits = source_report.get("budget_limits_hit", ())
-                    # A source omitted before passage selection must still
-                    # be attributed to the limit that excluded it.
-                    candidates = source_report.get("candidate_sources", ())
-                    source_hits: list[str] = []
-                    if len(candidates) > len(chosen_sources):
-                        if len(chosen_sources) >= source_limits.max_sources:
-                            source_hits.append("sources")
-                        if (not grouped and len(chosen_sources)
-                                >= source_limits.max_passages):
-                            source_hits.append("passages")
-                    hits = tuple(
-                        dict.fromkeys(
-                            (*raw_hits, *source_hits, *limited.limits_hit)
-                        )
-                    )
-                    if grouped:
-                        coverage, answer_groups = grouped_coverage_report(
-                            operation_view, evidence, groups, requested,
-                            mode=source_limits.coverage, limits_hit=hits,
-                        )
-                    else:
-                        coverage = coverage_report(
-                            requested, evidence, mode=source_limits.coverage,
-                            unavailable=unreadable, limits_hit=hits,
-                        )
-                    represented = (coverage["represented_anchors"] if grouped
-                                   else len({item.path for item in evidence}))
-                    specified = requested_source_count(question)
-                    if specified:
-                        coverage["specified_source_count"] = specified
-                        coverage["specified_count_met"] = (
-                            represented >= specified
-                        )
-                    effective["coverage"] = coverage
-                    effective["evidence_limits"] = asdict(source_limits)
-                    trace.emit(
-                        "retrieval.coverage",
-                        component="retrieval",
-                        data=coverage,
-                        turn_id=turn_id,
-                    )
-                    if grouped and (coverage["missing_anchors"] or (
-                        source_limits.coverage == COVERAGE_EXHAUSTIVE
-                        and not coverage["complete"]
-                    )):
-                        coverage_notice = _TEXTS.GROUPS_INCOMPLETE.format(
-                            represented=represented,
-                            requested=coverage["requested_groups"])
-                        if not coverage["physical_complete"]:
-                            coverage_notice += f" {_TEXTS.PARTS_OMITTED}"
-                    elif (
-                        source_limits.coverage == COVERAGE_EXHAUSTIVE
-                        and not coverage["complete"]
-                    ):
-                        coverage_notice = _TEXTS.SOURCES_INCOMPLETE.format(
-                            represented=coverage["represented_sources"],
-                            requested=coverage["requested_sources"])
-                        if coverage["unindexed_sources"]:
-                            coverage_notice += f" {_TEXTS.WITHOUT_TEXT}"
-                    if specified and not coverage["specified_count_met"]:
-                        shortfall = _TEXTS.FEWER_SOURCES.format(
-                            specified=specified, represented=represented)
-                        if coverage_notice:
-                            coverage_notice += " " + shortfall
-                        else:
-                            coverage_notice = _TEXTS.INCOMPLETE.format(
-                                what=shortfall[0].lower() + shortfall[1:])
-                    # A file-level coverage count does not establish an
-                    # exhaustive inventory of the entities inside it.
-                    if (intent.intent_id == "report_generation"
-                            and {"passages", "tokens"}.intersection(
-                                coverage["limits_hit"]
-                            )):
-                        content_note = _TEXTS.CONTENT_LIMITED
-                        coverage_notice = " ".join(filter(None, (
-                            coverage_notice, content_note,
-                        )))
-                        resolved_guidance = " ".join(filter(None, (
-                            resolved_guidance,
-                            content_note,
-                            "Report only the represented items and do not "
-                            "claim complete coverage.",
-                        )))
-                        effective["answer_guidance"] = resolved_guidance
-                report_phase(
-                    ANSWER_PHASE_EVIDENCE_READY,
-                    message=f"{found} references found",
-                    evidence_count=len(evidence),
-                    related_count=len(evidence) - found,
-                )
+                evidence, answer_groups, coverage_notice, guidance = found
+                if guidance:
+                    resolved_guidance = " ".join(filter(None, (
+                        resolved_guidance, guidance)))
+                    effective["answer_guidance"] = resolved_guidance
             elif mode == RETRIEVAL_MODE_DOCUMENT:
                 if search_text != question:
                     effective["retrieval_query"] = search_text
@@ -3031,109 +2814,15 @@ class RAGSession:
                 and config.conversation_memory.enabled
                 and intent.memory_read
             ):
-                memory_started = perf_counter()
-                report_phase(
-                    ANSWER_PHASE_MEMORY_RETRIEVING,
-                    message="Retrieving conversation memories",
-                )
-                memory_index = self.sync_conversation_memory(
-                    trace_turn_id=turn_id
-                )
                 memory_recall_checked = historical_topic is not None
-                previously_shown = frozenset(
-                    self.turns[number - 1].conversation_turn_uuid
-                    for number in history_ids
-                )
-                memory_hits = search_memory(
-                    question,
-                    memory_index,
-                    self.embedding_session,
-                    max_hits=config.conversation_memory.max_hits,
-                    max_tokens=config.conversation_memory.max_tokens,
-                    # A historical check must include saved turns already
-                    # in the current chat; otherwise an existing discussion
-                    # can be falsely reported as absent from project memory.
-                    excluded_uuids=(
-                        frozenset()
-                        if memory_recall_checked
-                        else previously_shown
-                    ) | ({replaces} if replaces is not None else set()),
-                    query_text=self._format_memory_query(
-                        historical_topic or question
-                    ),
-                    recall_topic=historical_topic,
-                )
-                memory_count = len(memory_hits)
-                memory_turn_count = len(
-                    {hit.record.turn_uuid for hit in memory_hits}
-                )
-                memory_duration_ms = round(
-                    (perf_counter() - memory_started) * 1000, 3
-                )
-                result_label = (
-                    f"{memory_count} conversation "
-                    f"{'memory' if memory_count == 1 else 'memories'} "
-                    "retrieved"
-                )
-                if memory_count:
-                    result_label += (
-                        f" from {memory_turn_count} "
-                        f"{'turn' if memory_turn_count == 1 else 'turns'}"
-                    )
-                report_phase(
-                    ANSWER_PHASE_MEMORY_READY,
-                    message=result_label,
-                    memory_hit_count=memory_count,
-                    memory_turn_count=memory_turn_count,
-                    historical_lookup=memory_recall_checked,
-                    duration_ms=memory_duration_ms,
-                )
-                # Navigational provenance is not documentary Evidence.
-                # Store only navigational identities with the answer.
-                # The GUI reads current summaries from origin traces.
-                references = [
-                    {
-                        "label": f"M{number}",
-                        "turn_uuid": hit.record.turn_uuid,
-                        "role": hit.record.role,
-                        "origins": [
-                            {
-                                "conversation_id": origin.conversation_id,
-                                "turn_number": origin.turn_number,
-                            }
-                            for origin in hit.record.origins
-                        ],
-                    }
-                    for number, hit in enumerate(memory_hits, start=1)
-                ]
-                if references:
-                    effective["memory_references"] = references
-                trace.emit(
-                    "conversation_memory.retrieved",
-                    component="rag",
-                    data={
-                        "memory_hit_count": memory_count,
-                        "historical_lookup": memory_recall_checked,
-                        "memory_turn_count": memory_turn_count,
-                        "duration_ms": memory_duration_ms,
-                        "selected_memories": [
-                            {
-                                **reference,
-                                "relevance": hit.relevance,
-                                "score": hit.score,
-                                "matched": hit.matched,
-                                "turn_score": hit.turn_score,
-                            }
-                            for reference, hit in zip(references, memory_hits)
-                        ],
-                        "memory_token_estimate": estimate_tokens(
-                            render_memory_hits(memory_hits)
-                        ),
-                        "source_evidence_count": len(evidence),
-                        "source_and_memory_separate": True,
-                        "new_embeddings": memory_index.embedded_count,
-                    },
+                memory_hits = self._recall_memories(
+                    question, historical_topic, config.conversation_memory,
+                    history_ids=history_ids,
+                    replaces=replaces,
+                    evidence_count=len(evidence),
                     turn_id=turn_id,
+                    report_phase=report_phase,
+                    parameters=effective,
                 )
 
             self._validate_frozen_sources()
@@ -3244,15 +2933,28 @@ class RAGSession:
                     if memory_hits or memory_recall_checked
                     else ""
                 )
-                system_prompt = (
-                    history_provenance(
+                def compose_system(*, compact: bool) -> str:
+                    """Write the system instruction for this input.
+
+                    Parameters
+                    ----------
+                    compact: bool
+                        Whether the input has excerpts of earlier turns.
+
+                    Returns
+                    -------
+                    str
+                        Instructions, with how to read what follows them.
+
+                    """
+
+                    return history_provenance(
                         base_system,
                         full_history=bool(messages),
-                        compact=False,
+                        compact=compact,
                         evidence=bool(evidence),
-                    )
-                    + memory_policy
-                )
+                    ) + memory_policy
+
                 prepare_prompt = partial(
                     _answer_prompt,
                     question,
@@ -3270,122 +2972,22 @@ class RAGSession:
                     ),
                     groups=answer_groups,
                 )
-                prompt = prepare_prompt()
-                compact = CompactChatContext()
-                preflight = _CompactContextPreflight("not_attempted")
-                settings = config.compact_context
-                # Relevant can reach older committed turns. Recent never
-                # extends the exact window; a revision needs the original
-                # wording rather than excerpts, and so does a question that
-                # is looked up in the conversation memory.
-                if not settings.enabled:
-                    compact_reason = "disabled"
-                elif settings.max_tokens == 0:
-                    compact_reason = "zero_budget"
-                elif intent.history_policy == HISTORY_POLICY_NONE:
-                    compact_reason = "history_none"
-                elif (
-                    revision_only
-                    or effective.get("source_resolution", {}).get("status")
-                    == "output_only"
-                ):
-                    compact_reason = "output_only"
-                elif effective.get("historical_lookup"):
-                    compact_reason = "historical_lookup"
-                elif not self.turns:
-                    compact_reason = "no_candidates"
-                elif len(pairs) == len(self.turns) or (
-                    intent.history_policy == HISTORY_POLICY_RECENT
-                    and recent_ids
-                    and set(recent_ids).issubset(n for n, _, _ in pairs)
-                ):
-                    compact_reason = "no_eligible_turns"
-                    compact = CompactChatContext(
-                        omitted_count=(
-                            len(recent_ids)
-                            if intent.history_policy == HISTORY_POLICY_RECENT
-                            else len(self.turns)
-                        ),
-                        reason="no_eligible_turns",
-                    )
-                else:
-                    candidate_system = (
-                        history_provenance(
-                            base_system,
-                            full_history=bool(messages),
-                            compact=True,
-                            evidence=bool(evidence),
-                        )
-                        + memory_policy
-                    )
-                    # Count even the guard, separators and repeated current
-                    # request. Use a one-character stand-in for the section
-                    # to derive the composer-specific character overhead.
-                    overhead = (
-                        len(candidate_system)
-                        - len(system_prompt)
-                        + len(prepare_prompt(compact_context="x"))
-                        - len(prompt)
-                        - 1
-                    )
-                    compact = build_chat_context(
-                        self.turns,
-                        config,
-                        history_policy=intent.history_policy,
-                        enabled=settings.enabled,
-                        max_tokens=settings.max_tokens,
-                        recent_turn_ids=recent_ids,
-                        restored_turn_ids=tuple(n for n, _, _ in pairs),
-                        excluded_turn_ids=excluded_turn_ids,
-                        memory_turn_uuids=frozenset(
+                system_prompt, prompt, compact_context = (
+                    self._add_compact_context(
+                        compose_system,
+                        prepare_prompt,
+                        messages,
+                        config=config,
+                        intent=intent,
+                        parameters=effective,
+                        restored=frozenset(n for n, _, _ in pairs),
+                        recent=recent_ids,
+                        excluded=excluded_turn_ids,
+                        remembered=frozenset(
                             hit.record.turn_uuid for hit in memory_hits
                         ),
-                        overhead_text=" " * max(0, overhead),
                     )
-                    compact_reason = compact.reason
-                    if compact.text:
-                        candidate_prompt = prepare_prompt(
-                            compact_context=compact.text
-                        )
-                        try:
-                            preflight = (
-                                self.chat_session._preflight_compact_context(
-                                    [
-                                        {
-                                            "role": SYSTEM_ROLE,
-                                            "content": system_prompt,
-                                        },
-                                        *messages,
-                                        {"role": USER_ROLE, "content": prompt},
-                                    ],
-                                    [
-                                        {
-                                            "role": SYSTEM_ROLE,
-                                            "content": candidate_system,
-                                        },
-                                        *messages,
-                                        {
-                                            "role": USER_ROLE,
-                                            "content": candidate_prompt,
-                                        },
-                                    ],
-                                    thinking=intent.thinking,
-                                    max_tokens=settings.max_tokens,
-                                )
-                            )
-                        except GenerationCancelled:
-                            raise
-                        except Exception:
-                            # Optional accounting failure must not replace the
-                            # ordinary generation path.
-                            preflight = _CompactContextPreflight(
-                                "preflight_unavailable"
-                            )
-                        compact_reason = preflight.reason
-                        if preflight.reason == "accepted":
-                            system_prompt = candidate_system
-                            prompt = candidate_prompt
-                compact_used = preflight.reason == "accepted"
+                )
                 self._validate_frozen_sources()
                 self.chat_session.restore_history(
                     [
@@ -3404,38 +3006,7 @@ class RAGSession:
                         "intent": intent.intent_id,
                         "history_turn_ids": history_ids,
                         "history_message_count": len(messages),
-                        "compact_context": {
-                            "enabled": settings.enabled,
-                            "max_tokens": settings.max_tokens,
-                            "reason": compact_reason,
-                            "effective": compact_used,
-                            "turn_ids": (
-                                list(compact.turn_ids) if compact_used else []
-                            ),
-                            "estimated_tokens": (
-                                compact.estimated_tokens if compact_used else 0
-                            ),
-                            "omitted_count": (
-                                compact.omitted_count
-                                + (
-                                    0
-                                    if compact_used
-                                    else len(compact.turn_ids)
-                                )
-                            ),
-                            "baseline_template_tokens": (
-                                preflight.baseline_tokens
-                            ),
-                            "candidate_template_tokens": (
-                                preflight.candidate_tokens
-                            ),
-                            "actual_added_tokens": (
-                                preflight.candidate_tokens
-                                - preflight.baseline_tokens
-                                if compact_used
-                                else 0
-                            ),
-                        },
+                        "compact_context": compact_context,
                         "retrieval_mode": mode,
                         "retrieval_strategy": intent.retrieval_strategy,
                         "evidence_count": len(evidence),
@@ -6702,6 +6273,325 @@ class RAGSession:
             copies.append(replace(turn, evidence=tuple(retained)))
         return copies
 
+    def _search_evidence(
+        self: RAGSession,
+        question: str,
+        search_text: str,
+        *,
+        intent: Intent,
+        decision: RouteDecision,
+        view: SourceView,
+        all_sources: bool,
+        read_further: bool,
+        excluded_turn_ids: frozenset[int],
+        turn_id: str,
+        report_phase: Callable[..., None],
+        parameters: dict[str, object],
+    ) -> _FoundEvidence:
+        """Search the sources for an answer, and add what earlier ones cited.
+
+        Parameters
+        ----------
+        question: str
+            Question to answer.
+        search_text: str
+            Words to search with: the question, with those of the turns that
+            it points back to.
+        intent: Intent
+            Intent with its strategy and limits.
+        decision: RouteDecision
+            Route of the question, with the turns to which it is related.
+        view: SourceView
+            Sources that the answer may use. The documents that the question
+            names, or that the earlier turns discussed, limit the search.
+        all_sources: bool
+            Whether the question asks about every source.
+        read_further: bool
+            Whether the answering model may be asked if the passages are
+            enough, to read further down the ranking.
+        excluded_turn_ids: frozenset[int]
+            Numbers of the turns whose evidence is not used.
+        turn_id: str
+            Turn for the trace events.
+        report_phase: Callable[..., None]
+            Receives the progress of the answer.
+        parameters: dict[str, object]
+            Settings and details that are saved with the answer. What the
+            search has done is added.
+
+        Returns
+        -------
+        _FoundEvidence
+            Passages with the notices about what they do not cover.
+
+        """
+
+        if search_text != question:
+            parameters["retrieval_query"] = search_text
+        report_phase(ANSWER_PHASE_RETRIEVING, message="Retrieving evidence")
+        limits = None
+        details: dict[str, object] = {}
+        if intent.retrieval_strategy == RETRIEVAL_STRATEGY_SOURCE_FIRST:
+            limits = intent.source_limits()
+            if all_sources:
+                limits = replace(limits, coverage=COVERAGE_EXHAUSTIVE)
+        search = partial(
+            self._retrieve,
+            search_text,
+            trace_turn_id=turn_id,
+            status_callback=lambda message: report_phase(
+                ANSWER_PHASE_RETRIEVING, message=message
+            ),
+            view=view,
+            prefer_source_code=intent.prefer_source_code,
+            source_limits=limits,
+            # One matched document is not enough for a comparison: the other
+            # one may be unresolved. Wording tells it, not a model.
+            compare=bool(
+                intent.intent_id == "compare_sources"
+                or _CHOICE.COMPARES.search(question)
+                or _CHOICE.SEVERAL_DOCUMENTS.search(question)
+            ),
+            source_report=details,
+            # Shared by the first and the wider searches.
+            _query_vectors={},
+        )
+        page = parameters["retrieval_count"]
+        evidence = search(page)
+        # The answer may rank just below the first page. When the answering
+        # model says the passages found do not answer, read further down the
+        # same ranking of the user's words.
+        searches = 0
+        # Source-first already uses its complete source and passage budget,
+        # so asking for more results cannot help. Hybrid searches can widen
+        # within a separate hard cap.
+        while (
+            read_further
+            and limits is None
+            and searches < _EXTRA_SEARCHES
+            and evidence
+        ):
+            next_count = min(
+                page * (searches + 2), max(page, _MAX_EXPANDED_RESULTS),
+            )
+            if next_count <= page * (searches + 1):
+                break
+            if passages_answer(
+                question,
+                [_located_text(item) for item in evidence],
+                self._ask_check,
+                max_characters=_MAX_EVIDENCE_CHECK_CHARACTERS,
+            ) is not False:
+                break
+            searches += 1
+            report_phase(ANSWER_PHASE_RETRIEVING, message="Searching further")
+            wider = search(next_count)
+            self.trace.emit(
+                "retrieval.search_again",
+                component="rag",
+                data={
+                    "round": searches,
+                    "retrieval_count": next_count,
+                    "evidence_count": len(wider),
+                },
+                turn_id=turn_id,
+            )
+            if len(wider) <= len(evidence):
+                break  # The ranking has nothing further to add.
+            evidence = wider
+        if searches:
+            parameters["extra_searches"] = searches
+        found = len(evidence)
+        related_turns = [
+            number
+            for number in decision.related_turn_ids
+            if 0 < number <= len(self.turns)
+            and number not in excluded_turn_ids
+        ]
+        if (
+            intent.include_related_evidence
+            and related_turns
+            and not decision.another_way
+        ):
+            # Follow-ups keep the sources their earlier answers cited,
+            # whatever intent the router chose.
+            earlier = self._current_evidence_turns(
+                [self.turns[number - 1] for number in related_turns], view,
+            )
+            grouped = view.operation.policy.grouped
+            if grouped:
+                members = {
+                    path for group in _selected_groups(
+                        view, details.get("selected_sources", ()))
+                    for path in group.evidence
+                }
+                earlier = [replace(turn, evidence=tuple(
+                    item for item in turn.evidence if item.path in members
+                )) for turn in earlier]
+            evidence = _add_related_evidence(
+                evidence, earlier, exact_identity=grouped,
+            )
+            parameters["related_evidence_count"] = len(evidence) - found
+            parameters["evidence_from_turns"] = related_turns
+        result = _FoundEvidence(evidence) if limits is None else (
+            self._limit_evidence(
+                question, evidence, limits, details,
+                view=view,
+                is_report=intent.intent_id == "report_generation",
+                turn_id=turn_id,
+                parameters=parameters,
+            ))
+        report_phase(
+            ANSWER_PHASE_EVIDENCE_READY,
+            message=f"{found} references found",
+            evidence_count=len(result.evidence),
+            related_count=len(result.evidence) - found,
+        )
+        return result
+
+    def _limit_evidence(
+        self: RAGSession,
+        question: str,
+        evidence: tuple[Evidence, ...],
+        limits: EvidenceLimits,
+        details: Mapping[str, object],
+        *,
+        view: SourceView,
+        is_report: bool,
+        turn_id: str,
+        parameters: dict[str, object],
+    ) -> _FoundEvidence:
+        """Keep the evidence within its limits, and tell what is not covered.
+
+        Parameters
+        ----------
+        question: str
+            Question to answer.
+        evidence: tuple[Evidence, ...]
+            Passages of the search and of related turns.
+        limits: EvidenceLimits
+            Final limits: neither the expansion of the context nor related
+            turns can exceed them.
+        details: Mapping[str, object]
+            What the search tells about the sources that it has considered
+            and selected, and about the limits that it has met.
+        view: SourceView
+            Sources that the answer may use.
+        is_report: bool
+            Whether the answer is a report, which must not claim that it
+            lists everything in the sources if passages were left out.
+        turn_id: str
+            Turn for the trace events.
+        parameters: dict[str, object]
+            Settings and details that are saved with the answer. The limits
+            and the coverage are added.
+
+        Returns
+        -------
+        _FoundEvidence
+            Passages within the limits, numbered from one.
+
+        """
+
+        chosen_sources = tuple(details.get("selected_sources", ()))
+        grouped = view.operation.policy.grouped
+        groups = _selected_groups(view, chosen_sources) if grouped else ()
+        limited = (
+            allocate_group_evidence(evidence, limits, groups)
+            if grouped else allocate_evidence(
+                evidence, limits, priority_sources=chosen_sources,
+            )
+        )
+        evidence = tuple(
+            replace(item, citation=index)
+            for index, item in enumerate(limited.items, 1)
+        )
+        # Exhaustive mode means *all requested sources*, not merely those
+        # retained by the source-count cap.
+        if limits.coverage != COVERAGE_EXHAUSTIVE:
+            requested = tuple(dict.fromkeys(
+                (*view.operation.scope.paths, *chosen_sources)
+            ))
+        elif grouped:
+            requested = tuple(group.anchor for group in view.groups)
+        else:
+            requested = rank_members(view)
+        # A source omitted before passage selection must still be attributed
+        # to the limit that excluded it.
+        source_hits: list[str] = []
+        if len(details.get("candidate_sources", ())) > len(chosen_sources):
+            if len(chosen_sources) >= limits.max_sources:
+                source_hits.append("sources")
+            if not grouped and len(chosen_sources) >= limits.max_passages:
+                source_hits.append("passages")
+        hits = tuple(dict.fromkeys((
+            *details.get("budget_limits_hit", ()), *source_hits,
+            *limited.limits_hit,
+        )))
+        answer_groups: tuple[SourceGroupCoverage, ...] = ()
+        if grouped:
+            coverage, answer_groups = grouped_coverage_report(
+                view, evidence, groups, requested,
+                mode=limits.coverage, limits_hit=hits,
+            )
+            represented = coverage["represented_anchors"]
+        else:
+            indexed = {item.path for item in self.chunks}
+            coverage = coverage_report(
+                requested, evidence, mode=limits.coverage,
+                unavailable=tuple(
+                    path for path in requested if path not in indexed
+                ),
+                limits_hit=hits,
+            )
+            represented = len({item.path for item in evidence})
+        specified = requested_source_count(question)
+        if specified:
+            coverage["specified_source_count"] = specified
+            coverage["specified_count_met"] = represented >= specified
+        parameters["coverage"] = coverage
+        parameters["evidence_limits"] = asdict(limits)
+        self.trace.emit(
+            "retrieval.coverage",
+            component="retrieval",
+            data=coverage,
+            turn_id=turn_id,
+        )
+        notice = ""
+        incomplete = (limits.coverage == COVERAGE_EXHAUSTIVE
+                      and not coverage["complete"])
+        if grouped and (coverage["missing_anchors"] or incomplete):
+            notice = _TEXTS.GROUPS_INCOMPLETE.format(
+                represented=represented,
+                requested=coverage["requested_groups"])
+            if not coverage["physical_complete"]:
+                notice += f" {_TEXTS.PARTS_OMITTED}"
+        elif incomplete:
+            notice = _TEXTS.SOURCES_INCOMPLETE.format(
+                represented=coverage["represented_sources"],
+                requested=coverage["requested_sources"])
+            if coverage["unindexed_sources"]:
+                notice += f" {_TEXTS.WITHOUT_TEXT}"
+        if specified and not coverage["specified_count_met"]:
+            shortfall = _TEXTS.FEWER_SOURCES.format(
+                specified=specified, represented=represented)
+            if notice:
+                notice += " " + shortfall
+            else:
+                notice = _TEXTS.INCOMPLETE.format(
+                    what=shortfall[0].lower() + shortfall[1:])
+        guidance = ""
+        # A file-level coverage count does not establish an exhaustive
+        # inventory of the entities inside it.
+        if is_report and {"passages", "tokens"}.intersection(
+                coverage["limits_hit"]):
+            notice = " ".join(filter(None, (notice, _TEXTS.CONTENT_LIMITED)))
+            guidance = (
+                f"{_TEXTS.CONTENT_LIMITED} Report only the represented items "
+                "and do not claim complete coverage."
+            )
+        return _FoundEvidence(evidence, answer_groups, notice, guidance)
+
     def _retrieve(
         self: RAGSession,
         question: str,
@@ -8477,6 +8367,140 @@ class RAGSession:
                 )
             return index
 
+    def _recall_memories(
+        self: RAGSession,
+        question: str,
+        topic: str | None,
+        settings: ConversationMemorySettings,
+        *,
+        history_ids: Sequence[int],
+        replaces: str | None,
+        evidence_count: int,
+        turn_id: str,
+        report_phase: Callable[..., None],
+        parameters: dict[str, object],
+    ) -> tuple[MemoryHit, ...]:
+        """Search the chats of the project for an answer.
+
+        Parameters
+        ----------
+        question: str
+            Question to answer.
+        topic: str | None
+            What a question about an earlier discussion asks for, or
+            ``None`` for any other question.
+        settings: ConversationMemorySettings
+            Settings of the conversation memory.
+        history_ids: Sequence[int]
+            Numbers of the turns that the prompt has in full.
+        replaces: str | None
+            Identity of the turn that the answer replaces, if any.
+        evidence_count: int
+            Number of passages from the sources, for the trace.
+        turn_id: str
+            Turn for the trace events.
+        report_phase: Callable[..., None]
+            Receives the progress of the answer.
+        parameters: dict[str, object]
+            Settings and details that are saved with the answer. Where the
+            memories were said is added.
+
+        Returns
+        -------
+        tuple[MemoryHit, ...]
+            Found messages, best first.
+
+        """
+
+        started = perf_counter()
+        report_phase(
+            ANSWER_PHASE_MEMORY_RETRIEVING,
+            message="Retrieving conversation memories",
+        )
+        index = self.sync_conversation_memory(trace_turn_id=turn_id)
+        # A historical check must include saved turns already in the current
+        # chat; otherwise an existing discussion can be falsely reported as
+        # absent from project memory.
+        excluded = set() if topic is not None else {
+            self.turns[number - 1].conversation_turn_uuid
+            for number in history_ids
+        }
+        if replaces is not None:
+            excluded.add(replaces)
+        hits = search_memory(
+            question,
+            index,
+            self.embedding_session,
+            max_hits=settings.max_hits,
+            max_tokens=settings.max_tokens,
+            excluded_uuids=frozenset(excluded),
+            query_text=self._format_memory_query(topic or question),
+            recall_topic=topic,
+        )
+        turn_count = len({hit.record.turn_uuid for hit in hits})
+        duration_ms = round((perf_counter() - started) * 1000, 3)
+        message = (f"{len(hits)} conversation "
+                   f"{'memory' if len(hits) == 1 else 'memories'} retrieved")
+        if hits:
+            message += (f" from {turn_count} "
+                        f"{'turn' if turn_count == 1 else 'turns'}")
+        report_phase(
+            ANSWER_PHASE_MEMORY_READY,
+            message=message,
+            memory_hit_count=len(hits),
+            memory_turn_count=turn_count,
+            historical_lookup=topic is not None,
+            duration_ms=duration_ms,
+        )
+        # Navigational provenance is not documentary Evidence. Store only
+        # navigational identities with the answer. The GUI reads current
+        # summaries from origin traces.
+        references = [
+            {
+                "label": f"M{number}",
+                "turn_uuid": hit.record.turn_uuid,
+                "role": hit.record.role,
+                "origins": [
+                    {
+                        "conversation_id": origin.conversation_id,
+                        "turn_number": origin.turn_number,
+                    }
+                    for origin in hit.record.origins
+                ],
+            }
+            for number, hit in enumerate(hits, start=1)
+        ]
+        if references:
+            parameters["memory_references"] = references
+        self.trace.emit(
+            "conversation_memory.retrieved",
+            component="rag",
+            data={
+                "memory_hit_count": len(hits),
+                "historical_lookup": topic is not None,
+                "memory_turn_count": turn_count,
+                "duration_ms": duration_ms,
+                "selected_memories": [
+                    {
+                        **reference,
+                        "relevance": hit.relevance,
+                        "score": hit.score,
+                        "matched": hit.matched,
+                        "turn_score": hit.turn_score,
+                    }
+                    for reference, hit in zip(references, hits)
+                ],
+                "memory_token_estimate": estimate_tokens(
+                    render_memory_hits(hits)
+                ),
+                "source_evidence_count": evidence_count,
+                "source_and_memory_separate": True,
+                "new_embeddings": index.embedded_count,
+            },
+            turn_id=turn_id,
+        )
+        return hits
+
     def _format_memory_query(self: RAGSession, question: str) -> str:
         """Format an embedding query for remembered discussions.
 
@@ -9108,6 +9132,154 @@ class RAGSession:
         return side_reply(
             self.chat_session, system, prompt, max_new_tokens=max_new_tokens
         )
+
+    def _add_compact_context(
+        self: RAGSession,
+        compose_system: Callable[..., str],
+        prepare_prompt: Callable[..., str],
+        messages: Sequence[Mapping[str, str]],
+        *,
+        config: ProjectType,
+        intent: Intent,
+        parameters: Mapping[str, object],
+        restored: frozenset[int],
+        recent: Sequence[int],
+        excluded: frozenset[int],
+        remembered: frozenset[str],
+    ) -> tuple[str, str, dict[str, object]]:
+        """Fit excerpts of earlier turns into the input of an answer.
+
+        Parameters
+        ----------
+        compose_system: Callable[..., str]
+            Writes the system instruction, with ``compact=True`` for an
+            input that has excerpts.
+        prepare_prompt: Callable[..., str]
+            Writes the message, with the excerpts as ``compact_context``.
+        messages: Sequence[Mapping[str, str]]
+            Earlier turns that stand between the two in full.
+        config: ProjectType
+            Settings of the excerpts, and the intents of earlier turns.
+        intent: Intent
+            Intent with its history policy and thinking.
+        parameters: Mapping[str, object]
+            Settings and details that are saved with the answer.
+        restored: frozenset[int]
+            Numbers of the turns in ``messages``.
+        recent: Sequence[int]
+            Numbers of the turns in the recent window.
+        excluded: frozenset[int]
+            Numbers of the turns that are not used.
+        remembered: frozenset[str]
+            Identities of the turns that the conversation memory has found.
+
+        Returns
+        -------
+        tuple[str, str, dict[str, object]]
+            Tuple (system_prompt, prompt, details). The first two are
+            without excerpts if there are none, or if the model has no room
+            for them. The details tell the trace what was decided and why.
+
+        """
+
+        settings = config.compact_context
+        system_prompt = compose_system(compact=False)
+        prompt = prepare_prompt()
+        compact = CompactChatContext()
+        preflight = _CompactContextPreflight("not_attempted")
+        only_recent = intent.history_policy == HISTORY_POLICY_RECENT
+        # Relevant can reach older committed turns. Recent never extends the
+        # exact window; a revision needs the original wording rather than
+        # excerpts, and so does a question that is looked up in the
+        # conversation memory.
+        if not settings.enabled:
+            reason = "disabled"
+        elif settings.max_tokens == 0:
+            reason = "zero_budget"
+        elif intent.history_policy == HISTORY_POLICY_NONE:
+            reason = "history_none"
+        elif (parameters.get("source_resolution", {}).get("status")
+              == "output_only"):
+            reason = "output_only"
+        elif parameters.get("historical_lookup"):
+            reason = "historical_lookup"
+        elif not self.turns:
+            reason = "no_candidates"
+        elif len(restored) == len(self.turns) or (
+            only_recent and recent and restored.issuperset(recent)
+        ):
+            reason = "no_eligible_turns"
+            compact = CompactChatContext(
+                omitted_count=len(recent if only_recent else self.turns))
+        else:
+            candidate_system = compose_system(compact=True)
+            # Count even the guard, separators and repeated current request.
+            # Use a one-character stand-in for the section to derive the
+            # composer-specific character overhead.
+            overhead = (
+                len(candidate_system)
+                - len(system_prompt)
+                + len(prepare_prompt(compact_context="x"))
+                - len(prompt)
+                - 1
+            )
+            compact = build_chat_context(
+                self.turns,
+                config,
+                history_policy=intent.history_policy,
+                max_tokens=settings.max_tokens,
+                recent_turn_ids=recent,
+                restored_turn_ids=restored,
+                excluded_turn_ids=excluded,
+                memory_turn_uuids=remembered,
+                overhead_text=" " * max(0, overhead),
+            )
+            reason = compact.reason
+        if compact.text:
+            candidate_prompt = prepare_prompt(compact_context=compact.text)
+            baseline, candidate = (
+                [
+                    {"role": SYSTEM_ROLE, "content": system},
+                    *messages,
+                    {"role": USER_ROLE, "content": message},
+                ]
+                for system, message in (
+                    (system_prompt, prompt),
+                    (candidate_system, candidate_prompt),
+                )
+            )
+            try:
+                preflight = self.chat_session._preflight_compact_context(
+                    baseline, candidate,
+                    thinking=intent.thinking,
+                    max_tokens=settings.max_tokens,
+                )
+            except GenerationCancelled:
+                raise
+            except Exception:
+                # Optional accounting failure must not replace the ordinary
+                # generation path.
+                preflight = _CompactContextPreflight("preflight_unavailable")
+            reason = preflight.reason
+        used = preflight.reason == "accepted"
+        if used:
+            system_prompt, prompt = candidate_system, candidate_prompt
+        return system_prompt, prompt, {
+            "enabled": settings.enabled,
+            "max_tokens": settings.max_tokens,
+            "reason": reason,
+            "effective": used,
+            "turn_ids": list(compact.turn_ids) if used else [],
+            "estimated_tokens": compact.estimated_tokens if used else 0,
+            "omitted_count": compact.omitted_count + (
+                0 if used else len(compact.turn_ids)),
+            "baseline_template_tokens": preflight.baseline_tokens,
+            "candidate_template_tokens": preflight.candidate_tokens,
+            "actual_added_tokens": (
+                preflight.candidate_tokens - preflight.baseline_tokens
+                if used else 0
+            ),
+        }
 
     def _add_missing_citations(
         self: RAGSession,

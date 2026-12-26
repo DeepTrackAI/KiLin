@@ -29,9 +29,9 @@ Build a section after the direct-answer coordinator has resolved the
 authoritative policy and deduplication identities::
 
     context = build_chat_context(
-        turns, config, history_policy="relevant", enabled=True,
-        max_tokens=512, restored_turn_ids=restored_ids,
-        excluded_turn_ids=exclusions, memory_turn_uuids=memory_ids,
+        turns, config, history_policy="relevant", max_tokens=512,
+        restored_turn_ids=restored_ids, excluded_turn_ids=exclusions,
+        memory_turn_uuids=memory_ids,
     )
 
 The caller must still check actual template and context-window capacity.
@@ -54,7 +54,6 @@ from kilin.answering import (
 )
 from kilin.project_type import (
     HISTORY_POLICY_CHOICES,
-    HISTORY_POLICY_NONE,
     HISTORY_POLICY_RECENT,
     HistoryPolicy,
     ProjectType,
@@ -64,9 +63,6 @@ from kilin.retrievals.document_reading import estimate_tokens
 __all__ = ["CompactChatContext", "build_chat_context"]
 
 _Reason = Literal[
-    "disabled",
-    "zero_budget",
-    "history_none",
     "no_candidates",
     "no_eligible_turns",
     "budget_exhausted",
@@ -223,7 +219,6 @@ def build_chat_context(
     project: ProjectType,
     *,
     history_policy: HistoryPolicy,
-    enabled: bool,
     max_tokens: int,
     recent_turn_ids: Sequence[int] = (),
     restored_turn_ids: Collection[int] = frozenset(),
@@ -242,9 +237,8 @@ def build_chat_context(
     history_policy: HistoryPolicy
         Current resolved history policy. Relevant may include earlier
         turns regardless of standalone classification; recent is
-        restricted to the already resolved window; none excludes all.
-    enabled: bool
-        Whether this optional context channel is enabled.
+        restricted to the already resolved window. The caller asks for no
+        excerpts if the policy is none.
     max_tokens: int
         Validated nonnegative aggregate estimated token budget.
     recent_turn_ids: Sequence[int], optional
@@ -275,8 +269,8 @@ def build_chat_context(
     Raises
     ------
     ValueError
-        If the enable flag, budget, history policy or a recent-turn
-        position is invalid.
+        If the budget, history policy or a recent-turn position is
+        invalid.
 
     Notes
     -----
@@ -286,19 +280,10 @@ def build_chat_context(
 
     """
 
-    if type(enabled) is not bool:
-        raise ValueError("Compact context enabled must be boolean.")
     if type(max_tokens) is not int or max_tokens < 0:
         raise ValueError("Compact context budget must be nonnegative.")
     if history_policy not in HISTORY_POLICY_CHOICES:
         raise ValueError("Invalid compact context history policy.")
-
-    if not enabled:
-        return CompactChatContext(reason="disabled")
-    if max_tokens == 0:
-        return CompactChatContext(reason="zero_budget")
-    if history_policy == HISTORY_POLICY_NONE:
-        return CompactChatContext(reason="history_none")
 
     # Recent uses the existing eligible window even if some of those
     # turns were not restored or are unsuitable as compact excerpts.
