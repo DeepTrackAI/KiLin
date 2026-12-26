@@ -39,6 +39,20 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "What have we discussed so far in this project?": PROJECT,
             "What have we discussed in all chats?": PROJECT,
             "What have we discussed in the other chats?": OTHER_CHATS,
+            "Topics in this chat?": THIS_CHAT,
+            "What was our discussion about?": THIS_CHAT,
+            "What have we done so far?": THIS_CHAT,
+            "What have we worked on in this chat?": THIS_CHAT,
+            "What did we do in this project?": PROJECT,
+            "Where did we stop?": THIS_CHAT,
+            "What did I ask?": THIS_CHAT,
+            "What did you say so far?": THIS_CHAT,
+            "What have you said in this chat?": THIS_CHAT,
+            "What did you say in the other chats?": OTHER_CHATS,
+            "What came out of our discussion?": THIS_CHAT,
+            "Did we decide or discuss anything?": THIS_CHAT,
+            # The first question counts.
+            "What have we discussed? What is still open?": THIS_CHAT,
         })
 
     def test_what_is_open(self) -> None:
@@ -48,6 +62,12 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "Is anything still open?": THIS_CHAT,
             "Which questions are still open in this project?": PROJECT,
             "What haven't we discussed yet?": THIS_CHAT,
+            "What haven\u2019t we discussed yet?": THIS_CHAT,
+            "What do we still have to decide?": THIS_CHAT,
+            "Open points in this chat?": THIS_CHAT,
+            "Which of my questions are not answered?": THIS_CHAT,
+            "Which of our questions are open?": THIS_CHAT,
+            "Did we forget to decide anything?": THIS_CHAT,
         })
 
     def test_summary(self) -> None:
@@ -56,12 +76,23 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "Can you please summarize our discussion?": THIS_CHAT,
             "Give me an overview of this chat": THIS_CHAT,
             "Summarize our conversations in this project.": PROJECT,
+            "Summarize the other chats.": OTHER_CHATS,
+            "Summarize what we decided.": THIS_CHAT,
+            "Summarize our decisions.": THIS_CHAT,
+            "Write a summary of this chat.": THIS_CHAT,
         })
 
     def test_decisions_and_what_to_remember(self) -> None:
         self._check(DECIDED, {
             "What have we decided so far?": THIS_CHAT,
             "Which decisions have we made in this project?": PROJECT,
+            "What was our decision?": THIS_CHAT,
+            "The last decision?": THIS_CHAT,
+            "Any decisions in this chat?": THIS_CHAT,
+            "Decisions in this chat?": THIS_CHAT,
+            "Do you remember what we decided?": THIS_CHAT,
+            "Write a table of what we decided.": THIS_CHAT,
+            "Prepare a short list of what we decided.": THIS_CHAT,
         })
         self._check(REMEMBERED, {
             "What did I ask you to remember?": THIS_CHAT,
@@ -104,6 +135,13 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
              "Smith's method"),
             ("Do you remember whether we discussed optical tweezers?",
              "optical tweezers", "optical tweezers"),
+            ("Which laser did we choose", "laser", "laser"),
+            ("Why our choice of the laser?", "laser", "laser"),
+            ("Summarize what we said about the laser.", "laser", "laser"),
+            ("Summarize our discussion of the laser in this chat.", "laser",
+             "laser"),
+            ("What did we say about Smith's-type lenses?",
+             "Smith-type lenses", "Smith-type lenses"),
         ):
             with self.subTest(message=message):
                 found = about_chat(message)
@@ -192,6 +230,24 @@ class TestOtherQuestions(unittest.TestCase):
             "Which laser should we choose?",
             "Is 25 ms too long? We chose it yesterday.",
             "Summarize the measurements needed next.",
+            "Summarize the laser.",
+            "Yesterday we discussed the laser.",
+            "What have we done?",
+            "What have we done about the laser so far?",
+            "Which answers do we still need about the laser?",
+            "What should our decision be?",
+            "What are our arguments?",
+            "Our discussion?",
+            "My questions?",
+            "Open questions?",
+            "What is this chat?",
+            "Topics about physics in this chat?",
+            "What did you say?",
+            "What should you do?",
+            "Which rules are there?",
+            "Which rules do you follow for the laser?",
+            "Write one sentence about what we decided.",
+            'What did we decide about "it"?',
             "Compare the exposure times we gave ORCHID-17 and IRIS-29 in "
             "earlier chats.",
             "",
@@ -221,11 +277,16 @@ class TestOtherQuestions(unittest.TestCase):
         question = "What did we decide about the laser?"
         self.assertIsNone(about_chat("A sentence. " * 3 + question))
         self.assertIsNone(about_chat("word " * 100 + question))
+        self.assertEqual(
+            about_chat("A sentence. " * 2 + question).topic, "laser")
 
     def test_words_of_a_topic(self) -> None:
         self.assertEqual(topic_words("what we said about the 561 nm laser"),
                          ["561", "nm", "laser"])
         self.assertEqual(topic_words("what have we discussed so far"), [])
+        self.assertEqual(
+            topic_words("what we said about filter X and 5 of the b samples"),
+            ["filter", "X", "5", "samples"])
 
 
 if __name__ == "__main__":

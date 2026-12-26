@@ -15,7 +15,7 @@ import unittest
 
 from kilin.about_chat import OTHER_CHATS, PROJECT
 from kilin.topic_turns import (
-    SavedChat, SavedTurn, choose_turns, passage_about,
+    SavedChat, SavedTurn, choose_turns, is_about, passage_about,
 )
 
 
@@ -34,6 +34,42 @@ def _others(*chats):
 
 def _not_read():
     raise AssertionError("The other chats are not needed.")
+
+
+class TestWordsOfATopic(unittest.TestCase):
+
+    def test_ending_of_a_word_does_not_matter(self) -> None:
+        for text, topic in (
+            ("Two studies are planned.", "study"),
+            ("One study is planned.", "studies"),
+            ("We take the lenses.", "lens"),
+            ("Three buses came.", "bus"),
+            ("The phase is new.", "phases"),
+            ("The calibrations are done.", "calibration"),
+            ("Weigh the mass.", "mass"),
+            ("One series is missing.", "series"),
+        ):
+            with self.subTest(text=text, topic=topic):
+                self.assertTrue(is_about(text, topic))
+        for text, topic in (
+            ("Read the label.", "lab"), ("Take the map.", "sea ice"),
+            ("Anything", ""),
+        ):
+            with self.subTest(text=text, topic=topic):
+                self.assertFalse(is_about(text, topic))
+
+    def test_enough_words_of_a_longer_topic(self) -> None:
+        # One of two words, but two of three or four.
+        for text, topic, enough in (
+            ("The red one.", "red laser", True),
+            ("The red one.", "new red laser", False),
+            ("A new red one.", "new red laser", True),
+            ("The red one.", "big new red laser", False),
+            ("A new red one.", "big new red laser", True),
+            ("Site 7 is new.", "site 7", True),
+        ):
+            with self.subTest(text=text, topic=topic):
+                self.assertIs(is_about(text, topic), enough)
 
 
 class TestTurnsOfOneChat(unittest.TestCase):
@@ -65,6 +101,28 @@ class TestTurnsOfOneChat(unittest.TestCase):
 
     def test_value_that_the_user_goes_on_with(self) -> None:
         self.assertEqual(self._numbers("exposure"), [3, 4])
+
+    def test_only_the_same_value_after_the_topic_counts(self) -> None:
+        def numbers(*turns):
+            return [turn.number for _, turn in choose_turns(
+                _chat("Values", *turns), _not_read, "laser")]
+
+        laser = ("We take the laser.", "It has 25ms and 10 kHz.")
+        self.assertEqual(numbers(
+            laser, ("Is 25 ms enough?", "Yes."), ("And 10 KHZ?", "Yes."),
+            ("Is 30 ms enough?", "No.")), [1, 2, 3])
+        self.assertEqual(numbers(("Is 25 ms enough?", "Yes."), laser), [2])
+
+    def test_only_a_statement_goes_on_with_what_the_user_named(self) -> None:
+        for question, turns, expected in (
+            ("We take the laser.", ("Make it two.", "Noted.", 1), [1, 2]),
+            ("We take the laser.", ("Is it new? ", "Yes.", 1), [1]),
+            ("What is new?", ("Make it two.", "Noted.", 1), [1]),
+        ):
+            with self.subTest(question=question, next=turns[0]):
+                chat = _chat("Next", (question, "The laser."), turns)
+                self.assertEqual([turn.number for _, turn in choose_turns(
+                    chat, _others(), "laser")], expected)
 
     def test_units_and_small_words_do_not_count(self) -> None:
         self.assertEqual(self._numbers("561 nm laser"), [1, 2])
@@ -119,6 +177,21 @@ class TestTurnsOfAProject(unittest.TestCase):
         self.assertEqual(
             self._found(_chat("New"), "exposure", self.mentioned),
             [("Mentioned", 1)])
+
+    def test_answers_of_this_chat_go_before_those_of_others(self) -> None:
+        self.assertEqual(
+            self._found(_chat("Here", ("And now?", "An exposure of 5 ms.")),
+                        "exposure", self.mentioned),
+            [("Here", 1)])
+
+    def test_turn_of_this_chat_is_not_quoted_from_another(self) -> None:
+        longer = SavedChat("Longer", "Longer", (
+            *self.mentioned.turns,
+            SavedTurn(2, "later", "We use an exposure of 10 ms.",
+                      timestamp="2026-12-03T13:00:00Z")))
+        self.assertEqual(
+            self._found(self.mentioned, "exposure", longer),
+            [("Longer", 2)])
 
     def test_question_that_names_the_project(self) -> None:
         self.assertEqual(
