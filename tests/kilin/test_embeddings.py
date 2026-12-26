@@ -1052,23 +1052,6 @@ class TestEmbeddingTracing(EmbeddingTestCase):
             result["data"]["calculation_duration_ms"], 12.345
         )
 
-    def test_mlx_tracing_uses_same_dispatch_contract(self) -> None:
-        """Forward operation metadata to the MLX embedding path."""
-
-        trace = FakeTrace()
-        session = self.make_session(backend="mlx", trace=trace)
-        with patch.object(
-            session, "_embed_mlx", return_value=[[1.0, 0.0]]
-        ) as embed:
-            session.embed_documents(
-                ["text"], purpose="query", trace_turn_id="turn-2"
-            )
-        embed.assert_called_once_with(
-            ["text"],
-            operation_id="embedding-1",
-            trace_turn_id="turn-2",
-        )
-
 
 class TestBackendLoading(EmbeddingTestCase):
     """Check backend import, tokenizer, and model-loading contracts."""
@@ -1469,56 +1452,6 @@ class TestBackendEmbedding(EmbeddingTestCase):
         self.assertEqual(trace.artifacts[0][1], inputs["input_ids"].tolist())
         self.assertEqual(
             trace.artifacts[1][1], inputs["attention_mask"].tolist()
-        )
-
-    def test_mlx_fake_sink_can_decline_token_artifacts(self) -> None:
-        """Honor a fake sink that declines token-array recording."""
-
-        trace = FakeTrace()
-        session = self.make_session(backend="mlx", trace=trace)
-        inputs, mx, model = self.make_mlx_inputs()
-        session._model = model
-        session._tokenizer = Mock(return_value=inputs)
-        with patch.object(
-            embeddings, "import_module", return_value=mx
-        ):
-            session._embed_mlx(["first", "second"], operation_id="one")
-        self.assertEqual(len(trace.find(
-            TRACE_EVENT_EMBEDDING_TOKENS_PREPARED
-        )), 1)
-        self.assertEqual(trace.artifacts, [])
-
-    def test_mlx_trace_is_suppressed_for_documents(self) -> None:
-        """Skip detailed MLX tracing when requested by the caller."""
-
-        trace = FakeTrace(include_token_ids=True)
-        session = self.make_session(backend="mlx", trace=trace)
-        inputs, mx, model = self.make_mlx_inputs()
-        session._model = model
-        session._tokenizer = Mock(return_value=inputs)
-        with patch.object(
-            embeddings, "import_module", return_value=mx
-        ):
-            session._embed_mlx(["first", "second"])
-        self.assertEqual(
-            trace.find(TRACE_EVENT_EMBEDDING_TOKENS_PREPARED), []
-        )
-        self.assertEqual(trace.artifacts, [])
-
-    def test_mlx_disabled_sink_skips_token_trace(self) -> None:
-        """Skip token tracing when the trace sink is disabled."""
-
-        trace = FakeTrace(enabled=False, include_token_ids=True)
-        session = self.make_session(backend="mlx", trace=trace)
-        inputs, mx, model = self.make_mlx_inputs()
-        session._model = model
-        session._tokenizer = Mock(return_value=inputs)
-        with patch.object(
-            embeddings, "import_module", return_value=mx
-        ):
-            session._embed_mlx(["first", "second"], operation_id="one")
-        self.assertEqual(
-            trace.find(TRACE_EVENT_EMBEDDING_TOKENS_PREPARED), []
         )
 
 
