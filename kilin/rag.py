@@ -6880,6 +6880,7 @@ class RAGSession:
             lexical=lexical,
             code=code,
             count=max(count, len(semantic) + len(lexical) + len(code)),
+            complete=preferred,
         )
         if prefer_source_code:
             candidates = demote_documentation(candidates, question)
@@ -8033,6 +8034,7 @@ class RAGSession:
             lexical=lexical,
             code=code,
             count=max(len(self.chunks), 1),
+            complete=True,
         )
         unrelated: list[Path] = []
         if not exhaustive:
@@ -8194,7 +8196,8 @@ class RAGSession:
             else []
         )
         return hybrid_search(
-            semantic=semantic, lexical=lexical, code=code, count=everything
+            semantic=semantic, lexical=lexical, code=code, count=everything,
+            complete=True,
         )
 
     def _read_document(
