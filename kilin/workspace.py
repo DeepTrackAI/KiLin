@@ -578,21 +578,10 @@ def preview_project_sources(
         if not isinstance(value, (str, Path)) or not str(value).strip():
             raise ValueError("Choose source files or folders.")
         try:
-            requested = Path(value).expanduser()
-            if is_linked(requested):
-                raise ValueError(f"Do not add a symbolic link: {requested}")
-            source = requested.resolve(strict=True)
-            if not source.is_file() and not source.is_dir():
-                raise ValueError(f"Choose a regular file or folder: {source}")
+            source = _chosen_source(value, root)
             if source in seen:
                 continue
             seen.add(source)
-            if (source == root or source.is_relative_to(root)) and not any(
-                source.is_relative_to(root / folder)
-                and source != root / folder
-                for folder in _COPYABLE_WORKSPACE_FOLDERS
-            ):
-                raise ValueError("Do not add the workspace as its own source.")
             kind = "file" if source.is_file() else "folder"
             record = imported.get(str(source))
             if record is not None and record["kind"] != kind:
@@ -625,21 +614,11 @@ def preview_project_sources(
                 files = [source.name]
                 selected = 1
             else:
-                excluded = (
-                    (root.relative_to(source).as_posix(),)
-                    if root.is_relative_to(source) else ()
-                )
-                report = scan_repository(
-                    source,
-                    extensions=project.profile.extensions,
-                    max_file_bytes=project.profile.max_file_bytes,
-                    exclude_paths=excluded,
-                )
+                report = _scan_source_folder(source, project)
                 if not report["complete"]:
                     raise ValueError(
                         f"Could not completely scan source folder: {source}"
                     )
-                report = _filter_source_formats(report)
                 plan["files"].extend({
                     "path": f"{source.name}/{row['path']}",
                     "reason_code": row["reason_code"],
@@ -687,6 +666,90 @@ def preview_project_sources(
         root / PROJECT_SOURCES_DIRECTORY, records, paths, reserved=used,
     )
     return plan
+
+
+def _chosen_source(value: str | Path, workspace: Path | None) -> Path:
+    """Check a file or folder that was chosen as a source.
+
+    Parameters
+    ----------
+    value: str | pathlib.Path
+        Its path as given.
+    workspace: pathlib.Path | None
+        Project that it is added to, or None for a folder that KíLín is
+        still going to make.
+
+    Returns
+    -------
+    pathlib.Path
+        Full path of an ordinary file or folder.
+
+    Raises
+    ------
+    ValueError
+        If it is a link, no ordinary file or folder, or part of the project.
+        A file that KíLín wrote (``outputs/``) or a template may become a
+        source; the rest of the project may not.
+    OSError
+        If it does not exist or cannot be reached.
+
+    """
+
+    source = Path(value).expanduser()
+    if is_linked(source):
+        raise ValueError(f"Do not add a symbolic link: {source}")
+    source = source.resolve(strict=True)
+    if not source.is_file() and not source.is_dir():
+        raise ValueError(f"Choose a regular file or folder: {source}")
+    if (
+        workspace is not None and source.is_relative_to(workspace)
+        and not any(
+            source.is_relative_to(workspace / folder)
+            and source != workspace / folder
+            for folder in _COPYABLE_WORKSPACE_FOLDERS
+        )
+    ):
+        raise ValueError("Do not add the workspace as its own source.")
+    return source
+
+
+def _scan_source_folder(
+    source: Path, project: QAProject
+) -> dict[str, object]:
+    """List the files of a source folder that the project can take over.
+
+    Parameters
+    ----------
+    source: pathlib.Path
+        Original folder. If the project lies inside it, it is left out.
+    project: QAProject
+        Project whose settings name the file types and the largest size.
+
+    Returns
+    -------
+    dict[str, object]
+        Report of ``scan_repository``. If it is ``complete``, that is if
+        every folder could be read, files that KíLín cannot use are marked
+        as skipped.
+
+    Raises
+    ------
+    OSError
+        If the folder cannot be read.
+
+    """
+
+    excluded = (
+        (project.root.relative_to(source).as_posix(),)
+        if project.root.is_relative_to(source) else ()
+    )
+    report = scan_repository(
+        source,
+        extensions=project.profile.extensions,
+        max_file_bytes=project.profile.max_file_bytes,
+        exclude_paths=excluded,
+    )
+    return _filter_source_formats(report) if report["complete"] else report
 
 
 def _prepare_sources_workspace(
@@ -760,21 +823,7 @@ def _prepare_sources_workspace(
         _source_records(workspace)
     chosen: list[Path] = []
     for value in source_paths:
-        source = Path(value).expanduser()
-        if is_linked(source):
-            raise ValueError(f"Do not add a symbolic link: {source}")
-        source = source.resolve(strict=True)
-        if not source.is_file() and not source.is_dir():
-            raise ValueError(f"Choose a regular file or folder: {source}")
-        # A file KíLín wrote (outputs/) or a template may become a source;
-        # the rest of the workspace (sources, indexes, logs) may not.
-        inside = source == workspace or source.is_relative_to(workspace)
-        if not allocate and inside and not any(
-            source.is_relative_to(workspace / folder)
-            and source != workspace / folder
-            for folder in _COPYABLE_WORKSPACE_FOLDERS
-        ):
-            raise ValueError("Do not add the workspace as its own source.")
+        source = _chosen_source(value, None if allocate else workspace)
         if source not in chosen:
             chosen.append(source)
 
@@ -863,9 +912,7 @@ def _prepare_sources_workspace(
                 selection = (
                     selections[original] if selections is not None else None
                 )
-                files = _selected_source_files(
-                    source, project, workspace, selection
-                )
+                files = _selected_source_files(source, project, selection)
                 paths.extend(
                     record["name"] if kind == "file"
                     else f"{record['name']}/{relative}"
@@ -1168,7 +1215,6 @@ def _filter_source_formats(
 def _selected_source_files(
     source: Path,
     project: QAProject,
-    workspace: Path,
     selected_files: Sequence[str] | None,
 ) -> list[str]:
     """Resolve eligible source files before diagnostics or copying begin.
@@ -1180,9 +1226,6 @@ def _selected_source_files(
     project: QAProject
         Resolved project whose profile provides extension and size-selection
         rules.
-    workspace: pathlib.Path
-        Resolved managed-workspace path excluded from source copies when
-        applicable.
     selected_files: Sequence[str] | None
         Optional selected filenames relative to a directory or the original
         filename for a direct source file. None uses the scan selection.
@@ -1211,13 +1254,12 @@ def _selected_source_files(
 
     """
 
-    profile = project.profile
     if source.is_file():
         if selected_files is not None and list(selected_files) != [
             source.name
         ]:
             raise ValueError(f"Invalid file selection: {source}")
-        if not _eligible_file_size(source, profile.max_file_bytes):
+        if not _eligible_file_size(source, project.profile.max_file_bytes):
             raise ValueError(
                 f"File is empty or exceeds the size limit: {source}"
             )
@@ -1226,18 +1268,9 @@ def _selected_source_files(
             raise ValueError(f"{reason}: {source}")
         return [canonical_path(source.name)]
 
-    excludes: tuple[str, ...] = ()
-    if workspace.is_relative_to(source):
-        excludes = (workspace.relative_to(source).as_posix(),)
-    report = scan_repository(
-        source,
-        extensions=profile.extensions,
-        exclude_paths=excludes,
-        max_file_bytes=profile.max_file_bytes,
-    )
+    report = _scan_source_folder(source, project)
     if not report["complete"]:
         raise ValueError(f"Could not completely scan source folder: {source}")
-    report = _filter_source_formats(report)
     selected = report["selected_files"]
     if selected_files is not None:
         unsupported = [
@@ -2697,21 +2730,11 @@ def _differences(
                     record, group, original, destination, original.name
                 ))
         elif original.is_dir() and not is_linked(original):
-            excluded = (
-                (root.relative_to(original).as_posix(),)
-                if root.is_relative_to(original) else ()
-            )
-            report = scan_repository(
-                original,
-                extensions=project.profile.extensions,
-                max_file_bytes=project.profile.max_file_bytes,
-                exclude_paths=excluded,
-            )
+            report = _scan_source_folder(original, project)
             if not report["complete"]:
                 raise OSError(
                     f"Could not completely scan source folder: {original}"
                 )
-            report = _filter_source_formats(report)
             tracked = set(record["files"])
             for relative in report["selected_files"]:
                 if relative not in tracked:
