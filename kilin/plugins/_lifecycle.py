@@ -16,7 +16,8 @@ Key Features
 Module Structure
 ----------------
 - ``_gate`` serializes changes to management state.
-- ``_ensure_runtime`` acquires the process-lifetime lease before discovery.
+- ``_ensure_runtime`` acquires the process-lifetime lease before discovery;
+  ``_end_runtime`` gives it back at exit.
 - ``_active_leases`` checks for cooperating live runtimes under the gate.
 
 Examples
@@ -73,6 +74,11 @@ def _directory(path: Path) -> Path:
     pathlib.Path
         The verified directory.
 
+    Raises
+    ------
+    PluginManagementError
+        If it is a link or something else than a directory.
+
     """
 
     if is_linked(path):
@@ -95,6 +101,13 @@ def _try_lock(path: Path) -> int | None:
     -------
     int | None
         Owned descriptor, or None when another owner holds the lock.
+
+    Raises
+    ------
+    PluginManagementError
+        If the file is a link or not a regular file.
+    OSError
+        If it cannot be opened or locked for another reason.
 
     Notes
     -----
@@ -142,6 +155,12 @@ def _gate(root: Path) -> Iterator[Path]:
     pathlib.Path
         Verified private management directory while the gate is held.
 
+    Raises
+    ------
+    PluginManagementError
+        If this process already holds the gate, another one does not release
+        it in time, or the store cannot be used.
+
     """
 
     global _GATE_FD
@@ -183,6 +202,11 @@ def _active_leases(state: Path) -> bool:
     bool
         Whether any runtime lease remains locked.
 
+    Raises
+    ------
+    PluginManagementError
+        If the folder contains anything else than leases.
+
     """
 
     active = False
@@ -211,6 +235,11 @@ def _ensure_runtime() -> Path:
     pathlib.Path
         Captured plugin directory, with pending changes applied only if
         no earlier runtime is still using it.
+
+    Raises
+    ------
+    PluginManagementError
+        If the store cannot be used, or a pending change cannot be recovered.
 
     Notes
     -----

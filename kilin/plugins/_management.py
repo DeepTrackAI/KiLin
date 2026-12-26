@@ -135,6 +135,11 @@ def _check_name(kind: str, name: str) -> None:
     name: str
         Requested stable identifier.
 
+    Raises
+    ------
+    ValueError
+        If the category is unknown or the identifier is not allowed in it.
+
     """
 
     if kind not in _FOLDERS:
@@ -243,6 +248,12 @@ def _check_operation(root: Path, state: Path,
     pathlib.Path
         Unoccupied queue destination.
 
+    Raises
+    ------
+    PluginManagementError
+        If a change of this plugin is pending, or the action does not fit
+        what is installed.
+
     """
 
     queue = _pending_folder(state, change.kind) / change.name
@@ -273,6 +284,12 @@ def _copy_candidate(kind: str, source: Path, payload: Path) -> None:
         Original candidate path, never modified.
     payload: pathlib.Path
         Private staged entry with the original filename.
+
+    Raises
+    ------
+    ValueError
+        If the source or a file in it is a link or not regular, or the
+        source contains the plugin store.
 
     """
 
@@ -312,6 +329,12 @@ def _validate_payload(change: PendingPluginChange,
     PendingPluginChange
         Validated digest, implementation version, and compatibility
         generation appropriate to the plugin kind.
+
+    Raises
+    ------
+    ValueError
+        If the candidate is invalid, is not compatible with this KíLín, or
+        differs from what was validated before.
 
     """
 
@@ -365,6 +388,16 @@ def _stage(kind: str, name: str, action: str,
     -------
     PendingPluginChange
         Published immutable operation description.
+
+    Raises
+    ------
+    ValueError
+        If the identifier or the candidate is invalid.
+    PluginManagementError
+        If the action does not fit what is installed or pending, or another
+        process prepares a change of the same plugin.
+    OSError
+        If the candidate cannot be copied.
 
     """
 
@@ -440,6 +473,11 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
     -------
     PendingPluginChange
         Validated operation and optional activation diagnostic.
+
+    Raises
+    ------
+    PluginManagementError
+        If the operation cannot be read or its journal is invalid.
 
     """
 
@@ -564,6 +602,11 @@ def _digest(kind: str, path: Path) -> str:
     str
         Current content digest.
 
+    Raises
+    ------
+    ValueError
+        If the entry is missing, a link or not regular.
+
     """
 
     if is_linked(path):
@@ -589,6 +632,13 @@ def _apply_change(root: Path, state: Path, operation: Path,
         Published operation directory.
     change: PendingPluginChange
         Validated journal entry.
+
+    Raises
+    ------
+    PluginManagementError
+        If it is unclear what an interrupted activation has done, or the
+        former plugin cannot be put back. Any other failure is written to
+        ``error.txt``, and the operation stays pending.
 
     Notes
     -----
@@ -674,6 +724,11 @@ def _collect_staging(state: Path) -> None:
     state: pathlib.Path
         Verified management root while the gate is held.
 
+    Raises
+    ------
+    PluginManagementError
+        If the folder contains anything else than staging copies.
+
     """
 
     staging = _directory(state / "staging")
@@ -731,6 +786,13 @@ def install_tool(path: Path, *, trusted: bool = False) -> PendingPluginChange:
     PendingPluginChange
         Validated, published operation; activation is deferred.
 
+    Raises
+    ------
+    ValueError
+        If ``trusted`` is not True, or the package is invalid.
+    PluginManagementError
+        If the tool is installed, or a change of it is pending.
+
     """
 
     if trusted is not True:
@@ -754,6 +816,13 @@ def update_tool(path: Path, *, trusted: bool = False) -> PendingPluginChange:
     PendingPluginChange
         Validated, published update; active files are unchanged.
 
+    Raises
+    ------
+    ValueError
+        If ``trusted`` is not True, or the package is invalid.
+    PluginManagementError
+        If the tool is not installed, or a change of it is pending.
+
     """
 
     if trusted is not True:
@@ -775,6 +844,13 @@ def uninstall_tool(name: str) -> PendingPluginChange:
     PendingPluginChange
         Published removal, effective at the next eligible startup.
 
+    Raises
+    ------
+    ValueError
+        If the identifier is invalid.
+    PluginManagementError
+        If the tool is not installed, or a change of it is pending.
+
     """
 
     return _stage("tool", name, "remove")
@@ -792,6 +868,13 @@ def install_project_type(path: Path) -> PendingPluginChange:
     -------
     PendingPluginChange
         Published installation; tool binding occurs at runtime discovery.
+
+    Raises
+    ------
+    ValueError
+        If the file is not a valid project type.
+    PluginManagementError
+        If the type is installed, or a change of it is pending.
 
     """
 
@@ -814,6 +897,13 @@ def update_project_type(path: Path) -> PendingPluginChange:
     PendingPluginChange
         Published update; active definitions are unchanged.
 
+    Raises
+    ------
+    ValueError
+        If the file is not a valid project type.
+    PluginManagementError
+        If the type is not installed, or a change of it is pending.
+
     """
 
     source = Path(path).absolute()
@@ -834,6 +924,13 @@ def uninstall_project_type(name: str) -> PendingPluginChange:
     -------
     PendingPluginChange
         Published removal, effective at the next eligible startup.
+
+    Raises
+    ------
+    ValueError
+        If the identifier is invalid.
+    PluginManagementError
+        If the type is not installed, or a change of it is pending.
 
     """
 
@@ -898,6 +995,13 @@ def cancel_pending_change(kind: str, name: str) -> None:
         ``tool`` or ``project_type``.
     name: str
         Identifier of the pending operation.
+
+    Raises
+    ------
+    ValueError
+        If the category or the identifier is invalid.
+    PluginManagementError
+        If there is no such operation, or its activation was interrupted.
 
     Notes
     -----

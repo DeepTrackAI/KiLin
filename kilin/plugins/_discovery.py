@@ -81,12 +81,27 @@ class ToolPluginInfo:
 
     @property
     def available(self) -> bool:
-        """Report whether the candidate has no validation error."""
+        """Tell whether the candidate has passed the runtime check.
+
+        Returns
+        -------
+        bool
+            False if there is an error, or if only the structure of the
+            candidate was checked.
+
+        """
 
         return self.error is None and self.runtime_checked
 
     def identity(self) -> dict[str, object]:
-        """Return portable execution identity without absolute user paths."""
+        """Return portable execution identity without absolute user paths.
+
+        Returns
+        -------
+        dict[str, object]
+            Name, origin, both versions and digest.
+
+        """
 
         return {
             "name": self.name, "origin": self.origin,
@@ -169,6 +184,12 @@ def _check_package(directory: Path) -> Path:
     pathlib.Path
         Resolved directory with a regular package initializer.
 
+    Raises
+    ------
+    ValueError
+        If the name is not an ID, or the folder or its ``__init__.py`` is
+        missing or a link.
+
     """
 
     if not re.fullmatch(r"[a-z][a-z0-9_]*", directory.name):
@@ -189,6 +210,11 @@ def _check_defaults(directory: Path) -> None:
     ----------
     directory: pathlib.Path
         Validated candidate package root.
+
+    Raises
+    ------
+    ValueError
+        If ``defaults.json`` is not one strict JSON object.
 
     """
 
@@ -289,6 +315,12 @@ def _load_user_package(directory: Path) -> ModuleType:
     -------
     ModuleType
         Imported package with its package-local relative imports enabled.
+
+    Raises
+    ------
+    ValueError
+        If a package of this name is loaded already. Errors of the package's
+        own code propagate, and nothing of it stays imported.
 
     """
 
