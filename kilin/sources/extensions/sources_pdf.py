@@ -64,10 +64,12 @@ The packages for recognition are loaded only when a page needs them.
 from __future__ import annotations
 
 from collections.abc import Callable
+from itertools import count
 from pathlib import Path
 import re
 from typing import Final
 
+from pdfminer import layout as _pdfminer_layout
 from pdfminer.high_level import extract_text as _pdfminer_text
 from pdfminer.layout import LAParams
 from pypdf import PdfReader
@@ -96,6 +98,39 @@ PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v1"
 # Glyphs without a Unicode mapping, such as some bullets and math symbols.
 _UNMAPPED_GLYPH = re.compile(r"\(cid:\d+\)")
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
+_BOX_NUMBERS = count()
+
+
+def _box_number(box: object) -> int:
+    """Number the text boxes of a page in the order in which they are found.
+
+    Parameters
+    ----------
+    box: object
+        Text box, or a group of them.
+
+    Returns
+    -------
+    int
+        The number of this box, always the same.
+
+    Notes
+    -----
+    To find the reading order, ``pdfminer.six`` joins the closest boxes
+    first. Among pairs at the same distance, as in a table, it takes the one
+    with the lowest ``id()``: an address in memory, which differs each time.
+    So the same page could give another text in the next reading.
+
+    """
+
+    if not hasattr(box, "kilin_number"):
+        box.kilin_number = next(_BOX_NUMBERS)
+    return box.kilin_number
+
+
+# The version of pdfminer.six is fixed, and the module uses ``id()`` for
+# nothing else.
+_pdfminer_layout.id = _box_number
 
 
 def read_source_file(target: Path, relative_path: Path) -> SourceFile:
@@ -187,9 +222,6 @@ def read_pdf_with_ocr(
         raw = clean = [""] * len(reader.pages)
     else:
         raw, clean = _read_native_pages(target, relative_path)
-        # A form feed inside a page must not look like a page boundary:
-        # every page has a record of its own here.
-        clean = [page.replace(PAGE_BREAK, "\n") for page in clean]
     pages, metadata = _pdf_ocr._recognize_pages(
         target, raw, clean, mode, _clean_extracted_text, progress_callback,
         runtime=_runtime,
@@ -367,6 +399,8 @@ def _clean_extracted_text(text: str) -> str:
     PDF font maps can produce isolated UTF-16 surrogate characters. They are
     not valid Unicode text and cannot be passed to a model tokenizer. This
     round trip combines valid surrogate pairs and replaces only isolated ones.
+    A form feed inside a page would look like the end of the page, so it
+    becomes the end of a line.
 
     Parameters
     ----------
@@ -383,6 +417,7 @@ def _clean_extracted_text(text: str) -> str:
     """
 
     text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    text = text.replace(PAGE_BREAK, "\n")
     text = _UNMAPPED_GLYPH.sub("", text)
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     return _BLANK_LINES.sub("\n\n", text)

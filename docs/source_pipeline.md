@@ -132,19 +132,20 @@ reader if one exists. Other inputs are decoded as UTF-8. Binary content is
 not automatically made readable by giving it a textual suffix. The PDF
 reader uses two required package dependencies: `pypdf` opens the PDF,
 checks encryption, counts pages and supplies fallback text; `pdfminer-six`
-provides the primary layout-aware extraction. Invalid and encrypted PDFs
-are rejected. By default the reader takes the text that a PDF contains and
-rejects a PDF without any; project indexing also recognizes scanned pages.
-See [PDF OCR](#pdf-ocr).
+provides the primary layout-aware extraction. The same PDF always gives the
+same text: text boxes at equal distances, as in tables, keep the order in
+which they are found. Invalid and encrypted PDFs are rejected. By default
+the reader takes the text that a PDF contains and rejects a PDF without any;
+project indexing also recognizes scanned pages. See [PDF OCR](#pdf-ocr).
 
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
 lines, and each table row becomes one line of cells separated by ` | `.
-Indented paragraphs without numbering are not turned into list items. A
-binary Word `.doc` file is read with `olefile`: the body text, paragraphs and
-table rows are kept the same way, but headings are not recognized. Word
-files are recognized by their first bytes, so a `.doc` renamed to `.docx`
-(or the reverse) is still read by the right reader.
+Indented paragraphs without numbering are not turned into list items. A binary
+Word `.doc` file is read with `olefile`: paragraphs, table rows and notes are
+kept the same way, but headings are not recognized. Word files are recognized
+by their first bytes, so a `.doc` renamed to `.docx` (or the reverse) is still
+read by the right reader.
 
 The reader can consume selected files from an incomplete scan report, subject
 to the same path and content checks. `build_repository_manifest()` instead

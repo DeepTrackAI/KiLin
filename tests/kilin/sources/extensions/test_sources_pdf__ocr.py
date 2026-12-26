@@ -53,8 +53,10 @@ class TestOcrPolicy(unittest.TestCase):
             result = sources_pdf.read_pdf_with_ocr(
                 FIXTURE, RELATIVE, mode="off"
             )
+            native = sources_pdf.read_source_file(FIXTURE, RELATIVE)
         self.assertEqual(result.source_file.text, "First\nline\fSecond page")
         self.assertEqual(len(result.pages), 2)
+        self.assertEqual(native, result.source_file)
 
     def test_missing_renderer_reports_auto_failure(self) -> None:
         with patch.dict(sys.modules, {"pypdfium2": None}):

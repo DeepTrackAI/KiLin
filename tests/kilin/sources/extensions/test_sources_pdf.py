@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+import random
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -20,6 +21,9 @@ from unittest.mock import Mock, patch
 from kilin.sources.sources import SourceFile
 
 try:
+    from pdfminer.layout import (
+        LAParams, LTLayoutContainer, LTTextBoxHorizontal, LTTextGroup,
+    )
     from kilin.sources.extensions import sources_pdf
 except ModuleNotFoundError as error:
     if error.name not in {"pdfminer", "pypdf"}:
@@ -93,6 +97,38 @@ class TestPdfReading(unittest.TestCase):
                          ["Page 1", "Page 3"])
         self.assertEqual([unit.text for unit in units],
                          ["First\n", "Third\n"])
+
+    def test_boxes_at_equal_distances_keep_one_order(self) -> None:
+        """Read a table of equal cells in the same order each time.
+
+        The cells are made in another order each time, so that they lie at
+        other places in the memory.
+
+        """
+
+        def read(chance: random.Random) -> list[int]:
+            made, memory = list(range(9)), []
+            chance.shuffle(made)
+            cells = [None] * 9
+            for number in made:
+                memory.append(bytearray(chance.randrange(5000)))
+                cells[number] = LTTextBoxHorizontal()
+            for number, cell in enumerate(cells):
+                row, column = divmod(number, 3)
+                x, y = 30 * column, 80 - 20 * row
+                cell.set_bbox((x, y, x + 20, y + 10))
+            order = LTLayoutContainer((0, 0, 100, 100)).group_textboxes(
+                LAParams(), cells,
+            )
+            while len(order) < len(cells):
+                order = [part for item in order for part in (
+                    item if isinstance(item, LTTextGroup) else [item]
+                )]
+            return [cells.index(cell) for cell in order]
+
+        orders = [read(random.Random(seed)) for seed in range(40)]
+        self.assertEqual(sorted(orders[0]), list(range(9)))
+        self.assertEqual(orders, orders[:1] * 40)
 
     def test_unparsable_layout_falls_back_to_plain_text(self) -> None:
         """Use pypdf when the layout parser raises an exception."""
